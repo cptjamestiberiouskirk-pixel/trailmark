@@ -2600,8 +2600,9 @@ function reminderCodes(text) {
 // The queue's live entries, oldest first: valid codes, not expired, and
 // each code once, at its last place. An entry up to a minute ahead of `now`
 // counts: another hook may have written it while this one waited for the
-// lock. Anything further ahead is dropped, so a planted entry can't outlive
-// the TTL.
+// lock. Anything further ahead is dropped, so a planted entry lives at most
+// the TTL plus that minute. The test is written to fail closed: an age that
+// isn't a number (a bad `now`) drops the entry.
 const REMINDER_SKEW_MS = 60 * 1000;
 function liveReminders(list, now) {
   const seen = new Set();
@@ -2610,7 +2611,7 @@ function liveReminders(list, now) {
     const x = list[i];
     if (!x || !reminderText(x.code) || !Number.isFinite(x.at)) continue;
     const age = now - x.at;
-    if (age < -REMINDER_SKEW_MS || age >= REMINDER_TTL_MS || seen.has(x.code)) continue;
+    if (!(age >= -REMINDER_SKEW_MS && age < REMINDER_TTL_MS) || seen.has(x.code)) continue;
     seen.add(x.code);
     out.push(x);
   }

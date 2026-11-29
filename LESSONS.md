@@ -14,6 +14,13 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
+## 2026-11-28: A cleanup command with an unguarded rm -rf $VAR was blocked
+
+- What went wrong: a one-shot proof command ended with `rm -rf $R/$d` in a loop. Claude Code's safety check refused the whole command, since an empty variable would make it a removal at the root, so the proof had to be run again.
+- Why: the cleanup was written as a plain variable path, though the folders to remove were known from a listing taken in the same command.
+- Rule going forward: every `rm -rf` with a variable in its path uses `"${VAR:?}"` for each variable, or a literal absolute path.
+- Status: open
+
 ## 2026-11-28: A reviewer's failing runs pruned older release-check output
 
 - What went wrong: the round 2 security reviewer ran seven deliberately failing `--only` runs, and `release-check.sh`'s retention (the 20 newest failed and 20 newest passing runs) deleted 11 older run folders under `E:/DevTemp/trailmark-release-check`.

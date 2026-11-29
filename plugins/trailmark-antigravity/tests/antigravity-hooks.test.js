@@ -359,7 +359,9 @@ test('reminder codes: each fixed note matches hook-milestone.js and reads back t
   const unloggedLit = take(/additionalContext: (`\[trailmark\] A commit was not logged: .*`),\r?\n/);
   const joinLit = take(/additionalContext: (\[slowText, hintText\].*),\r?\n/);
   // A fourth note would read as the general one: it needs a code in store.js and a case here.
-  assert.equal((src.match(/additionalContext:/g) || []).length, 3, 'hook-milestone.js has a note this test does not build');
+  // Comments stripped, every spelling of the key counted (`{ additionalContext }`, quoted, spaced).
+  const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '').replace(/\s\/\/ .*$/gm, '');
+  assert.equal((code.match(/\badditionalContext\b/g) || []).length, 3, 'hook-milestone.js has a note this test does not build');
   const outputs = [ev(bgLit, { BG_NOTE })];
   const hints = [''];
   for (const kind of Object.keys(HINTS)) {
@@ -523,13 +525,19 @@ test('reminder queue: a note written during a lock wait is kept, and repeats of 
     S.queueReminder(dir, sid, 'slow:1', t);
     S.queueReminder(dir, sid, 'hint:commit', t - 50);
     assert.deepEqual(S.drainReminders(dir, sid, t - 50), [S.reminderText('slow:1'), S.reminderText('hint:commit')]);
-    // Further ahead than a lock wait: dropped, so it can't outlive the TTL.
+    // Further ahead than a lock wait: dropped, so a planted entry lives at most the TTL plus a minute.
     const stateFile = path.join(dir, '.jbmem-state.json');
     const plant = list => {
       const st = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
       st.sessions[sid].pendingReminders = list;
       fs.writeFileSync(stateFile, JSON.stringify(st));
     };
+    // The window's edge: a minute ahead counts, a millisecond more doesn't.
+    plant([{ code: 'bg', at: t + 60 * 1000 }, { code: 'hint:commit', at: t + 60 * 1000 + 1 }]);
+    assert.deepEqual(S.drainReminders(dir, sid, t), [S.reminderText('bg')]);
+    // A time that isn't a number keeps nothing.
+    plant([{ code: 'bg', at: t }]);
+    assert.deepEqual(S.drainReminders(dir, sid, NaN), []);
     plant([{ code: 'bg', at: t + 10 * 60 * 1000 }, { code: 'hint:commit', at: t }]);
     assert.deepEqual(S.drainReminders(dir, sid, t), [S.reminderText('hint:commit')]);
     // Six repeats of one code after a real note: one slot each, so both are shown.
