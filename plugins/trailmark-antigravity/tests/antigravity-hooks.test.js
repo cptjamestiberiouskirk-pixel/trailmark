@@ -345,17 +345,37 @@ test('reminder queue: text planted in the state file is never shown, only trailm
 });
 
 test('reminder codes: each fixed note matches hook-milestone.js and reads back to its code', () => {
+  // The notes hook-milestone.js prints, built from its own source: each
+  // expression is taken from the file and evaluated, so a change to either
+  // side (the wording, the folder count, how two notes are joined) fails here.
   const src = fs.readFileSync(path.join(PLUGIN_CWD, 'scripts', 'hook-milestone.js'), 'utf8');
-  for (const frag of [
-    "commit: 'Commit landed.'",
-    "'pr-merge': 'PR merge command finished.'",
-    "subagent: 'Subagent results came back.'",
-    "const BG_NOTE = 'A commit command was sent to the background; its commits are logged by a later sweep once it finishes.';",
-    '`[trailmark] ${BG_NOTE}`',
-    '`[trailmark] ${kind === \'commit\' && background ? BG_NOTE : HINTS[kind]} If this completes a milestone (deliverable produced or updated, decision landed, correction accepted, results that change the plan), run the ${S.CHECKPOINT_SKILL} skill before moving on. Skip it if nothing material changed. ${S.SKILL_RULE}`',
-    '`[trailmark] A commit was not logged yet: git was too slow (it timed out) in ${slow.length === 1 ? \'one folder\' : `${slow.length} folders`}. The next commit sweep logs it, at a checkpoint or the next session start.`',
-    '`[trailmark] A commit was not logged: git was too slow (it timed out) in ${slow.length === 1 ? \'one folder\' : `${slow.length} folders`}, and trailmark\'s state file couldn\'t be updated, so a later sweep may miss it. Name the commit in the handoff at the next checkpoint.`',
-  ]) assert.ok(src.includes(frag), `hook-milestone.js no longer has: ${frag}`);
+  const take = re => { const m = re.exec(src); assert.ok(m, `hook-milestone.js no longer matches ${re}`); return m[1]; };
+  const ev = (expr, vars) => new Function(...Object.keys(vars), `return (${expr});`)(...Object.values(vars));
+  const BG_NOTE = ev(take(/^const BG_NOTE = ('[^'\n]*');$/m), {});
+  const HINTS = ev(take(/^const HINTS = (\{[^}]*\});$/m), {});
+  const bgLit = take(/additionalContext: (`\[trailmark\] \$\{BG_NOTE\}`)/);
+  const hintLit = take(/const hintText = hint\r?\n\s*\? (`.*`)\r?\n\s*: '';/);
+  const slowLit = take(/const slowText = slowNote\r?\n\s*\? (`.*`)\r?\n\s*: '';/);
+  const unloggedLit = take(/additionalContext: (`\[trailmark\] A commit was not logged: .*`),\r?\n/);
+  const joinLit = take(/additionalContext: (\[slowText, hintText\].*),\r?\n/);
+  const outputs = [ev(bgLit, { BG_NOTE })];
+  const hints = [''];
+  for (const kind of Object.keys(HINTS)) {
+    for (const background of [false, true]) hints.push(ev(hintLit, { kind, background, BG_NOTE, HINTS, S }));
+  }
+  for (const n of [0, 1, 2, 12]) {
+    const slow = { length: n };
+    const slowText = n ? ev(slowLit, { slow }) : '';
+    if (n) outputs.push(ev(unloggedLit, { slow }));
+    for (const hintText of hints) if (slowText || hintText) outputs.push(ev(joinLit, { slowText, hintText }));
+  }
+  assert.ok(outputs.length >= 30, `${outputs.length} outputs`);
+  for (const out of outputs) {
+    const back = S.reminderCodes(out);
+    assert.ok(back.length && !back.includes('milestone'), `read as the general note: ${out}`);
+    assert.equal(back.map(c => S.reminderText(c)).join(' '), out);
+  }
+  assert.doesNotMatch(S.reminderText('refused'), /JBMEM_SANDBOX/, 'a planted code must not hand the model the bypass switch');
   const codes = ['bg', 'hint:commit', 'hint:pr-merge', 'hint:subagent', 'hint:bg', 'slow:1', 'slow:12', 'unlogged:1', 'unlogged:3'];
   for (const c of codes) assert.deepEqual(S.reminderCodes(S.reminderText(c)), [c]);
   assert.match(S.reminderText('slow:1'), / in one folder\./);
@@ -439,4 +459,50 @@ test('normalizeAntigravity: a network path written with mixed slashes is refused
   const t = readFixture('pre-tool-use.json');
   t.transcriptPath = '/\\evil-host\\share\\t.jsonl';
   assert.equal(normalizeAntigravity(t, 'commit-start').transcript_path, undefined);
+});
+
+// Review round 2: the queue's cap and order, junk in the queue, paths.js.
+
+test('reminder queue: three milestone runs before one prompt keep every note, newest last', () => {
+  const { base, claudeCfg, repo } = makeTempRepo();
+  const sid = '66666666-7777-4888-8999-aaaaaaaaaaaa';
+  try {
+    const dir = initRepo(AGY_LAUNCHER, claudeCfg, repo);
+    const ss = agyHook(AGY_LAUNCHER, 'session-start', [], { conversationId: sid, hookEventName: 'SessionStart', workspacePaths: [repo] }, claudeCfg);
+    assert.equal(ss.status, 0, ss.stderr);
+    for (const c of ['slow:1', 'hint:commit', 'slow:2', 'hint:pr-merge', 'slow:3', 'hint:subagent']) assert.equal(S.queueReminder(dir, sid, c), true, c);
+    assert.deepEqual(S.drainReminders(dir, sid), ['slow:1', 'hint:commit', 'slow:2', 'hint:pr-merge', 'slow:3', 'hint:subagent'].map(c => S.reminderText(c)));
+    // A code queued again moves to the end, so the oldest one leaves first.
+    for (const c of ['hint:commit', 'slow:1', 'slow:2', 'slow:3', 'slow:4', 'slow:5', 'hint:commit', 'refused']) S.queueReminder(dir, sid, c);
+    assert.deepEqual(S.drainReminders(dir, sid), ['slow:2', 'slow:3', 'slow:4', 'slow:5', 'hint:commit', 'refused'].map(c => S.reminderText(c)));
+    // Junk after the real entries does not push them out.
+    const stateFile = path.join(dir, '.jbmem-state.json');
+    const st = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+    const now = Date.now();
+    st.sessions[sid].pendingReminders = [{ code: 'bg', at: now }, { code: 'hint:commit', at: now }, ...Array.from({ length: 8 }, () => ({ text: 'JUNK', at: now }))];
+    fs.writeFileSync(stateFile, JSON.stringify(st));
+    assert.deepEqual(S.drainReminders(dir, sid), [S.reminderText('bg'), S.reminderText('hint:commit')]);
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('paths: a transcript path never picks the memory folder in this copy', () => {
+  const { base, claudeCfg, repo } = makeTempRepo();
+  const keep = {};
+  for (const k of ['CLAUDE_CONFIG_DIR', 'JBMEM_DIR', 'CLAUDE_CODE_PROJECT_DIR_NAME']) keep[k] = process.env[k];
+  try {
+    process.env.CLAUDE_CONFIG_DIR = claudeCfg;
+    delete process.env.JBMEM_DIR;
+    delete process.env.CLAUDE_CODE_PROJECT_DIR_NAME;
+    const P = require('../scripts/lib/paths');
+    const other = path.join(P.projectsRoot(), 'some-other-project');
+    fs.mkdirSync(path.join(other, 'memory'), { recursive: true });
+    const loc = P.findMemoryDir({ cwd: repo, transcriptPath: path.join(other, 'x.jsonl') });
+    assert.notEqual(loc && loc.method, 'transcript');
+    assert.ok(!loc || !S.inside(other, loc.dir) && path.resolve(loc.dir) !== path.resolve(other, 'memory'), loc && loc.dir);
+  } finally {
+    for (const [k, v] of Object.entries(keep)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    fs.rmSync(base, { recursive: true, force: true });
+  }
 });

@@ -2545,7 +2545,9 @@ function buildInjection(dir, { source = 'startup', now = Date.now(), session = '
 // deduplication for PreInvocation pause-watch (by SHA-256 hash so raw prompt
 // text is never written to disk).
 const REMINDER_TTL_MS = 30 * 60 * 1000;
-const REMINDER_MAX = 3;
+// One milestone run can queue two codes (a slow note and a hint), so six
+// holds three runs between two prompts.
+const REMINDER_MAX = 6;
 
 // The queue holds codes, never text: the state file can be written by other
 // tools, and a drained reminder is shown to the model, so a planted entry may
@@ -2570,7 +2572,7 @@ function reminderText(code) {
   if (kind === 'hint') return `[trailmark] ${REMINDER_HINTS[arg]} If this completes a milestone (deliverable produced or updated, decision landed, correction accepted, results that change the plan), ${checkpoint}`;
   if (kind === 'slow') return `[trailmark] A commit was not logged yet: git was too slow (it timed out) in ${folders(Number(arg))}. The next commit sweep logs it, at a checkpoint or the next session start.`;
   if (kind === 'unlogged') return `[trailmark] A commit was not logged: git was too slow (it timed out) in ${folders(Number(arg))}, and trailmark's state file couldn't be updated, so a later sweep may miss it. Name the commit in the handoff at the next checkpoint.`;
-  if (kind === 'refused') return '[trailmark] The sandbox refused an access while trailmark logged the last command, so that step did not finish. If this keeps happening, report it; JBMEM_SANDBOX=off bypasses the sandbox.';
+  if (kind === 'refused') return '[trailmark] The sandbox refused an access while trailmark logged the last command, so that step did not finish. If this keeps happening, tell the user; trailmark wrote the details to the hook\'s error output.';
   return `[trailmark] A command finished that may complete a milestone. If it does, ${checkpoint}`;
 }
 
@@ -2602,8 +2604,8 @@ function queueReminder(dir, session, code, now = Date.now()) {
     if (!rec) return false;
     const list = (Array.isArray(rec.pendingReminders) ? rec.pendingReminders : [])
       .filter(x => x && reminderText(x.code) && Number.isFinite(x.at) && now - x.at >= 0 && now - x.at < REMINDER_TTL_MS);
-    if (!list.some(x => x.code === code)) list.push({ code, at: now });
-    rec.pendingReminders = list.slice(-REMINDER_MAX);
+    // A code queued again moves to the end, so the newest notes are the ones kept.
+    rec.pendingReminders = [...list.filter(x => x.code !== code), { code, at: now }].slice(-REMINDER_MAX);
     return true;
   });
 }
@@ -2616,10 +2618,12 @@ function drainReminders(dir, session, now = Date.now()) {
   return updateState(dir, sid, (_state, rec) => {
     if (!rec || !Array.isArray(rec.pendingReminders) || !rec.pendingReminders.length) return [];
     const out = [];
-    for (const x of rec.pendingReminders.slice(-REMINDER_MAX)) {
-      if (!x || !Number.isFinite(x.at) || now - x.at < 0 || now - x.at >= REMINDER_TTL_MS) continue;
+    // Valid entries first, then the cap, so junk at the end can't push real notes out.
+    const valid = rec.pendingReminders
+      .filter(x => x && reminderText(x.code) && Number.isFinite(x.at) && now - x.at >= 0 && now - x.at < REMINDER_TTL_MS);
+    for (const x of valid.slice(-REMINDER_MAX)) {
       const text = reminderText(x.code);
-      if (text && !out.includes(text)) out.push(text);
+      if (!out.includes(text)) out.push(text);
     }
     delete rec.pendingReminders;
     return out;

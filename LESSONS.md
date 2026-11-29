@@ -14,6 +14,13 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
+## 2026-11-28: A reviewer's failing runs pruned older release-check output
+
+- What went wrong: the round 2 security reviewer ran seven deliberately failing `--only` runs, and `release-check.sh`'s retention (the 20 newest failed and 20 newest passing runs) deleted 11 older run folders under `E:/DevTemp/trailmark-release-check`.
+- Why: the brief told the reviewer to clear its own temp folder, but not that its runs share the release check's output folder and its retention count.
+- Rule going forward: a review brief that has the reviewer run failing tests says that run folders under the release check's output are shared and pruned by count, and asks the reviewer to name any it needs kept before it starts.
+- Status: open
+
 ## 2026-11-28: An inline node -e with escaped quotes found its old text 0 times
 
 - What went wrong: an exact-pair edit written inline as `node -e "..."` in the Bash tool matched its old text 0 times, because the shell ate a level of the escaping around `B's`. The script's own count check stopped it before it wrote anything, so it only needed a redo.

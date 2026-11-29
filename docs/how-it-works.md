@@ -392,4 +392,4 @@ node --test "plugins/trailmark/tests/*.test.js"
 node plugins/trailmark/scripts/trailmark.js --sandbox-check
 ```
 
-CONTRIBUTING.md covers the Codex copy's tests, CI and the Windows scripts.
+CONTRIBUTING.md covers the other copies' tests, CI and the Windows scripts.
