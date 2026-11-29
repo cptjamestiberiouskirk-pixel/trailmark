@@ -12,7 +12,7 @@ c877a01a6b89224e6961a5a1a8f6e783573155afbfd1f6a574e3d88fe236ab8c *./.github/test
 d7c1d52607c52e5c0c4479a4850481143d833f4f9522c5bd4ccf9d4dec15d5c0 *./.github/workflows/auto-review.yml
 58aa2555721f29db8cff4757671ac9e4f9b9bb9859c5f19613b03b3138e4a943 *./.github/workflows/release-draft.yml
 99767875de1798b0b03941f06d295440f40795ab155ae6e8bb09546134187352 *./.github/workflows/review-evals.yml
-5609b4deafd4b05e274ee4990f228f910c4cea3bfaa56b87f7fc76746b0ee2c4 *./.github/workflows/tests.yml
+aecab142d1411364ac3cea2dd058813ee8291c0ad82b0f120c698a4dcf1623fe *./.github/workflows/tests.yml
 0c4783ef9495551da26bd242a0cace9f7ad39e46bf1d5af8f51aeb8f338a9112 *./.gitignore
 f31f76ba74260381fad218d7927387f314690a76a5a8dac8fbf4f269a3d7216a *./CHANGELOG.md
 9545c0633597e8b06e920a5a0e9223fcb2c450b5add6bf5c9c4187047c7988d5 *./CONTRIBUTING.md
