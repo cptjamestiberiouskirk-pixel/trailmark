@@ -294,7 +294,7 @@ The Codex copy keeps the same handoff in the same folder as the Claude Code plug
 
 1. Add the marketplace from the release folder (section 3 says where to keep it). If you use Claude Code too, `./install.sh --codex` or `install.ps1 -Codex` installs the Claude Code plugin and then adds it. The installer needs the `claude` command, so for Codex alone add it by hand: `codex plugin marketplace add <release folder>`.
 2. Restart the ChatGPT desktop app, open Plugins, choose the `trailmark-codex` marketplace and install `trailmark-codex`. Newer Codex CLIs can install it instead with `codex plugin add trailmark-codex@trailmark-codex`. With Codex 0.169 on Windows, the app (after a restart) and `codex exec` ran the hooks of the Codex copy installed that way.
-3. Review and trust the hooks when the app asks. Each should read `node -e "...PLUGIN_ROOT..." trailmark --hook <name>`. Codex asks again after any change to them.
+3. Review and trust the hooks when the app asks. Each should read `node -e "...PLUGIN_ROOT..." trailmark --hook <name>`. Codex asks again after any change to them. If the app doesn't ask, open its Settings, then Hooks configuration, and trust each hook there.
 4. Checkpoints write outside the workspace, so Codex's sandbox refuses the first try and the skill asks you to approve the write. Parking an idea, a note and a search do the same: each first saves its text in a file in the memory folder. That is the safer default. `plugins/trailmark-codex/README.md`, step 3, explains how to skip the prompts with a writable root and what that costs.
 5. On Windows, set `NoDefaultCurrentDirectoryInExePath` (section 9), then restart the app once more so Codex's commands get it.
 6. Set the repo up, if Claude Code hasn't. For a repo used only from Codex, run this yourself in a terminal outside Codex, from the repo's top folder (add `--public` for a public repo):
@@ -312,7 +312,7 @@ The Codex copy keeps the same handoff in the same folder as the Claude Code plug
 
 The Codex skills are named `tm-checkpoint`, `tm-recall`, `tm-park`, `tm-session-end`, `tm-memory-prune` and `tm-memory-setup`.
 
-Codex installs a copy of the plugin in `~/.codex/plugins/cache/`. After updating the release folder, restart the app and trust the hooks again.
+Codex installs a copy of the plugin in `~/.codex/plugins/cache/`. After updating the release folder, restart the app and trust the hooks again in its Settings, Hooks configuration (section 12, step 4).
 
 After Codex compacts a long chat, the handoff comes back through the SessionStart hook, which the desktop app runs with source `compact`. Codex's PostCompact hook can't add text to a chat, and the Codex copy doesn't use it. Whether the app puts the SessionStart text into the compacted chat hasn't been checked on its own. If the agent seems to have lost the thread after a compaction, ask it to run `tm-recall`.
 
@@ -405,7 +405,7 @@ The test scripts that call the model use `claude -p`, which uses your Claude Cod
 1. Replace the release folder's contents with the new release, keeping the same path.
 2. In Claude Code, run `/reload-plugins` or start new sessions. Nothing needs reinstalling, since the plugin is read in place.
 3. If trailmark-watchdog is installed, check the changes it reports against `CHANGELOG.md`, then accept. If the new release has a new `trailmark-watchdog.ps1`, run `install-trailmark-watchdog.ps1` again so the scheduled copy is the new one, then accept with the installed copy.
-4. For Codex, restart the ChatGPT app, open Plugins and choose Upgrade for trailmark-codex when it is offered. Codex runs its own cached copy until then. Trust the hooks again when Codex asks (it asks after any change to them).
+4. For Codex, restart the ChatGPT app, open Plugins and choose Upgrade for trailmark-codex when it is offered. Codex runs its own cached copy until then. Then trust the hooks again: open the app's Settings, then Hooks configuration, and trust each Trailmark hook. Don't wait for the app to ask: on Windows, after a reinstall from the CLI (`codex plugin remove`, then `codex plugin add`), it didn't.
 5. For Antigravity, re-run `agy plugin install ./plugins/trailmark-antigravity` from the updated release folder (section 17).
 
 ## 13. Troubleshooting
@@ -435,7 +435,7 @@ The test scripts that call the model use `claude -p`, which uses your Claude Cod
 | `status` says a file is a link, or `init` refuses | A dotfile manager (stow and the like) linked `.jbmem.json`, `handoff.md` or the state file into the memory folder. Trailmark never reads through links, so the file counts as missing, and `init` won't set up over it. A linked `MEMORY.md` (Claude Code's own index) doesn't stop `init`, but `status`, `budget`, `prune-report` and `archive-file` say it isn't read | Replace the link with a plain copy of the file it points to |
 | A checkpoint or park says a line starts with `JBMEM_EOF` | That is the end marker of the heredoc the Claude Code skills pass text in. A line starting with it could end the heredoc early when the handoff is copied forward | The skill indents the line and writes again. `handoff`, session start and the list of lines an exit code 4 refusal prints show such a line indented |
 | Each worktree of a bare repo has its own handoff | Worktrees share a memory folder through a main checkout's `.git`, and a bare repo has none | Nothing to fix. Set up each worktree you use |
-| Codex never shows the handoff | The hooks aren't trusted (they must be trusted again after an update that changes them); the app wasn't restarted | Trust the hooks in the app; restart it |
+| Codex never shows the handoff | The hooks aren't trusted (they must be trusted again after an update that changes them); the app wasn't restarted | Trust the hooks in the app's Settings, Hooks configuration; restart it |
 | Codex shows no `[trailmark]` line at a chat's start | Nothing, when the chat has the handoff: Codex shows that message as a warning, so the Codex copy sends it only when there is one. When the chat doesn't have the handoff, see the row above | Ask the agent to run `tm-memory-setup`, whose step 4 checks that a new chat gets the handoff |
 | Codex asks you to approve every checkpoint, park, note or search | The memory folder is outside the workspace, so Codex's sandbox refuses the write until you approve it (a search writes its words to a file there first) | Nothing to fix. Section 8, step 4, says how to skip the prompts and what that costs |
 | trailmark-watchdog reports two names that differ only by case | A case-sensitive folder holds both | Remove one. The pair can't be accepted |
@@ -608,7 +608,7 @@ The Antigravity copy (`plugins/trailmark-antigravity/`) keeps the same handoff i
    agy plugin install ./plugins/trailmark-antigravity
    ```
 
-   You can check the plugin statically before installing with `agy plugin validate --strict ./plugins/trailmark-antigravity`.
+   You can check the plugin statically before installing with `agy plugin validate --strict ./plugins/trailmark-antigravity`. On Windows, `agy plugin install` (1.5.19) sometimes stops with `Access is denied` while it renames a folder under `~/.gemini/config/plugins/.install-<id>/`. Remove the leftover folder and run the install again: in pwsh, `Remove-Item -Recurse -Force ~/.gemini/config/plugins/.install-*`.
 3. On Windows, set `NoDefaultCurrentDirectoryInExePath=1` for your user (section 9) and restart Antigravity so new processes pick it up.
 4. Set the repo up, if Claude Code has not already done it. For a repo used only from Antigravity, run this yourself in a terminal outside Antigravity, from the repo's top folder (add `--public` for a public repo):
 
@@ -635,10 +635,11 @@ What differs from the Claude Code plugin:
 
 - **No `PreCompact` event:** Antigravity has no compaction hook, so no pre-compaction snapshot is saved. Run `/tm-checkpoint` before long conversations compact, or `/tm-recall` afterwards.
 - **No context watch:** Antigravity does not use Claude Code's transcript format, so there is no automatic context-size warning (same as Codex).
-- **Queued milestone reminders:** Antigravity's `PostToolUse` cannot inject steps into the conversation and receives no tool output or exit code (only an optional `error`). After a `git commit` or `gh pr merge` through `run_command`, the hook logs the event and queues the reminder inside the repo's memory folder through sandboxed `memory.js` / `store.js`; the next `PreInvocation` hook drains and injects it. The queue holds a short code for each of trailmark's fixed notes, never the text, so text written into the state file by anything else is never shown to the model. A sandbox refusal during the milestone hook is queued the same way, as a fixed note without its path.
+- **Queued milestone reminders:** Antigravity's `PostToolUse` cannot inject steps into the conversation and receives no tool output or exit code (only an optional `error`). After a `git commit` or `gh pr merge` through `run_command`, the hook logs the event and queues the reminder inside the repo's memory folder through sandboxed `memory.js` / `store.js`; the next `PreInvocation` hook drains and injects it. The queue holds a short code for each of trailmark's fixed notes, never the text, so text written into the state file by anything else is never shown to the model. A sandbox refusal during the milestone hook is queued the same way, as a fixed note without its path; its details go to the hook's error output. Each conversation keeps the 6 newest notes, and a note not shown within 30 minutes is dropped. A note queued again is kept once.
 - **Pause watch on `PreInvocation`:** Antigravity has no `UserPromptSubmit` event, so `pause-watch` runs on `PreInvocation`, checking `lastUserInput` at most once per new input.
 - **No subagent milestone hook:** Tool hooks match `run_command` only.
 - **No `PLUGIN_DATA` shape log:** Unlike the Codex copy, this copy does not write `payload-shapes.log` or `tool-result-dump.txt`.
+- **Warnings meant for you:** a warning that Claude Code and Codex show to you only (the sandbox is off, another copy of Trailmark is installed) is sent in `metadata.user_markdown`, which Antigravity's hooks documentation says the app shows to you and never to the model. Whether a running Antigravity shows it has not been checked yet.
 
 ### Updating and uninstalling
 
