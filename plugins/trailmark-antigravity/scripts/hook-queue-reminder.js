@@ -17,7 +17,7 @@ guard(() => {
   let codes = [];
   try {
     const o = JSON.parse(process.env.JBMEM_GIT || '{}');
-    if (o && Array.isArray(o.reminders)) codes = o.reminders.filter(c => S.reminderText(c)).slice(0, 6);
+    if (o && Array.isArray(o.reminders)) codes = o.reminders.filter(c => S.reminderText(c)).slice(0, S.REMINDER_MAX);
   } catch { codes = []; }
   if (!codes.length) process.exit(0);
   const { dir } = memoryDirOrExit(payload);

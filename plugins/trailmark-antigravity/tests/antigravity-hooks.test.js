@@ -358,6 +358,8 @@ test('reminder codes: each fixed note matches hook-milestone.js and reads back t
   const slowLit = take(/const slowText = slowNote\r?\n\s*\? (`.*`)\r?\n\s*: '';/);
   const unloggedLit = take(/additionalContext: (`\[trailmark\] A commit was not logged: .*`),\r?\n/);
   const joinLit = take(/additionalContext: (\[slowText, hintText\].*),\r?\n/);
+  // A fourth note would read as the general one: it needs a code in store.js and a case here.
+  assert.equal((src.match(/additionalContext:/g) || []).length, 3, 'hook-milestone.js has a note this test does not build');
   const outputs = [ev(bgLit, { BG_NOTE })];
   const hints = [''];
   for (const kind of Object.keys(HINTS)) {
@@ -503,6 +505,41 @@ test('paths: a transcript path never picks the memory folder in this copy', () =
     assert.ok(!loc || !S.inside(other, loc.dir) && path.resolve(loc.dir) !== path.resolve(other, 'memory'), loc && loc.dir);
   } finally {
     for (const [k, v] of Object.entries(keep)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+// Review round 3: an entry written while a hook waited for the lock, and repeats of one code.
+
+test('reminder queue: a note written during a lock wait is kept, and repeats of one code take one slot', () => {
+  const { base, claudeCfg, repo } = makeTempRepo();
+  const sid = '77777777-8888-4999-8aaa-bbbbbbbbbbbb';
+  try {
+    const dir = initRepo(AGY_LAUNCHER, claudeCfg, repo);
+    const ss = agyHook(AGY_LAUNCHER, 'session-start', [], { conversationId: sid, hookEventName: 'SessionStart', workspacePaths: [repo] }, claudeCfg);
+    assert.equal(ss.status, 0, ss.stderr);
+    const t = Date.now();
+    // Another hook wrote slow:1 while this one waited, so it looks 50 ms ahead.
+    S.queueReminder(dir, sid, 'slow:1', t);
+    S.queueReminder(dir, sid, 'hint:commit', t - 50);
+    assert.deepEqual(S.drainReminders(dir, sid, t - 50), [S.reminderText('slow:1'), S.reminderText('hint:commit')]);
+    // Further ahead than a lock wait: dropped, so it can't outlive the TTL.
+    const stateFile = path.join(dir, '.jbmem-state.json');
+    const plant = list => {
+      const st = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+      st.sessions[sid].pendingReminders = list;
+      fs.writeFileSync(stateFile, JSON.stringify(st));
+    };
+    plant([{ code: 'bg', at: t + 10 * 60 * 1000 }, { code: 'hint:commit', at: t }]);
+    assert.deepEqual(S.drainReminders(dir, sid, t), [S.reminderText('hint:commit')]);
+    // Six repeats of one code after a real note: one slot each, so both are shown.
+    plant([{ code: 'hint:commit', at: t }, ...Array.from({ length: 6 }, (_, i) => ({ code: 'bg', at: t - i }))]);
+    assert.deepEqual(S.drainReminders(dir, sid, t), [S.reminderText('hint:commit'), S.reminderText('bg')]);
+    plant([{ code: 'hint:commit', at: t }, ...Array.from({ length: 6 }, (_, i) => ({ code: 'bg', at: t - i }))]);
+    S.queueReminder(dir, sid, 'slow:1', t);
+    const st = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+    assert.deepEqual(st.sessions[sid].pendingReminders.map(x => x.code), ['hint:commit', 'bg', 'slow:1']);
+  } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }
 });

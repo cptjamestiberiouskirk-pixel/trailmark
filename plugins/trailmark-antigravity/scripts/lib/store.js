@@ -2597,20 +2597,40 @@ function reminderCodes(text) {
   return out;
 }
 
-function queueReminder(dir, session, code, now = Date.now()) {
+// The queue's live entries, oldest first: valid codes, not expired, and
+// each code once, at its last place. An entry up to a minute ahead of `now`
+// counts: another hook may have written it while this one waited for the
+// lock. Anything further ahead is dropped, so a planted entry can't outlive
+// the TTL.
+const REMINDER_SKEW_MS = 60 * 1000;
+function liveReminders(list, now) {
+  const seen = new Set();
+  const out = [];
+  for (let i = (Array.isArray(list) ? list.length : 0) - 1; i >= 0; i--) {
+    const x = list[i];
+    if (!x || !reminderText(x.code) || !Number.isFinite(x.at)) continue;
+    const age = now - x.at;
+    if (age < -REMINDER_SKEW_MS || age >= REMINDER_TTL_MS || seen.has(x.code)) continue;
+    seen.add(x.code);
+    out.push(x);
+  }
+  return out.reverse();
+}
+
+function queueReminder(dir, session, code, now) {
   const sid = cleanSession(session);
   if (!sid || !reminderText(code)) return false;
   return updateState(dir, sid, (_state, rec) => {
     if (!rec) return false;
-    const list = (Array.isArray(rec.pendingReminders) ? rec.pendingReminders : [])
-      .filter(x => x && reminderText(x.code) && Number.isFinite(x.at) && now - x.at >= 0 && now - x.at < REMINDER_TTL_MS);
+    // The time is read once the lock is held (see liveReminders).
+    const t = now === undefined ? Date.now() : now;
     // A code queued again moves to the end, so the newest notes are the ones kept.
-    rec.pendingReminders = [...list.filter(x => x.code !== code), { code, at: now }].slice(-REMINDER_MAX);
+    rec.pendingReminders = [...liveReminders(rec.pendingReminders, t).filter(x => x.code !== code), { code, at: t }].slice(-REMINDER_MAX);
     return true;
   });
 }
 
-function drainReminders(dir, session, now = Date.now()) {
+function drainReminders(dir, session, now) {
   const sid = cleanSession(session);
   if (!sid) return [];
   const peek = sessionRecord(dir, sid);
@@ -2618,10 +2638,10 @@ function drainReminders(dir, session, now = Date.now()) {
   return updateState(dir, sid, (_state, rec) => {
     if (!rec || !Array.isArray(rec.pendingReminders) || !rec.pendingReminders.length) return [];
     const out = [];
-    // Valid entries first, then the cap, so junk at the end can't push real notes out.
-    const valid = rec.pendingReminders
-      .filter(x => x && reminderText(x.code) && Number.isFinite(x.at) && now - x.at >= 0 && now - x.at < REMINDER_TTL_MS);
-    for (const x of valid.slice(-REMINDER_MAX)) {
+    // Live entries first (valid, current, each code once), then the cap, so
+    // junk or repeats at the end can't push real notes out.
+    const t = now === undefined ? Date.now() : now;
+    for (const x of liveReminders(rec.pendingReminders, t).slice(-REMINDER_MAX)) {
       const text = reminderText(x.code);
       if (!out.includes(text)) out.push(text);
     }
@@ -2651,7 +2671,7 @@ module.exports = { addCommitDirs, MAX_COMMIT_DIRS, MAX_SWEPT, addMemoryRoot, pla
   cleanSession, shortSession, versionOf, withLock, updateState, sessionRecord, otherSessions, lastWriterOf,
   findVersionText, lineDiff, snapshotPath, writeSnapshot, listSnapshots, retryWin, splitDone, lockInfo,
   recordSessionStart, checkpointTime, ageText,
-  queueReminder, drainReminders, reminderText, reminderCodes, claimPreInvocationInput,
+  queueReminder, drainReminders, reminderText, reminderCodes, REMINDER_MAX, claimPreInvocationInput,
   CC_MEMORY_MD_LINES, CC_MEMORY_MD_BYTES, CC_CONTEXT_CHARS,
   localDate, localTime, estTokens, oneLine, inside, displayPath, fieldText, usablePath, visibleName, splitFrontmatter, atomicWrite, readText,
   isEnabled, loadConfig, readState, writeState, init,
