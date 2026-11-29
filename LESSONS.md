@@ -18,7 +18,7 @@ Format:
 
 - What went wrong: the RS-T-agyposixfixtures notes gave each CI step's time, worked out by hand from the API's start and end times. A `jq` run made after the edit printed the same nine pairs, so nothing was wrong, but the order was.
 - Why: the times looked like simple subtraction, so the print was skipped.
-- Rule going forward: none new; "Writing code and docs" step 15 holds. A duration goes in after the command that prints it, never before.
+- Rule going forward: none new. "Writing code and docs" step 15 names counts and lists; a duration is the same kind of figure, so it goes in after the command that prints it, never before.
 - Status: open
 
 ## 2026-11-29: ChatGPT Desktop did not ask to trust the hooks again after a CLI reinstall
