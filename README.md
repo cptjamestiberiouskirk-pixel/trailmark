@@ -155,7 +155,7 @@ The `trailmark-antigravity` copy brings the same handoff to Antigravity, sharing
 | [docs/how-it-works.md](docs/how-it-works.md) | Each hook in detail, how commits are traced, parallel sessions, the sandbox, exactly what is read and written |
 | [SECURITY.md](SECURITY.md) | The threat model, known limits, and how to report a vulnerability |
 | [CHANGELOG.md](CHANGELOG.md) | What changed in each release |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | Running the tests, keeping the two plugin copies in step, sending changes |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Running the tests, keeping the plugin copies in step, sending changes |
 
 Questions and bug reports go to [GitHub issues](https://github.com/cptjamestiberiouskirk-pixel/trailmark/issues). Security problems go through the private route in [SECURITY.md](SECURITY.md).
 

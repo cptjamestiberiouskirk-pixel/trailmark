@@ -14,6 +14,20 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
+## 2026-11-28: An inline node -e with escaped quotes found its old text 0 times
+
+- What went wrong: an exact-pair edit written inline as `node -e "..."` in the Bash tool matched its old text 0 times, because the shell ate a level of the escaping around `B's`. The script's own count check stopped it before it wrote anything, so it only needed a redo.
+- Why: CLAUDE.md "Windows notes" already says an inline command loses backslashes and the script belongs in a file, and it was not followed for a one-line change.
+- Rule going forward: any edit script with quotes or backslashes in its text goes in a scratch file, even a one-line one.
+- Status: open
+
+## 2026-11-28: A claim about one function was made without reading its caller
+
+- What went wrong: the report said the milestone notes never reach an Antigravity session, because `translateHookOutput` returns `{}` for `milestone`. The user pointed out that `hookMode` (`trailmark.js` lines 428-437) queues the hook's `additionalContext` for the next PreInvocation before that line runs; only a `systemMessage` is not queued.
+- Why: the claim was read off one function, and its CONFIRMED label covered only what that function returns, not what reaches the session.
+- Rule going forward: a claim about what reaches the user or the model follows the output from the hook's call site to where the host receives it, and its label says which part was read.
+- Status: open
+
 ## 2026-11-28: A handoff's proposed test adapter covered one reader of seventeen
 
 - What went wrong: HANDOFF_REPORT.md section 6.4 said that changing `start()` in the shared `handoff-checks.test.js` would fit it to the Antigravity copy. The baseline run (76 of 241 failed) showed 72 failures at the `init --force` line of `sandbox()`, one at the hooks-file path, one at a source-text match and one at an agent-name regex; `hookSpecificOutput` is read directly in 14 places besides `start()`.

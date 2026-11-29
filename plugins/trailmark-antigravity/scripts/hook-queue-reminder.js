@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-// Sandboxed helper invoked by trailmark.js after PostToolUse milestone hook
-// emits a reminder. Antigravity's PostToolUse cannot inject context, so the
-// reminder is queued inside the repo's memory folder (.jbmem-state.json) and
-// drained on the next PreInvocation.
+// Sandboxed helper invoked by trailmark.js after the PostToolUse milestone
+// hook. Antigravity's PostToolUse cannot inject context, so the launcher
+// turns the milestone note into reminder codes, and this queues them inside
+// the repo's memory folder (.jbmem-state.json) for the next PreInvocation.
+// Only codes are queued, never text (store.js reminderText).
 
 'use strict';
 
@@ -13,16 +14,18 @@ guard(() => {
   const payload = readPayload();
   const session = S.cleanSession(payload.session_id);
   if (!session) process.exit(0);
-  let reminder = '';
+  let codes = [];
   try {
     const o = JSON.parse(process.env.JBMEM_GIT || '{}');
-    if (o && typeof o.reminder === 'string') reminder = o.reminder.trim();
-  } catch { reminder = ''; }
-  if (!reminder) process.exit(0);
+    if (o && Array.isArray(o.reminders)) codes = o.reminders.filter(c => S.reminderText(c)).slice(0, 3);
+  } catch { codes = []; }
+  if (!codes.length) process.exit(0);
   const { dir } = memoryDirOrExit(payload);
-  try {
-    S.queueReminder(dir, session, reminder);
-  } catch (e) {
-    if (e && e.code === 'ERR_ACCESS_DENIED') throw e;
+  for (const code of codes) {
+    try {
+      S.queueReminder(dir, session, code);
+    } catch (e) {
+      if (e && e.code === 'ERR_ACCESS_DENIED') throw e;
+    }
   }
 });

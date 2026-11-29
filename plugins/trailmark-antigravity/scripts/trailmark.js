@@ -257,7 +257,8 @@ function normalizeAntigravity(p, hookName = '') {
     ? p.workspacePaths.filter(x => typeof x === 'string' && x.length > 0 && x.length < 4096)
     : [];
   const firstWs = ws[0] || '';
-  if (!firstWs || !path.isAbsolute(firstWs) || NET_PATH.test(firstWs)) {
+  // The resolved form too: on Windows /\host\share resolves to \\host\share.
+  if (!firstWs || !path.isAbsolute(firstWs) || NET_PATH.test(firstWs) || NET_PATH.test(path.resolve(firstWs))) {
     return { _noWorkspace: true, hook_event_name: eventName };
   }
 
@@ -271,7 +272,11 @@ function normalizeAntigravity(p, hookName = '') {
   else if (typeof p.session_id === 'string' && p.session_id.length <= 128) out.session_id = p.session_id;
 
   const tp = typeof p.transcriptPath === 'string' ? p.transcriptPath : (typeof p.transcript_path === 'string' ? p.transcript_path : '');
-  if (tp && tp.length < 4096 && !NET_PATH.test(tp)) out.transcript_path = tp;
+  // Antigravity never writes a transcript into Claude Code's projects folder,
+  // and a path there would pick that project's memory folder (paths.js
+  // findMemoryDir, sessionHome), so one there is dropped.
+  if (tp && tp.length < 4096 && !NET_PATH.test(tp) && !NET_PATH.test(path.resolve(tp))
+    && !S.inside(path.resolve(projectsRoot()), path.resolve(tp))) out.transcript_path = tp;
 
   if (typeof p.lastUserInput === 'string') out.lastUserInput = p.lastUserInput.slice(0, 64000);
 
@@ -428,12 +433,26 @@ function hookMode(name, extraIn) {
 
   const res = run(spec.script, extra, { ...opts, facts });
   if (name === 'milestone') {
+    // PostToolUse can't show anything, so the note waits for the next
+    // PreInvocation: its context as reminder codes, and a sandbox refusal
+    // (hookio.js guard) as the fixed "refused" note. The refusal's own text,
+    // with its path, goes to stderr only.
     const parsed = parseChildJson(res.stdout);
-    const reminder = parsed && parsed.hookSpecificOutput && typeof parsed.hookSpecificOutput.additionalContext === 'string'
-      ? parsed.hookSpecificOutput.additionalContext.trim()
+    const context = parsed && parsed.hookSpecificOutput && typeof parsed.hookSpecificOutput.additionalContext === 'string'
+      ? parsed.hookSpecificOutput.additionalContext
       : '';
-    if (reminder && S.cleanSession(payload.session_id)) {
-      run(HOOKS['queue-reminder'].script, [], { ...opts, facts: { reminder } });
+    const reminders = S.reminderCodes(context);
+    const refusal = parsed && typeof parsed.systemMessage === 'string' ? S.oneLine(parsed.systemMessage, 2000) : '';
+    if (refusal) {
+      reminders.push('refused');
+      process.stderr.write(refusal + '\n');
+    }
+    if (reminders.length && S.cleanSession(payload.session_id)) {
+      const q = run(HOOKS['queue-reminder'].script, [], { ...opts, facts: { reminders } });
+      const qp = q ? parseChildJson(q.stdout) : null;
+      if (qp && typeof qp.systemMessage === 'string') {
+        process.stderr.write(`[trailmark] A note for this chat could not be saved for the next prompt. ${S.oneLine(qp.systemMessage, 2000)}\n`);
+      }
     }
     emitHookJson({});
   }

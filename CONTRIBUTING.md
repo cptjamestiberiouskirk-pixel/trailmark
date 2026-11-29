@@ -11,6 +11,8 @@ node --test "plugins/trailmark/tests/*.test.js"
 node --test "plugins/trailmark-codex/tests/*.test.js"
 node plugins/trailmark/scripts/trailmark.js --sandbox-check
 node plugins/trailmark-codex/scripts/trailmark.js --sandbox-check
+node --test "plugins/trailmark-antigravity/tests/*.test.js"
+node plugins/trailmark-antigravity/scripts/trailmark.js --sandbox-check
 ```
 
 Running `node --test "tests/*.test.js"` from inside a plugin folder does the same for that copy.
@@ -53,13 +55,13 @@ scripts/lib/plainfile.js
 tests/handoff-checks.test.js
 ```
 
-The other files differ on purpose. Codex-specific code is in `scripts/lib/host.js`, which only the Codex copy has, and in the lines of its `scripts/trailmark.js` marked "Codex:". `scripts/lib/transcript.js`, `hooks/hooks.json`, the skills (`skills/<name>` in the Claude Code copy, `skills/tm-<name>` in the Codex copy) and the test files other than `tests/handoff-checks.test.js` differ more. There are smaller differences in `hook-session-start.js`, `hook-commit-start.js`, `hook-pause-watch.js`, `memory.js`, `lib/paths.js` and `lib/store.js`. When you change one of these, check whether the other copy needs the same change.
+The other files differ on purpose. Host-specific code is in `scripts/lib/host.js`, which the Codex and Antigravity copies each have, and in the lines of their `scripts/trailmark.js` marked "Codex:" or "Antigravity:". `scripts/lib/transcript.js`, the hooks file (`hooks/hooks.json`, or `hooks.json` at the plugin root in the Antigravity copy), the skills (`skills/<name>` in the Claude Code copy, `skills/tm-<name>` in the other two) and the test files other than `tests/handoff-checks.test.js` differ more. There are smaller differences in `hook-session-start.js`, `hook-commit-start.js`, `hook-pause-watch.js`, `memory.js`, `lib/paths.js` and `lib/store.js`. When you change one of these, check whether the other copies need the same change.
 
 ## Sending a change
 
 - Keep each pull request to one change, with a test that fails without it.
-- Leave the version and the CHANGELOG alone: the maintainer raises the version and writes the CHANGELOG entry at the release step, for all the changes since the last release. (The plugin directory picks up a new version only when the number in `plugin.json` changes.) The Codex copy has its version in both `plugins/trailmark-codex/plugin.json` and `plugins/trailmark-codex/.codex-plugin/plugin.json`.
-- Run `claude plugin validate .`, `claude plugin validate plugins/trailmark` and `claude plugin validate plugins/trailmark-codex`.
+- Leave the version and the CHANGELOG alone: the maintainer raises the version and writes the CHANGELOG entry at the release step, for all the changes since the last release. (The plugin directory picks up a new version only when the number in `plugin.json` changes.) The Codex copy has its version in both `plugins/trailmark-codex/plugin.json` and `plugins/trailmark-codex/.codex-plugin/plugin.json`. The Antigravity copy has its version in `plugins/trailmark-antigravity/.antigravity-plugin/plugin.json`.
+- Run `claude plugin validate .`, `claude plugin validate plugins/trailmark` and `claude plugin validate plugins/trailmark-codex`. With Antigravity's `agy` installed, also run `agy plugin validate --strict plugins/trailmark-antigravity`.
 - Regenerate `SHA256SUMS` from the repository root, after your change is staged or committed so that `git ls-files` lists every file:
 
   ```text

@@ -227,14 +227,10 @@ function findMemoryDir(ctx = {}) {
 
   const root = repoRoot(cwd, ctx.gitTimeoutMs, ctx.left);
 
-  if (ctx.transcriptPath && !/^(\\\\|\/\/)/.test(String(ctx.transcriptPath)) && samePath(cwd, root, platform)) {
-    const projectDir = path.dirname(path.resolve(String(ctx.transcriptPath)));
-    // Antigravity: its transcripts live under ~/.gemini/antigravity/brain,
-    // never in Claude Code's projects folder, so only a path there counts.
-    if (samePath(path.dirname(projectDir), projectsRoot(), platform)) {
-      return out(path.join(projectDir, 'memory'), 'transcript', root);
-    }
-  }
+  // Antigravity: its transcripts live under ~/.gemini/antigravity/brain,
+  // never in Claude Code's projects folder, so a transcript path never picks
+  // the memory folder here (one in the projects folder came from someone else
+  // and could pick another project's).
 
   for (const key of candidateKeys(root)) {
     const projectDir = path.join(projectsRoot(), key);

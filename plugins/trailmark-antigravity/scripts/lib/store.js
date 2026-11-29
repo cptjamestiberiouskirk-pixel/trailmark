@@ -2547,15 +2547,62 @@ function buildInjection(dir, { source = 'startup', now = Date.now(), session = '
 const REMINDER_TTL_MS = 30 * 60 * 1000;
 const REMINDER_MAX = 3;
 
-function queueReminder(dir, session, text, now = Date.now()) {
+// The queue holds codes, never text: the state file can be written by other
+// tools, and a drained reminder is shown to the model, so a planted entry may
+// at most pick one of trailmark's own fixed notes. reminderText() rebuilds the
+// text hook-milestone.js prints (the tests compare the two); reminderCodes()
+// reads that text back, and text it doesn't know becomes the general note.
+const REMINDER_BG = 'A commit command was sent to the background; its commits are logged by a later sweep once it finishes.';
+const REMINDER_HINTS = {
+  commit: 'Commit landed.',
+  'pr-merge': 'PR merge command finished.',
+  subagent: 'Subagent results came back.',
+  bg: REMINDER_BG,
+};
+const REMINDER_CODE = /^(?:bg|refused|milestone|hint:(?:commit|pr-merge|subagent|bg)|(?:slow|unlogged):[1-9]\d{0,2})$/;
+
+function reminderText(code) {
+  if (typeof code !== 'string' || !REMINDER_CODE.test(code)) return '';
+  const [kind, arg] = code.split(':');
+  const folders = n => (n === 1 ? 'one folder' : `${n} folders`);
+  const checkpoint = `run the ${CHECKPOINT_SKILL} skill before moving on. Skip it if nothing material changed. ${SKILL_RULE}`;
+  if (kind === 'bg') return `[trailmark] ${REMINDER_BG}`;
+  if (kind === 'hint') return `[trailmark] ${REMINDER_HINTS[arg]} If this completes a milestone (deliverable produced or updated, decision landed, correction accepted, results that change the plan), ${checkpoint}`;
+  if (kind === 'slow') return `[trailmark] A commit was not logged yet: git was too slow (it timed out) in ${folders(Number(arg))}. The next commit sweep logs it, at a checkpoint or the next session start.`;
+  if (kind === 'unlogged') return `[trailmark] A commit was not logged: git was too slow (it timed out) in ${folders(Number(arg))}, and trailmark's state file couldn't be updated, so a later sweep may miss it. Name the commit in the handoff at the next checkpoint.`;
+  if (kind === 'refused') return '[trailmark] The sandbox refused an access while trailmark logged the last command, so that step did not finish. If this keeps happening, report it; JBMEM_SANDBOX=off bypasses the sandbox.';
+  return `[trailmark] A command finished that may complete a milestone. If it does, ${checkpoint}`;
+}
+
+function reminderCodes(text) {
+  const t = typeof text === 'string' ? text.trim() : '';
+  if (!t) return [];
+  if (t === reminderText('bg')) return ['bg'];
+  const m = / in (?:one folder|([1-9]\d{0,2}) folders)[.,]/.exec(t);
+  const n = m && m[1] ? Number(m[1]) : 1;
+  if (t === reminderText(`unlogged:${n}`)) return [`unlogged:${n}`];
+  const out = [];
+  let rest = t;
+  const slow = reminderText(`slow:${n}`);
+  if (rest === slow || rest.startsWith(slow + ' ')) {
+    out.push(`slow:${n}`);
+    rest = rest.slice(slow.length).trim();
+  }
+  if (rest) {
+    const k = Object.keys(REMINDER_HINTS).find(x => rest === reminderText(`hint:${x}`));
+    out.push(k ? `hint:${k}` : 'milestone');
+  }
+  return out;
+}
+
+function queueReminder(dir, session, code, now = Date.now()) {
   const sid = cleanSession(session);
-  const msg = typeof text === 'string' ? oneLine(text, 2000) : '';
-  if (!sid || !msg) return false;
+  if (!sid || !reminderText(code)) return false;
   return updateState(dir, sid, (_state, rec) => {
     if (!rec) return false;
     const list = (Array.isArray(rec.pendingReminders) ? rec.pendingReminders : [])
-      .filter(x => x && typeof x.text === 'string' && Number.isFinite(x.at) && now - x.at >= 0 && now - x.at < REMINDER_TTL_MS);
-    if (!list.some(x => x.text === msg)) list.push({ text: msg, at: now });
+      .filter(x => x && reminderText(x.code) && Number.isFinite(x.at) && now - x.at >= 0 && now - x.at < REMINDER_TTL_MS);
+    if (!list.some(x => x.code === code)) list.push({ code, at: now });
     rec.pendingReminders = list.slice(-REMINDER_MAX);
     return true;
   });
@@ -2568,10 +2615,12 @@ function drainReminders(dir, session, now = Date.now()) {
   if (!peek || !Array.isArray(peek.pendingReminders) || !peek.pendingReminders.length) return [];
   return updateState(dir, sid, (_state, rec) => {
     if (!rec || !Array.isArray(rec.pendingReminders) || !rec.pendingReminders.length) return [];
-    const out = rec.pendingReminders
-      .filter(x => x && typeof x.text === 'string' && Number.isFinite(x.at) && now - x.at >= 0 && now - x.at < REMINDER_TTL_MS)
-      .map(x => oneLine(x.text, 2000))
-      .filter(Boolean);
+    const out = [];
+    for (const x of rec.pendingReminders.slice(-REMINDER_MAX)) {
+      if (!x || !Number.isFinite(x.at) || now - x.at < 0 || now - x.at >= REMINDER_TTL_MS) continue;
+      const text = reminderText(x.code);
+      if (text && !out.includes(text)) out.push(text);
+    }
     delete rec.pendingReminders;
     return out;
   });
@@ -2598,7 +2647,7 @@ module.exports = { addCommitDirs, MAX_COMMIT_DIRS, MAX_SWEPT, addMemoryRoot, pla
   cleanSession, shortSession, versionOf, withLock, updateState, sessionRecord, otherSessions, lastWriterOf,
   findVersionText, lineDiff, snapshotPath, writeSnapshot, listSnapshots, retryWin, splitDone, lockInfo,
   recordSessionStart, checkpointTime, ageText,
-  queueReminder, drainReminders, claimPreInvocationInput,
+  queueReminder, drainReminders, reminderText, reminderCodes, claimPreInvocationInput,
   CC_MEMORY_MD_LINES, CC_MEMORY_MD_BYTES, CC_CONTEXT_CHARS,
   localDate, localTime, estTokens, oneLine, inside, displayPath, fieldText, usablePath, visibleName, splitFrontmatter, atomicWrite, readText,
   isEnabled, loadConfig, readState, writeState, init,
