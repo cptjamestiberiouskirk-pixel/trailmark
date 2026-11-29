@@ -33,11 +33,51 @@ const clearTemp = (keep) => {
 test.afterEach((t) => clearTemp(process.env.JBMEM_TEST_KEEP === '1' || t.passed === false));
 test.after(() => clearTemp(process.env.JBMEM_TEST_KEEP === '1'));
 
-// The Codex copy refuses init unless this is set (scripts/trailmark.js).
+// The Codex and Antigravity copies refuse init unless these are set
+// (scripts/trailmark.js).
 process.env.JBMEM_CODEX_INIT = '1';
+process.env.JBMEM_ANTIGRAVITY_INIT = '1';
 delete process.env.CODEX_THREAD_ID;
 
 const ROOT = path.join(__dirname, '..');
+// The Antigravity copy's launcher reads Antigravity's hook payload (camelCase,
+// the repo in workspacePaths) and answers with injectSteps, each a
+// systemMessage step: the hook's systemMessage first when it has one, for the
+// user only (in metadata.user_markdown, with "" for the model), then its
+// additionalContext (normalizeAntigravity and translateHookOutput in its
+// scripts/trailmark.js). These two put a Claude-shaped call through it and
+// read the answer back in the Claude shape, so a test runs the same way in
+// every copy. In the other copies they change nothing.
+const AGY = path.basename(ROOT) === 'trailmark-antigravity';
+const hookPayload = (p) => {
+  if (!AGY) return typeof p === 'string' ? p : JSON.stringify(p);
+  if (typeof p === 'string') p = JSON.parse(p);
+  // The Claude fields stay: the launcher reads the Antigravity ones first.
+  const out = { ...p };
+  if (typeof p.cwd === 'string') out.workspacePaths = [p.cwd];
+  if (typeof p.session_id === 'string') out.conversationId = p.session_id;
+  if (p.tool_input && typeof p.tool_input === 'object') {
+    const args = { CommandLine: p.tool_input.command };
+    if (p.tool_input.run_in_background === true) args.IsDaemon = true;
+    const shell = p.tool_name === undefined || p.tool_name === 'Bash' || p.tool_name === 'PowerShell';
+    out.toolCall = { id: p.tool_use_id, name: shell ? 'run_command' : p.tool_name, args };
+  }
+  return JSON.stringify(out);
+};
+const hookAnswer = (stdout) => {
+  const o = JSON.parse(stdout);
+  if (!AGY || (!('injectSteps' in o) && (o.hookSpecificOutput || o.systemMessage))) return o;
+  const all = (Array.isArray(o.injectSteps) ? o.injectSteps : []).map(s => s.systemMessage);
+  const userOnly = all.filter(m => m.metadata && typeof m.metadata.user_markdown === 'string');
+  // A user-only step must send the model nothing: its warning can name the
+  // sandbox switch. Checked here so every test that reads a warning checks it.
+  for (const m of userOnly) assert.equal(m.systemMessage, '', 'a user-only step also gave the model text');
+  const steps = all.filter(m => !userOnly.includes(m)).map(m => m.systemMessage);
+  const out = {};
+  if (steps.length) out.hookSpecificOutput = { additionalContext: steps[steps.length - 1] };
+  if (userOnly.length) out.systemMessage = userOnly[0].metadata.user_markdown;
+  return out;
+};
 // The git checks' gitdir budget, lowered from 100,000 so the budget tests
 // stay small (it can only be lowered).
 process.env.JBMEM_TEST_GITDIR_BUDGET = '20000';
@@ -166,7 +206,7 @@ function sandbox() {
   // (startInTime reads it).
   const env = { ...process.env, CLAUDE_CONFIG_DIR: cfg, JBMEM_SHOW_SINCE: '1', JBMEM_SHOW_RUN: '1' };
   delete env.JBMEM_DIR; delete env.CLAUDE_CODE_PROJECT_DIR_NAME; delete env.CLAUDE_CODE_ENTRYPOINT;
-  const jbm = (args, input, cwd = repo) => spawnSync(process.execPath, [JBM, ...args], { cwd, env, input, encoding: 'utf8' });
+  const jbm = (args, input, cwd = repo) => spawnSync(process.execPath, [JBM, ...args], { cwd, env, input: args[0] === '--hook' && typeof input === 'string' ? hookPayload(input) : input, encoding: 'utf8' });
   const memdir = path.join(projectDir, 'memory');
   // What the last write-handoff wrote to stderr (stampedHead reads it).
   const writes = [];
@@ -175,7 +215,7 @@ function sandbox() {
     const alone = () => spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'hook-session-start.js')], { cwd, env, input: payload, encoding: 'utf8', timeout: 30000 });
     const r = startInTime(() => jbm(['--hook', 'session-start'], payload, cwd), alone);
     assert.strictEqual(r.status, 0, r.stderr);
-    const out = JSON.parse(r.stdout);
+    const out = hookAnswer(r.stdout);
     return { context: out.hookSpecificOutput.additionalContext, message: out.systemMessage || '', stderr: r.stderr };
   };
   const write = (body, sid = SA) => {
@@ -398,7 +438,7 @@ const hookClock = (step) => () => {
   const holdAt = path.join(s.base, 'hold-start');
   const moveClock = step ? `const real = Date.now;\nDate.now = () => real() + ${step};\n` : '';
   fs.writeFileSync(hold, `require('fs').writeFileSync(${JSON.stringify(holdAt)}, String(Date.now()));\n${moveClock}Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${HOLD_MS});\n`);
-  const payload = JSON.stringify({ cwd: s.repo, source: 'startup', session_id: SB });
+  const payload = hookPayload({ cwd: s.repo, source: 'startup', session_id: SB });
   const spawnAt = Date.now();
   const r = spawnSync(process.execPath, ['-r', hold, JBM, '--hook', 'session-start'], { cwd: s.repo, env: { ...s.env, JBMEM_SHOW_CLOCK: '1' }, input: payload, encoding: 'utf8' });
   const endAt = Date.now();
@@ -423,7 +463,7 @@ const hookClock = (step) => () => {
   const [elapsed, , budget] = since.slice(1).map(Number);
   assert.ok(elapsed <= endAt - t0 + CLOCK_SLACK_MS, `git's time spent is ${elapsed - (endAt - t0)} ms more than from T0 to the spawn's end: ${since[0]}`);
   assert.ok(elapsed >= HOLD_MS && budget === 0, `git's clock left out the ${HOLD_MS} ms before the launcher's first line: ${since[0]}`);
-  if (r.status === 0) assert.match(JSON.parse(r.stdout).hookSpecificOutput.additionalContext, SINCE_LATE);
+  if (r.status === 0) assert.match(hookAnswer(r.stdout).hookSpecificOutput.additionalContext, SINCE_LATE);
   else {
     assert.match(r.stderr, HOOK_STOPPED, `status ${r.status}: ${r.stderr}`);
     stoppedForTime(r);
@@ -484,7 +524,7 @@ cp.execFileSync = function (file, a, opts) {
 };
 `);
   const spawnAt = Date.now();
-  const r = spawnSync(process.execPath, ['-r', stub, JBM, ...args], { cwd: s.repo, env: { ...s.env, JBMEM_SHOW_CLOCK: '1' }, input: JSON.stringify(payload), encoding: 'utf8' });
+  const r = spawnSync(process.execPath, ['-r', stub, JBM, ...args], { cwd: s.repo, env: { ...s.env, JBMEM_SHOW_CLOCK: '1' }, input: hookPayload(payload), encoding: 'utf8' });
   const endAt = Date.now();
   const run = /^trailmark run: script spent=(-?\d+) timeout=(\d+)$/m.exec(r.stderr || '');
   assert.ok(run, `the launcher wrote no JBMEM_SHOW_CLOCK run line (status ${r.status}, stdout: ${JSON.stringify(r.stdout)}, stderr: ${JSON.stringify(r.stderr)})`);
@@ -1400,12 +1440,15 @@ test('short session IDs: two Codex thread IDs from the same minute are told apar
   assert.notStrictEqual(undo.status, 0);
   assert.match(undo.stdout + undo.stderr, /session bbbb2222/);
   // The other thread's snapshot, and session start's label for it.
-  s.jbm(['--hook', 'precompact'], JSON.stringify({ cwd: s.repo, trigger: 'auto', session_id: T2 }));
-  const snap = fs.readFileSync(path.join(s.memdir, 'snapshots', `${T2}.md`), 'utf8');
-  assert.match(snap, /^name: snapshot-bbbb2222$/m);
-  assert.match(snap, / in session bbbb2222\. /);
+  // Antigravity has no PreCompact hook, so that copy makes no snapshot.
+  if (!AGY) {
+    s.jbm(['--hook', 'precompact'], JSON.stringify({ cwd: s.repo, trigger: 'auto', session_id: T2 }));
+    const snap = fs.readFileSync(path.join(s.memdir, 'snapshots', `${T2}.md`), 'utf8');
+    assert.match(snap, /^name: snapshot-bbbb2222$/m);
+    assert.match(snap, / in session bbbb2222\. /);
+  }
   const ctx = s.start(T1).context;
-  assert.match(ctx, /session bbbb2222 compacted after the last checkpoint/);
+  if (!AGY) assert.match(ctx, /session bbbb2222 compacted after the last checkpoint/);
   assert.match(ctx, /bbbb2222 \(last active /);
   const st = s.jbm(['status', `--session=${T1}`]);
   assert.strictEqual(st.status, 0, st.stderr);
@@ -1542,8 +1585,19 @@ test('no network: no script loads a network module or calls fetch', () => {
   assert.ok(files.length >= 10, files.join('\n'));
   for (const f of files) assert.ok(!NET.test(fs.readFileSync(f, 'utf8')), `${f} loads a network module`);
   // The hooks file runs node on the plugin's own scripts and nothing else.
-  const hooks = JSON.parse(fs.readFileSync(path.join(ROOT, 'hooks', 'hooks.json'), 'utf8')).hooks;
-  for (const list of Object.values(hooks)) for (const m of list) for (const h of m.hooks) {
+  // Claude Code and Codex: hooks/hooks.json, { hooks: { <event>: [{ hooks: [...] }] } }.
+  // Antigravity: hooks.json at the plugin root, { <group>: { <event>: [...] } },
+  // each entry a handler or a { matcher, hooks: [...] } group.
+  const handlers = [];
+  if (AGY) {
+    const groups = JSON.parse(fs.readFileSync(path.join(ROOT, 'hooks.json'), 'utf8'));
+    for (const g of Object.values(groups)) for (const list of Object.values(g)) for (const m of list) handlers.push(...(m.hooks || [m]));
+  } else {
+    const hooks = JSON.parse(fs.readFileSync(path.join(ROOT, 'hooks', 'hooks.json'), 'utf8')).hooks;
+    for (const list of Object.values(hooks)) for (const m of list) handlers.push(...m.hooks);
+  }
+  assert.ok(handlers.length >= 4, `only ${handlers.length} hook handlers read`);
+  for (const h of handlers) {
     assert.strictEqual(h.type, 'command');
     assert.match([h.command, ...(h.args || [])].join(' '), /^node\b.*trailmark\.js/);
   }
@@ -6107,7 +6161,7 @@ cp.spawnSync = function (file, args, opts, ...rest) {
 };
 `);
     const cwd = payload.cwd || s.repo;
-    const r = spawnSync(process.execPath, ['-r', stub, JBM, '--hook', name], { cwd, env: s.env, input: JSON.stringify({ cwd, session_id: SA, ...payload }), encoding: 'utf8' });
+    const r = spawnSync(process.execPath, ['-r', stub, JBM, '--hook', name], { cwd, env: s.env, input: hookPayload({ cwd, session_id: SA, ...payload }), encoding: 'utf8' });
     assert.strictEqual(r.status, 0, `${name}: ${r.stdout}${r.stderr}`);
     let calls = [];
     try { calls = fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)); } catch { calls = []; }
@@ -6117,19 +6171,24 @@ cp.spawnSync = function (file, args, opts, ...rest) {
   // PreCompact: 5 s for git, and finding the memory folder is inside them.
   // 3 s gone at the first file: the six after it get 2 s each, and so does
   // the call for the root. The script gets the hook's 9 s less the 3 s.
-  let h = hook('precompact', { trigger: 'auto' }, 1, 3000);
-  assert.deepStrictEqual({ files: h.files, root: h.root }, { files: [3000, ...Array(6).fill(2000)], root: [2000] }, 'precompact, 3 s gone');
-  assert.deepStrictEqual(h.script, [6000], 'precompact, 3 s gone: the script\'s time');
-  // 4.8 s gone at the second file: under 250 ms are left, so no third file
-  // is read, by this check or the next, and no git is started for the root.
-  // The hook still finds the memory folder and writes its snapshot there.
+  // Antigravity has no PreCompact hook: that copy's launcher answers it with
+  // empty JSON and runs nothing, so its precompact checks are left out.
+  let h;
   const snap = path.join(s.memdir, 'snapshots', `${SA}.md`);
-  assert.match(fs.readFileSync(snap, 'utf8'), /^Uncommitted files: 0$/m, 'with 2 s left, status is read');
-  fs.rmSync(snap);
-  h = hook('precompact', { trigger: 'auto' }, 2, 4800);
-  assert.deepStrictEqual({ files: h.files, root: h.root }, { files: [3000, 3000], root: [] }, 'precompact, 4.8 s gone');
-  assert.deepStrictEqual(h.script, [4200], 'precompact, 4.8 s gone: the script\'s time');
-  assert.match(fs.readFileSync(snap, 'utf8'), /^Uncommitted files: not read \(git-timeout\)$/m, 'the snapshot says the time ran out');
+  if (!AGY) {
+    h = hook('precompact', { trigger: 'auto' }, 1, 3000);
+    assert.deepStrictEqual({ files: h.files, root: h.root }, { files: [3000, ...Array(6).fill(2000)], root: [2000] }, 'precompact, 3 s gone');
+    assert.deepStrictEqual(h.script, [6000], 'precompact, 3 s gone: the script\'s time');
+    // 4.8 s gone at the second file: under 250 ms are left, so no third file
+    // is read, by this check or the next, and no git is started for the root.
+    // The hook still finds the memory folder and writes its snapshot there.
+    assert.match(fs.readFileSync(snap, 'utf8'), /^Uncommitted files: 0$/m, 'with 2 s left, status is read');
+    fs.rmSync(snap);
+    h = hook('precompact', { trigger: 'auto' }, 2, 4800);
+    assert.deepStrictEqual({ files: h.files, root: h.root }, { files: [3000, 3000], root: [] }, 'precompact, 4.8 s gone');
+    assert.deepStrictEqual(h.script, [4200], 'precompact, 4.8 s gone: the script\'s time');
+    assert.match(fs.readFileSync(snap, 'utf8'), /^Uncommitted files: not read \(git-timeout\)$/m, 'the snapshot says the time ran out');
+  }
   // The PreToolUse hook: 3 s, of the 5 s Claude Code or Codex gives it, and
   // git calls of 1 s. 1.5 s gone at the first file: the files after it get
   // 1.5 s each and the call for the root its 1 s. The script gets the
@@ -6154,11 +6213,13 @@ cp.spawnSync = function (file, args, opts, ...rest) {
   fs.mkdirSync(path.join(away, 'in'));
   const transcript = path.join(path.dirname(s.memdir), `${SA}.jsonl`);
   fs.writeFileSync(transcript, JSON.stringify({ type: 'user', cwd: s.repo, sessionId: SA, message: { role: 'user', content: 'hi' }, timestamp: new Date().toISOString() }) + '\n');
-  fs.rmSync(snap);
-  h = hook('precompact', { trigger: 'auto', cwd: path.join(away, 'in'), transcript_path: transcript }, 1, 3000);
-  assert.deepStrictEqual({ files: h.files, root: h.root }, { files: [3000, ...Array(6).fill(2000)], root: [3000, 2000] }, 'the lookup from the session\'s own folder');
-  assert.deepStrictEqual(h.script, [6000], 'the lookup from the session\'s own folder: the script\'s time');
-  assert.ok(fs.existsSync(snap), 'no snapshot from another repo: ' + h.out);
+  if (!AGY) {
+    fs.rmSync(snap);
+    h = hook('precompact', { trigger: 'auto', cwd: path.join(away, 'in'), transcript_path: transcript }, 1, 3000);
+    assert.deepStrictEqual({ files: h.files, root: h.root }, { files: [3000, ...Array(6).fill(2000)], root: [3000, 2000] }, 'the lookup from the session\'s own folder');
+    assert.deepStrictEqual(h.script, [6000], 'the lookup from the session\'s own folder: the script\'s time');
+    assert.ok(fs.existsSync(snap), 'no snapshot from another repo: ' + h.out);
+  }
   // Session start: the sweep looks up the memory folder of each folder the
   // session committed in, inside its own time. 2 s gone at the first file:
   // the sweep has 3 s, keeps 0.5 s and then 0.8 s back, so the files of the
@@ -6750,9 +6811,9 @@ test('copies: the launcher\'s own path reaches Claude and Codex only as it is on
   fs.cpSync(ROOT, odd, { recursive: true, filter: (src) => path.basename(src) !== 'tests' });
   const { context, message } = copiesInTime(s, () => {
     const r = spawnSync(process.execPath, [path.join(odd, 'scripts', 'trailmark.js'), '--hook', 'session-start'],
-      { cwd: s.repo, env: s.env, input: JSON.stringify({ cwd: s.repo, source: 'startup', session_id: SB }), encoding: 'utf8' });
+      { cwd: s.repo, env: s.env, input: hookPayload({ cwd: s.repo, source: 'startup', session_id: SB }), encoding: 'utf8' });
     assert.strictEqual(r.status, 0, r.stderr);
-    const out = JSON.parse(r.stdout);
+    const out = hookAnswer(r.stdout);
     return { context: out.hookSpecificOutput.additionalContext, message: out.systemMessage || '' };
   });
   assert.match(context, /Another copy of trailmark is on disk/);
@@ -6760,9 +6821,9 @@ test('copies: the launcher\'s own path reaches Claude and Codex only as it is on
   assert.match(context, /isn't written here/);
   assert.doesNotMatch(context + message, /\u202e/, 'a bidi override from the install path reached Claude or the warning');
   const r2 = spawnSync(process.execPath, [path.join(odd, 'scripts', 'trailmark.js'), '--hook', 'session-start'],
-    { cwd: s.repo, env: s.env, input: JSON.stringify({ cwd: s.repo, source: 'compact', session_id: SB }), encoding: 'utf8' });
+    { cwd: s.repo, env: s.env, input: hookPayload({ cwd: s.repo, source: 'compact', session_id: SB }), encoding: 'utf8' });
   assert.strictEqual(r2.status, 0, r2.stderr);
-  const compact = JSON.parse(r2.stdout).hookSpecificOutput.additionalContext;
+  const compact = hookAnswer(r2.stdout).hookSpecificOutput.additionalContext;
   assert.match(compact, /A compaction just ran/);
   assert.doesNotMatch(compact, /\u202e/, 'a bidi override from the install path reached Claude after a compaction');
   assert.ok(!compact.includes(path.join('pq', 'scripts')) && !compact.includes(path.join('pq', 'skills')), 'a path that is not the install path was given after a compaction');
@@ -6815,9 +6876,9 @@ test('copies: a launcher whose path the notes would change is not named (0.6.0)'
   fs.cpSync(ROOT, odd, { recursive: true, filter: (src) => path.basename(src) !== 'tests' });
   const run = (source) => {
     const r = spawnSync(process.execPath, [path.join(odd, 'scripts', 'trailmark.js'), '--hook', 'session-start'],
-      { cwd: s.repo, env: s.env, input: JSON.stringify({ cwd: s.repo, source, session_id: SB }), encoding: 'utf8' });
+      { cwd: s.repo, env: s.env, input: hookPayload({ cwd: s.repo, source, session_id: SB }), encoding: 'utf8' });
     assert.strictEqual(r.status, 0, r.stderr);
-    return JSON.parse(r.stdout).hookSpecificOutput.additionalContext;
+    return hookAnswer(r.stdout).hookSpecificOutput.additionalContext;
   };
   const { context } = copiesInTime(s, () => ({ context: run('startup') }));
   assert.match(context, /Another copy of trailmark is on disk/);
@@ -6842,9 +6903,9 @@ test('copies: an install folder whose name holds a | is named as it is (0.6.0)',
   const launcher = path.join(odd, 'scripts', 'trailmark.js');
   const run = (source) => {
     const r = spawnSync(process.execPath, [launcher, '--hook', 'session-start'],
-      { cwd: s.repo, env: s.env, input: JSON.stringify({ cwd: s.repo, source, session_id: SB }), encoding: 'utf8' });
+      { cwd: s.repo, env: s.env, input: hookPayload({ cwd: s.repo, source, session_id: SB }), encoding: 'utf8' });
     assert.strictEqual(r.status, 0, r.stderr);
-    return JSON.parse(r.stdout).hookSpecificOutput.additionalContext;
+    return hookAnswer(r.stdout).hookSpecificOutput.additionalContext;
   };
   const context = run('startup');
   assert.ok(context.includes(`node "${launcher}" --copies`), context);
@@ -6872,9 +6933,9 @@ test('copies: an install folder named with a curly double quote or $(...) is not
     fs.cpSync(ROOT, odd, { recursive: true, filter: (src) => path.basename(src) !== 'tests' });
     for (const source of ['startup', 'compact']) {
       const r = spawnSync(process.execPath, [path.join(odd, 'scripts', 'trailmark.js'), '--hook', 'session-start'],
-        { cwd: s.repo, env: s.env, input: JSON.stringify({ cwd: s.repo, source, session_id: SB }), encoding: 'utf8' });
+        { cwd: s.repo, env: s.env, input: hookPayload({ cwd: s.repo, source, session_id: SB }), encoding: 'utf8' });
       assert.strictEqual(r.status, 0, r.stderr);
-      const out = JSON.parse(r.stdout);
+      const out = hookAnswer(r.stdout);
       const text = out.hookSpecificOutput.additionalContext + (out.systemMessage || '');
       assert.ok(!text.includes(name), `the folder ${JSON.stringify(name)} reached Claude or Codex (${source})`);
       if (source === 'startup') assert.match(text, /isn't written here/);
@@ -6943,8 +7004,8 @@ test('rename: an old jb-memory-codex in the Codex plugin cache is found', () => 
   if (S.AGENT === 'Codex') {
     const s = sandbox();
     s.write('# H\n- state\n');
-    const r = spawnSync(process.execPath, [JBM, '--hook', 'session-start'], { cwd: s.repo, env: { ...s.env, CODEX_HOME: home }, input: JSON.stringify({ cwd: s.repo, source: 'startup', session_id: SB }), encoding: 'utf8' });
-    const out = JSON.parse(r.stdout);
+    const r = spawnSync(process.execPath, [JBM, '--hook', 'session-start'], { cwd: s.repo, env: { ...s.env, CODEX_HOME: home }, input: hookPayload({ cwd: s.repo, source: 'startup', session_id: SB }), encoding: 'utf8' });
+    const out = hookAnswer(r.stdout);
     assert.match(out.systemMessage || '', /jb-memory-codex, this plugin's name before 0\.5\.0.*a folder named jb-memory-codex/);
     assert.doesNotMatch(out.systemMessage || '', /plugins\/cache\/jb-memory-codex/, 'the warning names no folder path');
     assert.match(out.hookSpecificOutput.additionalContext, /An old copy of this plugin, jb-memory-codex, is in Codex's plugin cache \(one folder\)/);
@@ -7323,10 +7384,10 @@ test('tag escaping: session start with 3,000 invisible characters in a row in th
   const t = Date.now();
   const r = spawnSync(process.execPath, [JBM, '--hook', 'session-start'], {
     cwd: s.repo, env: s.env, encoding: 'utf8', timeout: 10000,
-    input: JSON.stringify({ cwd: s.repo, source: 'startup', session_id: SB }),
+    input: hookPayload({ cwd: s.repo, source: 'startup', session_id: SB }),
   });
   assert.ok(!r.error && r.status === 0, `${r.error ? r.error.code : `exit ${r.status}`} after ${Date.now() - t} ms: ${r.stderr}`);
-  const context = JSON.parse(r.stdout).hookSpecificOutput.additionalContext;
+  const context = hookAnswer(r.stdout).hookSpecificOutput.additionalContext;
   assert.ok(context.includes('\n- state-marker\n'), context.slice(0, 2000));
   assert.ok(context.includes(`\n- <\\system${z}>\n`), 'the tag after the long run is escaped');
 });
@@ -7386,8 +7447,8 @@ test('copies: every old jb-memory-codex folder is counted, not the first three (
   if (S.AGENT === 'Codex') {
     const s = sandbox();
     s.write('# H\n- state\n');
-    const r = spawnSync(process.execPath, [JBM, '--hook', 'session-start'], { cwd: s.repo, env: { ...s.env, CODEX_HOME: home }, input: JSON.stringify({ cwd: s.repo, source: 'startup', session_id: SB }), encoding: 'utf8' });
-    assert.match(JSON.parse(r.stdout).hookSpecificOutput.additionalContext, /jb-memory-codex, is in Codex's plugin cache \(5 folders\)/);
+    const r = spawnSync(process.execPath, [JBM, '--hook', 'session-start'], { cwd: s.repo, env: { ...s.env, CODEX_HOME: home }, input: hookPayload({ cwd: s.repo, source: 'startup', session_id: SB }), encoding: 'utf8' });
+    assert.match(hookAnswer(r.stdout).hookSpecificOutput.additionalContext, /jb-memory-codex, is in Codex's plugin cache \(5 folders\)/);
   }
 });
 
@@ -7442,8 +7503,8 @@ test('copies: --copies says when the search of Codex\'s cache stopped early, or 
     assert.match(copies(file, '--show-names'), /^  the search of the Codex plugin cache stopped early: Codex's home folder \(CODEX_HOME\) isn't a folder$/m);
     // Session start: the note and the warning say there may be more.
     s.write('# H\n- state\n');
-    const r = spawnSync(process.execPath, [JBM, '--hook', 'session-start'], { cwd: s.repo, env: { ...s.env, CODEX_HOME: home }, input: JSON.stringify({ cwd: s.repo, source: 'startup', session_id: SB }), encoding: 'utf8' });
-    const out = JSON.parse(r.stdout);
+    const r = spawnSync(process.execPath, [JBM, '--hook', 'session-start'], { cwd: s.repo, env: { ...s.env, CODEX_HOME: home }, input: hookPayload({ cwd: s.repo, source: 'startup', session_id: SB }), encoding: 'utf8' });
+    const out = hookAnswer(r.stdout);
     assert.match(out.hookSpecificOutput.additionalContext, /jb-memory-codex, is in Codex's plugin cache \(10 or more folders\)/);
     assert.match(out.systemMessage || '', /plugins\/cache in CODEX_HOME, 10 or more folders named jb-memory-codex/);
   }
@@ -7467,8 +7528,8 @@ test('copies: --copies says when the search of Codex\'s cache stopped early, or 
     fs.rmSync(path.join(ten, 'plugins', 'cache', 'm11'), { recursive: true });
     const s = sandbox();
     s.write('# H\n- state\n');
-    const r = spawnSync(process.execPath, [JBM, '--hook', 'session-start'], { cwd: s.repo, env: { ...s.env, CODEX_HOME: ten }, input: JSON.stringify({ cwd: s.repo, source: 'startup', session_id: SB }), encoding: 'utf8' });
-    assert.match(JSON.parse(r.stdout).hookSpecificOutput.additionalContext, /jb-memory-codex, is in Codex's plugin cache \(10 folders\)/);
+    const r = spawnSync(process.execPath, [JBM, '--hook', 'session-start'], { cwd: s.repo, env: { ...s.env, CODEX_HOME: ten }, input: hookPayload({ cwd: s.repo, source: 'startup', session_id: SB }), encoding: 'utf8' });
+    assert.match(hookAnswer(r.stdout).hookSpecificOutput.additionalContext, /jb-memory-codex, is in Codex's plugin cache \(10 folders\)/);
     assert.match(spawnSync(process.execPath, [JBM, '--copies'], { cwd: s.repo, env: { ...s.env, CODEX_HOME: ten }, encoding: 'utf8' }).stdout, /^trailmark: 10 old jb-memory-codex folders in Codex's plugin cache\.$/m);
   }
 });
@@ -7588,7 +7649,7 @@ test('stamp: with no facts from git, placeholders go, one marker says so, and se
   assert.strictEqual(line.split(' | ').filter(p => p === 'git: no facts').length, 1, line);
   // The model's own text is kept; a copied marker is not doubled.
   const again = S.stampUpdated('# H\nUpdated: 2026-11-01 10:00 | branch mine | git: no facts | <sha7>\n', null).split('\n')[1];
-  assert.match(again, /\| branch mine \| git: no facts \| by (Claude Code|Codex)$/, again);
+  assert.match(again, /\| branch mine \| git: no facts \| by (Claude Code|Codex|Antigravity)$/, again);
   // With facts from git there is no marker.
   assert.doesNotMatch(S.stampUpdated(tpl, { branch: 'main', head: 'abc1234' }), /git: no facts/);
   // The reader takes neither a placeholder nor the marker for a branch or HEAD.
@@ -7904,7 +7965,8 @@ test('sweep: a file named HEAD, a commit only another worktree or a custom ref k
   }
 });
 
-const CODEX = fs.existsSync(path.join(ROOT, 'scripts', 'lib', 'host.js'));
+// The Antigravity copy has a host.js too, so this is false there.
+const CODEX = !AGY && fs.existsSync(path.join(ROOT, 'scripts', 'lib', 'host.js'));
 // A trailmark copy in a plugin cache laid out as Claude Code keeps it.
 function cachedCopy(cache) {
   const v = path.join(cache, 'mkt', 'trailmark', '0.1.0');
@@ -7993,7 +8055,8 @@ test('transcript: a path in the state file counts only for this repo\'s folders 
   const projA = path.join(cfg, 'projects', key(repoA));
   const projB = path.join(cfg, 'projects', key(repoB));
   fs.mkdirSync(projA, { recursive: true }); fs.mkdirSync(projB, { recursive: true });
-  const env = { ...process.env, CLAUDE_CONFIG_DIR: cfg, CODEX_HOME: codexHome };
+  const agyHome = path.join(base, 'agy');
+  const env = { ...process.env, CLAUDE_CONFIG_DIR: cfg, CODEX_HOME: codexHome, ANTIGRAVITY_HOME: agyHome };
   for (const k of ['JBMEM_DIR', 'CLAUDE_CODE_PROJECT_DIR_NAME', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_SESSION_ID', 'CODEX_THREAD_ID']) delete env[k];
   const jbm = (args) => spawnSync(process.execPath, [JBM, ...args], { cwd: repoA, env, encoding: 'utf8' });
   const init = jbm(['init', '--force']);
@@ -8008,6 +8071,17 @@ test('transcript: a path in the state file counts only for this repo\'s folders 
     other = path.join(day, `rollout-2026-11-01T00-00-00-${SB}.jsonl`);
     fs.writeFileSync(other, ev('OTHER CHAT ONLY'));
     fs.writeFileSync(path.join(day, `rollout-2026-11-01T00-00-01-${SA}.jsonl`), ev('THIS SESSION'));
+  } else if (AGY) {
+    // Antigravity keeps each conversation's transcript in its own brain folder.
+    const log = (sid, msg) => {
+      const d = path.join(agyHome, 'brain', sid, '.system_generated', 'logs');
+      fs.mkdirSync(d, { recursive: true });
+      const f = path.join(d, 'transcript.jsonl');
+      fs.writeFileSync(f, JSON.stringify({ type: 'user', cwd: repoA, sessionId: sid, timestamp: now, message: { role: 'user', content: msg } }) + '\n');
+      return f;
+    };
+    other = log(SB, 'OTHER CHAT ONLY');
+    log(SA, 'THIS SESSION');
   } else {
     const line = (cwd, sid, msg) => JSON.stringify({ type: 'user', cwd, sessionId: sid, timestamp: now, message: { role: 'user', content: msg } }) + '\n';
     other = path.join(projB, `${SB}.jsonl`);
@@ -8055,7 +8129,13 @@ test('round 10 regressions: old git and HEAD-like folders, flags kept, MEMORY.md
   assert.deepStrictEqual(pr.orphans, []);
 });
 
-test('sweep: a commit command denied at the prompt stops holding the sweep once the same thread finishes a later one; a Codex record without a subagent ID, or a command sent to the background, holds until its time is up (final check)', () => {
+test('agent tag: the Updated line names Claude Code, Codex or Antigravity exactly, and a name near one is not read', () => {
+  const agent = (tail) => S.handoffStamp(`Updated: 2026-11-28 10:00 | branch main | HEAD abc1234 | ${tail}`).agent;
+  for (const name of ['Claude Code', 'Codex', 'Antigravity']) assert.strictEqual(agent(`by ${name}`), name, name);
+  for (const near of ['by antigravity', 'by Antigravity ', 'by Antigravity CLI', 'by Antigravit', 'by Gemini', 'Antigravity']) assert.strictEqual(agent(near), undefined, JSON.stringify(near));
+});
+
+test('sweep: a commit command denied at the prompt stops holding the sweep once the same thread finishes a later one; a Codex or Antigravity record without a subagent ID, or a command sent to the background, holds until its time is up (final check)', () => {
   const base = realTemp('jbmem-deny-');
   const pend = path.join(base, 'pending'); fs.mkdirSync(pend);
   const now = Date.now();
@@ -8070,6 +8150,10 @@ test('sweep: a commit command denied at the prompt stops holding the sweep once 
   rec('toolu_codex', now - 15000, SA, { host: 'codex' });
   assert.strictEqual(S.openCommitStart(base, {}, 600000, now, SB), now - 15000, 'a Codex record was released');
   fs.unlinkSync(path.join(pend, 'toolu_codex.json'));
+  // Antigravity gives no subagent ID either, whichever copy sweeps.
+  rec('toolu_agy', now - 15000, SA, { host: 'antigravity' });
+  assert.strictEqual(S.openCommitStart(base, {}, 600000, now, SB), now - 15000, 'an Antigravity record was released');
+  fs.unlinkSync(path.join(pend, 'toolu_agy.json'));
   rec('toolu_bg', now - 15000, SA, { bg: true });
   assert.strictEqual(S.openCommitStart(base, {}, 600000, now, SB), now - 15000, 'a background command was released');
   fs.unlinkSync(path.join(pend, 'toolu_bg.json'));
@@ -8865,17 +8949,17 @@ test('health: a file where the plugins folder should be is nothing to search, on
 // ${CLAUDE_PLUGIN_ROOT}, without usablePath. Session start tells the user when
 // usablePath refuses the install path. The Codex note already says so. The
 // start from the odd copy takes startInTime's tries (RS-T-startdirect).
-test('session start: an install path usablePath refuses gets a warning with no path in it, a plain one none (next version)', { skip: S.AGENT === 'Codex' && 'the Codex note already says this' }, startTest(() => {
+test('session start: an install path usablePath refuses gets a warning with no path in it, a plain one none (next version)', { skip: (S.AGENT === 'Codex' && 'the Codex note already says this') || (AGY && 'the Antigravity note already says this') }, startTest(() => {
   const s = sandbox();
   s.write('# H\n- state\n');
   const odd = path.join(s.base, 'a!b');
   fs.cpSync(ROOT, odd, { recursive: true, filter: (src) => path.basename(src) !== 'tests' });
   const input = JSON.stringify({ cwd: s.repo, source: 'startup', session_id: SB });
   const r = startInTime(
-    () => spawnSync(process.execPath, [path.join(odd, 'scripts', 'trailmark.js'), '--hook', 'session-start'], { cwd: s.repo, env: s.env, input, encoding: 'utf8' }),
+    () => spawnSync(process.execPath, [path.join(odd, 'scripts', 'trailmark.js'), '--hook', 'session-start'], { cwd: s.repo, env: s.env, input: hookPayload(input), encoding: 'utf8' }),
     () => spawnSync(process.execPath, [path.join(odd, 'scripts', 'hook-session-start.js')], { cwd: s.repo, env: s.env, input, encoding: 'utf8', timeout: 30000 }));
   assert.strictEqual(r.status, 0, r.stderr);
-  const out = JSON.parse(r.stdout);
+  const out = hookAnswer(r.stdout);
   assert.match(out.systemMessage, /WARNING: .*trailmark is installed in a folder whose path holds a character a shell can act on/);
   assert.ok(!out.systemMessage.includes('a!b'), out.systemMessage);
   assert.doesNotMatch(s.start().message, /installed in a folder whose path/);
@@ -9327,7 +9411,7 @@ test('note and search take free text from --from or stdin, and the skills pass i
       .replace(SESSION, ' ')
       .replace(/(^|\s)<<'JBMEM_EOF_\$\{CLAUDE_SESSION_ID\}'$/, ' ')
       .split(/\s+/).filter(w => w && !/^(--slug=<slug>|--replace)$/.test(w)).join(' ');
-    return rest === '' || rest === 'Codex setup check' ? null : rest;
+    return rest === '' || rest === 'Codex setup check' || rest === 'Antigravity setup check' ? null : rest;
   };
   // Shapes the scan does not read, refused instead of read (RS-S-scanwrites
   // round 1): an HTML element that can hold code, on any line; outside a
@@ -9490,7 +9574,7 @@ test('note and search take free text from --from or stdin, and the skills pass i
   ]) assert.ok(!found(fine), `refused in: ${fine}`);
   for (const good of [
     'node "x/trailmark.js" search <<\'JBMEM_EOF_${CLAUDE_SESSION_ID}\'', 'note --session=<session id> --from="<memory folder>/incoming-note-<session id>.md"',
-    L + 'note Codex setup check', 'park --slug=<slug> --replace --from="<memory folder>/incoming-park-<session id>.md"', 'search', 'incoming-note-${CLAUDE_SESSION_ID}.md',
+    L + 'note Codex setup check', L + 'note Antigravity setup check', 'park --slug=<slug> --replace --from="<memory folder>/incoming-park-<session id>.md"', 'search', 'incoming-note-${CLAUDE_SESSION_ID}.md',
     'node "${CLAUDE_PLUGIN_ROOT}/scripts/trailmark.js" note --session=${CLAUDE_SESSION_ID} --from="<memory folder>/incoming-note-${CLAUDE_SESSION_ID}.md"',
   ]) assert.strictEqual(offence(good), null, `refused: ${good}`);
 });

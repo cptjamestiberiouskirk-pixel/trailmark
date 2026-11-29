@@ -11,6 +11,8 @@ node --test "plugins/trailmark/tests/*.test.js"
 node --test "plugins/trailmark-codex/tests/*.test.js"
 node plugins/trailmark/scripts/trailmark.js --sandbox-check
 node plugins/trailmark-codex/scripts/trailmark.js --sandbox-check
+node --test "plugins/trailmark-antigravity/tests/*.test.js"
+node plugins/trailmark-antigravity/scripts/trailmark.js --sandbox-check
 ```
 
 Running `node --test "tests/*.test.js"` from inside a plugin folder does the same for that copy.
@@ -22,22 +24,22 @@ The tests create throwaway repos in the temp folder and never touch your own Cla
 - The Git LFS test skips when git-lfs isn't installed.
 - One test needs POSIX permissions and a user other than root.
 
-CI (`.github/workflows/tests.yml`) runs on Linux, macOS and Windows with Node 22, 24 and 26. Every job runs both test suites and the sandbox check for both copies; the sandbox check fails the job if it prints a WARN line. On Windows, CI also parses every PowerShell script with Windows PowerShell 5.1 and PowerShell 7, and runs the watchdog's own test (it reports without failing the job, since two of its checks need a desktop).
+CI (`.github/workflows/tests.yml`) runs on Linux, macOS and Windows with Node 22, 24 and 26. Every job runs each copy's test suites and the sandbox check for all three copies; the sandbox check fails the job if it prints a WARN line. The Antigravity copy's two test steps report without failing the job until a PR has shown what they would fail. On Windows, CI also parses every PowerShell script with Windows PowerShell 5.1 and PowerShell 7, and runs the watchdog's own test (it reports without failing the job, since two of its checks need a desktop).
 
 Once per run, on Linux with Node 24, a "Repository checks" step:
 
 - checks `SHA256SUMS` (`sha256sum --quiet -c SHA256SUMS`);
 - parses `install.sh` (`bash -n`);
 - checks that `tools/migrate-from-jb-memory.js` parses and that its `--help` runs;
-- compares the files the two plugin copies share word for word (see below).
+- compares the files the plugin copies share word for word (see below).
 
 The scripts in `tools/windows` that call the model (`test-trailmark-roundtrip.ps1`, `test-trailmark-sessions.ps1`, `verify-trailmark-hooks.ps1`) check the hooks end to end with a real Claude Code. They use `claude -p` and your own account, so they aren't part of CI. MANUAL.md, section 11, lists every script and what it changes.
 
-## The two plugin copies
+## The plugin copies
 
-`plugins/trailmark-codex` is a separate copy of the Claude Code plugin's code. A fix to shared code needs the same fix in both copies, and both test suites must pass.
+`plugins/trailmark-codex` and `plugins/trailmark-antigravity` are separate copies of the Claude Code plugin's code. A fix to shared code needs the same fix in every copy, and every copy's test suites must pass.
 
-These files must be identical in both copies, and CI fails when one differs (the list is the `for f in ...` loop in the "Repository checks" step of `.github/workflows/tests.yml`; keep it in step when you add a shared file):
+These files must be identical in all three copies, and CI fails when one differs (the list is the `for f in ...` loop in the "Repository checks" step of `.github/workflows/tests.yml`; keep it in step when you add a shared file):
 
 ```text
 LICENSE
@@ -53,13 +55,13 @@ scripts/lib/plainfile.js
 tests/handoff-checks.test.js
 ```
 
-The other files differ on purpose. Codex-specific code is in `scripts/lib/host.js`, which only the Codex copy has, and in the lines of its `scripts/trailmark.js` marked "Codex:". `scripts/lib/transcript.js`, `hooks/hooks.json`, the skills (`skills/<name>` in the Claude Code copy, `skills/tm-<name>` in the Codex copy) and the test files other than `tests/handoff-checks.test.js` differ more. There are smaller differences in `hook-session-start.js`, `hook-commit-start.js`, `hook-pause-watch.js`, `memory.js`, `lib/paths.js` and `lib/store.js`. When you change one of these, check whether the other copy needs the same change.
+The other files differ on purpose. Host-specific code is in `scripts/lib/host.js`, which the Codex and Antigravity copies each have, and in the lines of their `scripts/trailmark.js` marked "Codex:" or "Antigravity:". `scripts/lib/transcript.js`, the hooks file (`hooks/hooks.json`, or `hooks.json` at the plugin root in the Antigravity copy), the skills (`skills/<name>` in the Claude Code copy, `skills/tm-<name>` in the other two) and the test files other than `tests/handoff-checks.test.js` differ more. There are smaller differences in `hook-session-start.js`, `hook-commit-start.js`, `hook-pause-watch.js`, `memory.js`, `lib/paths.js` and `lib/store.js`. When you change one of these, check whether the other copies need the same change.
 
 ## Sending a change
 
 - Keep each pull request to one change, with a test that fails without it.
-- Leave the version and the CHANGELOG alone: the maintainer raises the version and writes the CHANGELOG entry at the release step, for all the changes since the last release. (The plugin directory picks up a new version only when the number in `plugin.json` changes.) The Codex copy has its version in both `plugins/trailmark-codex/plugin.json` and `plugins/trailmark-codex/.codex-plugin/plugin.json`.
-- Run `claude plugin validate .`, `claude plugin validate plugins/trailmark` and `claude plugin validate plugins/trailmark-codex`.
+- Leave the version and the CHANGELOG alone: the maintainer raises the version and writes the CHANGELOG entry at the release step, for all the changes since the last release. (The plugin directory picks up a new version only when the number in `plugin.json` changes.) The Codex copy has its version in both `plugins/trailmark-codex/plugin.json` and `plugins/trailmark-codex/.codex-plugin/plugin.json`. The Antigravity copy has its version in `plugins/trailmark-antigravity/.antigravity-plugin/plugin.json`.
+- Run `claude plugin validate .`, `claude plugin validate plugins/trailmark` and `claude plugin validate plugins/trailmark-codex`. With Antigravity's `agy` installed, also run `agy plugin validate --strict plugins/trailmark-antigravity`.
 - Regenerate `SHA256SUMS` from the repository root, after your change is staged or committed so that `git ls-files` lists every file:
 
   ```text

@@ -14,6 +14,48 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
+## 2026-11-28: An output shape change missed the shared test's adapter
+
+- What went wrong: security-1's fix moved the launcher's user warning into `metadata.user_markdown`. The new tests passed with `--only`, but `--sums --quick` then failed 5 handoff-checks tests in the Antigravity copy, so the batch was redone.
+- Why: the readers of `translateHookOutput`'s answer were looked for in scripts only. `hookAnswer` in the shared `handoff-checks.test.js` reads that shape too.
+- Rule going forward: before changing what a function returns, grep every reader of the shape, tests and test adapters included, and run the tests that use them with `--only` before the full check.
+- Status: open
+
+## 2026-11-28: A cleanup command with an unguarded rm -rf $VAR was blocked
+
+- What went wrong: a one-shot proof command ended with `rm -rf $R/$d` in a loop. Claude Code's safety check refused the whole command, since an empty variable would make it a removal at the root, so the proof had to be run again.
+- Why: the cleanup was written as a plain variable path, though the folders to remove were known from a listing taken in the same command.
+- Rule going forward: every `rm -rf` with a variable in its path uses `"${VAR:?}"` for each variable, or a literal absolute path.
+- Status: open
+
+## 2026-11-28: A reviewer's failing runs pruned older release-check output
+
+- What went wrong: the round 2 security reviewer ran seven deliberately failing `--only` runs, and `release-check.sh`'s retention (the 20 newest failed and 20 newest passing runs) deleted 11 older run folders under `E:/DevTemp/trailmark-release-check`.
+- Why: the brief told the reviewer to clear its own temp folder, but not that its runs share the release check's output folder and its retention count.
+- Rule going forward: a review brief that has the reviewer run failing tests says that run folders under the release check's output are shared and pruned by count, and asks the reviewer to name any it needs kept before it starts.
+- Status: open
+
+## 2026-11-28: An inline node -e with escaped quotes found its old text 0 times
+
+- What went wrong: an exact-pair edit written inline as `node -e "..."` in the Bash tool matched its old text 0 times, because the shell ate a level of the escaping around `B's`. The script's own count check stopped it before it wrote anything, so it only needed a redo.
+- Why: CLAUDE.md "Windows notes" already says an inline command loses backslashes and the script belongs in a file, and it was not followed for a one-line change.
+- Rule going forward: any edit script with quotes or backslashes in its text goes in a scratch file, even a one-line one.
+- Status: open
+
+## 2026-11-28: A claim about one function was made without reading its caller
+
+- What went wrong: the report said the milestone notes never reach an Antigravity session, because `translateHookOutput` returns `{}` for `milestone`. The user pointed out that `hookMode` (`trailmark.js` lines 428-437) queues the hook's `additionalContext` for the next PreInvocation before that line runs; only a `systemMessage` is not queued.
+- Why: the claim was read off one function, and its CONFIRMED label covered only what that function returns, not what reaches the session.
+- Rule going forward: a claim about what reaches the user or the model follows the output from the hook's call site to where the host receives it, and its label says which part was read.
+- Status: open
+
+## 2026-11-28: A handoff's proposed test adapter covered one reader of seventeen
+
+- What went wrong: HANDOFF_REPORT.md section 6.4 said that changing `start()` in the shared `handoff-checks.test.js` would fit it to the Antigravity copy. The baseline run (76 of 241 failed) showed 72 failures at the `init --force` line of `sandbox()`, one at the hooks-file path, one at a source-text match and one at an agent-name regex; `hookSpecificOutput` is read directly in 14 places besides `start()`.
+- Why: the proposal was written from the code, not from a run of the copy it was for.
+- Rule going forward: before building on a handoff's fix for failing tests, run the failing suite and group the failures by the line they stop at (`grep -oE 'test.js:[0-9]+' only.tap | sort | uniq -c`); fix by cause, not by test name.
+- Status: open
+
 ## 2026-11-25: A bot's edit of the PR body ran the gate and replaced a running review's pending status
 
 - What went wrong: on PR 153 (d3fdbb3) and PR 158 (7d4420b) the gate read "no finished review" twice while the review ran, and on PR 137 (b0fa019, observe mode) five times. Each read was taken as the review's result until its own verdict came.

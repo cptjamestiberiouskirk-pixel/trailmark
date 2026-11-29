@@ -292,11 +292,12 @@ summary() {
   [ -n "$KEEP" ] && echo "Output kept (full TAP, and the folders failed tests kept): $(shown "$KEEP")"
   return 0
 }
-HC=(plugins/trailmark/tests/handoff-checks.test.js plugins/trailmark-codex/tests/handoff-checks.test.js)
+HC=(plugins/trailmark/tests/handoff-checks.test.js plugins/trailmark-codex/tests/handoff-checks.test.js plugins/trailmark-antigravity/tests/handoff-checks.test.js)
 # Each copy's other test files (CI picks them the same way).
-TCC=(); TCX=()
+TCC=(); TCX=(); TAG=()
 for f in plugins/trailmark/tests/*.test.js; do [ "${f##*/}" = handoff-checks.test.js ] || TCC+=("$f"); done
 for f in plugins/trailmark-codex/tests/*.test.js; do [ "${f##*/}" = handoff-checks.test.js ] || TCX+=("$f"); done
+for f in plugins/trailmark-antigravity/tests/*.test.js; do [ "${f##*/}" = handoff-checks.test.js ] || TAG+=("$f"); done
 # Two files at a time in each trailmark suite, and in --only across every
 # file. Measured 2026-11-06 on 16 cores (dev/release-state.md, "Faster local
 # checks"): all files at once took 4.5 min but one full check in two failed a
@@ -308,7 +309,7 @@ AT_ONCE=2
 # --only: the one suite file or the matching tests, and nothing else.
 if [ -n "$ONLY" ]; then
   if [ -f "$ONLY" ]; then start_suite "--only $ONLY" only "$ONLY"
-  else start_suite "--only (tests named like /$ONLY/, every test file)" only --test-concurrency=$AT_ONCE --test-name-pattern="$ONLY" "${HC[@]}" ${TCC[@]+"${TCC[@]}"} ${TCX[@]+"${TCX[@]}"}; fi
+  else start_suite "--only (tests named like /$ONLY/, every test file)" only --test-concurrency=$AT_ONCE --test-name-pattern="$ONLY" "${HC[@]}" ${TCC[@]+"${TCC[@]}"} ${TCX[@]+"${TCX[@]}"} ${TAG[@]+"${TAG[@]}"}; fi
   finish_suites
   summary
   exit $FAILED
@@ -366,7 +367,10 @@ else record FAIL "LESSONS.md format: $(head -1 <<<"$out" | cut -c1-90)"; fi
 # The shared-file list is read from CI, so the two can't drift apart.
 SHARED="$(sed -n 's/^ *for f in \(.*\); do$/\1/p' .github/workflows/tests.yml | head -1)"
 bad=''
-for f in $SHARED; do cmp -s "plugins/trailmark/$f" "plugins/trailmark-codex/$f" || bad="$bad $f"; done
+for f in $SHARED; do
+  cmp -s "plugins/trailmark/$f" "plugins/trailmark-codex/$f" || bad="$bad codex:$f"
+  cmp -s "plugins/trailmark/$f" "plugins/trailmark-antigravity/$f" || bad="$bad antigravity:$f"
+done
 [ -z "$SHARED" ] && record FAIL 'shared-file list not found in tests.yml' \
   || { [ -z "$bad" ] && record PASS "shared files identical ($(echo $SHARED | wc -w))" || record FAIL "shared files differ:$bad"; }
 
@@ -378,17 +382,18 @@ else
   record FAIL "workflow timeouts: ${why:-no fault line; last line: $(tail -1 <<<"$out")}"
 fi
 
-for c in trailmark trailmark-codex; do
+for c in trailmark trailmark-codex trailmark-antigravity; do
   out="$(node plugins/$c/scripts/trailmark.js --sandbox-check 2>&1)"; rc=$?
   if [ $rc -ne 0 ]; then record FAIL "$c sandbox check"
   elif grep -q WARN <<<"$out"; then record WARN "$c sandbox check: $(grep -m1 WARN <<<"$out" | sed 's/^ *WARN *//' | cut -c1-90)"
   else record PASS "$c sandbox check"; fi
 done
 
-start_suite 'handoff-checks (both copies)' handoff-checks "${HC[@]}"
+start_suite 'handoff-checks (all copies)' handoff-checks "${HC[@]}"
 if [ "$QUICK" = 0 ]; then
   start_suite "trailmark tests (Claude Code, ${#TCC[@]} files)" trailmark-claude-code --test-concurrency=$AT_ONCE ${TCC[@]+"${TCC[@]}"}
   start_suite "trailmark tests (Codex, ${#TCX[@]} files)" trailmark-codex --test-concurrency=$AT_ONCE ${TCX[@]+"${TCX[@]}"}
+  start_suite "trailmark tests (Antigravity, ${#TAG[@]} files)" trailmark-antigravity --test-concurrency=$AT_ONCE ${TAG[@]+"${TAG[@]}"}
 fi
 finish_suites
 [ "$QUICK" = 1 ] && record SKIP 'trailmark test suites (--quick)'
@@ -397,6 +402,9 @@ if command -v claude >/dev/null 2>&1; then
   v=1; for d in . plugins/trailmark plugins/trailmark-codex; do claude plugin validate --strict "$d" >/dev/null 2>&1 || v=0; done
   [ $v = 1 ] && record PASS 'claude plugin validate --strict (3 manifests)' || record FAIL 'claude plugin validate --strict'
 else record SKIP 'claude plugin validate (claude not on PATH)'; fi
+if command -v agy >/dev/null 2>&1; then
+  agy plugin validate --strict plugins/trailmark-antigravity >/dev/null 2>&1 && record PASS 'agy plugin validate --strict (Antigravity copy)' || record FAIL 'agy plugin validate --strict (Antigravity copy)'
+else record SKIP 'agy plugin validate (agy not on PATH)'; fi
 
 if [ -n "$ZIPDIR" ]; then build_zip; fi
 
