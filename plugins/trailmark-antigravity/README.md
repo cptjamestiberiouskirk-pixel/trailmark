@@ -28,7 +28,7 @@ You need Node.js 22.23.4, 24.22.1 or 26.12.1 (or later on those release lines), 
    agy plugin install ./plugins/trailmark-antigravity
    ```
 
-   You can verify the plugin layout before installing with `agy plugin validate --strict ./plugins/trailmark-antigravity`.
+   You can verify the plugin layout before installing with `agy plugin validate --strict ./plugins/trailmark-antigravity`. On Windows, `agy plugin install` (1.5.19) sometimes stops with `Access is denied` while it renames a folder under `~/.gemini/config/plugins/.install-<id>/`. Remove the leftover folder and run the install again: in pwsh, `Remove-Item -Recurse -Force ~/.gemini/config/plugins/.install-*`.
 
 2. **Writes to the memory folder (Antigravity terminal sandbox).** Trailmark stores each repo's handoff in Claude Code's shared memory folder under `~/.claude/projects/<project>/memory/`, which is outside the workspace. Antigravity's terminal sandbox blocks writes outside the workspace by default, so checkpoints, parks, notes and searches ask for non-workspace file access approval (`BypassSandbox`) when running the launcher. Approving each write prompt keeps write access limited to the launcher command you can see.
 
@@ -95,7 +95,7 @@ The handoff lives in Claude Code's shared memory folder for the repo under `~/.c
 
 The daily log in `notes/` records events (conversation starts, commits, merges, refused handoff writes) and no prompt or reply text. Each day's file is deleted after 90 days (`"notesKeepDays"`), and `"notes": false` in `.jbmem.json` turns it off.
 
-Outside the memory folder, the `transcript` command reads only this conversation's transcript under `~/.gemini/antigravity*/brain` (never Claude Code or Codex transcripts), and this copy writes no `PLUGIN_DATA` shape log.
+Outside the memory folder, the `transcript` command reads only this conversation's own folder under Antigravity's brain folders (`$ANTIGRAVITY_HOME/brain`, default `~/.gemini/antigravity/brain`, and any `~/.gemini/antigravity*/brain`; under the sandbox only `$ANTIGRAVITY_HOME/brain` is found yet), never Claude Code or Codex transcripts. This copy writes no `PLUGIN_DATA` shape log.
 
 ## Event gaps and how it differs from the Claude Code plugin
 
@@ -106,13 +106,14 @@ Outside the memory folder, the `transcript` command reads only this conversation
 | Setup | `trailmark:memory-setup` creates the folder | Set the repo up from Claude Code, or run `init --force` with `JBMEM_ANTIGRAVITY_INIT=1` for an Antigravity-only repo (Install, step 4) |
 | Finding trailmark.js | `${CLAUDE_PLUGIN_ROOT}` in skills | The session-start note includes a `Launcher:` line with the full path and session ID, and the skills use those |
 | Writing text | Heredoc, or a drop file in PowerShell | Always a drop file in the memory folder (`incoming-handoff-<session id>.md`, `incoming-park-...`, `incoming-note-...`, `incoming-search-...`), then `--from` |
-| Milestone reminders (`PostToolUse`) | Injected immediately on `PostToolUse` | Antigravity's `PostToolUse` cannot inject steps and receives no tool output or exit code (only an optional `error`). The hook logs the commit and queues the reminder inside the memory folder; the next `PreInvocation` hook drains and injects it |
+| Milestone reminders (`PostToolUse`) | Injected immediately on `PostToolUse` | Antigravity's `PostToolUse` cannot inject steps and receives no tool output or exit code (only an optional `error`). The hook logs the commit and queues the reminder inside the memory folder; the next `PreInvocation` hook drains and injects it. Each conversation keeps the 6 newest notes, and a note not shown within 30 minutes is dropped. A sandbox refusal while the hook logs is queued as a fixed note, without its path |
 | Pre-compaction (`PreCompact`) | Saves a git-state snapshot before compaction | Not available: Antigravity has no compaction hook event. Run `/tm-checkpoint` before compacting a long conversation, or `/tm-recall` afterwards |
 | Context watch | Asks for a checkpoint as context nears Claude Code's auto-compaction point | Not available: reads Claude Code's transcript format (not ported to Codex either) |
 | Pause watch | Fires on `UserPromptSubmit` | Fires on `PreInvocation`, checking `lastUserInput` at most once per new input |
 | Subagent results | Reminder after a subagent finishes | None: tool hooks match `run_command` only |
 | Missing `workspacePaths` | Uses hook payload `cwd` | Plugin hooks run with their process cwd at the plugin folder. If `workspacePaths` is missing or empty, the hook exits 0 with valid JSON (`{}` or `{"decision":"allow"}` on `PreToolUse`) and never falls back to `process.cwd()` |
 | Commit sweep | Clears a stalled record once the same thread finishes a later commit | Holds the sweep until its 11 minutes pass, since Antigravity gives no subagent ID |
+| Warnings meant for you | Sent as `systemMessage`, shown to you only | Sent in `metadata.user_markdown`, which Antigravity's hooks documentation says the app shows to you and never to the model. Not yet checked in a running Antigravity |
 
 ## Tests
 

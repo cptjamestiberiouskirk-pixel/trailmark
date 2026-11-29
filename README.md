@@ -100,7 +100,7 @@ Coming from jb-memory, Trailmark's name before 0.5.0? Run `node tools/migrate-fr
 
 ### Updating and uninstalling
 
-[MANUAL.md](MANUAL.md) covers both for Claude Code and for Codex: section 12 for updating and section 14 for uninstalling. Neither deletes your notes.
+[MANUAL.md](MANUAL.md) covers both for Claude Code, Codex and Antigravity: section 12 for updating and section 14 for uninstalling. Neither deletes your notes.
 
 ## Quick start
 

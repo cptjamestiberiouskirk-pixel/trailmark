@@ -30,7 +30,7 @@ You need Node.js 24.22.1 or later (22.23.4 or 26.12.1 on those release lines), t
 
    Restart the ChatGPT desktop app, open the Plugins directory, choose the **trailmark-codex** marketplace and install the plugin. Newer Codex CLIs can install it instead with `codex plugin add trailmark-codex@trailmark-codex`. With Codex 0.169 on Windows, the app (after a restart) and `codex exec` ran its hooks installed that way.
 
-2. **Trust the hooks.** Codex runs a plugin's hooks only after you review and trust them, and again after any change to them. Each hook should read `node -e "...PLUGIN_ROOT..." trailmark --hook <name>`. In the Codex CLI, `/hooks` lists them.
+2. **Trust the hooks.** Codex runs a plugin's hooks only after you review and trust them, and again after any change to them. Each hook should read `node -e "...PLUGIN_ROOT..." trailmark --hook <name>`. In the Codex CLI, `/hooks` lists them. In the ChatGPT app they are under Settings, Hooks configuration, where you can also trust them when the app doesn't ask.
 
 3. **Writes to the memory folder.** A checkpoint writes the handoff in Claude Code's memory folder for the repo, which is outside the workspace, so Codex asks you to approve each checkpoint write (the skills retry a refused write with escalated permissions, which is what makes Codex ask). Parking an idea, a note and a search ask too: each first saves its text in a file in that folder. That's the default and the safer choice: the approval shows the command, so you can see it's the launcher writing.
 
@@ -71,7 +71,7 @@ You need Node.js 24.22.1 or later (22.23.4 or 26.12.1 on those release lines), t
 
 ## Updating
 
-Replace the release folder's contents with the new release, keeping the same path. Restart the ChatGPT app, open Plugins and choose Upgrade for trailmark-codex when it is offered. Codex runs its own cached copy until then. Trust the hooks again when Codex asks.
+Replace the release folder's contents with the new release, keeping the same path. Restart the ChatGPT app, open Plugins and choose Upgrade for trailmark-codex when it is offered. Codex runs its own cached copy until then. Then open the app's Settings, then Hooks configuration, and trust each hook again. Don't wait for the app to ask: on Windows, after a reinstall from the CLI (`codex plugin remove`, then `codex plugin add`), it didn't.
 
 ## Uninstalling
 
