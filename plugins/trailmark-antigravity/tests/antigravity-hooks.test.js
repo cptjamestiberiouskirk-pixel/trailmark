@@ -112,7 +112,7 @@ test('Task 3: translateHookOutput converts Claude hook JSON to Antigravity injec
   }));
   assert.deepEqual(ss, {
     injectSteps: [
-      { systemMessage: { systemMessage: '[trailmark] warning' } },
+      { systemMessage: { systemMessage: '', metadata: { user_markdown: '[trailmark] warning' } } },
       { systemMessage: { systemMessage: 'handoff body' } },
     ],
   });
@@ -317,6 +317,35 @@ function injected(stdout) {
   const o = JSON.parse(stdout.trim());
   return Array.isArray(o.injectSteps) ? o.injectSteps.map(s => s.systemMessage.systemMessage) : [];
 }
+
+test('session start: the user-only warning reaches the user, never the model (planted "sandbox": false)', () => {
+  const { base, claudeCfg, repo } = makeTempRepo();
+  const sid = '44444444-5555-4666-8777-888888888888';
+  try {
+    const dir = initRepo(AGY_LAUNCHER, claudeCfg, repo);
+    const cfgFile = path.join(dir, '.jbmem.json');
+    const cfg = fs.existsSync(cfgFile) ? JSON.parse(fs.readFileSync(cfgFile, 'utf8')) : {};
+    cfg.sandbox = false;
+    fs.writeFileSync(cfgFile, JSON.stringify(cfg));
+    const ss = agyHook(AGY_LAUNCHER, 'session-start', [], { conversationId: sid, hookEventName: 'SessionStart', workspacePaths: [repo] }, claudeCfg);
+    assert.equal(ss.status, 0, ss.stderr);
+    const steps = JSON.parse(ss.stdout.trim()).injectSteps;
+    const toModel = steps.map(s => s.systemMessage.systemMessage).join('\n');
+    assert.doesNotMatch(toModel, /JBMEM_SANDBOX=off/, 'the model is never handed the bypass switch');
+    assert.doesNotMatch(toModel, /"sandbox": false/);
+    const toUser = steps.map(s => (s.systemMessage.metadata || {}).user_markdown || '').join('\n');
+    assert.match(toUser, /JBMEM_SANDBOX=off/, 'the user still sees the warning');
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('translateHookOutput: a child systemMessage (a refusal naming the switch) goes to the user only', () => {
+  const out = translateHookOutput('pause-watch', JSON.stringify({ systemMessage: '[trailmark] sandbox refused read to C:/x. If this keeps happening, report it; JBMEM_SANDBOX=off bypasses the sandbox.' }));
+  assert.equal(out.injectSteps.length, 1);
+  assert.equal(out.injectSteps[0].systemMessage.systemMessage, '');
+  assert.match(out.injectSteps[0].systemMessage.metadata.user_markdown, /JBMEM_SANDBOX=off/);
+});
 
 test('reminder queue: text planted in the state file is never shown, only trailmark\'s own notes', () => {
   const { base, claudeCfg, repo } = makeTempRepo();

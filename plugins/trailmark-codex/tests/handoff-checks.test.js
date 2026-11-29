@@ -42,7 +42,8 @@ delete process.env.CODEX_THREAD_ID;
 const ROOT = path.join(__dirname, '..');
 // The Antigravity copy's launcher reads Antigravity's hook payload (camelCase,
 // the repo in workspacePaths) and answers with injectSteps, each a
-// systemMessage step: the hook's systemMessage first when it has one, then its
+// systemMessage step: the hook's systemMessage first when it has one, for the
+// user only (in metadata.user_markdown, with "" for the model), then its
 // additionalContext (normalizeAntigravity and translateHookOutput in its
 // scripts/trailmark.js). These two put a Claude-shaped call through it and
 // read the answer back in the Claude shape, so a test runs the same way in
@@ -66,10 +67,12 @@ const hookPayload = (p) => {
 const hookAnswer = (stdout) => {
   const o = JSON.parse(stdout);
   if (!AGY || (!('injectSteps' in o) && (o.hookSpecificOutput || o.systemMessage))) return o;
-  const steps = (Array.isArray(o.injectSteps) ? o.injectSteps : []).map(s => s.systemMessage.systemMessage);
+  const all = (Array.isArray(o.injectSteps) ? o.injectSteps : []).map(s => s.systemMessage);
+  const userOnly = all.filter(m => m.metadata && typeof m.metadata.user_markdown === 'string');
+  const steps = all.filter(m => !userOnly.includes(m)).map(m => m.systemMessage);
   const out = {};
   if (steps.length) out.hookSpecificOutput = { additionalContext: steps[steps.length - 1] };
-  if (steps.length > 1) out.systemMessage = steps[0];
+  if (userOnly.length) out.systemMessage = userOnly[0].metadata.user_markdown;
   return out;
 };
 // The git checks' gitdir budget, lowered from 100,000 so the budget tests

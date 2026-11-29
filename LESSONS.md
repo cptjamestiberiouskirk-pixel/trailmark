@@ -14,6 +14,13 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
+## 2026-11-28: An output shape change missed the shared test's adapter
+
+- What went wrong: security-1's fix moved the launcher's user warning into `metadata.user_markdown`. The new tests passed with `--only`, but `--sums --quick` then failed 5 handoff-checks tests in the Antigravity copy, so the batch was redone.
+- Why: the readers of `translateHookOutput`'s answer were looked for in scripts only. `hookAnswer` in the shared `handoff-checks.test.js` reads that shape too.
+- Rule going forward: before changing what a function returns, grep every reader of the shape, tests and test adapters included, and run the tests that use them with `--only` before the full check.
+- Status: open
+
 ## 2026-11-28: A cleanup command with an unguarded rm -rf $VAR was blocked
 
 - What went wrong: a one-shot proof command ended with `rm -rf $R/$d` in a loop. Claude Code's safety check refused the whole command, since an empty variable would make it a removal at the root, so the proof had to be run again.

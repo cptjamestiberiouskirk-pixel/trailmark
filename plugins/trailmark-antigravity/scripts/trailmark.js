@@ -273,8 +273,9 @@ function normalizeAntigravity(p, hookName = '') {
 
   const tp = typeof p.transcriptPath === 'string' ? p.transcriptPath : (typeof p.transcript_path === 'string' ? p.transcript_path : '');
   // Antigravity never writes a transcript into Claude Code's projects folder,
-  // and a path there would pick that project's memory folder (paths.js
-  // findMemoryDir, sessionHome), so one there is dropped.
+  // so a path there is dropped. This copy's paths.js no longer picks a memory
+  // folder from it; the drop keeps another project's transcript out of what
+  // session-start records.
   if (tp && tp.length < 4096 && !NET_PATH.test(tp) && !NET_PATH.test(path.resolve(tp))
     && !S.inside(path.resolve(projectsRoot()), path.resolve(tp))) out.transcript_path = tp;
 
@@ -330,8 +331,12 @@ function translateHookOutput(name, rawStdout) {
   const parsed = parseChildJson(rawStdout);
   if (!parsed) return {};
   const steps = [];
+  // A child's systemMessage is the warning Claude Code and Codex show the
+  // user only, and it can name the sandbox switch (a planted `"sandbox":
+  // false`, or hookio's refusal). Antigravity shows `metadata.user_markdown`
+  // to the user and sends the model only the outer text, left empty here.
   if (typeof parsed.systemMessage === 'string' && parsed.systemMessage.trim()) {
-    steps.push({ systemMessage: { systemMessage: parsed.systemMessage } });
+    steps.push({ systemMessage: { systemMessage: '', metadata: { user_markdown: parsed.systemMessage } } });
   }
   const add = parsed.hookSpecificOutput && typeof parsed.hookSpecificOutput.additionalContext === 'string'
     ? parsed.hookSpecificOutput.additionalContext
