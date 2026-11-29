@@ -13,8 +13,28 @@ const FIXTURES = path.join(__dirname, 'fixtures');
 const { normalizeAntigravity, translateHookOutput, emptyHookJson } = require('../scripts/trailmark');
 const S = require('../scripts/lib/store');
 
-function readFixture(name) {
+// The fixtures are payloads captured from Antigravity on Windows, so their
+// paths are Windows paths (`E:\TestRepo\project`). Off Windows such a path is
+// not absolute, so normalizeAntigravity rightly answers _noWorkspace for it
+// (pinned in the first test). There, readFixture gives the three path fields
+// their POSIX form (`/TestRepo/project`); on Windows it returns the file as
+// captured, so every Windows assertion below reads the same as before.
+const IS_WIN = process.platform === 'win32';
+const WS = IS_WIN ? 'E:\\TestRepo\\project' : '/TestRepo/project';
+
+function hostPath(p) {
+  return IS_WIN || typeof p !== 'string' ? p : p.replace(/^[A-Za-z]:\\/, '/').replace(/\\/g, '/');
+}
+
+function readRawFixture(name) {
   return JSON.parse(fs.readFileSync(path.join(FIXTURES, name), 'utf8'));
+}
+
+function readFixture(name) {
+  const p = readRawFixture(name);
+  for (const k of ['cwd', 'transcriptPath']) if (k in p) p[k] = hostPath(p[k]);
+  if (Array.isArray(p.workspacePaths)) p.workspacePaths = p.workspacePaths.map(hostPath);
+  return p;
 }
 
 function runNode(script, args, { cwd, env = {}, input } = {}) {
@@ -49,10 +69,17 @@ function makeTempRepo() {
 }
 
 test('Task 3: normalizeAntigravity maps all 6 captured fixture shapes', () => {
+  // The fixture as captured: a workspace on Windows, and none elsewhere, where
+  // a drive path is not absolute.
+  const raw = normalizeAntigravity(readRawFixture('session-start.json'), 'session-start');
+  assert.equal(raw._noWorkspace, IS_WIN ? undefined : true);
+  if (IS_WIN) assert.deepEqual(readFixture('session-start.json'), readRawFixture('session-start.json'), 'Windows reads the capture unchanged');
+  assert.ok(path.isAbsolute(WS), WS);
+
   const ss = normalizeAntigravity(readFixture('session-start.json'), 'session-start');
   assert.equal(ss._noWorkspace, undefined);
   assert.equal(ss.session_id, '11111111-2222-4333-8444-555555555555');
-  assert.equal(ss.cwd, 'E:\\TestRepo\\project');
+  assert.equal(ss.cwd, IS_WIN ? 'E:\\TestRepo\\project' : '/TestRepo/project');
   assert.equal(ss.hook_event_name, 'SessionStart');
   assert.equal(ss.lastUserInput, 'Check repository status');
   assert.ok(ss.transcript_path.endsWith('transcript_full.jsonl'));
@@ -89,7 +116,7 @@ test('Task 3: normalizeAntigravity handles IsDaemon, optional Cwd, and rejects h
   base.toolCall.args.Cwd = 'sub/dir';
   const norm = normalizeAntigravity(base, 'commit-start');
   assert.equal(norm.tool_input.run_in_background, true);
-  assert.equal(norm.codex_workdir, path.resolve('E:\\TestRepo\\project', 'sub/dir'));
+  assert.equal(norm.codex_workdir, IS_WIN ? path.resolve('E:\\TestRepo\\project', 'sub/dir') : '/TestRepo/project/sub/dir');
 
   // Hostile UNC workspacePaths rejected as _noWorkspace.
   const unc = readFixture('session-start.json');
@@ -101,8 +128,11 @@ test('Task 3: normalizeAntigravity handles IsDaemon, optional Cwd, and rejects h
   hostile.transcriptPath = '\\\\evil-host\\share\\transcript.jsonl';
   hostile.toolCall.args.Cwd = '\\\\evil-host\\share\\dir';
   const out = normalizeAntigravity(hostile, 'commit-start');
+  assert.equal(out._noWorkspace, undefined, 'the workspace itself is accepted, so the drops below are the paths\' own');
   assert.equal(out.transcript_path, undefined);
-  assert.equal(out.codex_workdir, undefined);
+  // Off Windows a backslash is part of a name, not a network path: that Cwd is
+  // a folder inside the workspace, and it is kept there.
+  assert.equal(out.codex_workdir, IS_WIN ? undefined : '/TestRepo/project/\\\\evil-host\\share\\dir');
 });
 
 test('Task 3: translateHookOutput converts Claude hook JSON to Antigravity injectSteps / allow / {}', () => {

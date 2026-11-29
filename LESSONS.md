@@ -14,6 +14,20 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
+## 2026-11-29: Step times went into the notes before a script printed them
+
+- What went wrong: the RS-T-agyposixfixtures notes gave each CI step's time, worked out by hand from the API's start and end times. A `jq` run made after the edit printed the same nine pairs, so nothing was wrong, but the order was.
+- Why: the times looked like simple subtraction, so the print was skipped.
+- Rule going forward: none new. "Writing code and docs" step 15 names counts and lists; a duration is the same kind of figure, so it goes in after the command that prints it, never before.
+- Status: open
+
+## 2026-11-29: ChatGPT Desktop did not ask to trust the hooks again after a CLI reinstall
+
+- What went wrong: after `codex plugin remove` and `codex plugin add` of trailmark-codex, ChatGPT Desktop did not ask to trust the hooks again. The user had to open its Settings, Hooks configuration, and trust each hook by hand (CONFIRMED by the user on 2026-11-29, not re-run here). `MANUAL.md` section 12 step 4 and `plugins/trailmark-codex/README.md` "Updating" say "Trust the hooks again when Codex asks", so a user following them waits for a prompt that may not come.
+- Why: the docs were written from the app's Upgrade path, where Codex asks; the CLI reinstall path was not tried.
+- Rule going forward: a doc step that waits for a host prompt names where to do it by hand when the prompt does not come, and each install or update path the docs offer is tried in the host before the step says the host asks. The doc fix is RS-D-codexretrust, for the next docs PR.
+- Status: open
+
 ## 2026-11-28: An output shape change missed the shared test's adapter
 
 - What went wrong: security-1's fix moved the launcher's user warning into `metadata.user_markdown`. The new tests passed with `--only`, but `--sums --quick` then failed 5 handoff-checks tests in the Antigravity copy, so the batch was redone.
