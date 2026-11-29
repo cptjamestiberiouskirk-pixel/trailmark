@@ -1,0 +1,20 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "trailmark-antigravity",
+  "displayName": "Trailmark",
+  "description": "Gives Antigravity a memory for each project. A short handoff note keeps track of where the work stands and what to do next. It is updated after commits and PR merges and given to every new conversation, so you don't have to explain the project again each time. Two conversations working at once can't overwrite each other's notes. Turn it on per repo. If you also use Claude Code or Codex with Trailmark, all share the same note for that repo.",
+  "version": "0.6.3",
+  "logo": "icon.png",
+  "author": {
+    "name": "Jim Burke"
+  },
+  "homepage": "https://github.com/cptjamestiberiouskirk-pixel/trailmark",
+  "repository": "https://github.com/cptjamestiberiouskirk-pixel/trailmark",
+  "license": "MIT",
+  "keywords": [
+    "memory",
+    "handoff",
+    "session",
+    "checkpoint"
+  ]
+}

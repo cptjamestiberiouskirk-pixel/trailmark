@@ -1,6 +1,6 @@
 # Security
 
-Trailmark runs code as you at every Claude Code session start and compaction, and after every tool call and prompt. The Codex copy does the same at every Codex chat start and compaction, around every shell command, and at every prompt. This file says what that code can and can't do, what it trusts, and what's left to you.
+Trailmark runs code as you at every Claude Code session start and compaction, and after every tool call and prompt. The Codex copy does the same at every Codex chat start and compaction, around every shell command, and at every prompt. The Antigravity copy runs at every Antigravity conversation start, around every `run_command` call, and before each model invocation (`PreInvocation`). This file says what that code can and can't do, what it trusts, and what's left to you.
 
 The short version: the part that writes runs under Node's permission model and can write only in the repo's memory folder. git runs with every repo setting that could start a program switched off, and is kept away from network shares. Nothing in the release makes network requests. The limits that remain are listed under "Known limits".
 
@@ -17,16 +17,16 @@ Every hook and skill command enters through `plugins/trailmark/scripts/trailmark
 | Right | Granted |
 |---|---|
 | Write | The repo's memory folder only |
-| Read | The plugin folder and the memory folder, plus Claude Code's projects folder for the transcript command (in the Codex copy, Codex's `sessions` and `archived_sessions` folders instead) |
+| Read | The plugin folder and the memory folder, plus Claude Code's projects folder for the transcript command (in the Codex copy, Codex's `sessions` and `archived_sessions` folders instead; in the Antigravity copy, Antigravity's brain folders (`~/.gemini/antigravity*/brain`, or `$ANTIGRAVITY_HOME/brain`) instead) |
 | Child processes, worker threads, native addons, WASI | None |
 
-The launcher itself writes only these, outside the sandbox. At `init` it makes the repo's project folder in Claude Code's projects folder, or a memory folder set somewhere else, so the grant can name a folder that exists. After a command given a drop file (`--from`) exits 0 in a repo set up for Trailmark, it deletes that drop file in the memory folder, when the file is named for that command and, where its name holds a session ID and the command names a session, for that session. `--sandbox-check` makes a folder in the system temp folder for its test writes and removes it. The Codex copy's launcher also makes the plugin's data folder (`PLUGIN_DATA`) if it is missing and writes `payload-shapes.log` there, and `tool-result-dump.txt` after you create `dump-next-tool-result` to ask for one, and then removes that request file.
+The launcher itself writes only these, outside the sandbox. At `init` it makes the repo's project folder in Claude Code's projects folder, or a memory folder set somewhere else, so the grant can name a folder that exists. After a command given a drop file (`--from`) exits 0 in a repo set up for Trailmark, it deletes that drop file in the memory folder, when the file is named for that command and, where its name holds a session ID and the command names a session, for that session. `--sandbox-check` makes a folder in the system temp folder for its test writes and removes it. The Codex copy's launcher also makes the plugin's data folder (`PLUGIN_DATA`) if it is missing and writes `payload-shapes.log` there, and `tool-result-dump.txt` after you create `dump-next-tool-result` to ask for one, and then removes that request file. The Antigravity copy omits Codex's unsandboxed `PLUGIN_DATA` shape logger (`payload-shapes.log` and `tool-result-dump.txt`) and keeps its queued milestone reminders and `PreInvocation` input marker inside the repo's memory folder through the sandboxed writer (`memory.js` and `store.js`).
 
 `node plugins/trailmark/scripts/trailmark.js --sandbox-check` proves this on the current machine, and the installers refuse to install when it fails. Node calls its permission model a seat belt. It stops trusted code from touching the wrong files, and it doesn't promise to contain malicious code. It also follows a symbolic link out of a granted folder.
 
 ### What the sandbox is, and what it needs
 
-"The sandbox" in Trailmark's docs is this permission model (`node --permission`). It is part of Node.js, so it needs Node and nothing else: no Windows Sandbox, no WSL, no container and no extra package, on Windows, macOS or Linux. The same check runs on all three, and CI runs it there with Node 22, 24 and 26 for both copies. Codex has a separate sandbox of its own, which decides where the agent's commands may write ("Codex write access" below); the docs call it "Codex's sandbox".
+"The sandbox" in Trailmark's docs is this permission model (`node --permission`). It is part of Node.js, so it needs Node and nothing else: no Windows Sandbox, no WSL, no container and no extra package, on Windows, macOS or Linux. The same check runs on all three, and CI runs it there with Node 22, 24 and 26 for all three copies. Codex has a separate sandbox of its own, which decides where the agent's commands may write ("Codex write access" below); the docs call it "Codex's sandbox". Antigravity also has a terminal sandbox that blocks writes outside the workspace unless approved ("Antigravity write access" below).
 
 What the release relies on, and what the installers do about each:
 
@@ -36,6 +36,7 @@ What the release relies on, and what the installers do about each:
 | git (optional) | Commit and branch facts | Warn without it. Trailmark then logs no commits and shows no branch |
 | Claude Code 2.1.304 or later | The Claude Code plugin, and the `claude` command the installers run | Stop without `claude`. Warn on an older version |
 | The ChatGPT desktop app with Codex mode, and the Codex CLI | The Codex copy | Not checked, except that `--codex` / `-Codex` warns when `codex` isn't on PATH |
+| Antigravity IDE or the Antigravity CLI (`agy`) | The Antigravity copy | Not checked |
 
 The installers install none of these and download nothing. A plugin installed straight from GitHub runs no installer: the setup skill then runs the sandbox check, and session start warns about an old Node.
 
@@ -48,9 +49,9 @@ git is run by the launcher, outside the sandbox. It runs by full path (found on 
 | Command text Claude runs | Untrusted | Parsed to find where commits ran; never executed by Trailmark. Folders named in it are only passed to hardened git |
 | The repo and its `.git` config | Untrusted | See git above. A `node.exe` in the repo is the one gap the plugin can't close itself on Windows (see "Known limits") |
 | Text saved in the handoff | Untrusted at the next session | Injected inside a frame marked as notes from earlier sessions, with a random marker per session. Lines that imitate the frame are indented and tag-like text is escaped. Invisible tag characters and bidi overrides are dropped (a flag such as Scotland's is kept). So saved text can't close the frame, pose as markup or hide text |
-| Transcripts (Claude Code's projects folder, Codex's session folders) and the `transcript_path` a hook is given | Untrusted | Opened only as plain files: never a link, a FIFO or a device, and never through a link to a network path. The file opened must be the one checked (`lib/plainfile.js`). A transcript that is itself a link isn't read |
+| Transcripts (Claude Code's projects folder, Codex's session folders) and the `transcript_path` a hook is given | Untrusted | Opened only as plain files: never a link, a FIFO or a device, and never through a link to a network path. The file opened must be the one checked (`lib/plainfile.js`). A transcript that is itself a link isn't read. In the Antigravity copy, `paths.js` ignores `transcriptPath` for memory-folder lookup unless it sits inside `~/.claude/projects`, and the `transcript` command reads only the session's own brain folder under `~/.gemini/antigravity*/brain` (plain files only, never links or network paths) |
 | The memory folder's own subfolders and files | Untrusted | Subfolders must be real folders, never links, before anything is written or pruned there. Files are read, listed and dated only when they are plain files, never through a link. A link counts as missing, and a linked lock file is removed, never followed. Files are opened with `O_NOFOLLOW` where the platform has it, and checked to be the same file that was seen before opening. This matters because the launcher reads some of them outside the sandbox, and a link could lead to a network share |
-| The handoff's `Updated:` line (HEAD, agent) | Untrusted | Its HEAD reaches git only as 7 to 12 hex digits, checked by the launcher; anything else is ignored. The agent name is shown only when it is exactly `Claude Code` or `Codex` |
+| The handoff's `Updated:` line (HEAD, agent) | Untrusted | Its HEAD reaches git only as 7 to 12 hex digits, checked by the launcher; anything else is ignored. The agent name is shown only when it is exactly `Claude Code`, `Codex` or `Antigravity` |
 | Commit subjects listed at session start | Untrusted | Read by the launcher from `git log`, cut to one line of 80 characters, and injected in their own frame marked as repo data, with the same line and tag escaping as the handoff |
 | The repo root recorded in the state file | Untrusted | Used only to compare paths and to check, outside the sandbox, whether a `.git` entry is there. A network path is never resolved, compared or checked. `dir` shows it after a label saying it is data, with tag-like text escaped |
 | The lists of handoff lines in the state file (which session added which line) | Untrusted | They decide one thing: whether `write-handoff` refuses a text that leaves a line out (exit code 4). Only a list of 16-digit hex strings counts, in a record under a session ID that holds a number for when the session was last seen. A forged list can make a write be refused until the line is put back, marked `[done]` or let go with `--drop-others`, or let through a write the check would have refused, as every write was before this check. A state file that can't be read at the moment of a write (another program holds it open, or it is not a JSON object) turns the check off for that write: it is saved, and says so on stderr and in the day's log. The refusal prints the lines after a line saying they are notes, each behind its writer's short ID, with tag-like text escaped |
@@ -179,6 +180,10 @@ A very large `handoff.md` or state file is read whole, so the injection could mi
 ### Codex write access
 
 In Codex, checkpoints need write access outside the workspace. Approving each write keeps that to the launcher. Making the memory folder a writable root lets every command the agent runs write there, past the version check (the trailmark-codex README, Install, step 3).
+
+### Antigravity write access
+
+In Antigravity, checkpoints, parks, notes and searches write to the shared memory folder under `~/.claude/projects/`, which sits outside the workspace. Antigravity's terminal sandbox blocks non-workspace writes by default, so the skills ask for approval (`BypassSandbox` / Non-Workspace File Access) when running the launcher. Approving each write keeps write access limited to the launcher command you can inspect.
 
 ## trailmark-watchdog
 

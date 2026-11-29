@@ -39,7 +39,7 @@ jobs:
           # Runner images can hold an older Node than the security floor.
           check-latest: true
       # Once per run: the checksums match, install.sh parses, and the files the
-      # two plugin copies share word for word haven't drifted apart.
+      # plugin copies share word for word haven't drifted apart.
       - name: Repository checks
         if: runner.os == 'Linux' && matrix.node == '24'
         shell: bash
@@ -50,12 +50,13 @@ jobs:
           node tools/migrate-from-jb-memory.js --help > /dev/null
           for f in LICENSE scripts/hook-milestone.js scripts/hook-precompact.js scripts/lib/commands.js scripts/lib/gitbin.js scripts/lib/gitfacts.js scripts/lib/health.js scripts/lib/hookio.js scripts/lib/pausewords.js scripts/lib/plainfile.js tests/handoff-checks.test.js; do
             cmp plugins/trailmark/$f plugins/trailmark-codex/$f || { echo "::error file=plugins/trailmark-codex/$f::differs from plugins/trailmark/$f"; bad=1; }
+            cmp plugins/trailmark/$f plugins/trailmark-antigravity/$f || { echo "::error file=plugins/trailmark-antigravity/$f::differs from plugins/trailmark/$f"; bad=1; }
           done
           [ -z "$bad" ]
       - name: Sandbox check
         shell: bash
         run: |
-          for c in trailmark trailmark-codex; do
+          for c in trailmark trailmark-codex trailmark-antigravity; do
             out=$(node plugins/$c/scripts/trailmark.js --sandbox-check) || { echo "$out"; exit 1; }
             echo "$out"
             if grep -q 'WARN' <<<"$out"; then echo "::error::$c sandbox check warned on $(node --version)"; exit 1; fi
@@ -129,6 +130,28 @@ jobs:
           TRAILMARK_TEST_LIMIT_MS: ${{ matrix.os == 'ubuntu-latest' && 240000 || matrix.os == 'macos-latest' && 300000 || 400000 }}
           TRAILMARK_TEST_LIMITS: enforce
         run: bash .github/run-tests.sh tap-codex.txt $(ls plugins/trailmark-codex/tests/*.test.js | grep -v '/handoff-checks.test.js$')
+      # The Antigravity copy's suites, each in a step of its own so the 0.4.5
+      # step keeps its measured limits (two copies). They report only, without
+      # failing the job, until a PR has shown what they would fail (PLAYBOOK
+      # "Pushing and CI" step 3).
+      - name: Checks added in 0.4.5 (Antigravity copy, reports only)
+        if: always()
+        continue-on-error: true
+        timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && 8 || matrix.os == 'macos-latest' && 12 || 25 }}
+        shell: bash
+        env:
+          TRAILMARK_TEST_LIMIT_MS: ${{ matrix.os == 'ubuntu-latest' && 240000 || matrix.os == 'macos-latest' && 300000 || 400000 }}
+          TRAILMARK_TEST_LIMITS: enforce
+        run: bash .github/run-tests.sh tap-new-antigravity.txt plugins/trailmark-antigravity/tests/handoff-checks.test.js
+      - name: trailmark-antigravity tests (reports only)
+        if: always()
+        continue-on-error: true
+        timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && 8 || matrix.os == 'macos-latest' && 12 || 15 }}
+        shell: bash
+        env:
+          TRAILMARK_TEST_LIMIT_MS: ${{ matrix.os == 'ubuntu-latest' && 240000 || matrix.os == 'macos-latest' && 300000 || 400000 }}
+          TRAILMARK_TEST_LIMITS: enforce
+        run: bash .github/run-tests.sh tap-antigravity.txt $(ls plugins/trailmark-antigravity/tests/*.test.js | grep -v '/handoff-checks.test.js$')
       # The limits' enforce mode, checked on each system and Node version with
       # a limit of 3 s: each kind of hang it is for must end and name its test,
       # or the job fails. It reported only in PR #82 (PLAYBOOK "Pushing and CI"

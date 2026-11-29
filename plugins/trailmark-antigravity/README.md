@@ -1,0 +1,128 @@
+# Trailmark for Antigravity
+
+`trailmark-antigravity` gives Antigravity a memory for each project. Each repo gets a short handoff note on where the work stands, what to do next, the decisions behind it and the questions still open. The note is refreshed after commits and PR merges, and every new conversation starts with it, so you don't have to explain the project again or dig back through old conversations.
+
+It is the Antigravity copy of [Trailmark](https://github.com/cptjamestiberiouskirk-pixel/trailmark). Trailmark ships no MCP server, so this plugin has no `mcp_config.json`. It also ships no `agents/`, `commands/` or `rules/` folders.
+
+## What it does
+
+- Every new conversation in a repo you have set up starts with that repo's handoff note, injected through `SessionStart` with a banner starting `[trailmark] Antigravity copy of trailmark.`.
+- After a `git commit` or `gh pr merge` through `run_command`, the hook logs the event and queues a checkpoint reminder for the next `PreInvocation` model call.
+- When your input says you are about to reboot, restart, shut down or close the session ("pause for reboot", "restarting now"), `PreInvocation` asks the agent to run `tm-checkpoint` before the turn ends, and to ignore the request when the word was about something else, such as restarting a server. It checks each new input once, reads English only and inputs up to 2,000 characters. `"pauseWatch": {"on": false}` in `.jbmem.json` turns it off.
+- Every write is version-checked, so parallel conversations in Antigravity, Claude Code or Codex can't overwrite each other's notes.
+- If you also use Claude Code or Codex with Trailmark in the same repo, all share the same handoff note in the same memory folder. The note's `Updated:` line names the agent that wrote it last (`by Antigravity`, `by Claude Code` or `by Codex`).
+
+## What it doesn't do
+
+It runs no background model, makes no network requests and sends no telemetry. There is no MCP server and no `mcp_config.json`. Each hook starts a small launcher that runs git with hardened settings and passes writes to a sandboxed script running under Node's permission model (`node --permission`), which lets it write only in the repo's memory folder and start no programs.
+
+Queued milestone reminders and the `PreInvocation` once-per-input marker are stored inside the repo's memory folder through the sandboxed writer (`memory.js` and `store.js`). Unlike the Codex copy, this copy does not write `payload-shapes.log` or `tool-result-dump.txt` to `PLUGIN_DATA`.
+
+## Install
+
+You need Node.js 22.23.4, 24.22.1 or 26.12.1 (or later on those release lines), Antigravity (desktop IDE or the `agy` CLI) and git (recommended). Install from a [downloaded release](https://github.com/cptjamestiberiouskirk-pixel/trailmark/releases), unzipped somewhere permanent that only you can write to. The handoff, its budget, the commit log, parking, pruning and the Node sandbox work as [docs/how-it-works.md](https://github.com/cptjamestiberiouskirk-pixel/trailmark/blob/main/docs/how-it-works.md) describes; the Antigravity differences are below.
+
+1. **Install the plugin locally.** From the release folder, run:
+
+   ```text
+   agy plugin install ./plugins/trailmark-antigravity
+   ```
+
+   You can verify the plugin layout before installing with `agy plugin validate --strict ./plugins/trailmark-antigravity`.
+
+2. **Writes to the memory folder (Antigravity terminal sandbox).** Trailmark stores each repo's handoff in Claude Code's shared memory folder under `~/.claude/projects/<project>/memory/`, which is outside the workspace. Antigravity's terminal sandbox blocks writes outside the workspace by default, so checkpoints, parks, notes and searches ask for non-workspace file access approval (`BypassSandbox`) when running the launcher. Approving each write prompt keeps write access limited to the launcher command you can see.
+
+3. **Windows: keep `node` from being found in a repo folder.** Every hook starts `node` by name. Set `NoDefaultCurrentDirectoryInExePath=1` for your user ([MANUAL.md](https://github.com/cptjamestiberiouskirk-pixel/trailmark/blob/main/MANUAL.md), section 9) and restart Antigravity so new processes pick it up:
+
+   ```powershell
+   [Environment]::SetEnvironmentVariable('NoDefaultCurrentDirectoryInExePath', '1', 'User')
+   ```
+
+4. **Set up a repo.** If you also use Claude Code in the repo, set it up from Claude Code with `/trailmark:memory-setup`; Antigravity shares that same memory folder automatically. If you use only Antigravity in the repo, run `init --force` yourself in a terminal outside Antigravity, from the repo's top folder (add `--public` for a public repo):
+
+   ```powershell
+   $env:JBMEM_ANTIGRAVITY_INIT = '1'
+   node "<release folder>\plugins\trailmark-antigravity\scripts\trailmark.js" init --force
+   Remove-Item Env:\JBMEM_ANTIGRAVITY_INIT
+   ```
+
+   On macOS or Linux:
+
+   ```bash
+   JBMEM_ANTIGRAVITY_INIT=1 node "<release folder>/plugins/trailmark-antigravity/scripts/trailmark.js" init --force
+   ```
+
+   Keep `JBMEM_ANTIGRAVITY_INIT=1` to that one command. Set permanently, it would let an Antigravity conversation set up any repo on its own. `--force` is needed because, with no Claude Code session ever in the repo, the folder path comes from Claude Code's naming formula and can't be confirmed. Claude Code uses the same formula, so it finds the same folder if you open the repo there later.
+
+5. **Check it.** Start a new Antigravity conversation in the repo and run `/tm-memory-setup` (or ask the agent to run the `tm-memory-setup` skill). It runs the sandbox check, finds the memory folder, writes a test note and confirms the session-start note arrived.
+
+[MANUAL.md](https://github.com/cptjamestiberiouskirk-pixel/trailmark/blob/main/MANUAL.md), section 17, covers the same install and daily use.
+
+## Updating
+
+Replace the release folder's contents with the new release, keeping the same path, and re-run:
+
+```text
+agy plugin install ./plugins/trailmark-antigravity
+```
+
+Antigravity installs a copy of the plugin into its plugin directory, so re-running install updates the active copy.
+
+## Uninstalling
+
+```text
+agy plugin uninstall trailmark-antigravity
+```
+
+Your notes stay in `~/.claude/projects/<project>/memory/`. To stop using Trailmark in one repo only, delete `.jbmem.json` from that repo's memory folder. That stops Trailmark for Claude Code and Codex in that repo too, since all share the folder.
+
+## Day to day
+
+Most of it happens on its own. Antigravity exposes each skill as `/<skill-name>`, or you can ask the agent to run it:
+
+| Skill | When to use it |
+|---|---|
+| `tm-checkpoint` | Bring the handoff up to date. Finished items move to an archive word for word |
+| `tm-session-end` | Before you stop. It checks what recent checkpoints may have missed and asks you to approve the final note |
+| `tm-park` | Save an idea for later without cluttering the handoff |
+| `tm-recall` | Search memory, read archived items, check the size budget, undo the last checkpoint |
+| `tm-memory-prune` | Shrink what loads in every conversation |
+| `tm-memory-setup` | Check that Trailmark works in this repo, or troubleshoot it |
+
+## Your data
+
+The handoff lives in Claude Code's shared memory folder for the repo under `~/.claude/projects/`, the same folder the Claude Code and Codex plugins use, so all share it and its `.jbmem.json`. Every linked worktree of a repo resolves to the same memory folder through the repo's shared `.git` (`git rev-parse --git-common-dir`), while a separate clone gets its own.
+
+The daily log in `notes/` records events (conversation starts, commits, merges, refused handoff writes) and no prompt or reply text. Each day's file is deleted after 90 days (`"notesKeepDays"`), and `"notes": false` in `.jbmem.json` turns it off.
+
+Outside the memory folder, the `transcript` command reads only this conversation's transcript under `~/.gemini/antigravity*/brain` (never Claude Code or Codex transcripts), and this copy writes no `PLUGIN_DATA` shape log.
+
+## Event gaps and how it differs from the Claude Code plugin
+
+| Area | Claude Code plugin | This copy |
+|---|---|---|
+| Skill names | `trailmark:checkpoint` and so on | `tm-checkpoint`, `tm-recall`, `tm-park`, `tm-session-end`, `tm-memory-prune`, `tm-memory-setup` (invoked as `/tm-...`) |
+| Hooks file | `hooks/hooks.json` | `hooks.json` at the plugin root, using relative `./scripts/trailmark.js` paths |
+| Setup | `trailmark:memory-setup` creates the folder | Set the repo up from Claude Code, or run `init --force` with `JBMEM_ANTIGRAVITY_INIT=1` for an Antigravity-only repo (Install, step 4) |
+| Finding trailmark.js | `${CLAUDE_PLUGIN_ROOT}` in skills | The session-start note includes a `Launcher:` line with the full path and session ID, and the skills use those |
+| Writing text | Heredoc, or a drop file in PowerShell | Always a drop file in the memory folder (`incoming-handoff-<session id>.md`, `incoming-park-...`, `incoming-note-...`, `incoming-search-...`), then `--from` |
+| Milestone reminders (`PostToolUse`) | Injected immediately on `PostToolUse` | Antigravity's `PostToolUse` cannot inject steps and receives no tool output or exit code (only an optional `error`). The hook logs the commit and queues the reminder inside the memory folder; the next `PreInvocation` hook drains and injects it |
+| Pre-compaction (`PreCompact`) | Saves a git-state snapshot before compaction | Not available: Antigravity has no compaction hook event. Run `/tm-checkpoint` before compacting a long conversation, or `/tm-recall` afterwards |
+| Context watch | Asks for a checkpoint as context nears Claude Code's auto-compaction point | Not available: reads Claude Code's transcript format (not ported to Codex either) |
+| Pause watch | Fires on `UserPromptSubmit` | Fires on `PreInvocation`, checking `lastUserInput` at most once per new input |
+| Subagent results | Reminder after a subagent finishes | None: tool hooks match `run_command` only |
+| Missing `workspacePaths` | Uses hook payload `cwd` | Plugin hooks run with their process cwd at the plugin folder. If `workspacePaths` is missing or empty, the hook exits 0 with valid JSON (`{}` or `{"decision":"allow"}` on `PreToolUse`) and never falls back to `process.cwd()` |
+| Commit sweep | Clears a stalled record once the same thread finishes a later commit | Holds the sweep until its 11 minutes pass, since Antigravity gives no subagent ID |
+
+## Tests
+
+From the repository root in Git Bash, run tests through `dev/release-check.sh --only <test file>`:
+
+```bash
+dev/release-check.sh --only plugins/trailmark-antigravity/tests/handoff-checks.test.js
+node plugins/trailmark-antigravity/scripts/trailmark.js --sandbox-check
+```
+
+## License
+
+MIT. See [LICENSE](LICENSE).

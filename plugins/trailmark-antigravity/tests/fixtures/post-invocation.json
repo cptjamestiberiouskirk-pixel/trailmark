@@ -1,0 +1,12 @@
+{
+  "conversationId": "11111111-2222-4333-8444-555555555555",
+  "cwd": "E:\\TestRepo\\project",
+  "hookEventName": "PostInvocation",
+  "initialNumSteps": 1,
+  "invocationNum": 0,
+  "lastUserInput": "Check repository status",
+  "transcriptPath": "C:\\TestHome\\.gemini\\antigravity\\brain\\11111111-2222-4333-8444-555555555555\\.system_generated\\logs\\transcript_full.jsonl",
+  "workspacePaths": [
+    "E:\\TestRepo\\project"
+  ]
+}

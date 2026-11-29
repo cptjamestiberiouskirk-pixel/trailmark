@@ -1667,7 +1667,8 @@ function readCommitStart(dir, toolUseId, session = '', now = Date.now()) {
   const sid = cleanSession(session);
   if (sid && rec.session && cleanSession(rec.session) !== sid) return null;
   const sites = Array.isArray(rec.sites) && rec.sites.length <= 4 && rec.sites.every(d => typeof d === 'string' && d.length <= 1024 && path.isAbsolute(d)) ? rec.sites : undefined;
-  return { cwd: rec.cwd, at: rec.at, name: `${toolUseId}.json`, session: cleanSession(rec.session) || '', agent: cleanAgent(rec.agent), host: rec.host === 'codex' ? 'codex' : '', bg: rec.bg === true, ...(sites ? { sites } : {}) };
+  const host = rec.host === 'antigravity' || rec.host === 'codex' ? rec.host : '';
+  return { cwd: rec.cwd, at: rec.at, name: `${toolUseId}.json`, session: cleanSession(rec.session) || '', agent: cleanAgent(rec.agent), host, bg: rec.bg === true, ...(sites ? { sites } : {}) };
 }
 
 // A subagent's ID from a hook payload, or '' (the main thread, or none given).
@@ -1763,7 +1764,7 @@ function openCommitStart(dir, state, windowMs, now = Date.now(), session = '') {
     // Not for a Codex record without a subagent ID (Codex may run one
     // thread's commands alongside each other), nor for a command sent to the
     // background: those hold until their time is up.
-    if (rec.session && !rec.bg && (rec.agent || rec.host !== 'codex') && lastDone.get(key(rec)) > rec.at) continue;
+    if (rec.session && !rec.bg && (rec.agent || (rec.host !== 'antigravity' && rec.host !== 'codex')) && lastDone.get(key(rec)) > rec.at) continue;
     if (rec.at < earliest) earliest = rec.at;
   }
   return earliest;
@@ -2232,7 +2233,7 @@ function handoffStamp(text) {
     else if ((x = /^branch (\S{1,80})$/.exec(p))) { if (!/^<[^<>]*>$/.test(x[1])) out.branch = x[1]; }
     else if (p === NO_GIT_FACTS) out.git = 'no facts';
     else if ((x = /^session ([0-9a-f]{8})$/.exec(p))) out.session = x[1];
-    else if ((x = /^by (Claude Code|Codex)$/.exec(p))) out.agent = x[1];
+    else if ((x = /^by (Claude Code|Codex|Antigravity)$/.exec(p))) out.agent = x[1];
   }
   return out;
 }

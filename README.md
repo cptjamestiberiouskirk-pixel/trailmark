@@ -2,7 +2,7 @@
 
 [![tests](https://github.com/cptjamestiberiouskirk-pixel/trailmark/actions/workflows/tests.yml/badge.svg)](https://github.com/cptjamestiberiouskirk-pixel/trailmark/actions/workflows/tests.yml)
 
-A per-project memory for Claude Code and Codex. Each repo gets a short handoff note on where the work stands and what to do next, and every new session starts from it.
+A per-project memory for Claude Code, Codex and Antigravity. Each repo gets a short handoff note on where the work stands and what to do next, and every new session starts from it.
 
 ![A new session's view: the handoff from the last session, then the commits made since it was written, with the next step one of them may already cover](plugins/trailmark/docs/session-start.png)
 
@@ -19,7 +19,7 @@ Claude updates the note at milestones (a commit, a merged PR, a subagent's resul
 - Reminders to checkpoint after commits and PR merges (in Claude Code, after subagent results too), and a git-state snapshot before each compaction.
 - A request to checkpoint as the session nears auto-compaction, so the note is current before Claude Code summarizes the session (Claude Code only).
 - Version-checked writes, so parallel sessions and worktrees can't overwrite each other's notes.
-- One shared note for Claude Code and Codex in the same repo; its `Updated:` line names the agent that wrote it last.
+- One shared note for Claude Code, Codex and Antigravity in the same repo; its `Updated:` line names the agent that wrote it last.
 - Opt-in per repo. Nothing happens in a repo until you set it up there.
 
 Trailmark runs no background model and makes no network requests, and there's no telemetry. Each hook starts a small launcher: it runs git with hardened settings to look up commits and status, and writes only a few files of its own. The part that writes runs under Node's permission model, which lets it write only in the repo's memory folder and start no programs. [SECURITY.md](SECURITY.md) has the full model and its limits.
@@ -30,17 +30,18 @@ Install these yourself first. The installers check for them and stop or warn, as
 
 | What | Needed for | Notes | When it's missing, the installer |
 |---|---|---|---|
-| Node.js 24.22.1 or later (22.23.4 or 26.12.1 on those release lines) | Both copies, on Windows, macOS and Linux | Every hook starts `node` from PATH. Use an even-numbered release line: 23 and 25 get no security releases | Stops. On an older Node, or on line 23 or 25, it stops too, unless you pass `--allow-old-node` (`-AllowOldNode`) |
-| git | Both copies | Recommended. Without it the handoff still works, but no commits are logged and the note shows no branch or HEAD | Warns |
+| Node.js 24.22.1 or later (22.23.4 or 26.12.1 on those release lines) | All three copies, on Windows, macOS and Linux | Every hook starts `node` from PATH. Use an even-numbered release line: 23 and 25 get no security releases | Stops. On an older Node, or on line 23 or 25, it stops too, unless you pass `--allow-old-node` (`-AllowOldNode`) |
+| git | All three copies | Recommended. Without it the handoff still works, but no commits are logged and the note shows no branch or HEAD | Warns |
 | Claude Code 2.1.304 or later | The Claude Code plugin, and the installers themselves | Windows, macOS and Linux | Stops without the `claude` command. Warns on an older version |
 | The ChatGPT desktop app with Codex mode | The Codex copy | Tested with the app on Windows. With the app on macOS and Linux it is untested, though CI runs the copy's own tests on all three | Doesn't check |
 | The Codex CLI (`codex`) | The Codex copy, to add its marketplace | | With `--codex` (`-Codex`): warns and leaves that step out |
+| Antigravity IDE or the Antigravity CLI (`agy`) | The Antigravity copy | Install locally with `agy plugin install ./plugins/trailmark-antigravity` | Doesn't check |
 | bash | `install.sh` on macOS and Linux | It uses `getent` and `getfacl` for its permission checks when they are there. Neither is required | Can't run without it |
 | PowerShell 7 (`pwsh`) | On Windows, the typed commands for `install.ps1` and the optional scripts in `tools/windows` | Not part of Windows: `winget install --id Microsoft.PowerShell --source winget` installs it next to Windows PowerShell 5.1, which stays. Every `pwsh` command in these docs needs it. Double-clicking `install.cmd` needs nothing extra, since it starts the built-in Windows PowerShell 5.1. The optional watchdog needs 5.1, so its commands use `powershell.exe` | Doesn't check which PowerShell runs it |
 
-Trailmark itself needs nothing else: no WSL, no Windows Sandbox and no other package. Its skills run their commands in the shell Claude Code or Codex already uses.
+Trailmark itself needs nothing else: no WSL, no Windows Sandbox and no other package. Its skills run their commands in the shell Claude Code, Codex or Antigravity already uses.
 
-**The sandbox.** In these docs "the sandbox" means Node's permission model (`node --permission`), a part of Node.js itself. It is not the Windows Sandbox feature, and there is nothing to install or turn on for it. It works the same on Windows, macOS and Linux, and CI runs the sandbox check on all three with Node 22, 24 and 26. The installer runs that check (`node plugins/trailmark/scripts/trailmark.js --sandbox-check`, the Claude Code plugin's; the Codex copy has the same one) on your machine and stops if it fails. Codex has a sandbox of its own that decides where the agent may write; the docs call that one "Codex's sandbox".
+**The sandbox.** In these docs "the sandbox" means Node's permission model (`node --permission`), a part of Node.js itself. It is not the Windows Sandbox feature, and there is nothing to install or turn on for it. It works the same on Windows, macOS and Linux, and CI runs the sandbox check on all three with Node 22, 24 and 26. The installer runs that check (`node plugins/trailmark/scripts/trailmark.js --sandbox-check`, the Claude Code plugin's; the Codex and Antigravity copies have the same one) on your machine and stops if it fails. Codex has a sandbox of its own that decides where the agent may write; the docs call that one "Codex's sandbox". Antigravity also has a terminal sandbox that asks for approval before commands write outside the workspace.
 
 Installed straight from GitHub, no installer runs. `/trailmark:memory-setup` then checks Node and runs the sandbox check when you set up a repo, and session start warns about a Node that is too old.
 
@@ -80,6 +81,19 @@ Part of the install happens in the app, so there is no single command for it.
 
 The [Codex copy's README](plugins/trailmark-codex/README.md) and [MANUAL.md](MANUAL.md), section 8, have every step in full, with what has and hasn't been tested.
 
+### Antigravity
+
+1. [Download a release](https://github.com/cptjamestiberiouskirk-pixel/trailmark/releases), check it against its `.sha256` file, and unzip it somewhere permanent that only you can write to.
+2. From the release folder, install the plugin locally:
+
+   ```text
+   agy plugin install ./plugins/trailmark-antigravity
+   ```
+
+3. On Windows, set `NoDefaultCurrentDirectoryInExePath` ([MANUAL.md](MANUAL.md), section 9) and restart Antigravity.
+
+The [Antigravity copy's README](plugins/trailmark-antigravity/README.md) and [MANUAL.md](MANUAL.md), section 17, cover the install, repo setup and differences in full. Trailmark ships no MCP server, so this plugin has no `mcp_config.json`.
+
 ### Moving from jb-memory
 
 Coming from jb-memory, Trailmark's name before 0.5.0? Run `node tools/migrate-from-jb-memory.js --dry-run` from the release folder (or `migrate-from-jb-memory.cmd --dry-run` on Windows) to see the plan, then run it without `--dry-run` instead of the installer. It removes jb-memory, installs Trailmark and leaves your notes where they are. [MANUAL.md](MANUAL.md), section 15, has the details, with the steps left for you in the ChatGPT app when jb-memory-codex is installed.
@@ -102,6 +116,12 @@ In Codex:
 2. Start a new Codex chat in the repo and ask the agent to run the `tm-memory-setup` skill. It runs the sandbox check and confirms the chat got the handoff. Codex shows a `[trailmark]` message only when there is a warning, so don't wait for a status line.
 3. Work as usual. Ask the agent to run `tm-checkpoint` whenever you want the note brought up to date, and `tm-session-end` before you stop. Codex asks you to approve each checkpoint's write, since the note lives outside the workspace. Parking an idea, a note and a search ask too: each first saves its text in a file there.
 
+In Antigravity:
+
+1. Set the repo up. If you also use Claude Code in it, run `/trailmark:memory-setup` there. For a repo you use only from Antigravity, run `init --force` with `JBMEM_ANTIGRAVITY_INIT=1` in a terminal ([MANUAL.md](MANUAL.md), section 17).
+2. Start a new Antigravity conversation in the repo and run `/tm-memory-setup`. It runs the sandbox check and confirms the session-start note arrived.
+3. Work as usual. Run `/tm-checkpoint` whenever you want the note brought up to date, and `/tm-session-end` before you stop. Antigravity's terminal sandbox asks for non-workspace file access approval on writes to the shared memory folder.
+
 ## Codex
 
 The `trailmark-codex` copy brings the same handoff to Codex. In a repo you use from both, either agent can pick up where the other stopped. What differs from the Claude Code plugin:
@@ -112,6 +132,17 @@ The `trailmark-codex` copy brings the same handoff to Codex. In a repo you use f
 
 [Its README](plugins/trailmark-codex/README.md) lists every difference and what has been tested.
 
+## Antigravity
+
+The `trailmark-antigravity` copy brings the same handoff to Antigravity, sharing `~/.claude/projects/<project>/memory/` with Claude Code and Codex. What differs from the Claude Code plugin:
+
+- Its skills are named `tm-checkpoint`, `tm-session-end`, `tm-park`, `tm-recall`, `tm-memory-prune` and `tm-memory-setup` (available as `/tm-...`).
+- There is no `PreCompact` hook and no context watch; `PostToolUse` milestone reminders are queued in the memory folder and injected on the next `PreInvocation` model call.
+- Trailmark has no MCP server, so the plugin ships no `mcp_config.json`.
+- Writes to the shared memory folder need Antigravity terminal sandbox approval (`BypassSandbox`).
+
+[Its README](plugins/trailmark-antigravity/README.md) lists every difference in detail.
+
 ## Optional: the Windows watchdog
 
 `tools/windows` in the downloaded release (not the GitHub marketplace install, which has no release folder of its own) holds trailmark-watchdog, a separate tool that watches the release folder, and what Claude Code's settings run, for changes and for content that looks malicious. It runs as a scheduled task under your account, needs no admin rights, and never changes anything it watches. Neither plugin installs it. See [MANUAL.md](MANUAL.md), section 10.
@@ -120,7 +151,7 @@ The `trailmark-codex` copy brings the same handoff to Codex. In a repo you use f
 
 | | |
 |---|---|
-| [MANUAL.md](MANUAL.md) | Installing by hand, setup, every setting, Codex, the watchdog, troubleshooting, uninstalling, moving from jb-memory |
+| [MANUAL.md](MANUAL.md) | Installing by hand, setup, every setting, Codex, Antigravity, the watchdog, troubleshooting, uninstalling, moving from jb-memory |
 | [docs/how-it-works.md](docs/how-it-works.md) | Each hook in detail, how commits are traced, parallel sessions, the sandbox, exactly what is read and written |
 | [SECURITY.md](SECURITY.md) | The threat model, known limits, and how to report a vulnerability |
 | [CHANGELOG.md](CHANGELOG.md) | What changed in each release |
@@ -134,6 +165,7 @@ Questions and bug reports go to [GitHub issues](https://github.com/cptjamestiber
 |---|---|
 | `plugins/trailmark/` | The Claude Code plugin |
 | `plugins/trailmark-codex/` | The Codex copy |
+| `plugins/trailmark-antigravity/` | The Antigravity copy |
 | `tools/windows/` | trailmark-watchdog and the Windows diagnostic scripts |
 | `tools/install-check.js`, `install.*` | The installers |
 | `migrate-from-jb-memory.cmd`, `tools/migrate-from-jb-memory.*` | Moves a jb-memory install to Trailmark |

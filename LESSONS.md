@@ -14,6 +14,13 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
+## 2026-11-28: A handoff's proposed test adapter covered one reader of seventeen
+
+- What went wrong: HANDOFF_REPORT.md section 6.4 said that changing `start()` in the shared `handoff-checks.test.js` would fit it to the Antigravity copy. The baseline run (76 of 241 failed) showed 72 failures at the `init --force` line of `sandbox()`, one at the hooks-file path, one at a source-text match and one at an agent-name regex; `hookSpecificOutput` is read directly in 14 places besides `start()`.
+- Why: the proposal was written from the code, not from a run of the copy it was for.
+- Rule going forward: before building on a handoff's fix for failing tests, run the failing suite and group the failures by the line they stop at (`grep -oE 'test.js:[0-9]+' only.tap | sort | uniq -c`); fix by cause, not by test name.
+- Status: open
+
 ## 2026-11-25: A bot's edit of the PR body ran the gate and replaced a running review's pending status
 
 - What went wrong: on PR 153 (d3fdbb3) and PR 158 (7d4420b) the gate read "no finished review" twice while the review ran, and on PR 137 (b0fa019, observe mode) five times. Each read was taken as the review's result until its own verdict came.

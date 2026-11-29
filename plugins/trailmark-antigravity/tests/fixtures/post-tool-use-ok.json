@@ -1,0 +1,21 @@
+{
+  "conversationId": "11111111-2222-4333-8444-555555555555",
+  "cwd": "E:\\TestRepo\\project",
+  "error": "",
+  "hookEventName": "PostToolUse",
+  "lastUserInput": "Commit the changes",
+  "stepIdx": 2,
+  "toolCall": {
+    "args": {
+      "CommandLine": "git commit -m \"feat: add feature\"",
+      "WaitMsBeforeAsync": 5000,
+      "toolSummary": "Commit feature changes"
+    },
+    "id": "call_0123456789abcdef0123",
+    "name": "run_command"
+  },
+  "transcriptPath": "C:\\TestHome\\.gemini\\antigravity\\brain\\11111111-2222-4333-8444-555555555555\\.system_generated\\logs\\transcript_full.jsonl",
+  "workspacePaths": [
+    "E:\\TestRepo\\project"
+  ]
+}

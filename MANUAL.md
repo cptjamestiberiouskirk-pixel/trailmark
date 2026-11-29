@@ -1,10 +1,10 @@
 # Trailmark manual
 
-Trailmark keeps one short state file per repo, the handoff, and gives it to every new Claude Code session in that repo. Claude rewrites it at milestones (a commit, a merged PR, a subagent's result, before a compaction), so the next session starts from where the last one stopped instead of from a cold read of the code. The Codex copy does the same for Codex chats, on the same handoff (section 8).
+Trailmark keeps one short state file per repo, the handoff, and gives it to every new Claude Code session in that repo. Claude rewrites it at milestones (a commit, a merged PR, a subagent's result, before a compaction), so the next session starts from where the last one stopped instead of from a cold read of the code. The Codex copy (section 8) and the Antigravity copy (section 17) do the same on the same handoff.
 
-Sections 2 to 7 get you installed and working. The rest covers the Codex copy for the ChatGPT desktop app, the optional Windows tools, updating, troubleshooting, uninstalling and moving from jb-memory. The internals are in [docs/how-it-works.md](docs/how-it-works.md) and the security model is in [SECURITY.md](SECURITY.md).
+Sections 2 to 7 get you installed and working. The rest covers the Codex copy for the ChatGPT desktop app, the optional Windows tools, updating, troubleshooting, uninstalling, moving from jb-memory and the Antigravity copy. The internals are in [docs/how-it-works.md](docs/how-it-works.md) and the security model is in [SECURITY.md](SECURITY.md).
 
-Version 0.6.3, for both Claude Code and the Codex copy (trailmark-watchdog 1.7.0). MIT licensed.
+Version 0.6.3, for Claude Code, Codex and Antigravity (trailmark-watchdog 1.7.0). MIT licensed.
 
 ## Contents
 
@@ -24,6 +24,7 @@ Version 0.6.3, for both Claude Code and the Codex copy (trailmark-watchdog 1.7.0
 14. [Uninstall](#14-uninstall)
 15. [Moving from an older install](#15-moving-from-an-older-install)
 16. [Reference: why git or the file list is skipped](#16-reference-why-git-or-the-file-list-is-skipped)
+17. [Antigravity](#17-antigravity)
 
 ## 1. What's in the package
 
@@ -36,6 +37,7 @@ Version 0.6.3, for both Claude Code and the Codex copy (trailmark-watchdog 1.7.0
 | `plugins/trailmark/` | The Claude Code plugin: hooks, six skills, the launcher and its tests |
 | `.agents/plugins/marketplace.json` | The Codex marketplace, named `trailmark-codex` |
 | `plugins/trailmark-codex/` | The same plugin adapted to Codex, sharing each repo's handoff with Claude Code |
+| `plugins/trailmark-antigravity/` | The same plugin adapted to Antigravity, sharing each repo's handoff with Claude Code and Codex (section 17) |
 | `tools/windows/` | trailmark-watchdog, its installer and test, and the diagnostic scripts |
 | `tools/install-check.js` | Small checks the installers run |
 | `README.md`, `MANUAL.md`, `SECURITY.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `LICENSE` | Documentation |
@@ -53,6 +55,7 @@ Version 0.6.3, for both Claude Code and the Codex copy (trailmark-watchdog 1.7.0
 | Windows | Windows 10 or 11. PowerShell 7 (`pwsh`) for the commands this manual gives | PowerShell 7 isn't part of Windows: `winget install --id Microsoft.PowerShell --source winget` installs it next to Windows PowerShell 5.1, which stays. Every `pwsh` command in this manual needs it. `install.cmd` and the other `.cmd` files need nothing extra, since they start the built-in Windows PowerShell 5.1. trailmark-watchdog is the exception: it needs 5.1, which its scheduled scans run under, so its commands in section 10 use `powershell.exe` and need no PowerShell 7 |
 | macOS, Linux | bash | The plugin's tests run in CI on Linux, macOS and Windows. The installer is tested on Linux |
 | Codex copy | The ChatGPT desktop app with Codex mode, and the Codex CLI for the marketplace command | Tested with the desktop app on Windows. macOS and Linux are untested there, though CI runs the copy's own tests on all three |
+| Antigravity copy | Antigravity IDE or the Antigravity CLI (`agy`) | Install locally from the release folder with `agy plugin install ./plugins/trailmark-antigravity` (section 17) |
 
 You install these yourself. The installers check for them and install none (section 3 says which check stops the install and which only warns).
 
@@ -153,9 +156,9 @@ Trailmark does nothing in a repo until it is set up there. In each repo you want
 2. The skill checks Node, runs the sandbox check and finds Claude Code's memory folder for the repo (`~/.claude/projects/<key>/memory`). It asks whether the repo is public, which turns on extra checks before anything is promoted into committed files. Then it creates `.jbmem.json`, a starting `handoff.md` and the folders it uses.
 3. Start a new session (or run `/clear`). A status line starting `[trailmark]` should appear, ending with `sandbox on`. Check the terminal and the desktop app separately: a working terminal says nothing about the desktop app.
 
-For Codex, a repo set up this way needs no second setup: both copies use the same memory folder. A repo you use only from Codex is set up by hand (section 8, step 6), and the `tm-memory-setup` skill checks it (section 8, step 7).
+For Codex, a repo set up this way needs no second setup: both copies use the same memory folder. A repo you use only from Codex is set up by hand (section 8, step 6), and the `tm-memory-setup` skill checks it (section 8, step 7). The same holds for Antigravity: a repo already set up in Claude Code works right away, and an Antigravity-only repo is set up by hand with `JBMEM_ANTIGRAVITY_INIT=1` (section 17).
 
-To stop using Trailmark in a repo, delete `.jbmem.json` from its memory folder. The hooks of both copies go quiet and the files stay where they are.
+To stop using Trailmark in a repo, delete `.jbmem.json` from its memory folder. The hooks of every copy go quiet and the files stay where they are.
 
 Every worktree of a repo shares one memory folder, so they share one handoff. Worktrees of a bare repo are the exception. With no main checkout to share through, each has its own.
 
@@ -271,7 +274,7 @@ Keep the evidence labels unless you have a reason to drop them. They let the nex
 | `contextWatch.on` | true | true or false | `false` turns the context watch off (Claude Code only) |
 | `contextWatch.steps` | `[85, 90, 95]` | One to three whole numbers, each 80 to 99 | When Claude is asked to checkpoint, in percent of the point where Claude Code auto-compacts |
 | `contextWatch.reserve` | 33000 | 20000 to 50000 | How many tokens below its window Claude Code compacts. 33000 is what transcripts showed with 400k and 1M windows; Claude Code doesn't document it |
-| `pauseWatch.on` | true | true or false | `false` turns the pause watch off, in both copies |
+| `pauseWatch.on` | true | true or false | `false` turns the pause watch off, in all copies |
 
 To find that point, the context watch takes the window from `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, then from the `env` block of a settings file, then from `modelSettings.<model>.autoCompactWindow` or `autoCompactWindow`. The settings files are Claude Code's `settings.json` and the project's `.claude/settings.json` and `.claude/settings.local.json`; a later one wins. Without any of these it uses the model's own window, as its name in the transcript shows it: 1M for a model that has one, and 200k for others or with `CLAUDE_CODE_DISABLE_1M_CONTEXT=1`. The window is never more than the model's own. A request bigger than that proves a bigger window (a 1M context chosen with `[1m]`, which transcripts don't record), and the cap is dropped. Compaction comes `reserve` tokens below the window, or at `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` percent of it when that is earlier.
 
@@ -283,6 +286,7 @@ Environment variables:
 | `JBMEM_CODEX_SHELL=bash` | Codex copy: read commands as bash on Windows (for an agent running in Git Bash or WSL) |
 | `JBMEM_CODEX_INIT=1` | Codex copy: allow `init`, for a repo used only from Codex. Set it for that one command (section 8, step 6), never permanently |
 | `JBMEM_SHAPES=off` | Codex copy: stop the payload-shape log |
+| `JBMEM_ANTIGRAVITY_INIT=1` | Antigravity copy: allow `init`, for a repo used only from Antigravity. Set it for that one command (section 17), never permanently |
 
 ## 8. Codex (ChatGPT desktop app)
 
@@ -402,6 +406,7 @@ The test scripts that call the model use `claude -p`, which uses your Claude Cod
 2. In Claude Code, run `/reload-plugins` or start new sessions. Nothing needs reinstalling, since the plugin is read in place.
 3. If trailmark-watchdog is installed, check the changes it reports against `CHANGELOG.md`, then accept. If the new release has a new `trailmark-watchdog.ps1`, run `install-trailmark-watchdog.ps1` again so the scheduled copy is the new one, then accept with the installed copy.
 4. For Codex, restart the ChatGPT app, open Plugins and choose Upgrade for trailmark-codex when it is offered. Codex runs its own cached copy until then. Trust the hooks again when Codex asks (it asks after any change to them).
+5. For Antigravity, re-run `agy plugin install ./plugins/trailmark-antigravity` from the updated release folder (section 17).
 
 ## 13. Troubleshooting
 
@@ -440,6 +445,7 @@ The test scripts that call the model use `claude -p`, which uses your Claude Cod
 1. For Codex, uninstall trailmark-codex in the ChatGPT app first. The app shows a plugin only through its marketplace, so the marketplace has to outlive the plugin.
 2. Run `./install.sh --uninstall` or `install.ps1 -Uninstall`. It runs `claude plugin uninstall trailmark@trailmark` and `claude plugin marketplace remove trailmark`. While Codex's `config.toml` still lists trailmark-codex, it keeps the `trailmark-codex` marketplace and says so; run it again after step 1 to remove that too.
 3. If you installed trailmark-watchdog, run `install-trailmark-watchdog.ps1 -Uninstall`. It stays until you do.
+4. For Antigravity, run `agy plugin uninstall trailmark-antigravity` (section 17).
 
 The installer's uninstall needs the `claude` command. By hand, step 2 is `claude plugin uninstall trailmark@trailmark` and `claude plugin marketplace remove trailmark` for Claude Code, and `codex plugin marketplace remove trailmark-codex` for Codex once step 1 is done. With Codex alone, do step 1 and then that last command. Newer Codex CLIs also have `codex plugin remove`; with Codex 0.169 on Windows, `codex plugin remove trailmark-codex@trailmark-codex` removed the plugin's entry in `config.toml` and its cached copy, and left the marketplace and the hook-trust records. Whether the app still lists the plugin after that hasn't been checked.
 
@@ -588,3 +594,52 @@ Before a compaction, the snapshot runs `git status` to list changed files. When 
 | `git-error`, `git-timeout` | git failed or ran out of time |
 
 [docs/how-it-works.md](docs/how-it-works.md), "git hardening", explains the filter checks.
+
+## 17. Antigravity
+
+The Antigravity copy (`plugins/trailmark-antigravity/`) keeps the same handoff in the same memory folder (`~/.claude/projects/<project>/memory/`) as the Claude Code and Codex plugins. Conversations in Antigravity, Claude Code and Codex in one repo read and write the same handoff with the same version check. Trailmark ships no MCP server, so this copy has no `mcp_config.json`.
+
+### Install and setup
+
+1. Put the downloaded release folder somewhere permanent that only you can write to (section 3).
+2. From the release folder, install the plugin locally:
+
+   ```text
+   agy plugin install ./plugins/trailmark-antigravity
+   ```
+
+   You can check the plugin statically before installing with `agy plugin validate --strict ./plugins/trailmark-antigravity`.
+3. On Windows, set `NoDefaultCurrentDirectoryInExePath=1` for your user (section 9) and restart Antigravity so new processes pick it up.
+4. Set the repo up, if Claude Code has not already done it. For a repo used only from Antigravity, run this yourself in a terminal outside Antigravity, from the repo's top folder (add `--public` for a public repo):
+
+   ```powershell
+   $env:JBMEM_ANTIGRAVITY_INIT = '1'
+   node "<release folder>\plugins\trailmark-antigravity\scripts\trailmark.js" init --force
+   Remove-Item Env:\JBMEM_ANTIGRAVITY_INIT
+   ```
+
+   On macOS or Linux: `JBMEM_ANTIGRAVITY_INIT=1 node "<release folder>/plugins/trailmark-antigravity/scripts/trailmark.js" init --force`.
+
+   Keep `JBMEM_ANTIGRAVITY_INIT=1` to that one command. Set permanently, it would let an Antigravity conversation set up any repo on its own. `--force` is needed because, with no Claude Code session ever in the repo, the folder path comes from Claude Code's naming formula and can't be confirmed. Claude Code uses the same formula, so it finds the same folder if you open the repo there later.
+5. Start a new Antigravity conversation in the repo and run `/tm-memory-setup` (or ask the agent to run the `tm-memory-setup` skill). It runs the sandbox check, confirms the memory folder and verifies that the session-start banner (`[trailmark] Antigravity copy of trailmark.`) arrived.
+
+### Terminal sandbox writes
+
+Checkpoints, parks, notes and searches write to the shared memory folder under `~/.claude/projects/`, which is outside the workspace. Antigravity's terminal sandbox blocks non-workspace writes by default, so the skills ask for non-workspace file access approval (`BypassSandbox`) when running the launcher. Approving each write prompt keeps write access limited to the launcher command you can inspect.
+
+### Skills and event differences
+
+The Antigravity skills are `tm-checkpoint`, `tm-recall`, `tm-park`, `tm-session-end`, `tm-memory-prune` and `tm-memory-setup`, exposed as `/tm-...`.
+
+What differs from the Claude Code plugin:
+
+- **No `PreCompact` event:** Antigravity has no compaction hook, so no pre-compaction snapshot is saved. Run `/tm-checkpoint` before long conversations compact, or `/tm-recall` afterwards.
+- **No context watch:** Antigravity does not use Claude Code's transcript format, so there is no automatic context-size warning (same as Codex).
+- **Queued milestone reminders:** Antigravity's `PostToolUse` cannot inject steps into the conversation and receives no tool output or exit code (only an optional `error`). After a `git commit` or `gh pr merge` through `run_command`, the hook logs the event and queues the reminder inside the repo's memory folder through sandboxed `memory.js` / `store.js`; the next `PreInvocation` hook drains and injects it.
+- **Pause watch on `PreInvocation`:** Antigravity has no `UserPromptSubmit` event, so `pause-watch` runs on `PreInvocation`, checking `lastUserInput` at most once per new input.
+- **No subagent milestone hook:** Tool hooks match `run_command` only.
+- **No `PLUGIN_DATA` shape log:** Unlike the Codex copy, this copy does not write `payload-shapes.log` or `tool-result-dump.txt`.
+
+### Updating and uninstalling
+
+To update, replace the release folder with the new release and re-run `agy plugin install ./plugins/trailmark-antigravity`. To uninstall, run `agy plugin uninstall trailmark-antigravity`. Your notes stay in `~/.claude/projects/<project>/memory/`. Deleting `.jbmem.json` from a repo's memory folder stops Trailmark for that repo across all hosts.
