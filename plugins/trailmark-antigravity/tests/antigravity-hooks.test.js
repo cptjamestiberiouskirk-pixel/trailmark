@@ -359,9 +359,10 @@ test('reminder codes: each fixed note matches hook-milestone.js and reads back t
   const unloggedLit = take(/additionalContext: (`\[trailmark\] A commit was not logged: .*`),\r?\n/);
   const joinLit = take(/additionalContext: (\[slowText, hintText\].*),\r?\n/);
   // A fourth note would read as the general one: it needs a code in store.js and a case here.
-  // Comments stripped, every spelling of the key counted (`{ additionalContext }`, quoted, spaced).
-  const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '').replace(/\s\/\/ .*$/gm, '');
-  assert.equal((code.match(/\badditionalContext\b/g) || []).length, 3, 'hook-milestone.js has a note this test does not build');
+  // Every spelling of the key is counted (`{ additionalContext }`, quoted, spaced) in the file
+  // as it is: stripping comments first could cut code after a ` // ` or `/*` inside a string.
+  // A comment that names the key fails here too, which is the safe way to be wrong.
+  assert.equal((src.match(/\badditionalContext\b/g) || []).length, 3, 'hook-milestone.js has a note this test does not build');
   const outputs = [ev(bgLit, { BG_NOTE })];
   const hints = [''];
   for (const kind of Object.keys(HINTS)) {
