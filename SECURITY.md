@@ -86,7 +86,7 @@ Text in the handoff reaches every later session. The skills tell Claude to keep 
 
 ### The environment and repo settings
 
-The environment Claude Code, Codex or Antigravity starts the hooks with is otherwise trusted. That includes `CLAUDE_CONFIG_DIR`, which Claude Code itself uses to find its settings, and with them `autoMemoryDirectory`. In the Antigravity copy it also includes `ANTIGRAVITY_HOME`, which names the brain folder the `transcript` command reads.
+The environment Claude Code, Codex or Antigravity starts the hooks with is otherwise trusted. That includes `CLAUDE_CONFIG_DIR`, which Claude Code itself uses to find its settings, and with them `autoMemoryDirectory`. In the Antigravity copy it also includes `ANTIGRAVITY_HOME`, whose `brain` subfolder the `transcript` command reads.
 
 A repo's `.claude/settings.json` can set environment variables, and it can also add hooks of its own, which Trailmark can't stop. Review repo settings before you trust a repo.
 
