@@ -55,7 +55,7 @@ e7a673e1fc9f9705e9632c625301a4415c715f420eab29ea2b7a697730add2fa *./plugins/trai
 856e501c5aca3ebbc7649df7ff102ea18b6dd1a72e3c36848379db9b23f0f05a *./plugins/trailmark-antigravity/skills/tm-park/SKILL.md
 5efb55d744136a008dc32f884e61fbfa39a7eee4ac1e733ef8c9e968b756a163 *./plugins/trailmark-antigravity/skills/tm-recall/SKILL.md
 1ed1bb74fd0070094ebb6a92be7e9ad8868bfbf260e526ae84c4a0e3cee17879 *./plugins/trailmark-antigravity/skills/tm-session-end/SKILL.md
-a2f45d5a7cec6b280980744df7e9b3d59bb9217f91e47fab0a98eb150e52e514 *./plugins/trailmark-antigravity/tests/antigravity-hooks.test.js
+e53327b17eb056362cec3128d3ebdab43f75ee3c685d0c68221a33876848301a *./plugins/trailmark-antigravity/tests/antigravity-hooks.test.js
 03fe3d54a0c89f25830898f1d93766ee4ffc09a736a9814cdbec65e025770633 *./plugins/trailmark-antigravity/tests/fixtures/post-invocation.json
 6be1833778c63c830e7444fb23dad51c214aaadcdf9f69494237f645d9348184 *./plugins/trailmark-antigravity/tests/fixtures/post-tool-use-error.json
 e1a7d85e15596c091e4a042f0755f7238a856ae189442a97c18d0e3b68a04902 *./plugins/trailmark-antigravity/tests/fixtures/post-tool-use-ok.json
