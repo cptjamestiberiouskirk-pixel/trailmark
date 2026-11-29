@@ -61,6 +61,11 @@ Added at the user's request on 2026-11-09, to work on later:
 - Deferred from round 5, each seen on 22af803:
   - RS-S-agycoercenow (CONFIRMED by Fable, not re-run; older, not reachable: both callers pass no time): a `now` that is not a number but coerces (`null`, a numeric string, `true`, a one-number array) is not dropped, since `now - x.at` coerces it. A fixed note is still the most that shows. Fix idea: `Number.isFinite(now)` in `liveReminders`.
   - RS-D-agyr5docs (COULD BE CLEARER, Sonnet): RS-S-agystderr asks the exit-0 question twice; the RS-S-agyqueuecap repro does not say how to run the helper (a payload with a `session_id`, a memory folder, the sandbox); RS-S-agyfuture could say a drain before the entry's time deletes it unseen; the newest LESSONS entry's "Why" could name the trigger.
+- Review round 6 (2026-11-28, `git diff 22af803..f003d53`; the diff is a test and `dev/` notes, so Opus regression only). Nothing CONFIRMED in this diff: the round 5 repro passes on 22af803's test and fails on f003d53's, and the file passes 13/13. The stop rule is met, so the review loop ends at f003d53.
+- Deferred from round 6, each seen on f003d53:
+  - RS-T-agynotehelper (CONFIRMED by Opus, not re-run; older, test only): the drift test counts notes only in `hook-milestone.js`, so a fourth note emitted through a `scripts/lib` helper passes unseen. Repro: a `lib/hooknote.js` whose `note()` emits `additionalContext`, called from `hook-milestone.js`; `--only 'reminder codes'` passes.
+  - RS-T-agynotekey (CONFIRMED by Opus, not re-run; older, joins the computed-key item): escaped spellings of the key (`additional\u0043ontext`, `'additional\x43ontext'`) are not counted.
+- Next, before any push: the user's host runs in Antigravity, (1) whether stderr from a hook that exits 0 reaches the model (RS-S-agystderr), (2) PLAYBOOK "Testing" step 18 (a commit through `run_command`, then the queued "Commit landed." note at the next prompt). Then the user decides on the push and the PR, which will be `tier:high`.
 
 ## Next version: Q78, the PLAYBOOK promotions (2026-11-25, branch `claude/q78-promotions` off 9a6a052)
 
