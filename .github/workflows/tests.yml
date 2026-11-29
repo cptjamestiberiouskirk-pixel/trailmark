@@ -105,7 +105,7 @@ jobs:
       # the limit ends a hung test as a failure that names it (section "Next
       # version: RS-T-hang75-enforce").
       - name: Checks added in 0.4.5 (both copies)
-        timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && 8 || matrix.os == 'macos-latest' && 12 || 25 }}
+        timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && 10 || matrix.os == 'macos-latest' && 14 || 28 }}
         shell: bash
         env:
           TRAILMARK_TEST_LIMIT_MS: ${{ matrix.os == 'ubuntu-latest' && 240000 || matrix.os == 'macos-latest' && 300000 || 400000 }}

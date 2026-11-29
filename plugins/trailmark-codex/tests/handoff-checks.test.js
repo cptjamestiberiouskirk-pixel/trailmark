@@ -69,6 +69,9 @@ const hookAnswer = (stdout) => {
   if (!AGY || (!('injectSteps' in o) && (o.hookSpecificOutput || o.systemMessage))) return o;
   const all = (Array.isArray(o.injectSteps) ? o.injectSteps : []).map(s => s.systemMessage);
   const userOnly = all.filter(m => m.metadata && typeof m.metadata.user_markdown === 'string');
+  // A user-only step must send the model nothing: its warning can name the
+  // sandbox switch. Checked here so every test that reads a warning checks it.
+  for (const m of userOnly) assert.equal(m.systemMessage, '', 'a user-only step also gave the model text');
   const steps = all.filter(m => !userOnly.includes(m)).map(m => m.systemMessage);
   const out = {};
   if (steps.length) out.hookSpecificOutput = { additionalContext: steps[steps.length - 1] };
