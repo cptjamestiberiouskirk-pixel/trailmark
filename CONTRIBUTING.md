@@ -24,7 +24,7 @@ The tests create throwaway repos in the temp folder and never touch your own Cla
 - The Git LFS test skips when git-lfs isn't installed.
 - One test needs POSIX permissions and a user other than root.
 
-CI (`.github/workflows/tests.yml`) runs on Linux, macOS and Windows with Node 22, 24 and 26. Every job runs each copy's test suites and the sandbox check for all three copies; the sandbox check fails the job if it prints a WARN line. The Antigravity copy's two test steps report without failing the job until a PR has shown what they would fail. On Windows, CI also parses every PowerShell script with Windows PowerShell 5.1 and PowerShell 7, and runs the watchdog's own test (it reports without failing the job, since two of its checks need a desktop).
+CI (`.github/workflows/tests.yml`) runs on Linux, macOS and Windows with Node 22, 24 and 26. Every job runs each copy's test suites and the sandbox check for all three copies; the sandbox check fails the job if it prints a WARN line. The Antigravity copy's two test steps fail the job like the others. On Windows, CI also parses every PowerShell script with Windows PowerShell 5.1 and PowerShell 7, and runs the watchdog's own test (it reports without failing the job, since two of its checks need a desktop).
 
 Once per run, on Linux with Node 24, a "Repository checks" step:
 
