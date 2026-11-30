@@ -14,6 +14,20 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
+## 2026-11-30: Antigravity's CHECKPOINT rows are not all compactions, and the hook names another transcript
+
+- What went wrong: the first scan for Antigravity compactions counted every `type: "CHECKPOINT"` row. One was a "# Browser Session Checkpoint" with no token fields. The brief's "515,084 input tokens" for a compaction was input plus cache read (3,020 + 512,064): `input_tokens` is only the uncached part. The hook payload's `transcriptPath` names `transcript_full.jsonl`, not the `transcript.jsonl` the brief named; it has the same token rows (263 of 263 in conversation bf7caf16).
+- Why: the scan matched the row type the brief gave without listing what else that type holds, and it read a token field's meaning from its name.
+- Rule going forward: before code keys on a row type in a host's log, list every content prefix and field set seen under that type across all local logs, and match the one wanted by its prefix (COMPACT_PREFIX in `plugins/trailmark-antigravity/scripts/lib/agywatch.js`). A token field's meaning comes from the rows around a known event (here the drop from 513,702 to 39,760 tokens after step 677), not from its name.
+- Status: open
+
+## 2026-11-30: A handoff write run from the scratchpad looked in the wrong memory folder
+
+- What went wrong: a script that printed the handoff with one line changed ran `trailmark.js handoff` with the scratchpad as its working folder, so it read no handoff and refused ("old text not found once"). A later write, also run from the scratchpad, refused with "not set up for this repo". Nothing was written either time.
+- Why: `trailmark.js` finds the memory folder from its working folder, and both were started where the script file was.
+- Rule going forward: a helper that runs `trailmark.js` passes the repo as `cwd` (or runs from the repo), and a "not set up" refusal from a command meant for this repo is read as a wrong working folder first.
+- Status: open
+
 ## 2026-11-29: The workflow limits check failed a comment that held the word minutes
 
 - What went wrong: a new comment above "Checks added in 0.4.5 (both copies)" in `tests.yml` gave its limits as "30 minutes", and `node dev/check-workflow-timeouts.js` failed it: "names timeout or minutes outside the one shape this check reads". The job limit's comment higher up holds "minutes" and passes.

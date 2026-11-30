@@ -6,12 +6,19 @@
 //    shut down or close this chat, asks the agent to run the checkpoint skill
 //    before the turn ends (once per distinct user input, tracked by SHA-256
 //    hash in the memory folder so raw prompt text is never written to disk).
+// 3. The context watch (lib/agywatch.js), from the numbers the launcher read
+//    in the transcript (JBMEM_GIT context): asks for a checkpoint at each
+//    step before Antigravity compacts the conversation, and after a
+//    compaction hands the handoff back once, with the commits since it
+//    (JBMEM_GIT since). Its state is this session's rec.agyWatch, changed
+//    under the lock.
 //
 // Normally started by trailmark.js under the sandbox.
 
 'use strict';
 
 const S = require('./lib/store');
+const W = require('./lib/agywatch');
 const { WORDS } = require('./lib/pausewords');
 const { readPayload, memoryDirOrExit, emit, guard } = require('./lib/hookio');
 
@@ -33,6 +40,8 @@ function inputHashFact() {
   return p && typeof p === 'object' && typeof p.inputHash === 'string' && /^[0-9a-f]{64}$/.test(p.inputHash) ? p.inputHash : '';
 }
 
+const k = n => `${Math.round(n / 1000)}k`;
+
 // Whether to ask. Pure, for the tests.
 function decide(rec, cfg, now) {
   if (!cfg.pauseWatch.on) return false;
@@ -50,9 +59,37 @@ function main() {
   const envFacts = gitFactsEnv();
   const word = pauseFact();
   const wantDrain = envFacts.drain === true;
-  if (!word && !wantDrain) return;
+  const ctx = W.checkContext(envFacts.context);
+  if (!word && !wantDrain && !ctx) return;
   const { dir } = memoryDirOrExit(payload);
   const parts = [];
+  const notes = [];
+  if (ctx) {
+    const now = Date.now();
+    let out = null;
+    try {
+      const cfg = S.loadConfig(dir).contextWatch;
+      out = S.updateState(dir, session, (state, rec) => {
+        const d = W.decide(rec.agyWatch, rec, ctx, cfg, now);
+        rec.agyWatch = d.w;
+        if (d.ask) rec.lastHintAt = now;
+        return d;
+      });
+    } catch (e) {
+      if (e && e.code === 'ERR_ACCESS_DENIED') throw e;
+      out = null; // busy or unreadable state: nothing asked, nothing counted
+    }
+    if (out && out.reinject) {
+      const inj = S.buildInjection(dir, { source: 'compact', session, worktree: typeof payload.cwd === 'string' ? payload.cwd : '', since: envFacts.since });
+      parts.push(inj.text);
+      notes.push('[trailmark] A compaction ran: the handoff and the commits since it were given to the agent again.');
+    }
+    if (out && out.ask) {
+      const again = out.ask.repeat ? ' This conversation has not written the handoff since the first request.' : '';
+      parts.push(`[trailmark] This conversation's context is about ${k(ctx.tokens)} tokens, and Antigravity compacts it at about ${k(out.point)}.${again} Run the ${S.CHECKPOINT_SKILL} skill now, so this conversation's decisions and next steps are in the handoff before the compaction summarizes them. A step that is about to finish may finish first, but start no long operation before the checkpoint. ${S.SKILL_RULE}`);
+      notes.push(`[trailmark] Context about ${k(ctx.tokens)} tokens, compaction near ${k(out.point)}: asked the agent to checkpoint first.`);
+    }
+  }
   if (wantDrain) {
     try {
       const queued = S.drainReminders(dir, session);
@@ -79,6 +116,7 @@ function main() {
   }
   if (!parts.length) return;
   emit({
+    ...(notes.length ? { systemMessage: notes.join('\n') } : {}),
     hookSpecificOutput: {
       hookEventName: ev,
       additionalContext: parts.join('\n\n'),

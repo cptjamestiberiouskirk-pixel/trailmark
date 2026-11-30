@@ -469,6 +469,11 @@ function hookMode(name, extraIn) {
 // 2. Runs pauseWord(lastUserInput) directly (never pausewords.fastPath()) and
 //    deduplicates once per distinct user input by SHA-256 hash inside the
 //    sandboxed memory folder.
+// 3. The context watch (lib/agywatch.js): reads the end of this
+//    conversation's transcript, held to its brain folder by
+//    findAntigravityTranscript, and starts the hook only when the watch's
+//    state would change: a step reached, a fall below 75%, or a compaction
+//    to hand the handoff back after (with the commits since it).
 function preInvocation(payload, left) {
   const cwd = payload.cwd;
   const session = S.cleanSession(payload.session_id);
@@ -482,9 +487,17 @@ function preInvocation(payload, left) {
   try { rec = S.sessionRecord(loc.dir, session); } catch { rec = null; }
   const hasPending = Boolean(rec && Array.isArray(rec.pendingReminders) && rec.pendingReminders.length > 0);
   const newPause = Boolean(word && (!rec || rec.lastInputHash !== inputHash));
-  if (!hasPending && !newPause) emitHookJson({});
+  const watch = contextWatch(payload, session, loc, rec);
+  if (!hasPending && !newPause && !watch) emitHookJson({});
   const facts = { drain: hasPending };
   if (newPause) facts.pause = { word, inputHash };
+  if (watch) {
+    facts.context = watch.context;
+    if (watch.reinject) {
+      const since = sinceHandoff(loc, cwd, left() - 1500);
+      if (since) facts.since = since;
+    }
+  }
   const opts = {
     dir: loc.dir,
     method: loc.method,
@@ -498,6 +511,22 @@ function preInvocation(payload, left) {
   };
   const res = run(HOOKS['pause-watch'].script, [], opts);
   emitHookJson(translateHookOutput('pause-watch', res.stdout));
+}
+
+// The context facts for the hook, or null when the watch has nothing to do
+// on this call (most calls): decide() on a plain read, as the hook runs it
+// again under the lock.
+function contextWatch(payload, session, loc, rec) {
+  const W = require('./lib/agywatch');
+  let file = null;
+  try { file = require('./lib/transcript').findAntigravityTranscript(session, payload.transcript_path); } catch { file = null; }
+  if (!file) return null;
+  const context = W.readContext(file);
+  if (!context) return null;
+  let cfg;
+  try { cfg = S.loadConfig(loc.dir).contextWatch; } catch { return null; }
+  const d = W.decide(rec && rec.agyWatch, rec, context, cfg, Date.now());
+  return d.changed ? { context, reinject: d.reinject } : null;
 }
 
 function sinceHandoff(loc, cwd, left) {

@@ -32,7 +32,7 @@ The agent updates the note at milestones (a commit, a merged PR, a subagent's re
 - **A handoff in every new session:** Kept under 8,500 characters so it fits inside Claude Code's 10,000-character hook limit (and stays inline in Codex). When the note runs long, a cut note says which sections were left out.
 - **Commits since the last handoff:** Commits made since the handoff's recorded `HEAD` are listed at session start, along with any next step they may already cover.
 - **Milestone reminders:** Reminds the agent to checkpoint after commits and PR merges (in Claude Code, after subagent results too), and saves a git snapshot before each compaction in Claude Code and Codex.
-- **Compaction warning:** Requests a checkpoint as the session nears auto-compaction, so the note is current before Claude Code summarizes the session (Claude Code only).
+- **Compaction warning:** Requests a checkpoint as the session nears auto-compaction, so the note is current before the session is summarized (Claude Code, and Antigravity for models whose compaction point is known).
 - **Version checks:** Parallel sessions and worktrees cannot overwrite each other's notes. Writes that drop lines added by another session are refused until merged or approved.
 - **One shared note:** Claude Code, Codex, and Antigravity use the same `handoff.md` in `~/.claude/projects/<project>/memory/` for a repo; its `Updated:` line names the agent that wrote it last.
 - **Opt-in per repo:** Nothing happens in a repo until you set it up there.
@@ -199,7 +199,7 @@ All three copies read and write the same `handoff.md` inside `~/.claude/projects
 | **Skill names** | `/trailmark:checkpoint`, `session-end`, `park`, `recall`, `memory-prune`, `memory-setup` | `tm-checkpoint`, `tm-session-end`, `tm-park`, `tm-recall`, `tm-memory-prune`, `tm-memory-setup` (ask agent) | `tm-checkpoint`, `tm-session-end`, `tm-park`, `tm-recall`, `tm-memory-prune`, `tm-memory-setup` (`/tm-...`) |
 | **Milestone reminders** | Commits, PR merges and subagent results (`PostToolUse`) | Commits and PR merges (`PostToolUse`; no subagent reminder) | Queued on `PostToolUse` and injected on the next `PreInvocation` (no subagent reminder) |
 | **Compaction snapshot** | `PreCompact` git-state snapshot | `PreCompact` git-state snapshot | No `PreCompact` hook |
-| **Context watch** | Requests a checkpoint as auto-compaction nears | Not available | Not available |
+| **Context watch** | Requests a checkpoint as auto-compaction nears | Not available | Requests a checkpoint on `PreInvocation` as compaction nears, for models with a known compaction point, and hands the handoff back after a compaction |
 | **Memory writes** | Sandboxed writer (`node --permission`) | Approval per write, unless memory folder is a writable root | Antigravity terminal sandbox approval (`BypassSandbox`) |
 
 - See the [Codex copy's README](plugins/trailmark-codex/README.md) for every difference and what has been tested.

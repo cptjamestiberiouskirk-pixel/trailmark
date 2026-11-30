@@ -1,0 +1,221 @@
+'use strict';
+// Antigravity's context watch: the numbers the PreInvocation hook needs to
+// ask for a checkpoint before Antigravity compacts the conversation, and to
+// hand the handoff back once a compaction has run.
+//
+// Antigravity writes each model call to the conversation's transcript as a
+// PLANNER_RESPONSE row with input_tokens (the uncached part),
+// cache_read_tokens and output_tokens, and a compaction as a CHECKPOINT row
+// from SYSTEM whose content starts "# Resuming from a compaction" (a
+// "# Browser Session Checkpoint" row is not one). Local transcripts read on
+// 2026-11-30: gemini-4-carbon-medium compacted 12 times in 6 conversations,
+// never after a request of 510,006 tokens or less and always at one of
+// 513,176 or more, so its point is 510,000. Other models get a point from
+// .jbmem.json (contextWatch.points) or from this conversation's own last
+// compaction; with none, the watch stays silent.
+//
+// readContext runs in the launcher, outside the sandbox, on a file
+// findAntigravityTranscript has already held to this conversation's brain
+// folder. decide is pure: the launcher runs it on a plain read to see whether
+// the sandboxed hook needs to start at all, and the hook runs it again under
+// the state lock.
+
+const fs = require('fs');
+const { openPlain } = require('./plainfile');
+
+const TAIL_SIZES = [1 << 20, 8 << 20];
+// One row after the last model call (a tool result, a prompt) counts for at
+// most this many tokens, as in the Claude Code copy (contextwatch.js).
+const MAX_EXTRA = 25000;
+const COMPACT_PREFIX = '# Resuming from a compaction';
+// Model calls after a compaction that still get the handoff back: the hook
+// can miss the first one (out of time), and the order in which Antigravity
+// writes the CHECKPOINT row and runs PreInvocation is not known.
+const MAX_AFTER = 2;
+const FORGET_BELOW = 0.75;
+const POINT_RANGE = [100000, 2000000];
+// Measured points only (see above), by exact model name.
+const BUILT_IN = { 'gemini-4-carbon-medium': 510000 };
+const MODEL_RE = /^[A-Za-z0-9._:-]{1,100}$/;
+
+const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+const count = v => (Number.isFinite(v) && v >= 0 && v < 1e9 ? Math.round(v) : NaN);
+const when = v => (Number.isFinite(v) && v > 0 && v < 1e14 ? v : 0);
+const cleanModel = v => (typeof v === 'string' && MODEL_RE.test(v) ? v : '');
+
+// The context the next model call starts from, read from the end of the
+// transcript: the last model call's size (input + cache read + output), plus
+// an estimate for each row written after it (a quarter of its text, capped),
+// and the newest compaction when no more than MAX_AFTER model calls follow
+// it. Null when there is nothing to go on.
+function readContext(file) {
+  let fd;
+  let out = null;
+  try {
+    fd = openPlain(file);
+    const size = fs.fstatSync(fd).size;
+    for (const want of TAIL_SIZES) {
+      const len = Math.min(want, size);
+      const buf = Buffer.alloc(len);
+      const got = fs.readSync(fd, buf, 0, len, size - len);
+      const lines = buf.slice(0, got).toString('utf8').split('\n');
+      if (len < size) lines.shift(); // cut off by the read
+      out = scan(lines);
+      if (out.done || len >= size) break;
+    }
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) try { fs.closeSync(fd); } catch { /* ignore */ }
+  }
+  if (!out || (!out.last && !out.compact)) return null;
+  const base = out.fresh ? 0 : (out.last ? out.last.tokens : 0);
+  return {
+    tokens: base + out.extra,
+    base,
+    model: out.model,
+    compact: out.compact,
+  };
+}
+
+// Newest row first. Stops at the newest compaction, or once more than
+// MAX_AFTER model calls are behind it.
+function scan(lines) {
+  let last = null;
+  let model = '';
+  let extra = 0;
+  let calls = 0;
+  let compact = null;
+  let fresh = false;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i];
+    if (!line) continue;
+    // Quotes inside JSON strings are escaped, so these match only real fields.
+    const isCall = line.includes('"type":"PLANNER_RESPONSE"');
+    const isCheck = line.includes('"type":"CHECKPOINT"');
+    let o;
+    try { o = JSON.parse(line); } catch { continue; }
+    if (!isObj(o)) continue;
+    if (isCall && o.type === 'PLANNER_RESPONSE') {
+      const t = tokensOf(o);
+      if (!t) continue;
+      if (compact) {
+        // The call before the compaction: only its model is wanted.
+        model = model || cleanModel(o.model);
+        return { last, model, extra, compact, fresh, done: true };
+      }
+      calls++;
+      if (!last) { last = t; model = cleanModel(o.model); }
+      if (calls > MAX_AFTER) return { last, model, extra, compact: null, fresh: false, done: true };
+      continue;
+    }
+    if (isCheck && o.type === 'CHECKPOINT' && o.source === 'SYSTEM' && typeof o.content === 'string' && o.content.startsWith(COMPACT_PREFIX)) {
+      const step = count(o.step_index);
+      const t = tokensOf(o);
+      if (!Number.isFinite(step)) continue;
+      compact = { step, size: t ? t.tokens - t.out : 0, after: calls };
+      // No model call since: the next one starts from the compaction's
+      // summary, not from the call before it.
+      if (!last) fresh = true;
+      if (model) return { last, model, extra, compact, fresh, done: true };
+      continue;
+    }
+    if (!last && !compact) {
+      const text = typeof o.content === 'string' ? o.content : '';
+      extra += Math.min(MAX_EXTRA, Math.ceil(text.length / 4));
+    }
+  }
+  return { last, model, extra, compact, fresh, done: false };
+}
+
+function tokensOf(o) {
+  const input = count(o.input_tokens);
+  const cache = Number.isFinite(o.cache_read_tokens) ? count(o.cache_read_tokens) : 0;
+  const out = Number.isFinite(o.output_tokens) ? count(o.output_tokens) : 0;
+  if (!Number.isFinite(input) || !Number.isFinite(cache) || !Number.isFinite(out)) return null;
+  const tokens = input + cache + out;
+  return tokens > 0 ? { tokens, out } : null;
+}
+
+// The compaction point for a model: .jbmem.json first, then a measured one,
+// then this conversation's own last compaction.
+function pointFor(model, cfg, learned) {
+  const m = cleanModel(model);
+  if (!m) return 0;
+  const own = cfg && isObj(cfg.points) && Object.prototype.hasOwnProperty.call(cfg.points, m) ? count(cfg.points[m]) : NaN;
+  if (own > 0) return own;
+  if (Object.prototype.hasOwnProperty.call(BUILT_IN, m)) return BUILT_IN[m];
+  if (isObj(learned) && learned.model === m) {
+    const s = count(learned.size);
+    if (s >= POINT_RANGE[0] && s <= POINT_RANGE[1]) return s;
+  }
+  return 0;
+}
+
+// The launcher's numbers, checked again in the sandboxed hook.
+function checkContext(c) {
+  if (!isObj(c)) return null;
+  const tokens = count(c.tokens);
+  const base = count(c.base);
+  if (!Number.isFinite(tokens) || !Number.isFinite(base)) return null;
+  let compact = null;
+  if (isObj(c.compact)) {
+    const step = count(c.compact.step);
+    const size = count(c.compact.size);
+    const after = count(c.compact.after);
+    if (Number.isFinite(step) && Number.isFinite(size) && Number.isFinite(after)) compact = { step, size, after };
+  }
+  return { tokens, base, model: cleanModel(c.model), compact };
+}
+
+// The new state for this session's record (rec.agyWatch), whether to ask
+// for a checkpoint, and whether to hand the handoff back after a compaction.
+//   - A compaction newer than the one recorded starts the steps over, keeps
+//     the compaction's size as this model's point when nothing else gives
+//     one, and hands the handoff back when no more than MAX_AFTER model calls
+//     came after it.
+//   - It asks at the first step it reaches, and again at a later step only
+//     while this session has not written the handoff since the first request
+//     (rec.lastWrite).
+//   - Below 75% of the point the steps start over.
+// Pure: no clock, no files.
+function decide(prev, rec, ctx, cfg, now) {
+  const p = isObj(prev) ? prev : {};
+  let w = { ...p };
+  let reinject = false;
+  const c = ctx.compact;
+  const doneStep = Number.isFinite(count(w.compactStep)) ? count(w.compactStep) : -1;
+  if (c && c.step > doneStep) {
+    const learned = ctx.model && c.size >= POINT_RANGE[0] && c.size <= POINT_RANGE[1]
+      ? { model: ctx.model, size: c.size }
+      : (isObj(w.learned) ? w.learned : null);
+    w = { compactStep: c.step };
+    if (learned) w.learned = learned;
+    reinject = c.after <= MAX_AFTER;
+  }
+  const on = !!(cfg && cfg.on);
+  const point = on ? pointFor(ctx.model, cfg, w.learned) : 0;
+  let ask = null;
+  if (point > 0) {
+    const steps = Array.isArray(cfg.steps) ? cfg.steps : [];
+    if (count(w.level) > 0 && ctx.tokens < point * FORGET_BELOW) {
+      const keep = {};
+      if ('compactStep' in w) keep.compactStep = w.compactStep;
+      if ('learned' in w) keep.learned = w.learned;
+      w = keep;
+    }
+    const firstAt = when(w.firstAt);
+    if (count(w.level) > 0 && !w.done && firstAt > 0 && when(rec && rec.lastWrite) > firstAt) w.done = true;
+    const level = steps.filter(s => ctx.tokens >= point * s / 100).length;
+    const had = count(w.level) || 0;
+    if (level && !w.done && level > had) {
+      ask = { repeat: had > 0, level };
+      w.level = level;
+      w.firstAt = firstAt > 0 ? firstAt : now;
+      w.point = point;
+    }
+  }
+  return { w, ask, reinject, point, changed: JSON.stringify(w) !== JSON.stringify(p) };
+}
+
+module.exports = { readContext, decide, pointFor, checkContext, BUILT_IN, MAX_AFTER, POINT_RANGE, COMPACT_PREFIX };

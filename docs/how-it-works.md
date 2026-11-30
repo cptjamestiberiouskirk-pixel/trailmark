@@ -16,7 +16,7 @@ Once Trailmark is installed at user scope, the hooks act only in repos set up wi
 | `gh pr merge` (Bash or PowerShell tool; a `--help` or `-h` call doesn't count), subagent finished | The same reminder, with the same throttle |
 | Before a `git commit` or `git -C` command (Bash or PowerShell tool) | Records the folder the command starts in, and the folders its commits go to as read from the text, for the commit hooks. Prints nothing; the only git it runs is the launcher's one-second lookup of the memory folder |
 | Before compaction | Writes `snapshots/<session id>.md` (see "Before compaction") |
-| After each tool call and prompt, as the context nears auto-compaction (Claude Code only) | Asks Claude to run the checkpoint skill before the compaction (see "Context watch") |
+| After each tool call and prompt (Claude Code), or before each model call (Antigravity), as the context nears auto-compaction | Asks the agent to run the checkpoint skill before the compaction (see "Context watch") |
 
 ### Session start
 
@@ -48,7 +48,7 @@ The PreCompact hook writes `snapshots/<session id>.md` with the branch, HEAD and
 
 ### Context watch
 
-Claude Code only. After each tool call and each prompt, the launcher reads the session's context size from the end of its transcript: the tokens of the last main-thread request, plus about one token per four characters of the tool result or prompt that came after it. A tool's result can hold far more than the model is given (an image's base64, an Edit's whole file), so an image counts as 4,784 tokens, the most one costs on Claude's high-resolution tier, and one tool call adds at most 25,000, Claude Code's own limit for a Read or an MCP tool's output. A prompt has no such limit and counts in full. After the session compacts, it stays silent until the next request: the last request's size is from before the compaction, and a prompt (after `/compact`) or a tool result (after an automatic compaction mid-turn) can come before the next request. A subagent's calls are left alone.
+In Claude Code, after each tool call and each prompt, the launcher reads the session's context size from the end of its transcript: the tokens of the last main-thread request, plus about one token per four characters of the tool result or prompt that came after it. A tool's result can hold far more than the model is given (an image's base64, an Edit's whole file), so an image counts as 4,784 tokens, the most one costs on Claude's high-resolution tier, and one tool call adds at most 25,000, Claude Code's own limit for a Read or an MCP tool's output. A prompt has no such limit and counts in full. After the session compacts, it stays silent until the next request: the last request's size is from before the compaction, and a prompt (after `/compact`) or a tool result (after an automatic compaction mid-turn) can come before the next request. A subagent's calls are left alone.
 
 It then works out where Claude Code will auto-compact. MANUAL.md, section 7, lists where the window comes from. Compaction comes a fixed amount below the window, about 33k tokens in the transcripts measured (`compact_boundary` entries at 366k and 367k with a 400k window, 967k and 968k with 1M), or at `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` percent of it when that is earlier.
 
@@ -57,6 +57,8 @@ Below 80% of the earliest point any setting allows, the launcher exits before it
 It starts over after a compaction, or once the context has shrunk by a fifth or fallen below 75% of the compaction point (after a request made from the transcript's own size); the launcher reads that from the transcript since the last request. It also starts over when the compaction point grows past the biggest one it has asked under, as with a bigger window from another model or a setting, once the context reaches a step of the bigger point. Until then the earlier request stands, so a window that flips between two sizes doesn't ask again on each flip. Its state is kept in the session's record in the state file. Before a step is reached, the state is written only to change an earlier request: to clear it when it starts over, or to note what came since (a handoff write, or the transcript reaching the first step after a request from the estimate). `"contextWatch": {"on": false}` in `.jbmem.json` turns it off.
 
 The Codex copy has no context watch: Codex records token counts, but where it compacts by default isn't established. Codex does send a prompt event (`UserPromptSubmit`, seen with Codex 0.169), which the Codex copy uses for the pause watch only. The Antigravity copy has no context watch either, because Antigravity does not use Claude Code's transcript format.
+
+The Antigravity copy has its own context watch, on `PreInvocation`, before each model call (`lib/agywatch.js`). Antigravity writes each model call to the conversation's transcript with its tokens (`input_tokens`, the uncached part, plus `cache_read_tokens` and `output_tokens`) and a compaction as a `CHECKPOINT` row whose text starts "# Resuming from a compaction". The launcher reads the transcript's end (1 MB, up to 8 MB), only from the conversation's own folder under Antigravity's `brain` folders, and runs the same decision the hook runs under the lock: the hook starts only when a step is reached, the context fell below 75% of the point, or a compaction is new. The point comes from `contextWatch.points`, then a measured one (`gemini-4-carbon-medium`: never compacted after a request of 510,006 tokens or less, always at 513,176 or more, in 12 compactions), then the conversation's own last compaction. On the first model call after a compaction (or the second or third, if the hook missed it) it hands the handoff back once, with the commits since it, and the steps start over.
 
 ### Pause watch
 
@@ -339,6 +341,7 @@ Besides the repo, which it reads through git, it reads:
 - Claude Code's `settings.json` (for `autoMemoryDirectory`) and the first lines of transcripts in its projects folder, to find the memory folder;
 - `installed_plugins.json` and the plugin cache, to warn about other Trailmark copies;
 - for the context watch, the end of the session's own transcript (1 MB, up to 32 MB when it has to look further back) and Claude Code's settings files (its `settings.json`, and the project's `.claude/settings.json` and `.claude/settings.local.json`, up to 1 MB each);
+- in the Antigravity copy, for the context watch, the end of the conversation's own transcript in Antigravity's `brain` folder (1 MB, up to 8 MB);
 - the session's own transcript, when the checkpoint skill asks for it.
 
 It sends nothing. No script opens a network connection (a test checks that none loads Node's network modules), there is no telemetry, and no model is called outside the session you're in.

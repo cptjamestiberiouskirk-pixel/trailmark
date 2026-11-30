@@ -1,0 +1,211 @@
+'use strict';
+// The Antigravity context watch (lib/agywatch.js, the launcher's PreInvocation
+// handler and hook-pause-watch.js): checkpoint requests before a compaction
+// and the handoff handed back after one.
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawnSync, execFileSync } = require('child_process');
+
+const LAUNCHER = path.resolve(__dirname, '..', 'scripts', 'trailmark.js');
+const PLUGIN_CWD = path.resolve(__dirname, '..');
+const S = require('../scripts/lib/store');
+const W = require('../scripts/lib/agywatch');
+
+const MODEL = 'gemini-4-carbon-medium';
+const CFG = { on: true, steps: [85, 90, 95], points: {} };
+
+function call(step, input, cache, out = 500, model = MODEL) {
+  return { step_index: step, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-11-30T05:48:39Z', model, input_tokens: input, cache_read_tokens: cache, output_tokens: out };
+}
+function compaction(step, input, cache, out = 6000) {
+  return { step_index: step, source: 'SYSTEM', type: 'CHECKPOINT', status: 'DONE', created_at: '2026-11-30T05:50:49Z', input_tokens: input, cache_read_tokens: cache, output_tokens: out, content: '# Resuming from a compaction\n\nYou are continuing work.' };
+}
+function browserCheckpoint(step) {
+  return { step_index: step, source: 'SYSTEM', type: 'CHECKPOINT', status: 'DONE', created_at: '2026-11-30T05:50:49Z', content: '# Browser Session Checkpoint\n\nPages open.' };
+}
+function toolRow(step, chars) {
+  return { step_index: step, source: 'MODEL', type: 'GENERIC', status: 'DONE', created_at: '2026-11-30T05:49:00Z', content: 'x'.repeat(chars) };
+}
+const jsonl = rows => rows.map(r => JSON.stringify(r)).join('\n') + '\n';
+
+function tempDir(t, prefix) {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  t.after(() => { if (!process.env.JBMEM_TEST_KEEP) fs.rmSync(d, { recursive: true, force: true }); });
+  return d;
+}
+
+test('agywatch readContext: last call plus the rows after it, a compaction, a browser checkpoint', (t) => {
+  const d = tempDir(t, 'jbmem-agycw-read-');
+  const f = path.join(d, 'transcript.jsonl');
+  fs.writeFileSync(f, jsonl([call(1, 1000, 400000), toolRow(2, 4000), toolRow(3, 200000)]));
+  const r = W.readContext(f);
+  assert.equal(r.base, 401500);
+  assert.equal(r.tokens, 401500 + 1000 + 25000, 'a row counts a quarter of its text, at most 25,000');
+  assert.equal(r.model, MODEL);
+  assert.equal(r.compact, null);
+
+  // The newest token row is a compaction: the next call starts from the
+  // summary, not from the call before it.
+  fs.writeFileSync(f, jsonl([call(1, 5413, 506650, 1639), compaction(5, 3020, 512064)]));
+  const c = W.readContext(f);
+  assert.equal(c.base, 0);
+  assert.equal(c.model, MODEL, 'the model of the call before the compaction');
+  assert.deepEqual(c.compact, { step: 5, size: 515084, after: 0 });
+
+  fs.writeFileSync(f, jsonl([call(1, 5413, 506650), compaction(5, 3020, 512064), call(6, 39760, 0, 624)]));
+  const after = W.readContext(f);
+  assert.equal(after.base, 40384);
+  assert.equal(after.compact.after, 1);
+
+  fs.writeFileSync(f, jsonl([call(1, 5413, 506650), compaction(5, 3020, 512064), call(6, 1, 1), call(7, 1, 1), call(8, 39760, 0)]));
+  assert.equal(W.readContext(f).compact, null, 'more than two calls after it: an old compaction');
+
+  fs.writeFileSync(f, jsonl([call(1, 1000, 100000), browserCheckpoint(2)]));
+  assert.equal(W.readContext(f).compact, null, 'a browser checkpoint is not a compaction');
+
+  fs.writeFileSync(f, jsonl([toolRow(1, 100)]));
+  assert.equal(W.readContext(f), null, 'no call and no compaction: nothing to go on');
+});
+
+test('agywatch decide: steps, repeat only before a handoff write, reset below 75%', () => {
+  const at = n => ({ tokens: n, base: n, model: MODEL, compact: null });
+  const t0 = 1_800_000_000_000;
+  let d = W.decide(undefined, {}, at(400000), CFG, t0);
+  assert.equal(d.ask, null, '400k is under 85% of 510k');
+  assert.equal(d.changed, false, 'nothing changes, so the launcher starts no hook');
+
+  d = W.decide(undefined, {}, at(440000), CFG, t0);
+  assert.deepEqual(d.ask, { repeat: false, level: 1 });
+  assert.equal(d.point, 510000);
+  const w1 = d.w;
+
+  d = W.decide(w1, {}, at(445000), CFG, t0 + 1000);
+  assert.equal(d.ask, null, 'the same step asks once');
+  assert.equal(d.changed, false);
+
+  d = W.decide(w1, {}, at(460000), CFG, t0 + 2000);
+  assert.deepEqual(d.ask, { repeat: true, level: 2 }, 'the next step asks again while no handoff was written');
+
+  d = W.decide(w1, { lastWrite: t0 + 1500 }, at(460000), CFG, t0 + 2000);
+  assert.equal(d.ask, null, 'written since the first request: no more requests');
+  assert.equal(d.w.done, true);
+
+  d = W.decide({ ...w1, done: true }, {}, at(100000), CFG, t0 + 3000);
+  assert.deepEqual(d.w, {}, 'below 75% of the point the steps start over');
+
+  d = W.decide(undefined, {}, at(440000), { ...CFG, on: false }, t0);
+  assert.equal(d.ask, null, 'contextWatch.on false asks nothing');
+
+  d = W.decide(undefined, {}, { ...at(440000), model: 'some-other-model' }, CFG, t0);
+  assert.equal(d.ask, null, 'a model with no point stays silent');
+  d = W.decide(undefined, {}, { ...at(440000), model: 'some-other-model' }, { ...CFG, points: { 'some-other-model': 500000 } }, t0);
+  assert.deepEqual(d.ask, { repeat: false, level: 1 }, 'a point from .jbmem.json');
+});
+
+test('agywatch decide: a new compaction hands the handoff back once, and its size becomes the point', () => {
+  const t0 = 1_800_000_000_000;
+  const ctx = { tokens: 2000, base: 0, model: 'claude-opus-5-5-medium', compact: { step: 40, size: 655984, after: 0 } };
+  let d = W.decide({ level: 3, firstAt: t0, point: 510000 }, {}, ctx, CFG, t0);
+  assert.equal(d.reinject, true);
+  assert.deepEqual(d.w, { compactStep: 40, learned: { model: 'claude-opus-5-5-medium', size: 655984 } }, 'the steps start over');
+  const w = d.w;
+  d = W.decide(w, {}, { ...ctx, compact: { ...ctx.compact, after: 1 } }, CFG, t0 + 1);
+  assert.equal(d.reinject, false, 'the same compaction is handed back once');
+  d = W.decide(w, {}, { tokens: 560000, base: 560000, model: 'claude-opus-5-5-medium', compact: null }, CFG, t0 + 2);
+  assert.deepEqual(d.ask, { repeat: false, level: 1 }, '560k is past 85% of the learned 655,984');
+  d = W.decide(undefined, {}, ctx, { ...CFG, on: false }, t0);
+  assert.equal(d.reinject, true, 'contextWatch.on false still hands the handoff back');
+});
+
+test('agywatch config: points are held to model names and the range', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jbmem-agycw-cfg-'));
+  try {
+    fs.writeFileSync(path.join(dir, '.jbmem.json'), JSON.stringify({ contextWatch: { steps: [70, 92, 92], points: { 'good-model': 9e9, 'bad model': 600000, 'small': 5, '<x>': 500000, 'txt': 'big' }, reserve: 40000 } }));
+    const c = S.loadConfig(dir).contextWatch;
+    assert.deepEqual(c, { on: true, steps: [80, 92], points: { 'good-model': 2000000, small: 100000 } });
+    fs.writeFileSync(path.join(dir, '.jbmem.json'), '{}');
+    assert.deepEqual(S.loadConfig(dir).contextWatch, { on: true, steps: [85, 90, 95], points: {} });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function runNode(args, { cwd, env, input }) {
+  return spawnSync(process.execPath, [LAUNCHER, ...args], { cwd, env: { ...process.env, ...env }, input: input === undefined ? undefined : JSON.stringify(input), encoding: 'utf8', windowsHide: true, timeout: 20000 });
+}
+
+test('PreInvocation: a checkpoint request near the point, then the handoff back after the compaction', (t) => {
+  const base = tempDir(t, 'jbmem-agycw-hook-');
+  const claudeCfg = path.join(base, 'claude-cfg');
+  const repo = path.join(base, 'repo');
+  const agyHome = path.join(base, 'agy');
+  fs.mkdirSync(claudeCfg, { recursive: true });
+  fs.mkdirSync(repo, { recursive: true });
+  const git = (...a) => execFileSync('git', a, { cwd: repo, stdio: 'ignore', windowsHide: true, env: { ...process.env, GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't.invalid', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't.invalid' } });
+  git('init', '-b', 'main');
+  fs.writeFileSync(path.join(repo, 'README.md'), '# t\n');
+  git('add', 'README.md');
+  git('commit', '-m', 'init');
+  const env = { CLAUDE_CONFIG_DIR: claudeCfg, ANTIGRAVITY_HOME: agyHome };
+  assert.equal(runNode(['init', '--force'], { cwd: repo, env: { ...env, JBMEM_ANTIGRAVITY_INIT: '1' } }).status, 0);
+  const dir = JSON.parse(runNode(['dir', '--json'], { cwd: repo, env }).stdout).dir;
+  fs.writeFileSync(path.join(dir, 'handoff.md'), '# Handoff: t\n\n## Next actions\n1. HANDOFF-MARK-7Q\n');
+
+  const sid = '7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
+  const logs = path.join(agyHome, 'brain', sid, '.system_generated', 'logs');
+  fs.mkdirSync(logs, { recursive: true });
+  const tf = path.join(logs, 'transcript_full.jsonl');
+  const hook = () => {
+    const r = runNode(['--hook', 'pause-watch'], { cwd: PLUGIN_CWD, env, input: { conversationId: sid, hookEventName: 'PreInvocation', lastUserInput: 'go on', transcriptPath: tf, workspacePaths: [repo] } });
+    assert.equal(r.status, 0, r.stderr);
+    return JSON.parse(r.stdout.trim());
+  };
+
+  fs.writeFileSync(tf, jsonl([call(1, 1000, 300000)]));
+  assert.deepEqual(hook(), {}, 'far from the point: nothing');
+
+  fs.writeFileSync(tf, jsonl([call(1, 1000, 300000), call(2, 2000, 440000)]));
+  const asked = hook();
+  const toModel = asked.injectSteps.map(s => s.systemMessage.systemMessage).join('\n');
+  const toUser = asked.injectSteps.map(s => (s.systemMessage.metadata || {}).user_markdown || '').join('\n');
+  assert.match(toModel, /compacts it at about 510k/);
+  assert.match(toModel, new RegExp(S.CHECKPOINT_SKILL.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  assert.match(toUser, /asked the agent to checkpoint first/);
+  assert.equal(S.sessionRecord(dir, sid).agyWatch.level, 1);
+
+  assert.deepEqual(hook(), {}, 'the same step asks once');
+
+  fs.appendFileSync(tf, jsonl([compaction(3, 3020, 512064)]));
+  const back = hook();
+  const text = back.injectSteps.map(s => s.systemMessage.systemMessage).join('\n');
+  assert.match(text, /HANDOFF-MARK-7Q/, 'the handoff is handed back');
+  assert.match(text, /A compaction just ran/);
+  assert.equal(S.sessionRecord(dir, sid).agyWatch.compactStep, 3);
+
+  fs.appendFileSync(tf, jsonl([call(4, 39760, 0, 624)]));
+  assert.deepEqual(hook(), {}, 'handed back once');
+});
+
+test('PreInvocation: a transcriptPath outside the conversation\'s brain folder is not read', (t) => {
+  const base = tempDir(t, 'jbmem-agycw-out-');
+  const claudeCfg = path.join(base, 'claude-cfg');
+  const repo = path.join(base, 'repo');
+  const agyHome = path.join(base, 'agy');
+  fs.mkdirSync(claudeCfg, { recursive: true });
+  fs.mkdirSync(repo, { recursive: true });
+  execFileSync('git', ['init', '-b', 'main'], { cwd: repo, stdio: 'ignore', windowsHide: true });
+  const env = { CLAUDE_CONFIG_DIR: claudeCfg, ANTIGRAVITY_HOME: agyHome };
+  assert.equal(runNode(['init', '--force'], { cwd: repo, env: { ...env, JBMEM_ANTIGRAVITY_INIT: '1' } }).status, 0);
+  const sid = '8b1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
+  const other = path.join(agyHome, 'brain', '9c1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d', '.system_generated', 'logs');
+  fs.mkdirSync(other, { recursive: true });
+  const tf = path.join(other, 'transcript_full.jsonl');
+  fs.writeFileSync(tf, jsonl([call(1, 2000, 470000)]));
+  const r = runNode(['--hook', 'pause-watch'], { cwd: PLUGIN_CWD, env, input: { conversationId: sid, hookEventName: 'PreInvocation', lastUserInput: 'go on', transcriptPath: tf, workspacePaths: [repo] } });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(JSON.parse(r.stdout.trim()), {}, 'another conversation\'s transcript is never read');
+});

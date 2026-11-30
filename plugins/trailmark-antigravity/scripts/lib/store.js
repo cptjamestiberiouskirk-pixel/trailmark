@@ -66,6 +66,12 @@ const DEFAULTS = {
   // about to reboot or close the chat asks for a checkpoint. The Claude Code
   // copy reads the same setting from the same .jbmem.json.
   pauseWatch: { on: true },
+  // The context watch (lib/agywatch.js): asks for a checkpoint at these
+  // percentages of the model's compaction point. "on" and "steps" are the
+  // Claude Code copy's settings of the same name in the same .jbmem.json;
+  // "points" (a point per model name) is read by this copy only, and the
+  // Claude Code copy's "reserve" is not read here.
+  contextWatch: { on: true, steps: [85, 90, 95], points: {} },
   // The daily log (notes/): on unless "notes": false, and files older than
   // this many days are deleted when a new day's log starts.
   notesKeepDays: 90,
@@ -649,6 +655,8 @@ const CONFIG_RANGES = {
     memoryMdBytes: [1000, 200000],
   },
   hints: { minMinutesBetween: [0, 24 * 60], freshCheckpointMinutes: [0, 24 * 60] },
+  // point: keep in step with lib/agywatch.js POINT_RANGE.
+  contextWatch: { step: [80, 99], point: [100000, 2000000] },
   staleDays: [1, 3650],
   notesKeepDays: [1, 3650],
 };
@@ -678,11 +686,35 @@ function loadConfig(dir) {
     notes: user.notes !== false,
     notesKeepDays: configInt(user.notesKeepDays, CONFIG_RANGES.notesKeepDays, DEFAULTS.notesKeepDays),
     pauseWatch: { on: !(isPlainObject(user.pauseWatch) && user.pauseWatch.on === false) },
+    contextWatch: contextWatchConfig(user.contextWatch),
   };
   // Kept only so session start can warn that it is ignored (trailmark.js: the
   // sandbox is turned off by JBMEM_SANDBOX=off alone, since 0.3.8).
   if (user.sandbox === false) cfg.sandbox = false;
   return cfg;
+}
+
+// contextWatch in .jbmem.json: "on" (false turns the requests off), "steps"
+// (one to three whole percentages, each clamped, sorted, duplicates dropped)
+// and "points" (model name to compaction point in tokens: up to 20 names of
+// letters, digits and . _ : -, each point a whole number, clamped; anything
+// else is dropped).
+const MODEL_NAME = /^[A-Za-z0-9._:-]{1,100}$/;
+function contextWatchConfig(v) {
+  const d = DEFAULTS.contextWatch;
+  const r = CONFIG_RANGES.contextWatch;
+  const u = isPlainObject(v) ? v : {};
+  let steps = Array.isArray(u.steps) ? u.steps.slice(0, 3).map(x => configInt(x, r.step, NaN)).filter(Number.isFinite) : [];
+  steps = [...new Set(steps)].sort((a, b) => a - b);
+  if (!steps.length) steps = d.steps.slice();
+  const points = {};
+  if (isPlainObject(u.points)) {
+    for (const k of Object.keys(u.points).slice(0, 20)) {
+      const n = configInt(u.points[k], r.point, NaN);
+      if (MODEL_NAME.test(k) && Number.isFinite(n)) points[k] = n;
+    }
+  }
+  return { on: u.on !== false, steps, points };
 }
 
 function isPlainObject(v) { return v !== null && typeof v === 'object' && !Array.isArray(v); }
