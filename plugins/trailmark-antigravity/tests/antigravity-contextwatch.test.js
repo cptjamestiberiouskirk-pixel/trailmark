@@ -149,6 +149,21 @@ test('agywatch readContext: a compaction is learned from the call before it, by 
   assert.equal(W.checkContext(JSON.parse(JSON.stringify(r))).compact.model, opus, 'the hook keeps the model');
 });
 
+test('agywatch readContext: a newest call with an unusable model name is not taken for the compacted model', (t) => {
+  const d = tempDir(t, 'jbmem-agycw-badname-');
+  const f = path.join(d, 'transcript.jsonl');
+  // The call after the compaction names a model the watch refuses (a space).
+  fs.writeFileSync(f, jsonl([call(1, 1200, 653784, 1000, MODEL), compaction(2, 2042, 480000), call(3, 39000, 420000, 600, 'some model')]));
+  const r = W.readContext(f);
+  assert.equal(r.compact.model, MODEL, 'the compacted model is known');
+  assert.equal(r.model, '', 'the model now is not known');
+  assert.equal(W.checkContext(JSON.parse(JSON.stringify(r))).model, '', 'nor in the hook');
+  const dd = W.decide(undefined, {}, r, CFG, 1_800_000_000_000);
+  assert.equal(dd.point, 0, 'a model with no name gets no point');
+  assert.equal(dd.ask, null, 'and no request');
+  assert.equal(dd.reinject, true, 'the handoff is still handed back');
+});
+
 test('agywatch decide: a compaction whose model is out of reach teaches no point', (t) => {
   const d = tempDir(t, 'jbmem-agycw-unseen-');
   const f = path.join(d, 'transcript.jsonl');

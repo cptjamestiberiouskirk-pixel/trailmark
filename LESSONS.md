@@ -14,6 +14,13 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
+## 2026-11-30: A handoff rewritten from its own printout grew a blank line on each write
+
+- What went wrong: a helper took `trailmark.js handoff`'s output, changed one line and wrote it back with `write-handoff`; each of four writes added a trailing blank line (62, 63, 64 lines), and the char count stayed over the 5,800 limit.
+- Why: the printout ends with a newline and the helper kept it, and `write-handoff` adds its own.
+- Rule going forward: a helper that rewrites the handoff from its printout trims trailing whitespace and ends with one newline; check the line count against the read before writing.
+- Status: open
+
 ## 2026-11-30: A round's code fix and test went in through heredoc scripts, and the commit was denied twice
 
 - What went wrong: the round 3 fix to `agywatch.js` and its new test were written by node scripts sent in heredocs, which PLAYBOOK "Changing code" step 4 forbids for new code and tests. The commit that followed was denied twice by the lessons hook, because its `Lessons checked:` line sat inside a longer text before the call.

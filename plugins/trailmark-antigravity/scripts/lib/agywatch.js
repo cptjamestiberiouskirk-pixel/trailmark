@@ -139,7 +139,10 @@ function scan(lines, lim) {
         // (482,042 against a last call of 655,984 for one Claude model).
         compact.model = cleanModel(o.model);
         compact.size = Math.max(compact.size, t.tokens);
-        model = model || compact.model;
+        // With no model call since, the next one is most likely the compacted
+        // model. A call since whose name the watch refuses stays unknown: it
+        // is not taken for the compacted model, whose point may not be its own.
+        if (!last) model = compact.model;
         return { last, model, extra, compact, fresh, done: true };
       }
       calls++;
