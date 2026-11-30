@@ -1080,17 +1080,22 @@ const OWN_HASH = /^[0-9a-f]{16}$/;
 // "1.", "1)", "1a."), no [done] tag in front, each run of whitespace one
 // space. A line that moved, took another number or was marked [done] keeps
 // it; a line with other words does not. A character that shows as nothing
-// and changes nothing that shows (U+00AD, U+034F, U+200B, U+2060 to U+2064,
-// U+FEFF, the variation selectors) is taken out first, as white space is,
-// since a session's copy can lose it: put back with one lost, a listed line
-// was refused again (RS-S-q69unseenputback). Only these: ZWJ and ZWNJ change
-// how letters and emoji join, a subdivision flag is spelled in tag
-// characters, and U+0600 to U+0605 and U+06DD carry a number, so a line
-// that differs in one of them is another line (review round 1, F1; the bidi
-// controls and loose tag characters are dropped before this, with the other
-// controls of the shown form). Versions before this one hashed the
-// core without that step (priorCore): the guard reads a writer's hash of
-// either core, and a line kept in the text keeps both (F2).
+// and changes no letter or digit (U+00AD, U+034F, U+200B, U+2060 to U+2064,
+// U+FEFF, and the variation selectors U+FE00 to U+FE0F and U+E0100 to
+// U+E01EF) is taken out first, as white space is, since a session's copy can
+// lose it: put back with one lost, a listed line was refused again
+// (RS-S-q69unseenputback). Only these: ZWJ and ZWNJ change how letters and
+// emoji join, a subdivision flag is spelled in tag characters, U+0600 to
+// U+0605 and U+06DD carry a number, and the direction marks U+200E, U+200F
+// and U+061C can change the order right-to-left text shows in, so a line
+// that differs in one of them is another line (review round 1, F1). The bidi
+// embeddings, overrides and isolates (U+202A to U+202E, U+2066 to U+2069) and
+// loose tag characters never get here: the shown form drops them with the
+// other controls. Versions before this one hashed the core without that step
+// (priorCore): the guard reads a writer's hash of either core, and a write
+// turns a writer's old hash of a line in the text into the new one, so the
+// line keeps its writer after a copy without the character is saved (F2,
+// review round 2).
 const UNSEEN = new RegExp('[' + [[0xad], [0x34f], [0x200b], [0x2060, 0x2064], [0xfe00, 0xfe0f], [0xfeff], [0xe0100, 0xe01ef]]
   .map(([a, b]) => String.fromCodePoint(a) + (b ? '-' + String.fromCodePoint(b) : '')).join('') + ']', 'gu');
 function priorCore(line) {
@@ -1164,12 +1169,13 @@ function otherOwners(state, sid, now = Date.now()) {
 // A write's lines, applied to the lists inside the state update. Lines new
 // in this text are the writer's and leave every other list. Each list keeps
 // only lines in the text written or in the one it replaced (one step back,
-// so an undo finds its writers), the newest OWN_MAX of them.
-function recordOwners(state, rec, { keep, added }) {
+// so an undo finds its writers), the newest OWN_MAX of them. A hash of a
+// line's old core (moved: priorCore, see lineCore) becomes its new one first.
+function recordOwners(state, rec, { keep, added, moved = new Map() }) {
   const fresh = new Set(added);
   for (const r of Object.values(state.sessions)) {
     if (!isPlainObject(r) || !('own' in r)) continue;
-    const list = Array.isArray(r.own) ? r.own.filter(h => typeof h === 'string' && OWN_HASH.test(h) && keep.has(h) && !fresh.has(h)).slice(-OWN_MAX) : [];
+    const list = Array.isArray(r.own) ? [...new Set(r.own.filter(h => typeof h === 'string' && OWN_HASH.test(h)).map(h => moved.get(h) || h))].filter(h => keep.has(h) && !fresh.has(h)).slice(-OWN_MAX) : [];
     if (list.length) r.own = list; else delete r.own;
   }
   if (rec && fresh.size) rec.own = [...(rec.own || []), ...fresh].slice(-OWN_MAX);
@@ -1262,6 +1268,7 @@ function writeHandoff(dir, content, repoName, facts = null, { base, force = fals
     const after = afterLines.map(l => l.core);
     const own = {
       keep: new Set([...wasLines, ...afterLines].flatMap(l => [ownHash(l.core), ownHash(l.prior)])),
+      moved: new Map([...wasLines, ...afterLines].filter(l => l.prior !== l.core).map(l => [ownHash(l.prior), ownHash(l.core)])),
       added: sid ? [...new Set(after.filter(c => !was.has(c)))].map(ownHash) : [],
     };
     const warning = recordWrite(dir, sid, { version, from: current, write: true }, own);

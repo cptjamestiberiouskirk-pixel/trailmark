@@ -10746,6 +10746,32 @@ test('write-handoff: a line an older version recorded with a variation selector 
   assert.strictEqual(later.status, 4, 'left out after a write that kept it\n' + later.stdout + later.stderr);
   // A copy that lost the U+FE0F still counts as the line.
   q69Ok(q69Put(s, '# H\n- A ' + String.fromCodePoint(0x26a0) + ' no deploy before the migration\n- B one\n', SB));
+  // And after that copy was saved, the line still has its writer (round 2).
+  const after = q69Put(s, '# H\n- B one\n', SB);
+  assert.strictEqual(after.status, 4, 'left out after a copy without U+FE0F was saved\n' + after.stdout + after.stderr);
+}));
+
+// Review round 2: the old hash becomes the new one when a write carries the
+// line, so a line the old writer took out and another session then added is
+// that session's own, as it is for a line recorded by this version.
+test('write-handoff: a line an older version recorded, taken out and then added by another session, is that session\'s (Q94 round 2)', startTest(() => {
+  const s = sandbox();
+  delete s.env.CLAUDE_SESSION_ID; delete s.env.CODEX_THREAD_ID;
+  const hash = (c) => require('crypto').createHash('sha256').update(c, 'utf8').digest('hex').slice(0, 16);
+  const warn = String.fromCodePoint(0x26a0, 0xfe0f);
+  const line = '- A ' + warn + ' no deploy before the migration';
+  s.start(SA);
+  s.start(SB);
+  q69Ok(q69Put(s, '# H\n- A other\n' + line + '\n', SA));
+  const file = path.join(s.memdir, '.jbmem-state.json');
+  const st = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const now = hash('A ' + String.fromCodePoint(0x26a0) + ' no deploy before the migration');
+  st.sessions[SA].own = st.sessions[SA].own.map(h => h === now ? hash('A ' + warn + ' no deploy before the migration') : h);
+  fs.writeFileSync(file, JSON.stringify(st));
+  q69Ok(q69Put(s, '# H\n- A other\n', SA));
+  q69Ok(q69Put(s, '# H\n- A other\n' + line + '\n', SB));
+  const own = q69Put(s, '# H\n- A other\n', SB);
+  assert.strictEqual(own.status, 0, 'B leaves out its own line\n' + own.stdout + own.stderr);
 }));
 
 // RS-S-roottrim (Q77): repoRoot keeps git's answer as git wrote it, but for
