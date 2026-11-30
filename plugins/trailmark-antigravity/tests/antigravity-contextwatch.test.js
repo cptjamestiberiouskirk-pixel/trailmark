@@ -185,6 +185,27 @@ test('agywatch readContext: a tail of broken lines gives no numbers, and gives t
   assert.equal(ok.tokens, 401600);
 });
 
+test('agywatch readContext: the newest of two compactions, broken lines counted per pass, sums the hook refuses', (t) => {
+  const d = tempDir(t, 'jbmem-agycw-r2-');
+  const f = path.join(d, 'transcript.jsonl');
+  // Two compactions with no model call between them: the newer one counts.
+  fs.writeFileSync(f, jsonl([call(1, 5000, 500000), compaction(5, 3000, 480000), compaction(9, 3000, 30000), call(10, 40000, 0)]));
+  const r = W.readContext(f);
+  assert.equal(r.compact.step, 9, 'the newest compaction');
+  assert.equal(W.decide({ compactStep: 5 }, {}, r, CFG, 1_800_000_000_000).reinject, true, 'and it is handed back');
+  // Broken lines in the last 1 MB are read in both passes; each pass has
+  // its own count, so 600 of them don't use up the limit of 1,000.
+  const filler = jsonl(Array.from({ length: 4000 }, (_, i) => toolRow(i + 2, 300)));
+  fs.writeFileSync(f, jsonl([call(1, 1000, 300000)]) + filler + '{"broken":\n'.repeat(600));
+  assert.ok(fs.statSync(f).size > (1 << 20), 'the call is older than the last 1 MB');
+  const two = W.readContext(f);
+  assert.ok(two, 'numbers from the second pass');
+  assert.equal(two.base, 301500);
+  // A sum of 1e9 or more is refused, as the hook's checkContext refuses it.
+  fs.writeFileSync(f, jsonl([call(1, 9e8, 9e8, 9e8)]));
+  assert.equal(W.readContext(f), null);
+});
+
 test('pause-watch contextStep: a hand-back that fails to build is tried again on the next call', (t) => {
   const dir = tempDir(t, 'jbmem-agycw-step-');
   fs.writeFileSync(path.join(dir, 'handoff.md'), '# Handoff: t\n\n## Next actions\n1. STEP-MARK-3K\n');

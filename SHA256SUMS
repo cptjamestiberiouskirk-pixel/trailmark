@@ -17,10 +17,10 @@ d7c1d52607c52e5c0c4479a4850481143d833f4f9522c5bd4ccf9d4dec15d5c0 *./.github/work
 f31f76ba74260381fad218d7927387f314690a76a5a8dac8fbf4f269a3d7216a *./CHANGELOG.md
 9545c0633597e8b06e920a5a0e9223fcb2c450b5add6bf5c9c4187047c7988d5 *./CONTRIBUTING.md
 2d172f3f7cebcf8c0ffd6db4720e86ce14fd91a6b152e07dc6102eb3c2f6ffc4 *./LICENSE
-4273d9adc2a03df0df3c5b31fd4a55a484a1ff73eddeb84e48a9c7b7867422b5 *./MANUAL.md
+d9e9af62f212fe8d1ca15e8bf8a84575dbb6ab363122b5ba21faf6dde69389ad *./MANUAL.md
 cea3a9fa331c43988ff1cdfe368e02aa551c9525f1112ef7da3529c9747b0a61 *./README.md
 8e524ee178e06abee44e0c24c3229a1ab38ac23f1576111401e66187a6bd5435 *./SECURITY.md
-c0c8db01e877fc8079426a7a6c0b3ea73e879a335f17b50f2bcf2736af7c7310 *./docs/how-it-works.md
+89390860ffddfff2efec6764505dfa66e0edf9b50b98b9be0f458cad9300101e *./docs/how-it-works.md
 53c222f6021e268dd2bf274fd79f4a96c008931b22977c0260ae7a52682bbe82 *./install.cmd
 06c1f76c849c59a57c19ba2d107ef119aea12d4013f32389e413b94da2dddcbe *./install.ps1
 3f806bcd82345561c3a48ede8a0d5d6c5df37740a058859e997404c9191d8a5b *./install.sh
@@ -36,7 +36,7 @@ e4e2239cc10136060556e3bd16d3d27acea00039d0a7f25be3b5785614c141d9 *./plugins/trai
 55eeef4c545c9a22d2a96984cdbd4181e4192578f33c37770b9afcf92297e6cd *./plugins/trailmark-antigravity/scripts/hook-precompact.js
 0d3806b1a3eee2e2cef41b515cfd967109bdc808ae30d3dacbd7a0ac029ea51e *./plugins/trailmark-antigravity/scripts/hook-queue-reminder.js
 90182fb791e3376e2c50ce67ccee0afc9d640419d18d8a0df179931aaaa2dd68 *./plugins/trailmark-antigravity/scripts/hook-session-start.js
-847ce021ade2d0c13ec653aa76dc0248a8f3258104baa6ae74f0c3114723c91e *./plugins/trailmark-antigravity/scripts/lib/agywatch.js
+0172b28a0164ad92d50211715851810b958394fd450451d8cfb85aa8122d8bbe *./plugins/trailmark-antigravity/scripts/lib/agywatch.js
 378d09b27fa2c1b2747d385810c6024042cebaba47367a42a9aea41a81619d07 *./plugins/trailmark-antigravity/scripts/lib/commands.js
 bea08a58a176d2b252d4800300af8fe47f194e130a08f64f500037ef7594f590 *./plugins/trailmark-antigravity/scripts/lib/gitbin.js
 53570f73dfd68cb11d605e9898bb6395ea6ee1ee7dd01b1e546f6a58f5db4ee9 *./plugins/trailmark-antigravity/scripts/lib/gitfacts.js
@@ -56,7 +56,7 @@ e7a673e1fc9f9705e9632c625301a4415c715f420eab29ea2b7a697730add2fa *./plugins/trai
 856e501c5aca3ebbc7649df7ff102ea18b6dd1a72e3c36848379db9b23f0f05a *./plugins/trailmark-antigravity/skills/tm-park/SKILL.md
 5efb55d744136a008dc32f884e61fbfa39a7eee4ac1e733ef8c9e968b756a163 *./plugins/trailmark-antigravity/skills/tm-recall/SKILL.md
 1ed1bb74fd0070094ebb6a92be7e9ad8868bfbf260e526ae84c4a0e3cee17879 *./plugins/trailmark-antigravity/skills/tm-session-end/SKILL.md
-fe69ab2e40a792ca2ec1f827ee2d797568159d3a62fb0d2da5152e23567712af *./plugins/trailmark-antigravity/tests/antigravity-contextwatch.test.js
+a822eacbbbc8ed2bc945461ab86f0b7b6986579404e275efdc544b6a09a9566f *./plugins/trailmark-antigravity/tests/antigravity-contextwatch.test.js
 e53327b17eb056362cec3128d3ebdab43f75ee3c685d0c68221a33876848301a *./plugins/trailmark-antigravity/tests/antigravity-hooks.test.js
 03fe3d54a0c89f25830898f1d93766ee4ffc09a736a9814cdbec65e025770633 *./plugins/trailmark-antigravity/tests/fixtures/post-invocation.json
 6be1833778c63c830e7444fb23dad51c214aaadcdf9f69494237f645d9348184 *./plugins/trailmark-antigravity/tests/fixtures/post-tool-use-error.json

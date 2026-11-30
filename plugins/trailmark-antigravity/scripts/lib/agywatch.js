@@ -74,6 +74,9 @@ function readContext(file, limits = {}) {
       const got = fs.readSync(fd, buf, 0, len, size - len);
       const lines = buf.slice(0, got).toString('utf8').split('\n');
       if (len < size) lines.shift(); // cut off by the read
+      // The second pass reads the first one's lines again: the count of
+      // broken lines is per pass, the time is shared.
+      lim.bad = 0;
       out = scan(lines, lim);
       if (out.cut) return null;
       if (out.done || len >= size) break;
@@ -134,6 +137,9 @@ function scan(lines, lim) {
       continue;
     }
     if (isCheck && o.type === 'CHECKPOINT' && o.source === 'SYSTEM' && typeof o.content === 'string' && o.content.startsWith(COMPACT_PREFIX)) {
+      // An older compaction behind the newest one, with no model call
+      // between them, is skipped: the newest one is the one to record.
+      if (compact) continue;
       const step = count(o.step_index);
       const t = tokensOf(o);
       if (!Number.isFinite(step)) continue;
@@ -157,7 +163,9 @@ function tokensOf(o) {
   const out = Number.isFinite(o.output_tokens) ? count(o.output_tokens) : 0;
   if (!Number.isFinite(input) || !Number.isFinite(cache) || !Number.isFinite(out)) return null;
   const tokens = input + cache + out;
-  return tokens > 0 ? { tokens, out } : null;
+  // The same range checkContext keeps in the hook, so the launcher starts no
+  // hook for a count the hook would refuse.
+  return tokens > 0 && tokens < 1e9 ? { tokens, out } : null;
 }
 
 // The compaction point for a model: .jbmem.json first, then a measured one,
