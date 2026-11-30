@@ -127,14 +127,18 @@ function readChecked(file, id) {
 // front of it, the marker still passed (review round 3 on 64b7e98). Spaces
 // and tabs stay, so an indented line is not the marker. The cost: a line
 // with a character that shows, a curly quote for one, right in front of
-// JBMEM_EOF is refused as well, and the indent is its way out too.
+// JBMEM_EOF is refused as well, and the indent is its way out too. The test
+// itself is S.startsLikeEndMarker, which session start's frame and
+// handoffShown below use too; it also reads a line with each ASCII character
+// that has combining marks after it taken out with its marks.
+// The message names the line by its number among the text's lines (split at
+// a line feed), and says what the test is: the line it refuses can start
+// with something else on screen (RS-D-q69eofmsg).
 const LINE_ENDS = new RegExp('\\r\\n|[\\n\\r' + String.fromCharCode(0x2028, 0x2029) + ']');
-const NOT_PLAIN = /[^\t\x20-\x7e]/gu;
-function startsLikeEndMarker(line) {
-  return /^JBMEM_EOF/.test(String(line).replace(NOT_PLAIN, ''));
-}
+const startsLikeEndMarker = S.startsLikeEndMarker;
 function endMarkerFree(t) {
-  if (String(t).split(LINE_ENDS).some(startsLikeEndMarker)) fail('a line of the text starts with JBMEM_EOF, which is refused everywhere (it is the end marker of the heredoc Claude Code\'s skills pass text in, and a handoff is shared); indent that line by two spaces and save again. Nothing was written.');
+  const n = String(t).split(/\r?\n/).findIndex(l => l.split(LINE_ENDS).some(startsLikeEndMarker));
+  if (n >= 0) fail(`line ${n + 1} of the text starts with JBMEM_EOF once every character but a tab and U+0020 to U+007E is taken out of it (an ASCII character with combining marks after it goes with them). That is refused everywhere (it is the end marker of the heredoc Claude Code's skills pass text in, and a handoff is shared); indent that line by two spaces and save again. Nothing was written.`);
   return t;
 }
 
@@ -175,11 +179,31 @@ function writerText(w) {
 // The escape is stable: escaped text, printed again, comes out the same. A
 // line that starts like the skills' heredoc end marker is indented, so
 // copying the handoff forward can't end the heredoc early.
+// The line is tested as stored and as shown: the escape puts a backslash
+// after a tag's bracket, a fullwidth one included, so a marker behind such a
+// bracket and slash passed the test of the shown form alone while the write
+// refuses the stored one (RS-S-q69shownform). U+2028 and U+2029 are kept in
+// the shown text, and a reader can take either one for a line end, so the
+// part after each is tested and indented as a line of its own; the write
+// splits a line there too, and white space reads as one space in a line's
+// core, so the line put back with the indent counts as the stored one
+// (RS-S-eofshown). Line ends that are controls (a lone CR, U+0085) are
+// dropped by the escape, so the text after them joins the text before.
+const SHOWN_ENDS = new RegExp('([' + String.fromCharCode(0x2028, 0x2029) + '])');
 function handoffShown(t) {
   return t.split(/(\r?\n)/).map((p, i) => {
     if (i % 2) return p;
     const s = S.escapeTags(p, { asIs: true });
-    return startsLikeEndMarker(s) ? '  ' + s : s;
+    // The escape adds backslashes and drops controls, and neither is one of
+    // these two ends, so the stored line splits into as many parts; if it
+    // ever did not, each part is tested with the whole stored line.
+    const raw = p.split(SHOWN_ENDS);
+    const parts = s.split(SHOWN_ENDS);
+    return parts.map((q, j) => {
+      if (j % 2) return q;
+      const stored = raw.length === parts.length ? raw[j] : p;
+      return startsLikeEndMarker(q) || startsLikeEndMarker(stored) ? '  ' + q : q;
+    }).join('');
   }).join('');
 }
 

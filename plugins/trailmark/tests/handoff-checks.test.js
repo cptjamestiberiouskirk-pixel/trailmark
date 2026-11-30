@@ -10546,12 +10546,24 @@ test('write-handoff: a line that shows as the heredoc end marker is refused with
     ['U+FFF9', ch(0xfff9)], ['U+FE0F', ch(0xfe0f)], ['ESC then U+200B', ch(0x1b, 0x200b)], ['U+200B then ESC', ch(0x200b, 0x1b)],
     ['U+2800', ch(0x2800)], ['U+0301', ch(0x301)], ['U+00A0', ch(0xa0)], ['a curly quote', ch(0x201c)],
     ['U+001F', ch(0x1f)], ['U+007F', ch(0x7f)], ['a fullwidth less-than sign and slash', ch(0xff1c, 0xff0f)],
+    // Q94: VT, FF and U+0008, which a kept range from tab to CR would let
+    // through (RS-T-q69ctrlrows), then an ASCII character with combining
+    // marks after it, which shows as one glyph that is not ASCII and was
+    // saved (RS-S-q69combining).
+    ['VT', ch(0x0b)], ['FF', ch(0x0c)], ['U+0008', ch(0x08)],
+    ['A and U+0301', 'A' + ch(0x301)], ['a less-than sign and U+0338', '<' + ch(0x338)],
+    ['a keycap number sign', '#' + ch(0xfe0f, 0x20e3)], ['a space and U+0301', ' ' + ch(0x301)],
   ];
   const inside = [
     ['U+200B inside the word', 'JBMEM_' + ch(0x200b) + 'EOF_' + SA],
     ['U+00AD inside the word', 'J' + ch(0xad) + 'BMEM_EOF_' + SA],
     ['U+FE0F inside the word', 'JBMEM_EO' + ch(0xfe0f) + 'F_' + SA],
+    ['U+0301 on a letter of the word', 'JBME' + ch(0x301) + 'M_EOF_' + SA],
+    ['a letter and U+0301 inside the word', 'JBZ' + ch(0x301) + 'MEM_EOF_' + SA],
   ];
+  // The message names the line by its number and says what the test is
+  // (RS-D-q69eofmsg): here the third line.
+  const said = /line 3 of the text starts with JBMEM_EOF once every character but a tab and U\+0020 to U\+007E is taken out of it/;
   for (const [name, line] of fronts.map(([n, f]) => [n, f + MARK]).concat(inside)) {
     for (const route of ['stdin', 'file']) {
       const before = q69Handoff(s);
@@ -10559,14 +10571,21 @@ test('write-handoff: a line that shows as the heredoc end marker is refused with
       if (route === 'file') fs.writeFileSync(from, text);
       const r = route === 'file' ? q69Put(s, undefined, SA, [`--from=${from}`]) : q69Put(s, text, SA);
       assert.strictEqual(r.status, 1, `${name}, ${route}: ${r.stdout}${r.stderr}`);
-      assert.match(r.stderr, /a line of the text starts with JBMEM_EOF/, `${name}, ${route}`);
+      assert.match(r.stderr, said, `${name}, ${route}`);
       assert.strictEqual(q69Handoff(s), before, `${name}, ${route}`);
     }
   }
+  // The number counts lines at a line feed (CRLF too), not at a U+2028
+  // inside a line: the marker here is on the fourth.
+  const fourth = q69Put(s, '# H\r\n- A' + ch(0x2028) + 'line\r\n- A two\n' + ch(0x200b) + MARK + '\n', SA);
+  assert.strictEqual(fourth.status, 1, fourth.stdout + fourth.stderr);
+  assert.match(fourth.stderr, /line 4 of the text starts with JBMEM_EOF/, fourth.stderr);
   // Control: an indent in front is saved as sent: the two spaces the message
-  // asks for, a tab, and a bullet (U+2022) and a space.
+  // asks for, a tab, a bullet (U+2022) and a space, and two spaces with
+  // U+0301 after them (the mark goes with the second space, and the first
+  // is still an indent).
   let n = 0;
-  for (const front of ['  ', '\t', ch(0x2022) + ' ']) {
+  for (const front of ['  ', '\t', ch(0x2022) + ' ', '  ' + ch(0x301)]) {
     q69Ok(q69Put(s, `# H\n- A line\n${front}${MARK}\n- A wrote ${++n}\n`, SA));
     assert.ok(q69Handoff(s).split('\n').includes(front + MARK), JSON.stringify(front));
   }
@@ -10618,6 +10637,60 @@ test('handoff and an exit 3 refusal show a stored line with a control or an unse
   const BR = String.fromCharCode(0x2800) + MARK;
   fs.writeFileSync(file, q69Handoff(s) + IN + '\n' + BR + '\n');
   for (const l of [IN, BR]) assert.ok(shownLines().includes('  ' + l), JSON.stringify(shownLines().filter(x => x.includes(SA))));
+  // Q94. More lines go into the file as they are: a fullwidth less-than sign
+  // and slash, and a small less-than sign, in front of the marker (the escape
+  // puts a backslash after the sign, and the test of the shown form alone
+  // passed the marker behind it: RS-S-q69shownform), the marker after a
+  // U+2028 or a U+2029 inside a line (RS-S-eofshown), and an A with U+0301
+  // in front (RS-S-q69combining). A part of a line, split at a line feed, a
+  // U+2028 or a U+2029, counts as the marker when, with its backslashes and
+  // every character but a tab and U+0020 to U+007E taken out, it starts with
+  // JBMEM_EOF, also after each ASCII character with combining marks after it
+  // is taken out with them. The file holds such parts (the control), and no
+  // part of `handoff`'s output or of session start's frame is one, while
+  // each still shows the marker.
+  const fc = String.fromCharCode;
+  const late = [fc(0xff1c, 0xff0f) + MARK, fc(0xfe64) + MARK, 'x' + fc(0x2028) + MARK, 'x' + fc(0x2029) + ZW + MARK, 'A' + fc(0x301) + MARK];
+  fs.writeFileSync(file, q69Handoff(s) + late.join('\n') + '\n');
+  const ends = new RegExp('[\\n' + fc(0x2028, 0x2029) + ']');
+  const parts = (text) => text.split(ends);
+  const plain = (p) => p.replace(/\\/g, '').replace(/[^\t\x20-\x7e]/gu, '');
+  const looks = (p) => [p, p.replace(/[\t\x20-\x7e]\p{M}+/gu, '')].some(x => /^JBMEM_EOF/.test(plain(x)));
+  const stored = parts(q69Handoff(s)).filter(looks).length;
+  assert.ok(stored >= late.length + 3, `the control: ${stored} parts of the file start like the marker`);
+  const frame = s.start(SA).context;
+  for (const [where, text] of [['handoff', s.jbm(['handoff']).stdout], ['session start', frame]]) {
+    assert.deepStrictEqual(parts(text).filter(looks), [], `${where} shows a part that starts like the marker`);
+    assert.strictEqual(parts(text).filter(p => p.includes('EOF_' + SA)).length, stored, `${where}:\n${text}`);
+  }
+}));
+
+// RS-S-q69unseenputback (Q94): a line's core (the text that says which lines
+// a session wrote) leaves out characters that show as nothing, as it leaves
+// out white space, so another session's line put back with such a character
+// lost still counts as that line. B saves its marker line indented with
+// U+200B in front of the marker, and a line with U+200B inside a word;
+// `handoff` shows both with the character, and A's copy loses it. On the
+// old core the write was refused with exit 4. Control: a text that leaves
+// B's lines out is refused.
+test('write-handoff: another session\'s line put back with a character that shows as nothing lost counts as that line (Q94)', startTest(() => {
+  const s = sandbox();
+  delete s.env.CLAUDE_SESSION_ID; delete s.env.CODEX_THREAD_ID;
+  const MARK = 'JBMEM_EOF_' + SA;
+  const ZW = String.fromCharCode(0x200b);
+  s.start(SA);
+  s.start(SB);
+  q69Ok(q69Put(s, '# H\n- A line\n', SA));
+  q69Ok(q69Put(s, '# H\n- A line\n  ' + ZW + MARK + '\n- B t' + ZW + 'wo\n', SB));
+  assert.ok(s.jbm(['handoff']).stdout.split('\n').includes('  ' + ZW + MARK));
+  const before = q69Handoff(s);
+  const out = q69Put(s, '# H\n- A line\n- A three\n', SA);
+  assert.strictEqual(out.status, 4, out.stdout + out.stderr);
+  assert.strictEqual(q69Handoff(s), before);
+  const back = q69Put(s, '# H\n- A line\n- A three\n  ' + MARK + '\n- B two\n', SA);
+  assert.strictEqual(back.status, 0, back.stdout + back.stderr);
+  const saved = q69Handoff(s).split('\n');
+  for (const l of ['  ' + MARK, '- B two', '- A three']) assert.ok(saved.includes(l), JSON.stringify(l) + '\n' + saved.join('\n'));
 }));
 
 // RS-S-roottrim (Q77): repoRoot keeps git's answer as git wrote it, but for

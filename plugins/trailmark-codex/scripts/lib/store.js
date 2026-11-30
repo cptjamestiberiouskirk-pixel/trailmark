@@ -1079,9 +1079,15 @@ const OWN_HASH = /^[0-9a-f]{16}$/;
 // A line's text for comparing: no indent, no list marker ("-", "*", "+",
 // "1.", "1)", "1a."), no [done] tag in front, each run of whitespace one
 // space. A line that moved, took another number or was marked [done] keeps
-// it; a line with other words does not.
+// it; a line with other words does not. A character that shows as nothing
+// (category Cf, or default ignorable: U+200B, U+FEFF, U+00AD) is taken out
+// first, as white space is, since a session's copy can lose it: put back
+// with one lost, a listed line was refused again (RS-S-q69unseenputback).
+// A line with such a character that an older version recorded has its
+// writer's hash from the old core, so it reads as having no writer.
+const UNSEEN = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
 function lineCore(line) {
-  return String(line).replace(/^\s*(?:[-*+]|\d+[a-z]?[.)])\s+/i, '').replace(/^\s*\[done\]\s*/i, '').replace(/\s+/g, ' ').trim();
+  return String(line).replace(UNSEEN, '').replace(/^\s*(?:[-*+]|\d+[a-z]?[.)])\s+/i, '').replace(/^\s*\[done\]\s*/i, '').replace(/\s+/g, ' ').trim();
 }
 function ownHash(core) { return crypto.createHash('sha256').update(core, 'utf8').digest('hex').slice(0, 16); }
 
@@ -2185,7 +2191,28 @@ const TAG_LIKE = new RegExp('[<＜﹤](?=' + [
 ].join('|') + ')', 'giu');
 // A line that is the skills' heredoc end marker would end the heredoc when a
 // later checkpoint copies the handoff forward; indented, it can't.
+// One test of a line, for the write's check (memory.js endMarkerFree), the
+// lines `handoff` and a refusal print (memory.js handoffShown) and session
+// start's frame (framed below), so that what is refused and what is shown
+// indented are the same lines (RS-S-eofshown: the frame tested the marker
+// after its own control drop alone). Every character but a tab and U+0020 to
+// U+007E is taken out of the whole line before the test: a character that
+// shows as nothing, or that a session's copy loses or changes, would leave
+// the marker at the line's front. A second reading also takes out each of
+// those ASCII characters that has combining marks after it, with the marks:
+// on screen the two are one glyph that is not ASCII (an A and U+0301), and
+// the first reading keeps the A (RS-S-q69combining). A line is taken for the
+// marker when either reading starts with it, so a mark on a letter of the
+// word itself is still refused as before. Spaces and tabs stay, so an
+// indented line is not the marker; a space with a mark after it goes with
+// the mark, so two spaces in front are still an indent.
+const NOT_PLAIN = /[^\t\x20-\x7e]/gu;
+const MARKED_PLAIN = /[\t\x20-\x7e]\p{M}+/gu;
 const HEREDOC_END = /^JBMEM_EOF/;
+function startsLikeEndMarker(line) {
+  const s = String(line);
+  return HEREDOC_END.test(s.replace(NOT_PLAIN, '')) || HEREDOC_END.test(s.replace(MARKED_PLAIN, '').replace(NOT_PLAIN, ''));
+}
 // Control characters (tab kept) are dropped first: inside a tag name they
 // would hide it from the patterns below.
 // Tag characters are invisible text, kept only inside a subdivision flag
@@ -2193,7 +2220,13 @@ const HEREDOC_END = /^JBMEM_EOF/;
 const CONTROLS = /\u{1f3f4}[\u{e0030}-\u{e0039}\u{e0061}-\u{e007a}]{2,6}\u{e007f}|[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\u{e0000}-\u{e007f}]/gu;
 const dropControls = (t) => String(t).replace(CONTROLS, m => (m.length > 2 && m.codePointAt(0) === 0x1f3f4 ? m : ''));
 function framed(text) {
-  return String(text).normalize('NFC').replace(LINE_BREAKS, '\n').replace(CONTROLS, m => (m.length > 2 && m.codePointAt(0) === 0x1f3f4 ? m : '')).split('\n').map(l => (FRAME_LIKE.test(l) || HEREDOC_END.test(l) ? '  ' + l : l).replace(TAG_LIKE, m => m + '\\')).join('\n');
+  return String(text).normalize('NFC').replace(LINE_BREAKS, '\n').replace(CONTROLS, m => (m.length > 2 && m.codePointAt(0) === 0x1f3f4 ? m : '')).split('\n').map((l) => {
+    // The line is tested before its escape and after it: the escape puts a
+    // backslash after a tag's bracket, so either form can be the one that
+    // starts like the marker (RS-S-q69shownform).
+    const marked = startsLikeEndMarker(l) || startsLikeEndMarker(l.replace(TAG_LIKE, m => m + '\\'));
+    return (FRAME_LIKE.test(l) || marked ? '  ' + l : l).replace(TAG_LIKE, m => m + '\\');
+  }).join('\n');
 }
 
 // visibleName shows an invisible character as the text <U+XXXX>, and that
@@ -2541,7 +2574,7 @@ function buildInjection(dir, { source = 'startup', now = Date.now(), session = '
 }
 
 module.exports = { addCommitDirs, MAX_COMMIT_DIRS, MAX_SWEPT, addMemoryRoot, plainStat, plainExists, shownName, linkedFiles,
-  checkRepoRoot, escapeTags, TAG_LIKE, SHOWN_TAG_LIKE, readPlain, handoffStamp, checkSinceFacts, coveredSteps, pruneNotes, AGENT,
+  checkRepoRoot, escapeTags, startsLikeEndMarker, TAG_LIKE, SHOWN_TAG_LIKE, readPlain, handoffStamp, checkSinceFacts, coveredSteps, pruneNotes, AGENT,
   MARKER, HANDOFF, HANDOFF_PREV, PRECOMPACT, SNAPSHOTS, LOCK, PENDING, DEFAULTS, HISTORY, CHECKPOINT_SKILL, SKILL_RULE,
   cleanSession, shortSession, versionOf, withLock, updateState, sessionRecord, otherSessions, lastWriterOf,
   findVersionText, lineDiff, snapshotPath, writeSnapshot, listSnapshots, retryWin, splitDone, lockInfo,
