@@ -390,6 +390,19 @@ $left = @(Leftovers)
 Result 'no lock, moved-aside lock or temp file left' (PassFail ($left.Count -eq 0)) $(if ($left.Count) { $left -join ', ' } else { 'clean' })
 
 Step 'Part A4: locks, drop files, undo'
+# S1's writes below send whole texts, and the handoff holds lines that other
+# sessions wrote (Part A3's writers): a text that leaves them out is refused
+# with exit 4. They are closed first, as a session closes them: each line
+# the refusal lists goes back as "- [done] <its text>", its list marker
+# taken off (a line's core loses one marker), and the write archives it.
+$r = Jbm @('write-handoff', ('--base=' + (Version-Now)), ('--session=' + $S1)) "# H`n"
+$closed = 0
+if ($r.Code -eq 4) {
+  $done = @($r.Out -split "`r?`n" | Where-Object { $_ -match '^[0-9a-f]{8}: ' } | ForEach-Object { '- [done] ' + (($_ -replace '^[0-9a-f]{8}: ', '') -replace '^\s*(?:[-*+]|\d+[a-z]?[.)])\s+', '').Trim() })
+  $closed = $done.Count
+  $r = Jbm @('write-handoff', ('--base=' + (Version-Now)), ('--session=' + $S1)) ("# H`n" + ($done -join "`n") + "`n")
+}
+Result 'the lines other sessions wrote are closed before S1''s whole-text writes' (PassFail ($r.Code -eq 0)) ('exit ' + $r.Code + ', ' + $closed + ' closed')
 $lock = Join-Path $memDir '.jbmem.lock'
 # A command that crashes while it holds the lock: a node process that takes
 # the lock with trailmark's own code and exits inside it.
@@ -403,12 +416,16 @@ $crash.WaitForExit()
 Remove-Item -LiteralPath $crashJs -Force -ErrorAction SilentlyContinue
 $label = $(if (Test-Path -LiteralPath $lock) { (Read-Shared $lock).Trim() } else { '(no lock left)' })
 Write-Host ('    crashed holder exit ' + $crash.ExitCode + ', left: ' + $label)
-# A dead holder's lock is broken once it is over 5 s old.
+# A dead holder's lock is broken once it is over 5 s old. Its age is the
+# lower of its monotonic stamp's age and the file time, so setting the file
+# time back does not age it: the writer waits about 5 s from the crash. The
+# bound is under the 10 s after which a busy lock is refused (exit 1), so it
+# still tells a broken lock from one waited out (RS-T-sessionslockbound).
 (Get-Item -LiteralPath $lock -Force -ErrorAction SilentlyContinue).LastWriteTime = (Get-Date).AddSeconds(-10)
 $t0 = Get-Date
 $r = Jbm @('write-handoff', ('--base=' + (Version-Now)), ('--session=' + $S1)) "# H`n## Next actions`n1. after a crashed command's lock`n"
 $ms = [int]((Get-Date) - $t0).TotalMilliseconds
-Result 'a lock left by a crashed command is broken' (PassFail (($crash.ExitCode -eq 7) -and ($label -match '^pid \d+ host ') -and ($r.Code -eq 0) -and -not (Test-Path -LiteralPath $lock) -and ($ms -lt 5000))) ('exit ' + $r.Code + ' after ' + $ms + ' ms')
+Result 'a lock left by a crashed command is broken' (PassFail (($crash.ExitCode -eq 7) -and ($label -match '^pid \d+ host ') -and ($r.Code -eq 0) -and -not (Test-Path -LiteralPath $lock) -and ($ms -lt 9000))) ('exit ' + $r.Code + ' after ' + $ms + ' ms (bound 9000)')
 $hostName = $(if ($label -match ' host (\S+)') { $Matches[1] } else { 'unknown' })
 [IO.File]::WriteAllText($lock, ('pid ' + $PID + ' host ' + $hostName + ' since now token live' + "`n"))
 $before = Handoff-Text
