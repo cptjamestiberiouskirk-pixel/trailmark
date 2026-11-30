@@ -35,6 +35,13 @@ Format:
 - Rule going forward: read an agy subcommand's options from `agy plugin --help` or the docs, never `<subcommand> --help`; treat any CLI's state-changing subcommand as live until its help has been seen to print without acting.
 - Status: open
 
+## 2026-11-29: The workflow limits check failed a comment that held the word minutes
+
+- What went wrong: a new comment above "Checks added in 0.4.5 (both copies)" in `tests.yml` gave its limits as "30 minutes", and `node dev/check-workflow-timeouts.js` failed it: "names timeout or minutes outside the one shape this check reads". The job limit's comment higher up holds "minutes" and passes.
+- Why: the check's `isBlank` (`check-workflow-timeouts.js:46`) counts a comment line as blank, so comment lines after a `run: |` block (here the watchdog step's) are read as inside it, and the full-line comment skip (`:128`) applies only outside a block. Inside one, any line with `timeout` or `minutes` is a fault.
+- Rule going forward: a comment in a workflow that follows a `run: |` step writes "min", not "minutes", and never "timeout"; run `node dev/check-workflow-timeouts.js` after each edit of a workflow, comments included.
+- Status: open
+
 ## 2026-11-29: A log filter by step name found nothing in a run whose logs carry no step names
 
 - What went wrong: to check PR #161's run for the Antigravity steps, a script kept the log lines whose step column named each step. Its control, PR #160's run 46229754439, where the second step had failed 2 of 15 on six jobs, gave 0 hits: every line of those logs reads `UNKNOWN STEP` in that column, while run 46281586545's logs carry the names.

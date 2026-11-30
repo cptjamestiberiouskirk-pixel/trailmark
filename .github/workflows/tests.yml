@@ -19,9 +19,10 @@ jobs:
     name: ${{ matrix.os }}, Node ${{ matrix.node }}
     runs-on: ${{ matrix.os }}
     # The job's time limit, in place of GitHub's default of 6 hours (its docs
-    # say a job is cancelled at its limit): Linux 20, macOS 25, Windows 45
+    # say a job is cancelled at its limit): Linux 30, macOS 40, Windows 70
     # minutes, at least twice the slowest passing job seen on each
-    # (dev/release-state.md, section "Next version: RS-D-jobtimeout").
+    # (dev/release-state.md, sections "Next version: RS-D-jobtimeout" and
+    # "Next version: the Antigravity copy", RS-D-agyjoblimit).
     # The largest limit comes last, so a runner not named here gets it.
     timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && 30 || matrix.os == 'macos-latest' && 40 || 70 }}
     strategy:
@@ -103,9 +104,12 @@ jobs:
       # room for the steps after it (section "Next version: RS-T-hang75"; the
       # step's limit did not end the two hangs seen there). In enforce mode
       # the limit ends a hung test as a failure that names it (section "Next
-      # version: RS-T-hang75-enforce").
+      # version: RS-T-hang75-enforce"). This step's limits, Linux 12, macOS 20
+      # and Windows 30 min, are at least twice its slowest passing time
+      # over the 30 runs 45570578289 to 46327750696: 329 s on Linux, 549 s on
+      # macOS, 844 s on Windows (RS-T-bothcopieslimit in dev/release-state.md).
       - name: Checks added in 0.4.5 (both copies)
-        timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && 10 || matrix.os == 'macos-latest' && 14 || 28 }}
+        timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && 12 || matrix.os == 'macos-latest' && 20 || 30 }}
         shell: bash
         env:
           TRAILMARK_TEST_LIMIT_MS: ${{ matrix.os == 'ubuntu-latest' && 240000 || matrix.os == 'macos-latest' && 300000 || 400000 }}
