@@ -25,7 +25,7 @@ Format:
 
 - What went wrong: Q94's code edits went into `plugins/trailmark` and `plugins/trailmark-codex`, as `CLAUDE.md` "Conventions" names them, and not into `plugins/trailmark-antigravity`, the third copy since PR #160. CI's `cmp` list in `.github/workflows/tests.yml` names all three; reading it found the gap before any test run, and the Antigravity edits were made by hand and diffed against the Codex ones.
 - Why: the copies were taken from the instruction file's wording, which predates the third copy, and not from the list the check runs.
-- Rule going forward: before editing a shared file, list its copies from the `for f in` loop in `tests.yml` (or `git ls-files '*/<file name>'`), not from a sentence that names them. `CLAUDE.md`'s wording is the user's to change.
+- Rule going forward: before editing a file of a plugin copy, list its copies with `git ls-files '*/<file name>'`, not from a sentence that names them. The `for f in` loop in `tests.yml` names only the files that must match byte for byte, so it misses a file that differs per copy (here `memory.js` and `lib/store.js`; the docs reviewer of round 1 pointed this out). `CLAUDE.md`'s wording is the user's to change.
 - Status: open
 
 ## 2026-11-30: The shared notes folder a task started from was gone
@@ -341,7 +341,7 @@ Format:
 - Rule going forward: a time in a status, a note or a heading comes from `date` (or a tool's own timestamp) read in the same step. A time taken from someone else's report says whose clock it is.
 - Seen again 2026-11-25 (third sighting, Q70): two status messages to the supervisor were headed 16:41 and 17:00 and arrived at 16:35 and 16:54 by the supervisor's `Get-Date`, and two headings of the plan notes were estimates too. The supervisor pointed it out. The steps that wrote them ran no `date`. Its `PLAYBOOK.md` step waits for Q78, as the second sighting says.
 - Seen again 2026-11-25 (fourth sighting, Q77): a message to the supervisor said its facts were "read 20:20 to 20:22". By `date`, the tier check ended at 20:20:05 and the last fact was read by 20:20:50; the end time was an estimate. The session caught it on the next `date`. This line first said the supervisor had the correction, which went out only by 21:12:47, after the verify reviewer found no such message.
-- Seen again 2026-11-26 04:27Z (fifth sighting, Q78, from its plan notes): the supervisor asked about a run "61 min" into a step; the run was 15 minutes old and the step 2 (CONFIRMED by that session against `date -u` and the API's own timestamps). The supervisor's figure was one hour off (INFERRED: it used UTC-6; the machine is UTC-5). One call settled it. PLAYBOOK "At each milestone" step 7 holds the rule since PR #158.
+- Seen again 2026-11-26 04:27Z (fifth sighting, Q78, from its plan notes): the supervisor asked about a run "61 min" into a step; the run was 15 minutes old and the step 2 minutes in (CONFIRMED by that session against `date -u` and the API's own timestamps). The supervisor's figure was one hour off (INFERRED: it used UTC-6; the machine is UTC-5). One call settled it. PLAYBOOK "At each milestone" step 7 holds the rule since PR #158.
 - Status: promoted to PLAYBOOK ("At each milestone" step 7)
 
 ## 2026-11-24: A rule about a guard's input was written, then applied to one line
