@@ -18,7 +18,7 @@ f31f76ba74260381fad218d7927387f314690a76a5a8dac8fbf4f269a3d7216a *./CHANGELOG.md
 9545c0633597e8b06e920a5a0e9223fcb2c450b5add6bf5c9c4187047c7988d5 *./CONTRIBUTING.md
 2d172f3f7cebcf8c0ffd6db4720e86ce14fd91a6b152e07dc6102eb3c2f6ffc4 *./LICENSE
 b5f409b15ddf02ef4d950b45967e7d1337207ecdf117f257680aa0bc9fa3abcd *./MANUAL.md
-ceaacedca898e88e3bb9af2060d020927d906ae9ff78687e8fe7678b82333f1c *./README.md
+b464bdbfcdda12398f7086f2ded1674b2c629412851057f263d02af571ca2c32 *./README.md
 5b553a520fec16ee3b7e0a8b21f58af92482e8eb74165cf202aa9352ffb8636c *./SECURITY.md
 2260cf63d41194159807d7f76408da9777cc334a2ae31c6c949c635d2fb4fbf6 *./docs/how-it-works.md
 686eb48d1cd67319da705d85b5bb75defbaf57c799c9922b3f530f18a12ab119 *./docs/screen-1-collaboration.png
@@ -31,7 +31,7 @@ cdb56d8b3c090b2607079740b6c64e184a3f96305f0c2b25e107decfec885729 *./docs/screen-
 71b690b15ec0b8f77c4cbee65895e1b9cefae06d4effe68e9799e6c9993367bd *./migrate-from-jb-memory.cmd
 21bd0d410b5918c5f1f5bdfcc8cb5615e1e93e07c7d462d497ac02a6f32a9bf2 *./plugins/trailmark-antigravity/.antigravity-plugin/plugin.json
 2d172f3f7cebcf8c0ffd6db4720e86ce14fd91a6b152e07dc6102eb3c2f6ffc4 *./plugins/trailmark-antigravity/LICENSE
-8f217b226658d72238bb7495520e810daaa6d2724d1fa61e6619889ee700de0b *./plugins/trailmark-antigravity/README.md
+7ab5a377a09a3fde5ad46faf1a0cf008d00d87d5fdb4c03b1665391b7c820c54 *./plugins/trailmark-antigravity/README.md
 dc0e3cd63a9f67c1f883a9387a6c5c26932e5350f7aa7d5671dceedc6f55977c *./plugins/trailmark-antigravity/hooks.json
 c4639be388dedef69e648ff60ba7996d8007f34dc3c91fdc2395ba4b10c0bfaf *./plugins/trailmark-antigravity/icon.png
 ec18f59c68dd70459ef8cd890f8e5bfc5fc19ad0aaad2eb63691dab324220683 *./plugins/trailmark-antigravity/scripts/hook-commit-start.js
@@ -70,7 +70,7 @@ c2d4e967c8d8ec2caab1f2458ac3203df910bf5e5a1c8bdb19d9aaa288971ca1 *./plugins/trai
 85234b10c9cc1295b1aa5d7e6f0d3f881b0013dc215a5b144bff03c39d3c311e *./plugins/trailmark-antigravity/tests/handoff-checks.test.js
 39259ec03dcb411c48cabcf0a1a4ffa2bc43ccce6d3ff46dcf9de96d85735ebb *./plugins/trailmark-codex/.codex-plugin/plugin.json
 2d172f3f7cebcf8c0ffd6db4720e86ce14fd91a6b152e07dc6102eb3c2f6ffc4 *./plugins/trailmark-codex/LICENSE
-c75463df8b7d69938dcbb0ecfee48846b401f8d32b302afd2c7c5e6c4e83a2b7 *./plugins/trailmark-codex/README.md
+fd10b55440a5a40fc975afaae55a4f1bb1acf68ba3da5e630c45df49323fb400 *./plugins/trailmark-codex/README.md
 b1eb975b75c348a279e781ecf3a514e1b0265f8ad0198657a3c0a8fa41e4b664 *./plugins/trailmark-codex/hooks/hooks.json
 39259ec03dcb411c48cabcf0a1a4ffa2bc43ccce6d3ff46dcf9de96d85735ebb *./plugins/trailmark-codex/plugin.json
 99162c38fe4e1132b253b429b0ce1c894a8f7ee0e44a408939acfea59efaaa42 *./plugins/trailmark-codex/scripts/hook-commit-start.js
@@ -112,7 +112,7 @@ b43e7e452f9b9ab5af739a4d4c30a4e63f35e5e2a71827b6b445ce797de52dfc *./plugins/trai
 c4639be388dedef69e648ff60ba7996d8007f34dc3c91fdc2395ba4b10c0bfaf *./plugins/trailmark/.claude-plugin/icon.png
 c7a810ef1653cdb60438ef2e1014225fdeaba425f057c1c7babb98976a9ebf20 *./plugins/trailmark/.claude-plugin/plugin.json
 2d172f3f7cebcf8c0ffd6db4720e86ce14fd91a6b152e07dc6102eb3c2f6ffc4 *./plugins/trailmark/LICENSE
-212218d5d91282e2417b7332daefb8ca46734cba18d1f4133c6465c45eee2815 *./plugins/trailmark/README.md
+a368aaf1f463edc97655bd00b987cf220e28ed3a8290ce381398aa287deefe94 *./plugins/trailmark/README.md
 eef454a2985dca988a9dc4c51ef6a96e9ec0ff349a66347d1835d182fe3ee8c0 *./plugins/trailmark/docs/session-start.png
 f32fc9bed8b86e70f8e76045c1781ab7c34e521d217eac3769cf3f099d8b306c *./plugins/trailmark/hooks/hooks.json
 f766e56215274b399e7f2dce156a5e5fbfbdf197ffd54e903bcef41937c6a06f *./plugins/trailmark/scripts/hook-commit-start.js

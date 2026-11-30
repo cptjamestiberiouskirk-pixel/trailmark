@@ -1,16 +1,18 @@
 # Trailmark for Codex
 
-trailmark-codex gives Codex a memory for each project. Each repo gets a short handoff note on where the work stands, what to do next, the decisions behind it and the questions still open. The note is refreshed after commits and PR merges and before Codex compacts a long chat, and every new chat starts with it, so you don't have to explain the project again or dig back through old chats.
+trailmark-codex gives Codex a memory for each project. Each repo gets a short handoff note on where the work stands, what to do next, the decisions behind it and the questions still open. The agent is reminded to refresh it after commits and PR merges, a snapshot of the repo's git state is saved before Codex compacts a long chat, and every new chat starts with the note, so you don't have to explain the project again or dig back through old chats.
 
 It's the Codex copy of [Trailmark](https://github.com/cptjamestiberiouskirk-pixel/trailmark), tested with the ChatGPT desktop app on Windows. Install it in the app (below), or with the Codex CLI's `codex plugin add`: with Codex 0.169 on Windows, the app and `codex exec` both ran its hooks installed that way.
 
 ## What it does
 
-- Every new chat in a repo you've set up starts with that repo's handoff, kept under 8,500 characters so Codex doesn't move it out of the chat into a file.
-- After a commit or a merged PR, the agent is reminded to bring the note up to date.
+- Every new chat in a repo you've set up starts with that repo's handoff, kept under 8,500 characters so Codex doesn't move it out of the chat into a file. After it come the newest 10 commits on `HEAD` since the handoff's `HEAD`, any next step one of them may already cover, and the other sessions active in the repo in the last 3 hours.
+- After a commit or a merged PR, the agent is reminded to bring the note up to date. The hook reads the PowerShell or Bash command (`cd`, `Set-Location`, `git -C`, subshells, heredocs) so each commit is logged from the folder it ran in. Commits no hook saw are found in the reflog at the next checkpoint, resume or compaction and logged as `(found later)`.
+- Before Codex compacts a chat, the branch, `HEAD` and changed tracked files are saved to `snapshots/<session>.md`. The desktop app runs the chat-start hook again after the compaction; whether its text reaches the compacted chat hasn't been checked.
 - When your prompt says you are about to reboot, restart, shut down or close the chat ("pause for reboot", "restarting now"), the agent is asked to run `tm-checkpoint` before the turn ends, and to ignore the request when the word was about something else, such as restarting a server. It reads English only and prompts of up to 2,000 characters, so some phrasings are missed. `"pauseWatch": {"on": false}` in `.jbmem.json` turns it off.
-- Every write is version-checked, so two chats, or a chat and a Claude Code session, can't overwrite each other's notes.
-- If you also use Claude Code with Trailmark in the same repo, both read and write the same note, so either agent can pick up where the other stopped. The note's `Updated:` line names the agent that wrote it last.
+- Every write names the handoff version it started from. If another chat or session wrote in between, the write is refused with exit code 3, and the agent merges the other session's changes and writes again. A write that leaves out lines added by another session seen since this one started is refused with exit code 4 unless you say they can go.
+- A resumed chat is told when another session wrote the handoff since it last saw it, and asked to re-read the note before acting.
+- If you also use Claude Code or Antigravity with Trailmark in the same repo, all three read and write the same note, and so does every linked git worktree of the repo (worktrees of a bare repo each get their own). The note's `Updated:` line names the agent, session and worktree (outside the main checkout) of the last write.
 
 ## What it doesn't do
 
@@ -34,7 +36,7 @@ You need Node.js 24.22.1 or later (22.23.4 or 26.12.1 on those release lines), t
 
 3. **Writes to the memory folder.** A checkpoint writes the handoff in Claude Code's memory folder for the repo, which is outside the workspace, so Codex asks you to approve each checkpoint write (the skills retry a refused write with escalated permissions, which is what makes Codex ask). Parking an idea, a note and a search ask too: each first saves its text in a file in that folder. That's the default and the safer choice: the approval shows the command, so you can see it's the launcher writing.
 
-   To skip the prompts you can make the memory folder a writable root, but know the cost first: every command the agent runs may then write there, not only the launcher. A prompt-injected turn could edit `handoff.md` or `MEMORY.md` directly, past the version check, and that text is injected into every later Codex and Claude Code session in the repo. (It couldn't switch the sandbox off: this copy ignores `"sandbox": false` in `.jbmem.json`.) If you accept that, get the folder from the first line of `node "<launcher>" dir` and add it to `~/.codex/config.toml` (`%USERPROFILE%\.codex\config.toml` on Windows):
+   To skip the prompts you can make the memory folder a writable root, but know the cost first: every command the agent runs may then write there, not only the launcher. A prompt-injected turn could edit `handoff.md` or `MEMORY.md` directly, past the version check, and that text is injected into every later Codex, Claude Code and Antigravity session in the repo. (It couldn't switch the sandbox off: this copy ignores `"sandbox": false` in `.jbmem.json`.) If you accept that, get the folder from the first line of `node "<launcher>" dir` and add it to `~/.codex/config.toml` (`%USERPROFILE%\.codex\config.toml` on Windows):
 
    ```toml
    [sandbox_workspace_write]
@@ -55,7 +57,7 @@ You need Node.js 24.22.1 or later (22.23.4 or 26.12.1 on those release lines), t
 
 5. **Restart the ChatGPT desktop app.** The app copies the plugin to `~/.codex/plugins/cache/<marketplace>/trailmark-codex/<version>/` and runs it from there, so it picks up new files only after a restart. The same goes after every update.
 
-6. **Set up a repo.** If you also use Claude Code in the repo, set it up from there with `/trailmark:memory-setup`. If you use only Codex in it, run this yourself, outside Codex, from the repo's top folder (add `--public` for a public repo):
+6. **Set up a repo.** If you also use Claude Code in the repo, set it up from there with `/trailmark:memory-setup`. A repo already set up from Claude Code or the Antigravity copy uses the same folder and needs nothing more. If you use only Codex in it, run this yourself, outside Codex, from the repo's top folder (add `--public` for a public repo):
 
    ```powershell
    $env:JBMEM_CODEX_INIT = '1'
@@ -81,7 +83,7 @@ Uninstall trailmark-codex in the ChatGPT app first, since the app shows a plugin
 codex plugin marketplace remove trailmark-codex
 ```
 
-The release's installer does that second step too (`./install.sh --uninstall`, `install.ps1 -Uninstall`), but it needs Claude Code and also uninstalls the Claude Code plugin. Your notes stay in the memory folder either way. To stop using Trailmark in one repo only, delete `.jbmem.json` from that repo's memory folder. That stops it for Claude Code in that repo too, since both share the folder.
+The release's installer does that second step too (`./install.sh --uninstall`, `install.ps1 -Uninstall`), but it needs Claude Code and also uninstalls the Claude Code plugin. Your notes stay in the memory folder either way. To stop using Trailmark in one repo only, delete `.jbmem.json` from that repo's memory folder. That stops it for Claude Code and Antigravity in that repo too, since all three share the folder.
 
 ## Day to day
 
@@ -92,7 +94,7 @@ Most of it happens on its own. Ask the agent to run one of these skills when you
 | `tm-checkpoint` | Bring the handoff up to date. Finished items move to an archive word for word |
 | `tm-session-end` | Before you stop. It recovers anything the checkpoints missed and asks you to approve the final note |
 | `tm-park` | Save an idea for later without cluttering the handoff |
-| `tm-recall` | Search memory, read archived items, check the size budget, undo the last checkpoint |
+| `tm-recall` | Search memory, read archived items, check the size budget, undo this session's last checkpoint |
 | `tm-memory-prune` | Shrink what loads in every chat |
 | `tm-memory-setup` | Check that Trailmark works in this repo, or troubleshoot it |
 
@@ -100,7 +102,7 @@ After a long chat compacts, run `tm-recall` if the agent seems to have lost the 
 
 ## Your data
 
-The note lives in Claude Code's memory folder for the repo, under `~/.claude/projects/`, the same folder the Claude Code plugin uses, so both share it and its `.jbmem.json`. The handoff, the archive, parked ideas and the daily log work as in the Claude Code plugin: the log keeps events (chat starts, commits, merges, compactions, refused handoff writes) and no prompt or reply text, each day's file is deleted after 90 days (`"notesKeepDays"`), and `"notes": false` in `.jbmem.json` turns it off.
+The note lives in Claude Code's memory folder for the repo, under `~/.claude/projects/`, the same folder the Claude Code plugin and the Antigravity copy use, so all three share it and its `.jbmem.json`. Every linked worktree of the repo uses that folder too, while a separate clone or a worktree of a bare repo gets its own. The handoff, the archive, parked ideas and the daily log work as in the Claude Code plugin: the log keeps events (chat starts, commits, merges, compactions, refused handoff writes) and no prompt or reply text, each day's file is deleted after 90 days (`"notesKeepDays"`), and `"notes": false` in `.jbmem.json` turns it off.
 
 Outside the memory folder, this copy:
 
