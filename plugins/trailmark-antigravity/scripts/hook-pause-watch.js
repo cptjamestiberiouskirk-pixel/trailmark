@@ -49,6 +49,30 @@ function decide(rec, cfg, now) {
   return !(last > 0 && now - last >= 0 && now - last < cfg.hints.freshCheckpointMinutes * 60000);
 }
 
+// The context watch's text for this call, decided under the state lock.
+// `later` is the text that follows it in the output; `build(spare)` makes the
+// handoff handed back after a compaction, leaving `spare` characters for the
+// rest. It is built before the state is saved: a build that throws leaves
+// the compaction unrecorded, so the next model call hands the handoff back.
+function contextStep(dir, session, ctx, cfg, now, later, build) {
+  return S.updateState(dir, session, (state, rec) => {
+    const d = W.decide(rec.agyWatch, rec, ctx, cfg, now);
+    let askText = '';
+    if (d.ask) {
+      const again = d.ask.repeat ? ' This conversation has not written the handoff since the first request.' : '';
+      askText = `[trailmark] This conversation's context is about ${k(ctx.tokens)} tokens, and Antigravity compacts it at about ${k(d.point)}.${again} Run the ${S.CHECKPOINT_SKILL} skill now, so this conversation's decisions and next steps are in the handoff before the compaction summarizes them. A step that is about to finish may finish first, but start no long operation before the checkpoint. ${S.SKILL_RULE}`;
+    }
+    let inj = '';
+    if (d.reinject) {
+      const spare = [askText, ...later].reduce((n, s) => n + (s ? s.length + 2 : 0), 0);
+      inj = build(spare);
+    }
+    rec.agyWatch = d.w;
+    if (d.ask) rec.lastHintAt = now;
+    return { point: d.point, askText, inj };
+  });
+}
+
 function main() {
   const payload = readPayload();
   const ev = payload.hook_event_name;
@@ -62,38 +86,14 @@ function main() {
   const ctx = W.checkContext(envFacts.context);
   if (!word && !wantDrain && !ctx) return;
   const { dir } = memoryDirOrExit(payload);
-  const parts = [];
-  const notes = [];
-  if (ctx) {
-    const now = Date.now();
-    let out = null;
-    try {
-      const cfg = S.loadConfig(dir).contextWatch;
-      out = S.updateState(dir, session, (state, rec) => {
-        const d = W.decide(rec.agyWatch, rec, ctx, cfg, now);
-        rec.agyWatch = d.w;
-        if (d.ask) rec.lastHintAt = now;
-        return d;
-      });
-    } catch (e) {
-      if (e && e.code === 'ERR_ACCESS_DENIED') throw e;
-      out = null; // busy or unreadable state: nothing asked, nothing counted
-    }
-    if (out && out.reinject) {
-      const inj = S.buildInjection(dir, { source: 'compact', session, worktree: typeof payload.cwd === 'string' ? payload.cwd : '', since: envFacts.since });
-      parts.push(inj.text);
-      notes.push('[trailmark] A compaction ran: the handoff and the commits since it were given to the agent again.');
-    }
-    if (out && out.ask) {
-      const again = out.ask.repeat ? ' This conversation has not written the handoff since the first request.' : '';
-      parts.push(`[trailmark] This conversation's context is about ${k(ctx.tokens)} tokens, and Antigravity compacts it at about ${k(out.point)}.${again} Run the ${S.CHECKPOINT_SKILL} skill now, so this conversation's decisions and next steps are in the handoff before the compaction summarizes them. A step that is about to finish may finish first, but start no long operation before the checkpoint. ${S.SKILL_RULE}`);
-      notes.push(`[trailmark] Context about ${k(ctx.tokens)} tokens, compaction near ${k(out.point)}: asked the agent to checkpoint first.`);
-    }
-  }
+  // The reminders and the pause note come after the context watch's text in
+  // the output, but are made first, so the handoff handed back after a
+  // compaction leaves room for them under the host's cap.
+  const later = [];
   if (wantDrain) {
     try {
       const queued = S.drainReminders(dir, session);
-      for (const q of queued) parts.push(q);
+      for (const q of queued) later.push(q);
     } catch (e) {
       if (e && e.code === 'ERR_ACCESS_DENIED') throw e;
     }
@@ -110,10 +110,34 @@ function main() {
         }
       }
       if (claimed) {
-        parts.push(`[trailmark] The user's prompt may say they are about to reboot, restart, shut down or close this chat (it matched "${word}"). If it does, run the ${S.CHECKPOINT_SKILL} skill before this turn ends, after any short step they asked for first, so the handoff holds this chat's state when the next chat starts. If the word is about something else, such as restarting a server or starting a task over, ignore this note. ${S.SKILL_RULE}`);
+        later.push(`[trailmark] The user's prompt may say they are about to reboot, restart, shut down or close this chat (it matched "${word}"). If it does, run the ${S.CHECKPOINT_SKILL} skill before this turn ends, after any short step they asked for first, so the handoff holds this chat's state when the next chat starts. If the word is about something else, such as restarting a server or starting a task over, ignore this note. ${S.SKILL_RULE}`);
       }
     }
   }
+  const parts = [];
+  const notes = [];
+  if (ctx) {
+    const now = Date.now();
+    let out = null;
+    try {
+      const cfg = S.loadConfig(dir).contextWatch;
+      const worktree = typeof payload.cwd === 'string' ? payload.cwd : '';
+      out = contextStep(dir, session, ctx, cfg, now, later,
+        spare => S.buildInjection(dir, { source: 'compact', session, worktree, since: envFacts.since, spare }).text);
+    } catch (e) {
+      if (e && e.code === 'ERR_ACCESS_DENIED') throw e;
+      out = null; // busy or unreadable state: nothing asked, nothing counted
+    }
+    if (out && out.inj) {
+      parts.push(out.inj);
+      notes.push('[trailmark] A compaction ran: the handoff and the commits since it were given to the agent again.');
+    }
+    if (out && out.askText) {
+      parts.push(out.askText);
+      notes.push(`[trailmark] Context about ${k(ctx.tokens)} tokens, compaction near ${k(out.point)}: asked the agent to checkpoint first.`);
+    }
+  }
+  parts.push(...later);
   if (!parts.length) return;
   emit({
     ...(notes.length ? { systemMessage: notes.join('\n') } : {}),
@@ -126,4 +150,4 @@ function main() {
 
 if (require.main === module) guard(main);
 
-module.exports = { decide, pauseFact, inputHashFact };
+module.exports = { decide, pauseFact, inputHashFact, contextStep };

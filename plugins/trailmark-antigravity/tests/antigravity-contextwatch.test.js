@@ -54,7 +54,7 @@ test('agywatch readContext: last call plus the rows after it, a compaction, a br
   const c = W.readContext(f);
   assert.equal(c.base, 0);
   assert.equal(c.model, MODEL, 'the model of the call before the compaction');
-  assert.deepEqual(c.compact, { step: 5, size: 515084, after: 0 });
+  assert.deepEqual(c.compact, { step: 5, size: 515084, after: 0, model: MODEL });
 
   fs.writeFileSync(f, jsonl([call(1, 5413, 506650), compaction(5, 3020, 512064), call(6, 39760, 0, 624)]));
   const after = W.readContext(f);
@@ -134,6 +134,74 @@ test('agywatch config: points are held to model names and the range', () => {
   }
 });
 
+test('agywatch readContext: a compaction is learned from the call before it, by that call\'s model', (t) => {
+  const d = tempDir(t, 'jbmem-agycw-learn-');
+  const f = path.join(d, 'transcript.jsonl');
+  const opus = 'claude-opus-5-5-medium';
+  // Shaped as seen in a local transcript: the CHECKPOINT row's own size was
+  // 482,042, the call before it 655,984; the call after it is another model.
+  fs.writeFileSync(f, jsonl([call(1, 1200, 653784, 1000, opus), compaction(2, 2042, 480000), call(3, 39000, 0, 600, MODEL)]));
+  const r = W.readContext(f);
+  assert.deepEqual(r.compact, { step: 2, size: 655984, after: 1, model: opus }, 'how far the compacted model ran');
+  assert.equal(r.model, MODEL, 'the model now');
+  const dd = W.decide(undefined, {}, r, CFG, 1_800_000_000_000);
+  assert.deepEqual(dd.w.learned, { model: opus, size: 655984 });
+  assert.equal(W.checkContext(JSON.parse(JSON.stringify(r))).compact.model, opus, 'the hook keeps the model');
+});
+
+test('agywatch decide: a model with a bigger point and back asks nothing again', () => {
+  const t0 = 1_800_000_000_000;
+  const BIG = 'big-model';
+  const cfg = { ...CFG, points: { [BIG]: 1000000 } };
+  const at = (n, model) => ({ tokens: n, base: n, model, compact: null });
+  let d = W.decide(undefined, {}, at(440000, MODEL), cfg, t0);
+  assert.deepEqual(d.ask, { repeat: false, level: 1 });
+  const w = d.w;
+  d = W.decide(w, {}, at(445000, BIG), cfg, t0 + 1);
+  assert.equal(d.ask, null);
+  assert.equal(d.changed, false, 'below the bigger point\'s first step the state stays');
+  d = W.decide(d.w, {}, at(446000, MODEL), cfg, t0 + 2);
+  assert.equal(d.ask, null, 'back to the first model: its step does not ask again');
+  d = W.decide(w, {}, at(860000, BIG), cfg, t0 + 3);
+  assert.deepEqual(d.ask, { repeat: false, level: 1 }, 'the bigger point\'s own step starts over and asks');
+  assert.equal(d.w.point, 1000000, 'the biggest point asked under is kept');
+  d = W.decide(d.w, {}, at(700000, BIG), cfg, t0 + 4);
+  assert.deepEqual(d.w, {}, 'below 75% of the saved point the steps start over');
+});
+
+test('agywatch readContext: a tail of broken lines gives no numbers, and gives them up quickly', (t) => {
+  const d = tempDir(t, 'jbmem-agycw-bad-');
+  const f = path.join(d, 'transcript.jsonl');
+  fs.writeFileSync(f, jsonl([call(1, 1000, 400000)]) + 'x\n'.repeat(3 << 20));
+  const t1 = Date.now();
+  const r = W.readContext(f);
+  const ms = Date.now() - t1;
+  assert.equal(r, null, 'too many lines that do not parse: no numbers');
+  assert.ok(ms < 3000, `read in ${ms} ms`);
+  // A few broken lines (a write cut short) are skipped.
+  fs.writeFileSync(f, jsonl([call(1, 1000, 400000)]) + 'x\n'.repeat(50) + jsonl([toolRow(2, 400)]));
+  const ok = W.readContext(f);
+  assert.equal(ok.base, 401500);
+  assert.equal(ok.tokens, 401600);
+});
+
+test('pause-watch contextStep: a hand-back that fails to build is tried again on the next call', (t) => {
+  const dir = tempDir(t, 'jbmem-agycw-step-');
+  fs.writeFileSync(path.join(dir, 'handoff.md'), '# Handoff: t\n\n## Next actions\n1. STEP-MARK-3K\n');
+  const H = require('../scripts/hook-pause-watch');
+  const sid = '5d1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
+  const t0 = 1_800_000_000_000;
+  const ctx = { tokens: 40000, base: 40000, model: MODEL, compact: { step: 9, size: 515084, after: 1, model: MODEL } };
+  assert.throws(() => H.contextStep(dir, sid, ctx, CFG, t0, [], () => { throw new Error('build failed'); }), /build failed/);
+  const rec = S.sessionRecord(dir, sid);
+  assert.ok(!rec || !rec.agyWatch, 'nothing saved, so the compaction is still new');
+  let spare = -1;
+  const out = H.contextStep(dir, sid, ctx, CFG, t0 + 1, ['LATER-TEXT'], n => { spare = n; return S.buildInjection(dir, { source: 'compact', session: sid, spare: n }).text; });
+  assert.match(out.inj, /STEP-MARK-3K/);
+  assert.equal(spare, 'LATER-TEXT'.length + 2, 'room kept for the text after it');
+  assert.equal(S.sessionRecord(dir, sid).agyWatch.compactStep, 9);
+});
+
 function runNode(args, { cwd, env, input }) {
   return spawnSync(process.execPath, [LAUNCHER, ...args], { cwd, env: { ...process.env, ...env }, input: input === undefined ? undefined : JSON.stringify(input), encoding: 'utf8', windowsHide: true, timeout: 20000 });
 }
@@ -208,4 +276,31 @@ test('PreInvocation: a transcriptPath outside the conversation\'s brain folder i
   const r = runNode(['--hook', 'pause-watch'], { cwd: PLUGIN_CWD, env, input: { conversationId: sid, hookEventName: 'PreInvocation', lastUserInput: 'go on', transcriptPath: tf, workspacePaths: [repo] } });
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(JSON.parse(r.stdout.trim()), {}, 'another conversation\'s transcript is never read');
+});
+
+test('PreInvocation: the handoff handed back with a pause note stays inside the injection budget', (t) => {
+  const base = tempDir(t, 'jbmem-agycw-cap-');
+  const claudeCfg = path.join(base, 'claude-cfg');
+  const repo = path.join(base, 'repo');
+  const agyHome = path.join(base, 'agy');
+  fs.mkdirSync(claudeCfg, { recursive: true });
+  fs.mkdirSync(repo, { recursive: true });
+  execFileSync('git', ['init', '-b', 'main'], { cwd: repo, stdio: 'ignore', windowsHide: true });
+  const env = { CLAUDE_CONFIG_DIR: claudeCfg, ANTIGRAVITY_HOME: agyHome };
+  assert.equal(runNode(['init', '--force'], { cwd: repo, env: { ...env, JBMEM_ANTIGRAVITY_INIT: '1' } }).status, 0);
+  const dir = JSON.parse(runNode(['dir', '--json'], { cwd: repo, env }).stdout).dir;
+  const items = Array.from({ length: 200 }, (_, i) => `${i + 1}. item ${i + 1}: ${'words '.repeat(15)}`).join('\n');
+  fs.writeFileSync(path.join(dir, 'handoff.md'), `# Handoff: t\n\n## Next actions\n0. HEAD-MARK-5R\n${items}\n`);
+  const sid = '6e1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
+  const logs = path.join(agyHome, 'brain', sid, '.system_generated', 'logs');
+  fs.mkdirSync(logs, { recursive: true });
+  const tf = path.join(logs, 'transcript_full.jsonl');
+  fs.writeFileSync(tf, jsonl([call(1, 1000, 300000), compaction(2, 3020, 512064)]));
+  const r = runNode(['--hook', 'pause-watch'], { cwd: PLUGIN_CWD, env, input: { conversationId: sid, hookEventName: 'PreInvocation', lastUserInput: 'I am going to reboot my machine now', transcriptPath: tf, workspacePaths: [repo] } });
+  assert.equal(r.status, 0, r.stderr);
+  const out = JSON.parse(r.stdout.trim());
+  const toModel = out.injectSteps.filter(s => !s.systemMessage.metadata).map(s => s.systemMessage.systemMessage).join('\n');
+  assert.match(toModel, /HEAD-MARK-5R/, 'the handoff is handed back');
+  assert.match(toModel, /it matched "reboot"/, 'the pause note is there too');
+  assert.ok(toModel.length <= S.loadConfig(dir).budgets.injectChars, `${toModel.length} chars`);
 });

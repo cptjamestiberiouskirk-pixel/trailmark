@@ -21,12 +21,20 @@
 // the state lock.
 
 const fs = require('fs');
+const { performance } = require('perf_hooks');
 const { openPlain } = require('./plainfile');
 
 const TAIL_SIZES = [1 << 20, 8 << 20];
 // One row after the last model call (a tool result, a prompt) counts for at
 // most this many tokens, as in the Claude Code copy (contextwatch.js).
 const MAX_EXTRA = 25000;
+// Antigravity writes one JSON object per line. A tail with more lines than
+// this that don't parse, or one that takes longer than this to read over
+// both passes, gives no numbers on this call: the watch asks nothing and
+// hands nothing back, rather than hold up the model call (a tail of short
+// broken lines took 12 to 19 s to parse whole).
+const MAX_BAD_LINES = 1000;
+const SCAN_MS = 1000;
 const COMPACT_PREFIX = '# Resuming from a compaction';
 // Model calls after a compaction that still get the handoff back: the hook
 // can miss the first one (out of time), and the order in which Antigravity
@@ -47,8 +55,14 @@ const cleanModel = v => (typeof v === 'string' && MODEL_RE.test(v) ? v : '');
 // transcript: the last model call's size (input + cache read + output), plus
 // an estimate for each row written after it (a quarter of its text, capped),
 // and the newest compaction when no more than MAX_AFTER model calls follow
-// it. Null when there is nothing to go on.
-function readContext(file) {
+// it. Null when there is nothing to go on, or when the tail can't be read
+// within MAX_BAD_LINES and SCAN_MS.
+function readContext(file, limits = {}) {
+  const lim = {
+    bad: 0,
+    maxBad: Number.isFinite(limits.maxBad) ? limits.maxBad : MAX_BAD_LINES,
+    until: performance.now() + (Number.isFinite(limits.ms) ? limits.ms : SCAN_MS),
+  };
   let fd;
   let out = null;
   try {
@@ -60,7 +74,8 @@ function readContext(file) {
       const got = fs.readSync(fd, buf, 0, len, size - len);
       const lines = buf.slice(0, got).toString('utf8').split('\n');
       if (len < size) lines.shift(); // cut off by the read
-      out = scan(lines);
+      out = scan(lines, lim);
+      if (out.cut) return null;
       if (out.done || len >= size) break;
     }
   } catch {
@@ -78,9 +93,10 @@ function readContext(file) {
   };
 }
 
-// Newest row first. Stops at the newest compaction, or once more than
-// MAX_AFTER model calls are behind it.
-function scan(lines) {
+// Newest row first. Stops at the model call before the newest compaction, or
+// once more than MAX_AFTER model calls are behind it. `lim` is shared by both
+// passes of readContext.
+function scan(lines, lim) {
   let last = null;
   let model = '';
   let extra = 0;
@@ -88,20 +104,28 @@ function scan(lines) {
   let compact = null;
   let fresh = false;
   for (let i = lines.length - 1; i >= 0; i--) {
+    if ((i & 1023) === 0 && performance.now() > lim.until) return { cut: true };
     const line = lines[i];
     if (!line) continue;
     // Quotes inside JSON strings are escaped, so these match only real fields.
     const isCall = line.includes('"type":"PLANNER_RESPONSE"');
     const isCheck = line.includes('"type":"CHECKPOINT"');
     let o;
-    try { o = JSON.parse(line); } catch { continue; }
+    try { o = JSON.parse(line); } catch {
+      if (++lim.bad > lim.maxBad) return { cut: true };
+      continue;
+    }
     if (!isObj(o)) continue;
     if (isCall && o.type === 'PLANNER_RESPONSE') {
       const t = tokensOf(o);
       if (!t) continue;
       if (compact) {
-        // The call before the compaction: only its model is wanted.
-        model = model || cleanModel(o.model);
+        // The call before the compaction: the model that was compacted, and
+        // how far it ran. The CHECKPOINT row's own size can be far below that
+        // (482,042 against a last call of 655,984 for one Claude model).
+        compact.model = cleanModel(o.model);
+        compact.size = Math.max(compact.size, t.tokens);
+        model = model || compact.model;
         return { last, model, extra, compact, fresh, done: true };
       }
       calls++;
@@ -113,11 +137,10 @@ function scan(lines) {
       const step = count(o.step_index);
       const t = tokensOf(o);
       if (!Number.isFinite(step)) continue;
-      compact = { step, size: t ? t.tokens - t.out : 0, after: calls };
+      compact = { step, size: t ? t.tokens - t.out : 0, after: calls, model: '' };
       // No model call since: the next one starts from the compaction's
       // summary, not from the call before it.
       if (!last) fresh = true;
-      if (model) return { last, model, extra, compact, fresh, done: true };
       continue;
     }
     if (!last && !compact) {
@@ -163,7 +186,7 @@ function checkContext(c) {
     const step = count(c.compact.step);
     const size = count(c.compact.size);
     const after = count(c.compact.after);
-    if (Number.isFinite(step) && Number.isFinite(size) && Number.isFinite(after)) compact = { step, size, after };
+    if (Number.isFinite(step) && Number.isFinite(size) && Number.isFinite(after)) compact = { step, size, after, model: cleanModel(c.compact.model) };
   }
   return { tokens, base, model: cleanModel(c.model), compact };
 }
@@ -171,13 +194,17 @@ function checkContext(c) {
 // The new state for this session's record (rec.agyWatch), whether to ask
 // for a checkpoint, and whether to hand the handoff back after a compaction.
 //   - A compaction newer than the one recorded starts the steps over, keeps
-//     the compaction's size as this model's point when nothing else gives
+//     how far the compacted model ran as its point when nothing else gives
 //     one, and hands the handoff back when no more than MAX_AFTER model calls
 //     came after it.
 //   - It asks at the first step it reaches, and again at a later step only
 //     while this session has not written the handoff since the first request
 //     (rec.lastWrite).
-//   - Below 75% of the point the steps start over.
+//   - Below 75% of the point the steps start over. A point bigger than the
+//     biggest one asked under (another model) starts them over only once the
+//     context reaches one of its steps, and until then its 75% line is the
+//     saved point's, as in the Claude Code copy (RS-H-flipwipe): a switch to
+//     a model with a bigger point and back asks nothing again.
 // Pure: no clock, no files.
 function decide(prev, rec, ctx, cfg, now) {
   const p = isObj(prev) ? prev : {};
@@ -186,8 +213,9 @@ function decide(prev, rec, ctx, cfg, now) {
   const c = ctx.compact;
   const doneStep = Number.isFinite(count(w.compactStep)) ? count(w.compactStep) : -1;
   if (c && c.step > doneStep) {
-    const learned = ctx.model && c.size >= POINT_RANGE[0] && c.size <= POINT_RANGE[1]
-      ? { model: ctx.model, size: c.size }
+    const by = cleanModel(c.model) || ctx.model;
+    const learned = by && c.size >= POINT_RANGE[0] && c.size <= POINT_RANGE[1]
+      ? { model: by, size: c.size }
       : (isObj(w.learned) ? w.learned : null);
     w = { compactStep: c.step };
     if (learned) w.learned = learned;
@@ -198,7 +226,13 @@ function decide(prev, rec, ctx, cfg, now) {
   let ask = null;
   if (point > 0) {
     const steps = Array.isArray(cfg.steps) ? cfg.steps : [];
-    if (count(w.level) > 0 && ctx.tokens < point * FORGET_BELOW) {
+    const level = steps.filter(s => ctx.tokens >= point * s / 100).length;
+    const saved = count(w.point);
+    const known = saved > 0;
+    const asked = count(w.level) > 0;
+    const grown = asked && !(known && point <= saved);
+    const ref = grown && known ? saved : point;
+    if (asked && ((grown && level) || ctx.tokens < ref * FORGET_BELOW)) {
       const keep = {};
       if ('compactStep' in w) keep.compactStep = w.compactStep;
       if ('learned' in w) keep.learned = w.learned;
@@ -206,16 +240,17 @@ function decide(prev, rec, ctx, cfg, now) {
     }
     const firstAt = when(w.firstAt);
     if (count(w.level) > 0 && !w.done && firstAt > 0 && when(rec && rec.lastWrite) > firstAt) w.done = true;
-    const level = steps.filter(s => ctx.tokens >= point * s / 100).length;
     const had = count(w.level) || 0;
     if (level && !w.done && level > had) {
       ask = { repeat: had > 0, level };
       w.level = level;
       w.firstAt = firstAt > 0 ? firstAt : now;
-      w.point = point;
+      // The biggest point asked under, so a flip back to it later does not
+      // start the steps over again.
+      w.point = Math.max(point, count(w.point) || 0);
     }
   }
   return { w, ask, reinject, point, changed: JSON.stringify(w) !== JSON.stringify(p) };
 }
 
-module.exports = { readContext, decide, pointFor, checkContext, BUILT_IN, MAX_AFTER, POINT_RANGE, COMPACT_PREFIX };
+module.exports = { readContext, decide, pointFor, checkContext, BUILT_IN, MAX_AFTER, MAX_BAD_LINES, POINT_RANGE, COMPACT_PREFIX };

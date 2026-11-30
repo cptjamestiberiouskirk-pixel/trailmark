@@ -2415,7 +2415,10 @@ function checkRepoRoot(dir, root, seen) {
 // Returns { text, summary } for the SessionStart hook.
 // notes: extra lines for Claude (warnings from the launcher's checks), kept
 // inside the size cap like the rest.
-function buildInjection(dir, { source = 'startup', now = Date.now(), session = '', worktree = '', marker = '', notes = [], since = null } = {}) {
+// `spare`: characters the caller adds to the same hook output (the context
+// watch's other notes); the whole then stays under the host's cap.
+function buildInjection(dir, { source = 'startup', now = Date.now(), session = '', worktree = '', marker = '', notes = [], since = null, spare = 0 } = {}) {
+  const keep = Number.isFinite(spare) && spare > 0 ? Math.min(Math.round(spare), 6000) : 0;
   const extra = (Array.isArray(notes) ? notes : []).filter(n => typeof n === 'string' && n).map(n => shortNote(n, 1200));
   const withNotes = (r) => (extra.length ? { ...r, text: [r.text, ...extra].join('\n') } : r);
   const cfg = loadConfig(dir);
@@ -2454,7 +2457,7 @@ function buildInjection(dir, { source = 'startup', now = Date.now(), session = '
   const body = framed(plainBody);
   const stamp = handoffStamp(raw);
   // The reserve covers the framing, a snapshot and the closing lines.
-  const room = Math.min(cfg.budgets.injectChars, CC_CONTEXT_CHARS - 500) - 1100;
+  const room = Math.min(cfg.budgets.injectChars, CC_CONTEXT_CHARS - 500) - 1100 - keep;
   let { text: shown, cut } = truncateAt(body, Math.max(room, 1000));
   const m = /^[0-9a-f]{8}$/.test(marker) ? marker : frameMarker();
   const cutNote = (n) => `[truncated: ${n} of ${body.length} chars shown, over budget.${omittedNote(body, n)} Full file: ${handoffFile}. Run the ${H.skill('memory-prune')} skill.]`;
@@ -2536,7 +2539,7 @@ function buildInjection(dir, { source = 'startup', now = Date.now(), session = '
   // Claude Code replaces hook context over its cap with a short preview, so
   // whatever the budgets say, the whole stays inside injectChars (8,500 by
   // default) and under the cap.
-  const limit = Math.min(cfg.budgets.injectChars, CC_CONTEXT_CHARS - 100);
+  const limit = Math.min(cfg.budgets.injectChars, CC_CONTEXT_CHARS - 100) - keep;
   const assemble = () => [...head, shown, ...(cut ? [cutNote(shown.length)] : []), endLine, ...rest.map(r => r.text)].join('\n');
   let text = assemble();
   // The handoff gives way first, down to 300 characters; a cut note added
