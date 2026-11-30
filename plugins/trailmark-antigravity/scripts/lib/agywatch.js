@@ -47,7 +47,13 @@ const BUILT_IN = { 'gemini-4-carbon-medium': 510000 };
 const MODEL_RE = /^[A-Za-z0-9._:-]{1,100}$/;
 
 const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
-const count = v => (Number.isFinite(v) && v >= 0 && v < 1e9 ? Math.round(v) : NaN);
+// Rounded first, so the range holds for the number used: 999999999.5
+// would round to 1e9, which the hook's checkContext refuses.
+const count = v => {
+  if (!Number.isFinite(v) || v < 0) return NaN;
+  const r = Math.round(v);
+  return r < 1e9 ? r : NaN;
+};
 const when = v => (Number.isFinite(v) && v > 0 && v < 1e14 ? v : 0);
 const cleanModel = v => (typeof v === 'string' && MODEL_RE.test(v) ? v : '');
 

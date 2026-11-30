@@ -219,7 +219,29 @@ test('agywatch readContext: a total the hook would refuse gives no numbers, so n
   fs.writeFileSync(f, jsonl([call(1, 999_990_000, 0, 0), toolRow(2, 100000)]));
   const over = W.readContext(f);
   assert.equal(over, null);
-  assert.equal(W.checkContext(over), null);
+  // The edge: a total of 999,999,999 is kept by both, exactly 1e9 by neither.
+  fs.writeFileSync(f, jsonl([call(1, 999_974_999, 0, 0), toolRow(2, 100000)]));
+  const edge = W.readContext(f);
+  assert.equal(edge.tokens, 999_999_999);
+  assert.ok(W.checkContext(edge), 'the hook keeps 999,999,999');
+  fs.writeFileSync(f, jsonl([call(1, 999_975_000, 0, 0), toolRow(2, 100000)]));
+  assert.equal(W.readContext(f), null, 'exactly 1e9 gives no numbers');
+  assert.equal(W.checkContext({ ...edge, tokens: 1e9 }), null, 'as the hook refuses exactly 1e9');
+});
+
+test('agywatch readContext: a compaction step that rounds to 1e9 is skipped, as the hook would drop it', (t) => {
+  const d = tempDir(t, 'jbmem-agycw-r4-');
+  const f = path.join(d, 'transcript.jsonl');
+  fs.writeFileSync(f, jsonl([call(1, 600000, 0), compaction(999_999_999.7, 3000, 480000), call(3, 50000, 0)]));
+  const r = W.readContext(f);
+  assert.ok(r, 'numbers from the calls');
+  assert.equal(r.compact, null, 'no compaction the hook would drop');
+  assert.equal(W.checkContext(r).compact, null);
+  // A step just under the edge still counts, in both.
+  fs.writeFileSync(f, jsonl([call(1, 600000, 0), compaction(999_999_999.4, 3000, 480000), call(3, 50000, 0)]));
+  const k = W.readContext(f);
+  assert.equal(k.compact.step, 999_999_999);
+  assert.equal(W.checkContext(k).compact.step, 999_999_999);
 });
 
 test('pause-watch contextStep: a hand-back that fails to build is tried again on the next call', (t) => {
