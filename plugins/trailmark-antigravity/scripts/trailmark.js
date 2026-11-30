@@ -525,7 +525,10 @@ function contextWatch(payload, session, loc, rec) {
   if (!context) return null;
   let cfg;
   try { cfg = S.loadConfig(loc.dir).contextWatch; } catch { return null; }
-  const d = W.decide(rec && rec.agyWatch, rec, context, cfg, Date.now());
+  // State-file data goes in: a throw here would stop the whole PreInvocation
+  // hook (pause word, reminders) on every model call, so it gives no watch.
+  let d;
+  try { d = W.decide(rec && rec.agyWatch, rec, context, cfg, Date.now()); } catch { return null; }
   return d.changed ? { context, reinject: d.reinject } : null;
 }
 

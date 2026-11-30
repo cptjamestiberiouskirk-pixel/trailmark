@@ -228,13 +228,39 @@ function checkContext(c) {
 //     saved point's, as in the Claude Code copy (RS-H-flipwipe): a switch to
 //     a model with a bigger point and back asks nothing again.
 // Pure: no clock, no files.
+const STATE_KEYS = new Set(['compactStep', 'level', 'firstAt', 'point', 'done']);
+// The saved state is data from a file: only the watch's own fields, as plain
+// values, are kept, so nothing deep reaches JSON.stringify (Node 22 throws on
+// a value nested a few thousand levels). `dirty` when anything was dropped,
+// so the cleaned state is saved.
+function cleanPrev(prev) {
+  if (!isObj(prev)) return { p: {}, dirty: prev !== undefined && prev !== null };
+  const p = {};
+  let dirty = false;
+  for (const k of Object.keys(prev)) {
+    const v = prev[k];
+    if (k === 'learned') {
+      if (isObj(v) && typeof v.model === 'string' && typeof v.size === 'number') {
+        p.learned = { model: v.model, size: v.size };
+        if (Object.keys(v).length !== 2) dirty = true;
+      } else dirty = true;
+    } else if (STATE_KEYS.has(k) && (v === null || ['number', 'string', 'boolean'].includes(typeof v))) p[k] = v;
+    else dirty = true;
+  }
+  return { p, dirty };
+}
+
 function decide(prev, rec, ctx, cfg, now) {
-  const p = isObj(prev) ? prev : {};
+  const { p, dirty } = cleanPrev(prev);
   let w = { ...p };
   let reinject = false;
   const c = ctx.compact;
   const doneStep = Number.isFinite(count(w.compactStep)) ? count(w.compactStep) : -1;
-  if (c && c.step > doneStep) {
+  // A step other than the recorded one is a new compaction, below it too: scan
+  // gives only the newest compaction, within MAX_AFTER calls, so the same one
+  // is not seen as new twice, and a forged huge step_index can't hold back
+  // the hand-back of a real compaction after it.
+  if (c && c.step !== doneStep) {
     // Only the model that was compacted ran that far. When the call before the
     // compaction is beyond the tail, its model is not known and the size is
     // the CHECKPOINT row's own, which can be far below the point: no point is
@@ -276,7 +302,7 @@ function decide(prev, rec, ctx, cfg, now) {
       w.point = Math.max(point, count(w.point) || 0);
     }
   }
-  return { w, ask, reinject, point, changed: JSON.stringify(w) !== JSON.stringify(p) };
+  return { w, ask, reinject, point, changed: dirty || JSON.stringify(w) !== JSON.stringify(p) };
 }
 
 module.exports = { readContext, decide, pointFor, checkContext, BUILT_IN, MAX_AFTER, MAX_BAD_LINES, POINT_RANGE, COMPACT_PREFIX };

@@ -121,6 +121,32 @@ test('agywatch decide: a new compaction hands the handoff back once, and its siz
   assert.equal(d.reinject, true, 'contextWatch.on false still hands the handoff back');
 });
 
+test('agywatch decide: only the watch\'s own fields are kept from the saved state', () => {
+  const t0 = 1_800_000_000_000;
+  const point = W.pointFor(MODEL, CFG, { model: MODEL, size: 600000 });
+  // Level 1 of the learned point, so decide keeps the earlier ask.
+  const ctx = { tokens: Math.ceil(point * 0.86), base: 100000, model: MODEL, compact: null };
+  // A hand-edited state with a deep value: Node 22's JSON.stringify throws
+  // on it, so decide must not carry it over.
+  const deep = JSON.parse('['.repeat(6000) + ']'.repeat(6000));
+  const prev = { compactStep: 4, learned: { model: MODEL, size: 600000, x: 1 }, level: 1, firstAt: t0, point, done: true, junk: deep };
+  const d = W.decide(prev, {}, ctx, CFG, t0 + 1);
+  assert.deepEqual(d.w, { compactStep: 4, learned: { model: MODEL, size: 600000 }, level: 1, firstAt: t0, point, done: true });
+  assert.equal(d.changed, true, 'the cleaned state is saved once');
+  assert.equal(W.decide(d.w, {}, ctx, CFG, t0 + 2).changed, false, 'and then stays');
+  assert.equal(W.decide(deep, {}, ctx, CFG, t0).changed, true, 'a list for a state starts over');
+});
+
+test('agywatch decide: a compaction step below a saved one is still a new compaction', () => {
+  const t0 = 1_800_000_000_000;
+  const ctx = { tokens: 2000, base: 0, model: MODEL, compact: { step: 120, size: 515000, after: 0, model: MODEL } };
+  // A forged row with a huge step_index was saved first.
+  const d = W.decide({ compactStep: 999999999 }, {}, ctx, CFG, t0);
+  assert.equal(d.reinject, true, 'the real compaction is handed back');
+  assert.equal(d.w.compactStep, 120);
+  assert.equal(W.decide(d.w, {}, { ...ctx, compact: { ...ctx.compact, after: 1 } }, CFG, t0 + 1).reinject, false, 'once');
+});
+
 test('agywatch config: points are held to model names and the range', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jbmem-agycw-cfg-'));
   try {
@@ -314,7 +340,12 @@ test('PreInvocation: a checkpoint request near the point, then the handoff back 
   const env = { CLAUDE_CONFIG_DIR: claudeCfg, ANTIGRAVITY_HOME: agyHome };
   assert.equal(runNode(['init', '--force'], { cwd: repo, env: { ...env, JBMEM_ANTIGRAVITY_INIT: '1' } }).status, 0);
   const dir = JSON.parse(runNode(['dir', '--json'], { cwd: repo, env }).stdout).dir;
-  fs.writeFileSync(path.join(dir, 'handoff.md'), '# Handoff: t\n\n## Next actions\n1. HANDOFF-MARK-7Q\n');
+  const head = execFileSync('git', ['rev-parse', '--short=7', 'HEAD'], { cwd: repo, encoding: 'utf8', windowsHide: true }).trim();
+  fs.writeFileSync(path.join(dir, 'handoff.md'), `# Handoff: t\nUpdated: 2026-11-30 10:00 | branch main | HEAD ${head}\n\n## Next actions\n1. HANDOFF-MARK-7Q\n`);
+  // A commit after the handoff, for the hand-back's commits since its HEAD.
+  fs.writeFileSync(path.join(repo, 'b.txt'), 'b\n');
+  git('add', 'b.txt');
+  git('commit', '-m', 'COMMIT-MARK-5Z');
 
   const sid = '7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
   const logs = path.join(agyHome, 'brain', sid, '.system_generated', 'logs');
@@ -345,6 +376,8 @@ test('PreInvocation: a checkpoint request near the point, then the handoff back 
   const text = back.injectSteps.map(s => s.systemMessage.systemMessage).join('\n');
   assert.match(text, /HANDOFF-MARK-7Q/, 'the handoff is handed back');
   assert.match(text, /A compaction just ran/);
+  assert.match(text, new RegExp(`written at HEAD ${head}; HEAD has 1 newer commit:`), 'with the commits since its HEAD');
+  assert.match(text, /COMMIT-MARK-5Z/);
   assert.equal(S.sessionRecord(dir, sid).agyWatch.compactStep, 3);
 
   fs.appendFileSync(tf, jsonl([call(4, 39760, 0, 624)]));
