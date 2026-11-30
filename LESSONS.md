@@ -14,11 +14,39 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
+## 2026-11-29: A log filter by step name found nothing in a run whose logs carry no step names
+
+- What went wrong: to check PR #161's run for the Antigravity steps, a script kept the log lines whose step column named each step. Its control, PR #160's run 46229754439, where the second step had failed 2 of 15 on six jobs, gave 0 hits: every line of those logs reads `UNKNOWN STEP` in that column, while run 46281586545's logs carry the names.
+- Why: `gh run view --job <id> --log` fills the step column for some runs only, and the script assumed it always does.
+- Rule going forward: split a job log into steps at its `##[group]Run <command>` lines and pick a step by its command (here the TAP file it writes), not by the step column, and run the script on a run with a known failure before reading its 0 as a pass.
+- Status: open
+
+## 2026-11-29: The lessons hook denied the second of two parallel Edits after a fresh line
+
+- What went wrong: a `Lessons checked:` line went right before two parallel Edits of `.github/workflows/tests.yml`. The first passed and the second was denied, so it was sent again after a new line. This is the second sighting of "The lessons hook let one of four parallel edits through and denied three" (2026-11-25), and it breaks that entry's note that a fresh line before a batch lets the batch through.
+- Why: HYPOTHESIZED, not traced in `lessons-gate.mjs`: the hook looks for the line after the newest call before the current one, and in a parallel batch the first call already counts as that call.
+- Rule going forward: one gated call (an edit, a commit, a push) per message, each after its own `Lessons checked:` line. Seen twice, so it is due for a PLAYBOOK step in a PR of its own ("The lessons check" step 7).
+- Status: open
+
+## 2026-11-29: gh event listen is refused on this account
+
+- What went wrong: PR #162's session planned to wait for CI and the gate with `gh event listen`, and the command failed with HTTP 403. Re-run here on 2026-11-29 (gh 2.106.0, `--resource` PR #162 `--event com.github.pull_request.state.changed.v1`): "event subscriptions are in preview and not enabled for this account: HTTP 403: Event subscriptions are not enabled for this account".
+- Why: the command needs a preview GitHub has not turned on for this account.
+- Rule going forward: no session relies on `gh event listen` to wait for CI or `auto-review/gate`. A session ends its turn naming who acts next and what triggers it, as "At each milestone" step 8 says, and reads the PR's state when it is next started.
+- Status: open
+
+## 2026-11-29: A reviewer's severity label was taken as given
+
+- What went wrong: in PR #162's round 1, the Sonnet docs reviewer rated the `SECURITY.md` sentence on `ANTIGRAVITY_HOME` COULD BE CLEARER, and it was deferred. The reviewer's own evidence (`lib/transcript.js:108-122`) showed the sentence contradicted `lib/transcript.js:109`, which makes it WRONG under `CLAUDE.md` "Reviews". The gate's round 1 rated it WRONG (docs-1), and it was fixed in cfa9451.
+- Why: the label was read and the evidence under it was not.
+- Rule going forward: before a finding is deferred, its label is checked against its own evidence: a doc sentence that the cited code contradicts is WRONG whatever the reviewer called it.
+- Status: open
+
 ## 2026-11-29: Step times went into the notes before a script printed them
 
 - What went wrong: the RS-T-agyposixfixtures notes gave each CI step's time, worked out by hand from the API's start and end times. A `jq` run made after the edit printed the same nine pairs, so nothing was wrong, but the order was.
 - Why: the times looked like simple subtraction, so the print was skipped.
-- Rule going forward: none new. "Writing code and docs" step 15 names counts and lists; a duration is the same kind of figure, so it goes in after the command that prints it, never before.
+- Rule going forward: "Writing code and docs" step 15 names counts and lists, and this extends it to durations: a duration goes in after the command that prints it, never before. Until step 15 says so itself, follow this entry for durations.
 - Status: open
 
 ## 2026-11-29: ChatGPT Desktop did not ask to trust the hooks again after a CLI reinstall

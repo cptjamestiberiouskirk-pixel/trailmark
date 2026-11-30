@@ -131,21 +131,22 @@ jobs:
           TRAILMARK_TEST_LIMITS: enforce
         run: bash .github/run-tests.sh tap-codex.txt $(ls plugins/trailmark-codex/tests/*.test.js | grep -v '/handoff-checks.test.js$')
       # The Antigravity copy's suites, each in a step of its own so the 0.4.5
-      # step keeps its measured limits (two copies). They report only, without
-      # failing the job, until a PR has shown what they would fail (PLAYBOOK
-      # "Pushing and CI" step 3).
-      - name: Checks added in 0.4.5 (Antigravity copy, reports only)
+      # step keeps its measured limits (two copies). They reported only
+      # (PLAYBOOK "Pushing and CI" step 3) until PR #161's run 46281586545
+      # showed both passing with 0 failed on all 9 jobs, so a failure now
+      # fails the job (RS-T-agyreportsonly in dev/release-state.md). The first
+      # step's limits are at least twice its slowest passing time over 30 runs:
+      # 304 s on Linux, 367 s on macOS, 648 s on Windows.
+      - name: Checks added in 0.4.5 (Antigravity copy)
         if: always()
-        continue-on-error: true
-        timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && 10 || matrix.os == 'macos-latest' && 12 || 25 }}
+        timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && 12 || matrix.os == 'macos-latest' && 14 || 25 }}
         shell: bash
         env:
           TRAILMARK_TEST_LIMIT_MS: ${{ matrix.os == 'ubuntu-latest' && 240000 || matrix.os == 'macos-latest' && 300000 || 400000 }}
           TRAILMARK_TEST_LIMITS: enforce
         run: bash .github/run-tests.sh tap-new-antigravity.txt plugins/trailmark-antigravity/tests/handoff-checks.test.js
-      - name: trailmark-antigravity tests (reports only)
+      - name: trailmark-antigravity tests
         if: always()
-        continue-on-error: true
         timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && 8 || matrix.os == 'macos-latest' && 12 || 15 }}
         shell: bash
         env:
