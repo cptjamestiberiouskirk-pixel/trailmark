@@ -1095,13 +1095,16 @@ const OWN_HASH = /^[0-9a-f]{16}$/;
 // (priorCore): the guard reads a writer's hash of either core, and a write
 // turns a writer's old hash of a line in the text into the new one, so the
 // line keeps its writer after a copy without the character is saved (F2,
-// review round 2).
+// review round 2). Only an old core that still holds such a character counts
+// (no core can, so it is no other line's core; U+FEFF is white space to
+// priorCore), and one that two lines share is not turned (review round 3).
 const UNSEEN = new RegExp('[' + [[0xad], [0x34f], [0x200b], [0x2060, 0x2064], [0xfe00, 0xfe0f], [0xfeff], [0xe0100, 0xe01ef]]
   .map(([a, b]) => String.fromCodePoint(a) + (b ? '-' + String.fromCodePoint(b) : '')).join('') + ']', 'gu');
 function priorCore(line) {
   return String(line).replace(/^\s*(?:[-*+]|\d+[a-z]?[.)])\s+/i, '').replace(/^\s*\[done\]\s*/i, '').replace(/\s+/g, ' ').trim();
 }
 function lineCore(line) { return priorCore(String(line).replace(UNSEEN, '')); }
+const UNSEEN_IN = new RegExp(UNSEEN.source, 'u');
 function ownHash(core) { return crypto.createHash('sha256').update(core, 'utf8').digest('hex').slice(0, 16); }
 
 // The lines of a handoff that can have a writer: not the frontmatter, a
@@ -1133,9 +1136,25 @@ function ownableLines(text) {
     const shown = escapeTags(lines[i], { asIs: true });
     if (/^\s{0,3}#{1,6}(?:\s|$)/.test(shown) || /^Updated:/.test(shown)) continue;
     const core = lineCore(shown);
-    if (/[\p{L}\p{N}]/u.test(core)) out.push({ line: lines[i], core, prior: priorCore(shown) });
+    if (!/[\p{L}\p{N}]/u.test(core)) continue;
+    const prior = priorCore(shown);
+    out.push({ line: lines[i], core, prior: UNSEEN_IN.test(prior) ? prior : null });
   }
   return out;
+}
+
+// Old line hash -> new, for the lines given (prior: see lineCore). An old
+// core that two lines share is left out: its hash can't tell which line an
+// older version recorded (review round 3).
+function priorMoves(lines) {
+  const map = new Map();
+  for (const l of lines) {
+    if (l.prior === null) continue;
+    const from = ownHash(l.prior), to = ownHash(l.core);
+    map.set(from, map.has(from) && map.get(from) !== to ? null : to);
+  }
+  for (const [from, to] of map) if (to === null) map.delete(from);
+  return map;
 }
 
 // The lines this writer may not leave out: hash -> short ID of the session
@@ -1230,7 +1249,7 @@ function writeHandoff(dir, content, repoName, facts = null, { base, force = fals
       const told = new Set();
       if (guarded.size) {
         for (const l of ownableLines(old)) {
-          const who = told.has(l.core) ? '' : guarded.get(ownHash(l.core)) || guarded.get(ownHash(l.prior));
+          const who = told.has(l.core) ? '' : guarded.get(ownHash(l.core)) || (l.prior !== null && guarded.get(ownHash(l.prior)));
           if (who) { told.add(l.core); theirs.push({ session: who, line: l.line, core: l.core }); }
         }
       }
@@ -1267,8 +1286,8 @@ function writeHandoff(dir, content, repoName, facts = null, { base, force = fals
     const was = new Set(wasLines.map(l => l.core));
     const after = afterLines.map(l => l.core);
     const own = {
-      keep: new Set([...wasLines, ...afterLines].flatMap(l => [ownHash(l.core), ownHash(l.prior)])),
-      moved: new Map([...wasLines, ...afterLines].filter(l => l.prior !== l.core).map(l => [ownHash(l.prior), ownHash(l.core)])),
+      keep: new Set([...wasLines, ...afterLines].flatMap(l => l.prior === null ? [ownHash(l.core)] : [ownHash(l.core), ownHash(l.prior)])),
+      moved: priorMoves([...wasLines, ...afterLines]),
       added: sid ? [...new Set(after.filter(c => !was.has(c)))].map(ownHash) : [],
     };
     const warning = recordWrite(dir, sid, { version, from: current, write: true }, own);

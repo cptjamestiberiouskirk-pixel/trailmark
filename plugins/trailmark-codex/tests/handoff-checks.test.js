@@ -10720,7 +10720,7 @@ test('write-handoff: a line changed only in a joiner, a flag tag or a number sig
 
 // Review round 1, F2: versions before Q94 hashed a line's core with such a
 // character in it. A line recorded that way keeps its writer: the guard reads
-// the hash of either core, and a write that keeps the line keeps both.
+// the hash of either core, and a write turns the old hash into the new one.
 test('write-handoff: a line an older version recorded with a variation selector keeps its writer (Q94 round 1, F2)', startTest(() => {
   const s = sandbox();
   delete s.env.CLAUDE_SESSION_ID; delete s.env.CODEX_THREAD_ID;
@@ -10772,6 +10772,48 @@ test('write-handoff: a line an older version recorded, taken out and then added 
   q69Ok(q69Put(s, '# H\n- A other\n' + line + '\n', SB));
   const own = q69Put(s, '# H\n- A other\n', SB);
   assert.strictEqual(own.status, 0, 'B leaves out its own line\n' + own.stdout + own.stderr);
+}));
+
+// Review round 3: U+FEFF is white space to priorCore, so a look-alike with a
+// U+FEFF between two words had another line's core as its old core, and a
+// write turned that line's writer's hash into the look-alike's.
+test('write-handoff: a look-alike line with U+FEFF does not take another session\'s line (Q94 round 3)', startTest(() => {
+  const s = sandbox();
+  delete s.env.CLAUDE_SESSION_ID; delete s.env.CODEX_THREAD_ID;
+  const like = '- keep' + String.fromCodePoint(0xfeff) + 'the gate';
+  s.start(SA);
+  s.start(SB);
+  q69Ok(q69Put(s, '# H\n- keep the gate\n- other\n', SA));
+  q69Ok(q69Put(s, '# H\n- keep the gate\n- other\n' + like + '\n', SB));
+  // B takes out only its look-alike, which is not read as A's line.
+  const mine = q69Put(s, '# H\n- keep the gate\n- other\n', SB);
+  assert.strictEqual(mine.status, 0, 'B takes out its look-alike\n' + mine.stdout + mine.stderr);
+  q69Ok(q69Put(s, '# H\n- keep the gate\n- other\n' + like + '\n', SB));
+  const both = q69Put(s, '# H\n- other\n', SB);
+  assert.strictEqual(both.status, 4, 'B leaves out A\'s line and the look-alike\n' + both.stdout + both.stderr);
+}));
+
+// Review round 3: two lines can share an old core (a U+200B in front of a
+// list marker, and the same line behind one), and an older version's hash of
+// it can't tell which line it was, so neither line takes it from its writer.
+test('write-handoff: an older version\'s line hash that two lines share keeps its writer (Q94 round 3)', startTest(() => {
+  const s = sandbox();
+  delete s.env.CLAUDE_SESSION_ID; delete s.env.CODEX_THREAD_ID;
+  const hash = (c) => require('crypto').createHash('sha256').update(c, 'utf8').digest('hex').slice(0, 16);
+  const zw = String.fromCodePoint(0x200b);
+  s.start(SA);
+  s.start(SB);
+  q69Ok(q69Put(s, '# H\n' + zw + '- alpha item\n', SA));
+  // The record as an older version wrote it: the hash of the core with U+200B.
+  const file = path.join(s.memdir, '.jbmem-state.json');
+  const st = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const now = hash('alpha item');
+  assert.ok(st.sessions[SA].own.includes(now), JSON.stringify(st.sessions[SA].own));
+  st.sessions[SA].own = st.sessions[SA].own.map(h => h === now ? hash(zw + '- alpha item') : h);
+  fs.writeFileSync(file, JSON.stringify(st));
+  q69Ok(q69Put(s, '# H\n' + zw + '- alpha item\n- ' + zw + '- alpha item\n', SB));
+  const both = q69Put(s, '# H\n- B one\n', SB);
+  assert.strictEqual(both.status, 4, 'B leaves out both lines\n' + both.stdout + both.stderr);
 }));
 
 // RS-S-roottrim (Q77): repoRoot keeps git's answer as git wrote it, but for
