@@ -1,17 +1,19 @@
 # Trailmark for Antigravity
 
-`trailmark-antigravity` gives Antigravity a memory for each project. Each repo gets a short handoff note on where the work stands, what to do next, the decisions behind it and the questions still open. The note is refreshed after commits and PR merges, and every new conversation starts with it, so you don't have to explain the project again or dig back through old conversations.
+`trailmark-antigravity` gives Antigravity a memory for each project. Each repo gets a short handoff note on where the work stands, what to do next, the decisions behind it and the questions still open. The agent is reminded to refresh it after commits and PR merges, and every new conversation starts with it, so you don't have to explain the project again or dig back through old conversations.
 
 It is the Antigravity copy of [Trailmark](https://github.com/cptjamestiberiouskirk-pixel/trailmark). Trailmark ships no MCP server, so this plugin has no `mcp_config.json`. It also ships no `agents/`, `commands/` or `rules/` folders.
 
 ## What it does
 
-- Every new conversation in a repo you have set up starts with that repo's handoff note, injected through `SessionStart` with a banner starting `[trailmark] Antigravity copy of trailmark.`.
-- After a `git commit` or `gh pr merge` through `run_command`, the hook logs the event and queues a checkpoint reminder for the next `PreInvocation` model call.
+- Every new conversation in a repo you have set up starts with that repo's handoff note, injected through `SessionStart` with a banner starting `[trailmark] Antigravity copy of trailmark.`. After the handoff come the newest 10 commits on `HEAD` since the handoff's `HEAD`, any next step one of them may already cover, and the other sessions active in the repo in the last 3 hours.
+- After a `git commit` or `gh pr merge` through `run_command`, the hook logs the event and queues a checkpoint reminder for the next `PreInvocation` model call. It reads the command text (`cd`, `Set-Location`, `git -C`, subshells, heredocs) so each commit is logged from the folder it ran in. Commits no hook saw are found in the reflog at the next checkpoint and logged as `(found later)`.
 - When your input says you are about to reboot, restart, shut down or close the session ("pause for reboot", "restarting now"), `PreInvocation` asks the agent to run `tm-checkpoint` before the turn ends, and to ignore the request when the word was about something else, such as restarting a server. It checks each new input once, reads English only and inputs up to 2,000 characters. `"pauseWatch": {"on": false}` in `.jbmem.json` turns it off.
+- Every write names the handoff version it started from. If another conversation or session wrote in between, the write is refused with exit code 3, and the agent merges the other session's changes and writes again. A write that leaves out lines added by another session seen since this one started is refused with exit code 4 unless you say they can go.
+- If you also use Claude Code or Codex with Trailmark in the same repo, all three share the same handoff note in the same memory folder, and so does every linked git worktree of the repo (worktrees of a bare repo each get their own). The note's `Updated:` line names the agent that wrote it last (`by Antigravity`, `by Claude Code` or `by Codex`), with its session and worktree (outside the main checkout).
+- A resumed conversation is told when another session wrote the handoff since it last saw it, if Antigravity reports the start as a resume. Whether it does has not been checked yet.
 - Before each model call, `PreInvocation` reads the conversation's context size from its transcript and asks the agent to run `tm-checkpoint` at 85%, 90% and 95% of the point where Antigravity compacts it. The point is built in for `gemini-4-carbon-medium` (510,000 tokens); for another model set it in `.jbmem.json` (`"contextWatch": {"points": {"<model>": <tokens>}}`), or it is taken from how far that model ran before the conversation's latest compaction. After a compaction, the next model call gets the handoff back once, with the commits since it. `"contextWatch": {"on": false}` turns the requests off.
-- Every write is version-checked, so parallel conversations in Antigravity, Claude Code or Codex can't overwrite each other's notes.
-- If you also use Claude Code or Codex with Trailmark in the same repo, all share the same handoff note in the same memory folder. The note's `Updated:` line names the agent that wrote it last (`by Antigravity`, `by Claude Code` or `by Codex`).
+- Antigravity has no compaction hook, so no snapshot is saved before a compaction.
 
 ## What it doesn't do
 
@@ -21,7 +23,7 @@ Queued milestone reminders and the `PreInvocation` once-per-input marker are sto
 
 ## Install
 
-You need Node.js 22.23.4, 24.22.1 or 26.12.1 (or later on those release lines), Antigravity (desktop IDE or the `agy` CLI) and git (recommended). Install from a [downloaded release](https://github.com/cptjamestiberiouskirk-pixel/trailmark/releases), unzipped somewhere permanent that only you can write to. The handoff, its budget, the commit log, parking, pruning and the Node sandbox work as [docs/how-it-works.md](https://github.com/cptjamestiberiouskirk-pixel/trailmark/blob/main/docs/how-it-works.md) describes; the Antigravity differences are below.
+You need Node.js 24.22.1 or later (22.23.4 or 26.12.1 on those release lines), Antigravity (the desktop IDE or the `agy` CLI) and git (recommended). Install from a [downloaded release](https://github.com/cptjamestiberiouskirk-pixel/trailmark/releases), unzipped somewhere permanent that only you can write to. The handoff, its budget, the commit log, parking, pruning and the Node sandbox work as [docs/how-it-works.md](https://github.com/cptjamestiberiouskirk-pixel/trailmark/blob/main/docs/how-it-works.md) describes; the Antigravity differences are below.
 
 1. **Install the plugin locally.** From the release folder, run:
 
@@ -86,13 +88,13 @@ Most of it happens on its own. Antigravity exposes each skill as `/<skill-name>`
 | `tm-checkpoint` | Bring the handoff up to date. Finished items move to an archive word for word |
 | `tm-session-end` | Before you stop. It checks what recent checkpoints may have missed and asks you to approve the final note |
 | `tm-park` | Save an idea for later without cluttering the handoff |
-| `tm-recall` | Search memory, read archived items, check the size budget, undo the last checkpoint |
+| `tm-recall` | Search memory, read archived items, check the size budget, undo this session's last checkpoint |
 | `tm-memory-prune` | Shrink what loads in every conversation |
 | `tm-memory-setup` | Check that Trailmark works in this repo, or troubleshoot it |
 
 ## Your data
 
-The handoff lives in Claude Code's shared memory folder for the repo under `~/.claude/projects/`, the same folder the Claude Code and Codex plugins use, so all share it and its `.jbmem.json`. Every linked worktree of a repo resolves to the same memory folder through the repo's shared `.git` (`git rev-parse --git-common-dir`), while a separate clone gets its own.
+The handoff lives in Claude Code's shared memory folder for the repo under `~/.claude/projects/`, the same folder the Claude Code and Codex plugins use, so all share it and its `.jbmem.json`. Every linked worktree of a repo resolves to the same memory folder through the repo's shared `.git` (`git rev-parse --git-common-dir`), while a separate clone, or a worktree of a bare repo, gets its own.
 
 The daily log in `notes/` records events (conversation starts, commits, merges, refused handoff writes) and no prompt or reply text. Each day's file is deleted after 90 days (`"notesKeepDays"`), and `"notes": false` in `.jbmem.json` turns it off.
 
@@ -118,7 +120,7 @@ Outside the memory folder, the `transcript` command reads only this conversation
 
 ## Tests
 
-From the repository root in Git Bash, run tests through `dev/release-check.sh --only <test file>`:
+From the root of a clone of the repository (the release zip has no `dev/` folder), run tests in Git Bash through `dev/release-check.sh --only <test file>`:
 
 ```bash
 dev/release-check.sh --only plugins/trailmark-antigravity/tests/handoff-checks.test.js
