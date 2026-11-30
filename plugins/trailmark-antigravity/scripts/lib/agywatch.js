@@ -88,8 +88,12 @@ function readContext(file, limits = {}) {
   }
   if (!out || (!out.last && !out.compact)) return null;
   const base = out.fresh ? 0 : (out.last ? out.last.tokens : 0);
+  // checkContext refuses a total of 1e9 or more, so the launcher gives no
+  // numbers for it either and starts no hook the hook would refuse.
+  const tokens = base + out.extra;
+  if (!(tokens < 1e9)) return null;
   return {
-    tokens: base + out.extra,
+    tokens,
     base,
     model: out.model,
     compact: out.compact,
@@ -97,8 +101,8 @@ function readContext(file, limits = {}) {
 }
 
 // Newest row first. Stops at the model call before the newest compaction, or
-// once more than MAX_AFTER model calls are behind it. `lim` is shared by both
-// passes of readContext.
+// once more than MAX_AFTER model calls are behind it. Both passes of
+// readContext share `lim`'s time limit; each counts its own broken lines.
 function scan(lines, lim) {
   let last = null;
   let model = '';
@@ -163,8 +167,8 @@ function tokensOf(o) {
   const out = Number.isFinite(o.output_tokens) ? count(o.output_tokens) : 0;
   if (!Number.isFinite(input) || !Number.isFinite(cache) || !Number.isFinite(out)) return null;
   const tokens = input + cache + out;
-  // The same range checkContext keeps in the hook, so the launcher starts no
-  // hook for a count the hook would refuse.
+  // A call's count stays in the range checkContext keeps; readContext checks
+  // the total with the rows after it again.
   return tokens > 0 && tokens < 1e9 ? { tokens, out } : null;
 }
 

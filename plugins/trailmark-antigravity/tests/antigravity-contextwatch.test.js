@@ -206,6 +206,22 @@ test('agywatch readContext: the newest of two compactions, broken lines counted 
   assert.equal(W.readContext(f), null);
 });
 
+test('agywatch readContext: a total the hook would refuse gives no numbers, so no hook starts for it', (t) => {
+  const d = tempDir(t, 'jbmem-agycw-r3-');
+  const f = path.join(d, 'transcript.jsonl');
+  // A call just under 1e9 is kept, and the hook keeps it too.
+  fs.writeFileSync(f, jsonl([call(1, 999_990_000, 0, 0)]));
+  const under = W.readContext(f);
+  assert.equal(under.tokens, 999_990_000);
+  assert.ok(W.checkContext(under), 'the hook keeps it');
+  // The rows after it push the total over: no numbers, as the hook would
+  // refuse them, and so the launcher asks nothing.
+  fs.writeFileSync(f, jsonl([call(1, 999_990_000, 0, 0), toolRow(2, 100000)]));
+  const over = W.readContext(f);
+  assert.equal(over, null);
+  assert.equal(W.checkContext(over), null);
+});
+
 test('pause-watch contextStep: a hand-back that fails to build is tried again on the next call', (t) => {
   const dir = tempDir(t, 'jbmem-agycw-step-');
   fs.writeFileSync(path.join(dir, 'handoff.md'), '# Handoff: t\n\n## Next actions\n1. STEP-MARK-3K\n');
