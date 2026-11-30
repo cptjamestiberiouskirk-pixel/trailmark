@@ -108,7 +108,7 @@ test('agywatch decide: steps, repeat only before a handoff write, reset below 75
 
 test('agywatch decide: a new compaction hands the handoff back once, and its size becomes the point', () => {
   const t0 = 1_800_000_000_000;
-  const ctx = { tokens: 2000, base: 0, model: 'claude-opus-5-5-medium', compact: { step: 40, size: 655984, after: 0 } };
+  const ctx = { tokens: 2000, base: 0, model: 'claude-opus-5-5-medium', compact: { step: 40, size: 655984, after: 0, model: 'claude-opus-5-5-medium' } };
   let d = W.decide({ level: 3, firstAt: t0, point: 510000 }, {}, ctx, CFG, t0);
   assert.equal(d.reinject, true);
   assert.deepEqual(d.w, { compactStep: 40, learned: { model: 'claude-opus-5-5-medium', size: 655984 } }, 'the steps start over');
@@ -147,6 +147,25 @@ test('agywatch readContext: a compaction is learned from the call before it, by 
   const dd = W.decide(undefined, {}, r, CFG, 1_800_000_000_000);
   assert.deepEqual(dd.w.learned, { model: opus, size: 655984 });
   assert.equal(W.checkContext(JSON.parse(JSON.stringify(r))).compact.model, opus, 'the hook keeps the model');
+});
+
+test('agywatch decide: a compaction whose model is out of reach teaches no point', (t) => {
+  const d = tempDir(t, 'jbmem-agycw-unseen-');
+  const f = path.join(d, 'transcript.jsonl');
+  const opus = 'claude-opus-5-5-medium';
+  // A 9 MB row between the compacted call and the compaction puts that call
+  // beyond the 8 MB tail, so the compacted model is not known.
+  fs.writeFileSync(f, jsonl([call(1, 1200, 653784, 1000, opus), toolRow(2, 9_000_000), compaction(3, 2042, 480000), call(4, 39000, 0, 600, MODEL)]));
+  const r = W.readContext(f);
+  assert.equal(r.compact.model, '', 'the call before the compaction is beyond the tail');
+  assert.equal(r.model, MODEL, 'the model now');
+  const now = 1_800_000_000_000;
+  let dd = W.decide(undefined, {}, r, CFG, now);
+  assert.equal(dd.reinject, true, 'the handoff is still handed back');
+  assert.equal(dd.w.learned, undefined, 'the model now never ran that far');
+  const before = { model: MODEL, size: 700000 };
+  dd = W.decide({ compactStep: 1, learned: before }, {}, r, CFG, now);
+  assert.deepEqual(dd.w.learned, before, 'an earlier learned point stays');
 });
 
 test('agywatch decide: a model with a bigger point and back asks nothing again', () => {

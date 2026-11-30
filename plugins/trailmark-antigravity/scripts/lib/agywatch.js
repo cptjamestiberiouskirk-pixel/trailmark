@@ -11,8 +11,9 @@
 // 2026-11-30: gemini-4-carbon-medium compacted 12 times in 6 conversations,
 // never after a request of 510,006 tokens or less and always at one of
 // 513,176 or more, so its point is 510,000. Other models get a point from
-// .jbmem.json (contextWatch.points) or from this conversation's own last
-// compaction; with none, the watch stays silent.
+// .jbmem.json (contextWatch.points) or from how far they ran before this
+// conversation's last compaction whose model the watch could see; with none,
+// the watch stays silent.
 //
 // readContext runs in the launcher, outside the sandbox, on a file
 // findAntigravityTranscript has already held to this conversation's brain
@@ -231,7 +232,11 @@ function decide(prev, rec, ctx, cfg, now) {
   const c = ctx.compact;
   const doneStep = Number.isFinite(count(w.compactStep)) ? count(w.compactStep) : -1;
   if (c && c.step > doneStep) {
-    const by = cleanModel(c.model) || ctx.model;
+    // Only the model that was compacted ran that far. When the call before the
+    // compaction is beyond the tail, its model is not known and the size is
+    // the CHECKPOINT row's own, which can be far below the point: no point is
+    // learned then, and an earlier learned one stays.
+    const by = cleanModel(c.model);
     const learned = by && c.size >= POINT_RANGE[0] && c.size <= POINT_RANGE[1]
       ? { model: by, size: c.size }
       : (isObj(w.learned) ? w.learned : null);
