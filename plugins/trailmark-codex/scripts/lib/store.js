@@ -1080,15 +1080,23 @@ const OWN_HASH = /^[0-9a-f]{16}$/;
 // "1.", "1)", "1a."), no [done] tag in front, each run of whitespace one
 // space. A line that moved, took another number or was marked [done] keeps
 // it; a line with other words does not. A character that shows as nothing
-// (category Cf, or default ignorable: U+200B, U+FEFF, U+00AD) is taken out
-// first, as white space is, since a session's copy can lose it: put back
-// with one lost, a listed line was refused again (RS-S-q69unseenputback).
-// A line with such a character that an older version recorded has its
-// writer's hash from the old core, so it reads as having no writer.
-const UNSEEN = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
-function lineCore(line) {
-  return String(line).replace(UNSEEN, '').replace(/^\s*(?:[-*+]|\d+[a-z]?[.)])\s+/i, '').replace(/^\s*\[done\]\s*/i, '').replace(/\s+/g, ' ').trim();
+// and changes nothing that shows (U+00AD, U+034F, U+200B, U+2060 to U+2064,
+// U+FEFF, the variation selectors) is taken out first, as white space is,
+// since a session's copy can lose it: put back with one lost, a listed line
+// was refused again (RS-S-q69unseenputback). Only these: ZWJ and ZWNJ change
+// how letters and emoji join, a subdivision flag is spelled in tag
+// characters, and U+0600 to U+0605 and U+06DD carry a number, so a line
+// that differs in one of them is another line (review round 1, F1; the bidi
+// controls and loose tag characters are dropped before this, with the other
+// controls of the shown form). Versions before this one hashed the
+// core without that step (priorCore): the guard reads a writer's hash of
+// either core, and a line kept in the text keeps both (F2).
+const UNSEEN = new RegExp('[' + [[0xad], [0x34f], [0x200b], [0x2060, 0x2064], [0xfe00, 0xfe0f], [0xfeff], [0xe0100, 0xe01ef]]
+  .map(([a, b]) => String.fromCodePoint(a) + (b ? '-' + String.fromCodePoint(b) : '')).join('') + ']', 'gu');
+function priorCore(line) {
+  return String(line).replace(/^\s*(?:[-*+]|\d+[a-z]?[.)])\s+/i, '').replace(/^\s*\[done\]\s*/i, '').replace(/\s+/g, ' ').trim();
 }
+function lineCore(line) { return priorCore(String(line).replace(UNSEEN, '')); }
 function ownHash(core) { return crypto.createHash('sha256').update(core, 'utf8').digest('hex').slice(0, 16); }
 
 // The lines of a handoff that can have a writer: not the frontmatter, a
@@ -1120,7 +1128,7 @@ function ownableLines(text) {
     const shown = escapeTags(lines[i], { asIs: true });
     if (/^\s{0,3}#{1,6}(?:\s|$)/.test(shown) || /^Updated:/.test(shown)) continue;
     const core = lineCore(shown);
-    if (/[\p{L}\p{N}]/u.test(core)) out.push({ line: lines[i], core });
+    if (/[\p{L}\p{N}]/u.test(core)) out.push({ line: lines[i], core, prior: priorCore(shown) });
   }
   return out;
 }
@@ -1216,7 +1224,7 @@ function writeHandoff(dir, content, repoName, facts = null, { base, force = fals
       const told = new Set();
       if (guarded.size) {
         for (const l of ownableLines(old)) {
-          const who = told.has(l.core) ? '' : guarded.get(ownHash(l.core));
+          const who = told.has(l.core) ? '' : guarded.get(ownHash(l.core)) || guarded.get(ownHash(l.prior));
           if (who) { told.add(l.core); theirs.push({ session: who, line: l.line, core: l.core }); }
         }
       }
@@ -1248,10 +1256,12 @@ function writeHandoff(dir, content, repoName, facts = null, { base, force = fals
     atomicWrite(file, text);
     const version = versionOf(text);
     // Whose lines are whose after this write (recordOwners).
-    const was = new Set(ownableLines(old || '').map(l => l.core));
-    const after = ownableLines(text).map(l => l.core);
+    const wasLines = ownableLines(old || '');
+    const afterLines = ownableLines(text);
+    const was = new Set(wasLines.map(l => l.core));
+    const after = afterLines.map(l => l.core);
     const own = {
-      keep: new Set([...was, ...after].map(ownHash)),
+      keep: new Set([...wasLines, ...afterLines].flatMap(l => [ownHash(l.core), ownHash(l.prior)])),
       added: sid ? [...new Set(after.filter(c => !was.has(c)))].map(ownHash) : [],
     };
     const warning = recordWrite(dir, sid, { version, from: current, write: true }, own);

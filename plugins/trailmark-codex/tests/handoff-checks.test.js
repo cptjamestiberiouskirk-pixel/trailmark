@@ -10693,6 +10693,61 @@ test('write-handoff: another session\'s line put back with a character that show
   for (const l of ['  ' + MARK, '- B two', '- A three']) assert.ok(saved.includes(l), JSON.stringify(l) + '\n' + saved.join('\n'));
 }));
 
+// Review round 1, F1: lineCore takes out only characters that change nothing
+// that shows. A line another session wrote and this one changed only in a
+// joiner, a flag's tag characters or an Arabic number sign is left out (exit
+// 4), as on versions before Q94; one that lost a zero width space is kept.
+test('write-handoff: a line changed only in a joiner, a flag tag or a number sign counts as left out (Q94 round 1, F1)', startTest(() => {
+  const s = sandbox();
+  delete s.env.CLAUDE_SESSION_ID; delete s.env.CODEX_THREAD_ID;
+  const fc = (...c) => String.fromCodePoint(...c);
+  const flag = (...t) => fc(0x1f3f4, ...t.map(c => 0xe0000 + c.charCodeAt(0)), 0xe007f);
+  s.start(SA);
+  s.start(SB);
+  q69Ok(q69Put(s, '# H\n- A line\n', SA));
+  for (const [what, theirs, changed, status] of [
+    ['ZWNJ', '- B mi' + fc(0x200c) + 'khaham', '- B mikhaham', 4],
+    ['ZWJ', '- B x' + fc(0x200d) + 'y', '- B xy', 4],
+    ['a flag', '- B office ' + flag('g', 'b', 's', 'c', 't'), '- B office ' + flag('g', 'b', 'e', 'n', 'g'), 4],
+    ['U+0600', '- B pay ' + fc(0x600) + '12', '- B pay 12', 4],
+    ['U+200B, the control', '- B t' + fc(0x200b) + 'wo', '- B two', 0],
+  ]) {
+    q69Ok(q69Put(s, '# H\n- A line\n' + theirs + '\n', SB));
+    const out = q69Put(s, '# H\n- A line\n' + changed + '\n', SA);
+    assert.strictEqual(out.status, status, what + '\n' + out.stdout + out.stderr);
+  }
+}));
+
+// Review round 1, F2: versions before Q94 hashed a line's core with such a
+// character in it. A line recorded that way keeps its writer: the guard reads
+// the hash of either core, and a write that keeps the line keeps both.
+test('write-handoff: a line an older version recorded with a variation selector keeps its writer (Q94 round 1, F2)', startTest(() => {
+  const s = sandbox();
+  delete s.env.CLAUDE_SESSION_ID; delete s.env.CODEX_THREAD_ID;
+  const hash = (c) => require('crypto').createHash('sha256').update(c, 'utf8').digest('hex').slice(0, 16);
+  const warn = String.fromCodePoint(0x26a0, 0xfe0f);
+  const line = '- A ' + warn + ' no deploy before the migration';
+  s.start(SA);
+  s.start(SB);
+  q69Ok(q69Put(s, '# H\n' + line + '\n', SA));
+  // The record as an older version wrote it: the hash of the core with U+FE0F.
+  const file = path.join(s.memdir, '.jbmem-state.json');
+  const st = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const now = hash('A ' + String.fromCodePoint(0x26a0) + ' no deploy before the migration');
+  const before = hash('A ' + warn + ' no deploy before the migration');
+  assert.ok(st.sessions[SA].own.includes(now), JSON.stringify(st.sessions[SA].own));
+  st.sessions[SA].own = st.sessions[SA].own.map(h => h === now ? before : h);
+  fs.writeFileSync(file, JSON.stringify(st));
+  const left = q69Put(s, '# H\n- B one\n', SB);
+  assert.strictEqual(left.status, 4, 'left out at once\n' + left.stdout + left.stderr);
+  // B keeps it through one write, then leaves it out.
+  q69Ok(q69Put(s, '# H\n' + line + '\n- B one\n', SB));
+  const later = q69Put(s, '# H\n- B one\n', SB);
+  assert.strictEqual(later.status, 4, 'left out after a write that kept it\n' + later.stdout + later.stderr);
+  // A copy that lost the U+FE0F still counts as the line.
+  q69Ok(q69Put(s, '# H\n- A ' + String.fromCodePoint(0x26a0) + ' no deploy before the migration\n- B one\n', SB));
+}));
+
 // RS-S-roottrim (Q77): repoRoot keeps git's answer as git wrote it, but for
 // the line end git adds. It trimmed every white space character off the end
 // before, so a folder whose name ends in a line feed, a space or a tab, with
