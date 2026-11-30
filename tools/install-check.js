@@ -17,6 +17,10 @@
 //                                          --json` on stdin; prints the real path
 //                                          the trailmark marketplace points at,
 //                                          or '' when there is none
+//   node install-check.js agy-installed    reads `agy plugin list --json` on
+//                                          stdin; prints the folder of the
+//                                          installed trailmark-antigravity, or
+//                                          '' when it isn't installed
 //
 // Exit code 3 means the input wasn't the JSON list expected, so the caller can
 // stop instead of taking it as "nothing installed".
@@ -67,7 +71,17 @@ if (cmd === 'node-advice') {
   let r = p;
   try { r = fs.realpathSync.native(p); } catch { /* shown as recorded */ }
   process.stdout.write(r);
+} else if (cmd === 'agy-installed') {
+  // Printed on one line whatever it holds, so a name or path with a line
+  // break can't add a line of its own to the installer's output.
+  const m = readList().find(x => x && x.name === 'trailmark-antigravity');
+  if (!m) process.exit(0);
+  // C0, DEL, the C1 range (NEL, CSI and the rest) and the two Unicode line
+  // and paragraph separators become spaces. A path left blank prints as
+  // "path not given", since the installers take any text as "installed".
+  const p = [...String(m.path || '')].map(c => { const k = c.codePointAt(0); return k < 32 || (k >= 127 && k <= 159) || k === 8232 || k === 8233 ? ' ' : c; }).join('');
+  process.stdout.write(p.trim() ? p : 'path not given');
 } else {
-  process.stderr.write('usage: node install-check.js node-advice|others|others-new|marketplace|real <path>\n');
+  process.stderr.write('usage: node install-check.js node-advice|others|others-new|marketplace|agy-installed|real <path>\n');
   process.exit(2);
 }

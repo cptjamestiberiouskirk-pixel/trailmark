@@ -14,6 +14,27 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
+## 2026-11-29: The Write and Edit tools turned a line separator escape into the character
+
+- What went wrong: twice in the per-tool installer work, the escape for U+2028 typed into the Edit or Write tool's text was saved as the character itself. In `tools/install-check.js` it sat inside a regex literal, which broke it ("Invalid regular expression: missing /"). In a script that inserted a test into the three `handoff-checks.test.js` files, it landed in the tests as the character. Escapes for \n and U+0007 in the same text stayed as typed.
+- Why: not known; the tools' text handling changes that one escape (U+2029 too, INFERRED from the first case, where both were in one regex).
+- Rule going forward: in code passed through Edit or Write, write U+2028 and U+2029 as numbers (`String.fromCharCode(0x2028)`, or a code-point check such as `k === 8232`), never as an escape. After such an edit, print the line's code points with a script and check them.
+- Status: open
+
+## 2026-11-29: install.ps1, rewritten with the Write tool, lost its CRLF line endings
+
+- What went wrong: after a full rewrite of `install.ps1` with the Write tool, the file had bare LF on all 446 lines, where HEAD had CRLF. `.gitattributes` (`* -text`) stores files byte for byte and its comment says the PowerShell and cmd scripts keep CRLF. Found by a script that counts CRLF and LF per file against HEAD, before any commit; converted back.
+- Why: the Write tool saves the text it is given with LF.
+- Rule going forward: after writing a `.ps1` or `.cmd` file whole, count its line endings against HEAD with a script and convert to CRLF before `--sums`.
+- Status: open
+
+## 2026-11-29: `agy plugin uninstall --help` ran an uninstall
+
+- What went wrong: to read its options, `agy plugin uninstall --help` (agy on this PC, version not read) was run, and it printed `Uninstalled plugin "--help"`. Nothing was removed: the 10 folders under `~/.gemini/config/plugins` matched the 10 names `agy plugin list --json` printed, and `trailmark-antigravity`'s folder time was older than the command.
+- Why: agy's subcommands take `--help` as a plugin name, not as a flag. Only `agy plugin --help` prints help.
+- Rule going forward: read an agy subcommand's options from `agy plugin --help` or the docs, never `<subcommand> --help`; treat any CLI's state-changing subcommand as live until its help has been seen to print without acting.
+- Status: open
+
 ## 2026-11-29: A log filter by step name found nothing in a run whose logs carry no step names
 
 - What went wrong: to check PR #161's run for the Antigravity steps, a script kept the log lines whose step column named each step. Its control, PR #160's run 46229754439, where the second step had failed 2 of 15 on six jobs, gave 0 hits: every line of those logs reads `UNKNOWN STEP` in that column, while run 46281586545's logs carry the names.

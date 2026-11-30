@@ -26,7 +26,7 @@ You need Node.js 24.22.1 or later (22.23.4 or 26.12.1 on those release lines), t
    codex plugin marketplace add <release folder>
    ```
 
-   If you also use Claude Code, the release's installer does both: `./install.sh --codex` (`install.ps1 -Codex` on Windows) installs the Claude Code plugin and then runs that command. The installer needs Claude Code, so for Codex alone use the command above.
+   The release's installer runs that command for you: `./install.sh --codex` (`install.ps1 -Codex` on Windows). It needs neither Claude Code nor Antigravity. With no tool named, it installs for each tool whose command it finds on PATH.
 
    Restart the ChatGPT desktop app, open the Plugins directory, choose the **trailmark-codex** marketplace and install the plugin. Newer Codex CLIs can install it instead with `codex plugin add trailmark-codex@trailmark-codex`. With Codex 0.169 on Windows, the app (after a restart) and `codex exec` ran its hooks installed that way.
 
@@ -81,7 +81,7 @@ Uninstall trailmark-codex in the ChatGPT app first, since the app shows a plugin
 codex plugin marketplace remove trailmark-codex
 ```
 
-The release's installer does that second step too (`./install.sh --uninstall`, `install.ps1 -Uninstall`), but it needs Claude Code and also uninstalls the Claude Code plugin. Your notes stay in the memory folder either way. To stop using Trailmark in one repo only, delete `.jbmem.json` from that repo's memory folder. That stops it for Claude Code in that repo too, since both share the folder.
+The release's installer does that second step too: `./install.sh --uninstall --codex` (`install.ps1 -Uninstall -Codex`). Without `--codex` it uninstalls for each tool it finds, Claude Code and Antigravity included. Your notes stay in the memory folder either way. To stop using Trailmark in one repo only, delete `.jbmem.json` from that repo's memory folder. That stops it for Claude Code in that repo too, since both share the folder.
 
 ## Day to day
 

@@ -1,47 +1,62 @@
-# install.ps1 -- installs trailmark for Claude Code on Windows (and, with
-# -Codex, adds the Codex marketplace), from this release folder. Runs under
-# Windows PowerShell 5.1 or PowerShell 7. install.cmd runs it without changing
-# the machine's execution policy.
+# install.ps1 -- installs trailmark for Claude Code, Codex and Antigravity, or
+# any one or two of them, on Windows, from this release folder. None of the
+# three needs another one installed. Runs under Windows PowerShell 5.1 or
+# PowerShell 7. install.cmd runs it without changing the machine's execution
+# policy.
+#
+# Which tools: the ones named with -Claude, -Codex and -Antigravity. With none
+# named, each tool whose command (claude, codex, agy) is on PATH.
 #
 # What it does, in order. It stops at the first step that fails and says why.
 #   1. Checks Node (present, and not older than its line's October 2026
-#      security release), git and the claude command.
-#   2. Checks this folder and the folders above it: Claude Code runs the
-#      hooks from here, so write rights for anyone but you, Administrators,
-#      SYSTEM, TrustedInstaller and CREATOR OWNER, or another owner, are refused.
+#      security release), git and the command of each tool.
+#   2. Checks this folder and the folders above it: the hooks are loaded from
+#      here, so write rights for anyone but you, Administrators, SYSTEM,
+#      TrustedInstaller and CREATOR OWNER, or another owner, are refused.
 #   3. Checks NoDefaultCurrentDirectoryInExePath (see MANUAL.md); with
 #      -SetNoCwdLookup it sets it to 1 for your user.
-#   4. Runs trailmark's sandbox check (Node's permission model on this PC).
-#   5. Refuses if trailmark is already installed from another marketplace,
-#      if jb-memory (its old name) is installed, or if a marketplace named
-#      trailmark points at another folder, since two copies would each run
-#      the hooks. -Repoint allows the last case.
-#   6. claude plugin validate, claude plugin marketplace add <this folder>,
-#      claude plugin install trailmark@trailmark (user scope).
-#   7. With -Codex: codex plugin marketplace add <this folder>.
-#   8. With -Watchdog: runs tools\windows\install-trailmark-watchdog.ps1, which adds
+#   4. Runs the sandbox check (Node's permission model on this PC) of each
+#      tool's copy of trailmark.
+#   5. Claude Code: refuses if trailmark is already installed from another
+#      marketplace, if jb-memory (its old name) is installed, or if a
+#      marketplace named trailmark points at another folder, since two copies
+#      would each run the hooks (-Repoint allows the last case); then claude
+#      plugin validate. Antigravity: agy plugin validate --strict, and an
+#      earlier install of trailmark-antigravity is left as it is (a stop when
+#      -Antigravity was named, a warning when agy was only found on PATH).
+#   6. Claude Code: claude plugin marketplace add <this folder>, claude plugin
+#      install trailmark@trailmark (user scope).
+#   7. Codex: codex plugin marketplace add <this folder>.
+#   8. Antigravity: agy plugin install <this folder>\plugins\trailmark-antigravity.
+#   9. With -Watchdog: runs tools\windows\install-trailmark-watchdog.ps1, which adds
 #      two scheduled tasks that watch this folder (it asks before recording).
 #
 # It downloads nothing, changes no file in this folder and touches no repo.
-# Settings it changes: what the claude and codex commands write when a
+# Settings it changes: what the claude, codex and agy commands write when a
 # marketplace is added and a plugin installed, and, only with -SetNoCwdLookup,
 # one user environment variable.
 #
-#   .\install.ps1                  install for Claude Code
-#   .\install.ps1 -Codex           also add the Codex marketplace
+#   .\install.ps1                  install for each tool found on PATH
+#   .\install.ps1 -Claude          install for Claude Code
+#   .\install.ps1 -Codex           add the Codex marketplace
+#   .\install.ps1 -Antigravity     install for Antigravity
+#                                  (the three can be combined)
 #   .\install.ps1 -Watchdog        also install trailmark-watchdog
 #   .\install.ps1 -SetNoCwdLookup  also set NoDefaultCurrentDirectoryInExePath=1
 #   .\install.ps1 -Check           run the checks only, change nothing
-#   .\install.ps1 -Uninstall       uninstall the plugin and remove the
-#                                  marketplace (memory folders are kept)
+#   .\install.ps1 -Uninstall       uninstall from the tools named, or from each
+#                                  one found (memory folders are kept)
 #   .\install.ps1 -AllowOldNode    continue on a Node below the security floor
-#   .\install.ps1 -Preflight       -Check for the migration script: jb-memory, which
-#                                  it removes after these checks, doesn't count
+#   .\install.ps1 -Preflight       -Check for the migration script, for Claude
+#                                  Code: jb-memory, which it removes after these
+#                                  checks, doesn't count
 #   .\install.ps1 -Repoint         let an existing trailmark marketplace that
 #                                  points elsewhere point here instead
 
 param(
+  [switch]$Claude,
   [switch]$Codex,
+  [switch]$Antigravity,
   [switch]$Watchdog,
   [switch]$SetNoCwdLookup,
   [switch]$Check,
@@ -64,7 +79,7 @@ if ($PSVersionTable.PSVersion.Major -lt 6 -and $env:PSModulePath) {
   $env:PSModulePath = $tmPsPaths -join ';'
 }
 
-# Programs are run by name (node, claude, git, codex), and the claude and
+# Programs are run by name (node, claude, codex, agy, git), and the claude and
 # codex .cmd shims start node by name: PATH keeps only absolute folders for
 # this run, so "." or a relative entry can't find one in the current folder.
 $tmPathKeep = [System.Collections.Generic.List[string]]::new()
@@ -90,6 +105,7 @@ $here   = (Resolve-Path -LiteralPath (Split-Path -Parent $MyInvocation.MyCommand
 if ($here -match '^[A-Za-z]:$') { $here += '\' }
 $mkt    = 'trailmark'
 $plugin = 'trailmark'
+$agyPlugin = 'trailmark-antigravity'
 
 function Step([string]$t) { Write-Host ''; Write-Host "=== $t" }
 function Ok([string]$t) { Write-Host ('  ok    ' + $t) }
@@ -107,45 +123,89 @@ function RunOut([string]$Exe, [string[]]$A) { $o = & $Exe @A 2>$null | ForEach-O
 # $null when the input wasn't the list expected (exit code 3) or node failed.
 $checkJs = Join-Path $here 'tools\install-check.js'
 function NodeCheck([string]$What, [string]$In) {
+  # Without node the call below fails and leaves an older exit code in
+  # $LASTEXITCODE, so a missing node is a failure of its own.
+  if (-not (Have 'node')) { return $null }
   $o = $In | & node $checkJs $What 2>$null
   if ($LASTEXITCODE -ne 0) { return $null }
   return ([string]($o -join "`n")).Trim()
 }
 
+# The migration's preflight is about the Claude Code plugin only.
+$pfDefault = $false
+if ($Preflight -and -not ($Claude -or $Codex -or $Antigravity)) { $Claude = [switch]$true; $pfDefault = $true }
+# No tool named: each one whose command is on PATH. For -Uninstall, Codex
+# also counts when its config.toml is there (the ChatGPT app without the CLI).
+$codexHome = $(if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $env:USERPROFILE '.codex' })
+$codexCfgPath = Join-Path $codexHome 'config.toml'
+$picked = 'named'
+if (-not ($Claude -or $Codex -or $Antigravity)) {
+  $picked = 'found'
+  if (Have 'claude') { $Claude = [switch]$true }
+  if ((Have 'codex') -or ($Uninstall -and [IO.File]::Exists($codexCfgPath))) { $Codex = [switch]$true }
+  if (Have 'agy') { $Antigravity = [switch]$true }
+  if (-not ($Claude -or $Codex -or $Antigravity)) { Fail 'none of claude (Claude Code), codex (Codex) or agy (Antigravity) is on PATH. Install one, open a new terminal and run this again, or name the tool: -Claude, -Codex or -Antigravity.' }
+}
+$names = @()
+if ($Claude) { $names += 'Claude Code' }
+if ($Codex) { $names += 'Codex' }
+if ($Antigravity) { $names += 'Antigravity' }
+$names = $names -join ', '
+
 if ($Uninstall) {
-  Step 'Uninstall'
-  if (-not (Have 'claude')) { Fail 'claude is not on PATH.' }
+  Step "Uninstall ($names)"
   # Exit 2 when a step failed for a reason other than "already gone".
   $rc = 0
-  $o = Run 'claude' @('plugin', 'uninstall', "$plugin@$mkt", '--json')
-  if ($LASTEXITCODE -eq 0) { Ok "uninstalled $plugin@$mkt" }
-  elseif ($o -match '"failureCode"\s*:\s*"not_installed"') { Ok "$plugin@$mkt was not installed" }
-  else { Warn "claude plugin uninstall $plugin@$mkt failed: $o"; $rc = 2 }
-  $o = Run 'claude' @('plugin', 'marketplace', 'remove', $mkt, '--json')
-  if ($LASTEXITCODE -eq 0) { Ok "removed the marketplace $mkt" }
-  elseif ($o -match '"failureCode"\s*:\s*"not_configured"') { Ok "the marketplace $mkt was not configured" }
-  else { Warn "claude plugin marketplace remove $mkt failed: $o"; $rc = 2 }
-  # The ChatGPT app lists an installed plugin only through its marketplace,
-  # so the marketplace stays until trailmark-codex is uninstalled there.
-  # A config.toml that is there but can't be read keeps it too.
-  $codexHome = $(if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $env:USERPROFILE '.codex' })
-  $codexCfgPath = Join-Path $codexHome 'config.toml'
-  $codexCfg = ''
-  $cfgUnread = $false
-  if ([IO.File]::Exists($codexCfgPath)) {
-    try { $codexCfg = [IO.File]::ReadAllText($codexCfgPath) } catch { $cfgUnread = $true }
+  if ($Claude) {
+    if (-not (Have 'claude')) { Warn 'claude is not on PATH, so the Claude Code plugin was left as it is.'; $rc = 2 }
+    else {
+      $o = Run 'claude' @('plugin', 'uninstall', "$plugin@$mkt", '--json')
+      if ($LASTEXITCODE -eq 0) { Ok "uninstalled $plugin@$mkt" }
+      elseif ($o -match '"failureCode"\s*:\s*"not_installed"') { Ok "$plugin@$mkt was not installed" }
+      else { Warn "claude plugin uninstall $plugin@$mkt failed: $o"; $rc = 2 }
+      $o = Run 'claude' @('plugin', 'marketplace', 'remove', $mkt, '--json')
+      if ($LASTEXITCODE -eq 0) { Ok "removed the marketplace $mkt" }
+      elseif ($o -match '"failureCode"\s*:\s*"not_configured"') { Ok "the marketplace $mkt was not configured" }
+      else { Warn "claude plugin marketplace remove $mkt failed: $o"; $rc = 2 }
+    }
   }
-  if ($cfgUnread) {
-    Warn "$codexCfgPath can't be read, so the trailmark-codex marketplace was kept: if trailmark-codex is installed, the ChatGPT app shows it only through that marketplace."
-    $rc = 2
-  } elseif ($codexCfg -match '(?m)^\s*\[\s*plugins\s*\.\s*"trailmark-codex@') {
-    Warn 'trailmark-codex is still installed in the ChatGPT app. Uninstall it there first (Plugins), then run this again to remove its marketplace: the app shows it only through that marketplace.'
-    $rc = 2
-  } elseif (Have 'codex') {
-    $o = Run 'codex' @('plugin', 'marketplace', 'remove', 'trailmark-codex')
-    if ($LASTEXITCODE -eq 0) { Ok 'removed the trailmark-codex marketplace from Codex' }
-    elseif ($o -match 'not configured|not found|no such marketplace') { Ok 'the trailmark-codex marketplace was not added in Codex' }
-    else { Warn "codex plugin marketplace remove trailmark-codex failed: $o"; $rc = 2 }
+  if ($Codex) {
+    # The ChatGPT app lists an installed plugin only through its marketplace,
+    # so the marketplace stays until trailmark-codex is uninstalled there.
+    # A config.toml that is there but can't be read keeps it too.
+    $codexCfg = ''
+    $cfgUnread = $false
+    if ([IO.File]::Exists($codexCfgPath)) {
+      try { $codexCfg = [IO.File]::ReadAllText($codexCfgPath) } catch { $cfgUnread = $true }
+    }
+    if ($cfgUnread) {
+      Warn "$codexCfgPath can't be read, so the trailmark-codex marketplace was kept: if trailmark-codex is installed, the ChatGPT app shows it only through that marketplace."
+      $rc = 2
+    } elseif ($codexCfg -match '(?m)^\s*\[\s*plugins\s*\.\s*"trailmark-codex@') {
+      Warn 'trailmark-codex is still installed in the ChatGPT app. Uninstall it there first (Plugins), then run this again to remove its marketplace: the app shows it only through that marketplace.'
+      $rc = 2
+    } elseif (Have 'codex') {
+      $o = Run 'codex' @('plugin', 'marketplace', 'remove', 'trailmark-codex')
+      if ($LASTEXITCODE -eq 0) { Ok 'removed the trailmark-codex marketplace from Codex' }
+      elseif ($o -match 'not configured|not found|no such marketplace') { Ok 'the trailmark-codex marketplace was not added in Codex' }
+      else { Warn "codex plugin marketplace remove trailmark-codex failed: $o"; $rc = 2 }
+    } else {
+      Warn 'codex is not on PATH. Remove the trailmark-codex marketplace in the ChatGPT app (Plugins).'
+    }
+  }
+  if ($Antigravity) {
+    if (-not (Have 'agy')) { Warn 'agy is not on PATH, so the Antigravity plugin was left as it is.'; $rc = 2 }
+    else {
+      $al = RunOut 'agy' @('plugin', 'list', '--json')
+      $aw = $(if ($LASTEXITCODE -eq 0) { NodeCheck 'agy-installed' $al } else { $null })
+      if ($null -eq $aw) { Warn 'agy plugin list --json could not be read, so the Antigravity plugin was left as it is.'; $rc = 2 }
+      elseif (-not $aw) { Ok "$agyPlugin was not installed in Antigravity" }
+      else {
+        $o = Run 'agy' @('plugin', 'uninstall', $agyPlugin)
+        if ($LASTEXITCODE -eq 0) { Ok "uninstalled $agyPlugin from Antigravity" }
+        else { Warn "agy plugin uninstall $agyPlugin failed: $o"; $rc = 2 }
+      }
+    }
   }
   Write-Host ''
   Write-Host 'Done. The memory folders (%USERPROFILE%\.claude\projects\<repo>\memory) were kept.'
@@ -154,7 +214,8 @@ if ($Uninstall) {
   exit $rc
 }
 
-Step 'Check the tools'
+if ($pfDefault) { Step "Check the tools (for $names; the -Preflight default)" }
+else { Step "Check the tools (for $names; tools $picked)" }
 if (-not (Have 'node')) { Fail 'node is not on PATH. Install the Node.js LTS (24.22.1 or later), open a new terminal and run this again.' }
 $nodePath = (Get-Command node).Source
 $nodeVer = (Run 'node' @('-p', 'process.version')).Trim()
@@ -166,18 +227,30 @@ if ($advice) {
 } else { Ok ('node ' + $nodeVer + ' (' + $nodePath + ')') }
 if ($nodePath.StartsWith($here + '\', [StringComparison]::OrdinalIgnoreCase)) { Fail 'the node on PATH is inside this folder. Use the installed Node.' }
 if (Have 'git') { Ok (Run 'git' @('--version')) } else { Warn 'git is not on PATH. trailmark works, but logs no commits and shows no branch until it is.' }
-if (-not (Have 'claude')) { Fail 'claude is not on PATH. Install Claude Code first.' }
-$cv = ((Run 'claude' @('--version')) -split "`n")[0]
-Ok ('claude ' + $cv)
-if ($cv -match '(\d+)\.(\d+)\.(\d+)') {
-  $v = [version]('{0}.{1}.{2}' -f $Matches[1], $Matches[2], $Matches[3])
-  if ($v -lt [version]'2.1.304') { Warn 'this Claude Code is older than 2.1.304, the oldest version tested. Hooks need command hooks with args and if; update Claude Code if the [trailmark] line never appears.' }
+if ($Claude) {
+  if (-not (Have 'claude')) { Fail 'claude is not on PATH. Install Claude Code first, or leave out -Claude.' }
+  $cv = ((Run 'claude' @('--version')) -split "`n")[0]
+  Ok ('claude ' + $cv)
+  if ($cv -match '(\d+)\.(\d+)\.(\d+)') {
+    $v = [version]('{0}.{1}.{2}' -f $Matches[1], $Matches[2], $Matches[3])
+    if ($v -lt [version]'2.1.304') { Warn 'this Claude Code is older than 2.1.304, the oldest version tested. Hooks need command hooks with args and if; update Claude Code if the [trailmark] line never appears.' }
+  }
+}
+if ($Codex) {
+  if (Have 'codex') { Ok ('codex ' + ((Run 'codex' @('--version')) -split "`n")[0]) }
+  else { Warn 'codex is not on PATH. The checks still run; add the marketplace from the ChatGPT app (MANUAL.md, "Codex").' }
+}
+if ($Antigravity) {
+  if (-not (Have 'agy')) { Fail 'agy is not on PATH. Install Antigravity and its agy command first, or leave out -Antigravity.' }
+  Ok ('agy (' + (Get-Command agy).Source + ')')
 }
 if ($tmPathDropped) { Warn ('PATH holds a relative entry ("' + $tmPathDropped + '"), which is looked up from the current folder. This run left it out; remove it from PATH, since every hook starts node by name.') }
 
 Step 'Check this folder'
 Write-Host ('  ' + $here)
-if (-not (Test-Path -LiteralPath (Join-Path $here '.claude-plugin\marketplace.json') -PathType Leaf)) { Fail 'no .claude-plugin\marketplace.json here; run install.ps1 from the release folder.' }
+if ($Claude -and -not (Test-Path -LiteralPath (Join-Path $here '.claude-plugin\marketplace.json') -PathType Leaf)) { Fail 'no .claude-plugin\marketplace.json here; run install.ps1 from the release folder.' }
+if ($Codex -and -not (Test-Path -LiteralPath (Join-Path $here '.agents\plugins\marketplace.json') -PathType Leaf)) { Fail 'no .agents\plugins\marketplace.json here; run install.ps1 from the release folder.' }
+if ($Antigravity -and -not (Test-Path -LiteralPath (Join-Path $here "plugins\$agyPlugin\.antigravity-plugin\plugin.json") -PathType Leaf)) { Fail "no plugins\$agyPlugin\.antigravity-plugin\plugin.json here; run install.ps1 from the release folder." }
 # Who may change what the hooks run: you, Administrators, SYSTEM,
 # TrustedInstaller and CREATOR OWNER (which stands for whoever creates a
 # file). A right to write for anyone else, a group or another user, is refused.
@@ -251,60 +324,115 @@ if ($nd) { Ok ('NoDefaultCurrentDirectoryInExePath is set for your user (' + $nd
 elseif ($ndm) { Ok ('NoDefaultCurrentDirectoryInExePath is set for this PC (' + $ndm + ')') }
 elseif ($SetNoCwdLookup -and -not ($Check -or $Preflight)) {
   [Environment]::SetEnvironmentVariable('NoDefaultCurrentDirectoryInExePath', '1', 'User')
-  Ok 'set NoDefaultCurrentDirectoryInExePath=1 for your user. Restart Claude Code and the desktop app so they see it.'
+  Ok 'set NoDefaultCurrentDirectoryInExePath=1 for your user. Restart Claude Code, the ChatGPT app and Antigravity so they see it.'
   Write-Host '        To undo: [Environment]::SetEnvironmentVariable(''NoDefaultCurrentDirectoryInExePath'', $null, ''User'')'
 } else {
   Warn 'NoDefaultCurrentDirectoryInExePath is not set. Without it, cmd.exe and Node look for node.exe in the current folder (a repo) before PATH. Run again with -SetNoCwdLookup, or see MANUAL.md, "Windows: the working-folder lookup".'
 }
 
 Step 'Sandbox check'
-Push-Location -LiteralPath $here
-$sc = Run 'node' @([IO.Path]::Combine($here, 'plugins', 'trailmark', 'scripts', 'trailmark.js'), '--sandbox-check')
-$scCode = $LASTEXITCODE
-Pop-Location
-foreach ($l in ($sc -split "`n")) { Write-Host ('  ' + $l) }
-if ($scCode -ne 0 -or $sc -notmatch '(?m)^SANDBOX OK') { Fail 'the sandbox check did not pass. See MANUAL.md, "Sandbox check failed".' }
-
-Step 'Check for other copies'
-$list = RunOut 'claude' @('plugin', 'list', '--json')
-if ($LASTEXITCODE -ne 0) { Fail 'claude plugin list --json failed, so other installs could not be checked.' }
-$other = NodeCheck $(if ($Preflight) { 'others-new' } else { 'others' }) $list
-if ($null -eq $other) { Fail 'could not read the output of claude plugin list --json.' }
-if ($other) { Fail ('another copy is already installed as ' + $other + ' (jb-memory is Trailmark''s old name). Two copies would each run every hook. Uninstall it first, at each scope listed: claude plugin uninstall <id> --scope <scope> (in that folder for a project or local scope)') }
-$mlist = RunOut 'claude' @('plugin', 'marketplace', 'list', '--json')
-if ($LASTEXITCODE -ne 0) { Fail 'claude plugin marketplace list --json failed, so other marketplaces could not be checked.' }
-$where = NodeCheck 'marketplace' $mlist
-if ($null -eq $where) { Fail 'could not read the output of claude plugin marketplace list --json.' }
-$hereReal = [string](& node $checkJs real $here)
-if ($where -and -not ($where.TrimEnd('\') -ieq $here) -and -not ($where.TrimEnd('\') -ieq $hereReal.TrimEnd('\'))) {
-  if ($Repoint) { Warn ('the trailmark marketplace pointed at ' + $where + '; it will point here (-Repoint).') }
-  else { Fail ('a marketplace named trailmark already points at ' + $where + '. Run again with -Repoint to point it here, or install from that folder.') }
+# Each tool's own copy. They share these files word for word, so a failure
+# names the copy whose files to look at.
+function Test-Sandbox([string]$Copy) {
+  Push-Location -LiteralPath $here
+  $sc = Run 'node' @([IO.Path]::Combine($here, 'plugins', $Copy, 'scripts', 'trailmark.js'), '--sandbox-check')
+  $scCode = $LASTEXITCODE
+  Pop-Location
+  foreach ($l in ($sc -split "`n")) { Write-Host ('  [' + $Copy + '] ' + $l) }
+  if ($scCode -ne 0 -or $sc -notmatch '(?m)^SANDBOX OK') { Fail ('the sandbox check of plugins\' + $Copy + ' did not pass. See MANUAL.md, "Sandbox check failed".') }
 }
-Ok 'no other Trailmark or jb-memory install'
+if ($Claude) { Test-Sandbox 'trailmark' }
+if ($Codex) { Test-Sandbox 'trailmark-codex' }
+if ($Antigravity) { Test-Sandbox $agyPlugin }
 
-# Read-only, so part of the checks: the migration runs them before it
-# removes anything.
-$null = Run 'claude' @('plugin', 'validate', $here)
-if ($LASTEXITCODE -ne 0) { Fail ('claude plugin validate failed; run it by hand to see why: claude plugin validate "' + $here + '"') }
-Ok 'claude plugin validate passes'
+if ($Claude) {
+  Step 'Claude Code: check for other copies'
+  $list = RunOut 'claude' @('plugin', 'list', '--json')
+  if ($LASTEXITCODE -ne 0) { Fail 'claude plugin list --json failed, so other installs could not be checked.' }
+  $other = NodeCheck $(if ($Preflight) { 'others-new' } else { 'others' }) $list
+  if ($null -eq $other) { Fail 'could not read the output of claude plugin list --json.' }
+  if ($other) { Fail ('another copy is already installed as ' + $other + ' (jb-memory is Trailmark''s old name). Two copies would each run every hook. Uninstall it first, at each scope listed: claude plugin uninstall <id> --scope <scope> (in that folder for a project or local scope)') }
+  $mlist = RunOut 'claude' @('plugin', 'marketplace', 'list', '--json')
+  if ($LASTEXITCODE -ne 0) { Fail 'claude plugin marketplace list --json failed, so other marketplaces could not be checked.' }
+  $where = NodeCheck 'marketplace' $mlist
+  if ($null -eq $where) { Fail 'could not read the output of claude plugin marketplace list --json.' }
+  $hereReal = [string](& node $checkJs real $here)
+  if ($where -and -not ($where.TrimEnd('\') -ieq $here) -and -not ($where.TrimEnd('\') -ieq $hereReal.TrimEnd('\'))) {
+    if ($Repoint) { Warn ('the trailmark marketplace pointed at ' + $where + '; it will point here (-Repoint).') }
+    else { Fail ('a marketplace named trailmark already points at ' + $where + '. Run again with -Repoint to point it here, or install from that folder.') }
+  }
+  Ok 'no other Trailmark or jb-memory install'
+  # Read-only, so part of the checks: the migration runs them before it
+  # removes anything.
+  $null = Run 'claude' @('plugin', 'validate', $here)
+  if ($LASTEXITCODE -ne 0) { Fail ('claude plugin validate failed; run it by hand to see why: claude plugin validate "' + $here + '"') }
+  Ok 'claude plugin validate passes'
+}
+
+if ($Antigravity) {
+  Step 'Antigravity: check the plugin'
+  $agyDir = Join-Path $here "plugins\$agyPlugin"
+  # Any of these is a stop when -Antigravity was named. With agy only found
+  # on PATH, Antigravity is left out with a warning and the other tools go
+  # on. An installed copy is never replaced here: updating it is left to the
+  # user (MANUAL.md, section 12).
+  $agyWhy = ''
+  $null = Run 'agy' @('plugin', 'validate', '--strict', $agyDir)
+  if ($LASTEXITCODE -ne 0) { $agyWhy = 'agy plugin validate --strict failed; run it by hand to see why: agy plugin validate --strict "' + $agyDir + '".' }
+  else {
+    Ok 'agy plugin validate --strict passes'
+    $al = RunOut 'agy' @('plugin', 'list', '--json')
+    if ($LASTEXITCODE -ne 0) { $agyWhy = 'agy plugin list --json failed, so an earlier install could not be checked.' }
+    else {
+      $aw = NodeCheck 'agy-installed' $al
+      if ($null -eq $aw) { $agyWhy = 'could not read the output of agy plugin list --json.' }
+      elseif ($aw) { $agyWhy = $agyPlugin + ' is already installed in Antigravity (' + $aw + '). To update it to this release, run: agy plugin install "' + $agyDir + '" (MANUAL.md, section 12).' }
+      else { Ok "$agyPlugin is not installed yet" }
+    }
+  }
+  if ($agyWhy) {
+    if ($picked -eq 'named') { Fail $agyWhy }
+    Warn ($agyWhy + ' Antigravity is left as it is.')
+    $Antigravity = [switch]$false
+  }
+}
+
+# Only reached when every tool found was left out above.
+if (-not ($Claude -or $Codex -or $Antigravity)) { Fail 'nothing to install: each tool found was left out (the WARN lines above say why).' }
 
 if ($Check -or $Preflight) { Write-Host ''; Write-Host 'Checks done: nothing was changed.'; exit 0 }
 
-Step 'Install for Claude Code'
-& claude plugin marketplace add $here
-if ($LASTEXITCODE -ne 0) { Fail 'claude plugin marketplace add failed.' }
-& claude plugin install "$plugin@$mkt"
-if ($LASTEXITCODE -ne 0) { Fail 'claude plugin install failed.' }
+if ($Claude) {
+  Step 'Install for Claude Code'
+  & claude plugin marketplace add $here
+  if ($LASTEXITCODE -ne 0) { Fail 'claude plugin marketplace add failed.' }
+  & claude plugin install "$plugin@$mkt"
+  if ($LASTEXITCODE -ne 0) { Fail 'claude plugin install failed.' }
+}
 
+$codexAdded = $false
 if ($Codex) {
   Step 'Codex'
   if (Have 'codex') {
     & codex plugin marketplace add $here
-    if ($LASTEXITCODE -ne 0) { Warn 'codex plugin marketplace add failed.' }
+    if ($LASTEXITCODE -ne 0) { Warn 'codex plugin marketplace add failed.' } else { $codexAdded = $true }
     Write-Host '  Next, in the ChatGPT desktop app: restart it, open Plugins, choose the'
     Write-Host '  trailmark-codex marketplace, install trailmark-codex, then review and trust'
     Write-Host '  its hooks. MANUAL.md, "Codex", has the rest.'
-  } else { Warn 'codex is not on PATH. Add the marketplace from the ChatGPT app or install the Codex CLI; see MANUAL.md, "Codex".' }
+  } else { Warn ('codex is not on PATH. In the ChatGPT app, add ' + $here + ' as a plugin marketplace, or install the Codex CLI and run this again; see MANUAL.md, "Codex".') }
+}
+
+if ($Antigravity) {
+  Step 'Install for Antigravity'
+  & agy plugin install (Join-Path $here "plugins\$agyPlugin")
+  if ($LASTEXITCODE -ne 0) {
+    # Name only what worked: a Claude Code failure stops before this, a
+    # Codex one only warns.
+    $doneBefore = ''
+    if ($Claude) { $doneBefore = ' Claude Code is installed.' }
+    if ($codexAdded) { $doneBefore += ' The trailmark-codex marketplace is added to Codex.' }
+    Fail ('agy plugin install failed.' + $doneBefore + ' plugins\' + $agyPlugin + '\README.md covers an "Access is denied" stop.')
+  }
 }
 
 if ($Watchdog) {
@@ -317,11 +445,25 @@ if ($Watchdog) {
 
 Step 'Done'
 Write-Host '  Next, in each repo you want Trailmark in:'
-Write-Host '    1. Start Claude Code there and run /trailmark:memory-setup'
-Write-Host '    2. Start a new session and look for the [trailmark] status line;'
-Write-Host '       it ends with "sandbox on".'
+if ($Claude) {
+  Write-Host '    Claude Code: start it there and run /trailmark:memory-setup, then start a'
+  Write-Host '      new session and look for the [trailmark] status line ("sandbox on").'
+}
+if ($Codex -or $Antigravity) {
+  if ($Claude) { Write-Host '    Codex and Antigravity read the same note, so that setup covers them too.' }
+  else {
+    Write-Host '    Set the repo up once, in PowerShell outside the agent, from its top folder:'
+    if ($Codex) { Write-Host ('      $env:JBMEM_CODEX_INIT = ''1''; node "' + (Join-Path $here 'plugins\trailmark-codex\scripts\trailmark.js') + '" init --force; Remove-Item Env:\JBMEM_CODEX_INIT') }
+    if ($Antigravity) { Write-Host ('      $env:JBMEM_ANTIGRAVITY_INIT = ''1''; node "' + (Join-Path $here "plugins\$agyPlugin\scripts\trailmark.js") + '" init --force; Remove-Item Env:\JBMEM_ANTIGRAVITY_INIT') }
+    Write-Host '      (add --public for a public repo; one line is enough, since the tools'
+    Write-Host '      share the note)'
+  }
+  if ($Antigravity) { Write-Host '    Antigravity: start a new conversation there and run /tm-memory-setup.' }
+}
 Write-Host '  MANUAL.md in this folder covers the rest.'
-Write-Host '  Keep this folder where it is: Claude Code loads the plugin from it.'
+if ($Claude -and $Codex) { Write-Host '  Keep this folder where it is: Claude Code loads the plugin from it, and the Codex marketplace points at it.' }
+elseif ($Claude) { Write-Host '  Keep this folder where it is: Claude Code loads the plugin from it.' }
+elseif ($Codex) { Write-Host '  Keep this folder where it is: the Codex marketplace points at it.' }
 # 3: installed, but the watchdog asked for wasn't.
 if ($watchdogFailed) { exit 3 }
 exit 0
