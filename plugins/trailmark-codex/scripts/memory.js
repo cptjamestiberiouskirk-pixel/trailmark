@@ -202,7 +202,11 @@ function handoffShown(t) {
     return parts.map((q, j) => {
       if (j % 2) return q;
       const stored = raw.length === parts.length ? raw[j] : p;
-      return startsLikeEndMarker(q) || startsLikeEndMarker(stored) ? '  ' + q : q;
+      // The whole line is tested too, the two ends taken out as any other
+      // character outside printable ASCII is: a copy that loses one inside
+      // the marker word leaves the marker (auto-review round 1 on PR 169).
+      const whole = j === 0 && (startsLikeEndMarker(s) || startsLikeEndMarker(p));
+      return whole || startsLikeEndMarker(q) || startsLikeEndMarker(stored) ? '  ' + q : q;
     }).join('');
   }).join('');
 }

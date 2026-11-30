@@ -10816,6 +10816,27 @@ test('write-handoff: an older version\'s line hash that two lines share keeps it
   assert.strictEqual(both.status, 4, 'B leaves out both lines\n' + both.stdout + both.stderr);
 }));
 
+// Auto-review round 1 on PR 169 (security-1): a stored line whose marker
+// word is split by U+2028 or U+2029 leaves the marker when a copy loses the
+// separator, so it is shown indented, as before Q94; a part after the
+// separator is still tested on its own.
+test('handoff: a stored line whose marker word is split by U+2028 or U+2029 is shown indented (Q94 gate round 1)', startTest(() => {
+  const s = sandbox();
+  delete s.env.CLAUDE_SESSION_ID; delete s.env.CODEX_THREAD_ID;
+  const file = path.join(s.memdir, 'handoff.md');
+  const shownLines = () => s.jbm(['handoff']).stdout.split('\n');
+  s.start(SA);
+  q69Ok(q69Put(s, '# H\n- A line\n', SA));
+  const rows = [0x2028, 0x2029].map(c => 'JB' + String.fromCharCode(c) + 'MEM_EOF_' + SA);
+  const after = 'x' + String.fromCharCode(0x2028) + 'JBMEM_EOF_' + SA;
+  fs.writeFileSync(file, q69Handoff(s) + rows.join('\n') + '\n' + after + '\n');
+  const shown = shownLines();
+  const ours = JSON.stringify(shown.filter(x => x.includes(SA)));
+  assert.ok(shown.includes('- A line'), 'setup: ' + shown.join('\n'));
+  for (const l of rows) assert.ok(shown.includes('  ' + l), 'not indented: ' + JSON.stringify(l) + '\n' + ours);
+  assert.ok(shown.includes('x' + String.fromCharCode(0x2028) + '  JBMEM_EOF_' + SA), 'part after the separator\n' + ours);
+}));
+
 // RS-S-roottrim (Q77): repoRoot keeps git's answer as git wrote it, but for
 // the line end git adds. It trimmed every white space character off the end
 // before, so a folder whose name ends in a line feed, a space or a tab, with
