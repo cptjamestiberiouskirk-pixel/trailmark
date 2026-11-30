@@ -18,20 +18,25 @@
 #      each tool's copy of trailmark.
 #   4. Claude Code: refuses if trailmark is already installed from another
 #      marketplace, if jb-memory (its old name) is installed, or if a
-#      marketplace named trailmark points at another folder, since two copies
-#      would each run the hooks (--repoint allows the last case); then claude
-#      plugin validate. Antigravity: agy plugin validate --strict, and an
+#      marketplace named trailmark-claude points at another folder, since two
+#      copies would each run the hooks (--repoint allows the last case); then
+#      claude plugin validate. Antigravity: agy plugin validate --strict, and an
 #      earlier install of trailmark-antigravity is left as it is (a stop when
 #      --antigravity was named, a warning when agy was only found on PATH).
 #   5. Claude Code: claude plugin marketplace add <this folder>, claude plugin
-#      install trailmark@trailmark (user scope).
+#      install trailmark@trailmark-claude (user scope). trailmark@trailmark,
+#      the id up to 0.6.3, is moved first when it is installed at user scope:
+#      uninstalled, its marketplace (trailmark) removed, and after the install
+#      its copy left in Claude Code's plugin cache deleted. Turned off before,
+#      it is turned off again after.
 #   6. Codex: codex plugin marketplace add <this folder>. Installing in the
 #      ChatGPT desktop app is a manual step; it prints what to do.
 #   7. Antigravity: agy plugin install <this folder>/plugins/trailmark-antigravity.
 #
 # It downloads nothing, changes no file in this folder and touches no repo.
 # The only settings it changes are the ones the claude, codex and agy commands
-# write when a marketplace is added and a plugin installed.
+# write when a marketplace is added or removed and a plugin installed or
+# uninstalled. The only files it deletes are the old copies of step 5.
 #
 #   ./install.sh                 install for each tool found on PATH
 #   ./install.sh --claude        install for Claude Code
@@ -40,13 +45,15 @@
 #                                (the three can be combined)
 #   ./install.sh --check         run steps 1 to 4, change nothing
 #   ./install.sh --uninstall     uninstall from the tools named, or from each
-#                                one found (memory folders are kept)
+#                                one found; for Claude Code under the new and
+#                                the old id (memory folders are kept)
 #   ./install.sh --allow-old-node  continue on a Node below the security floor
 #   ./install.sh --preflight     --check for the migration script, for Claude
 #                                Code: jb-memory, which it removes after these
 #                                checks, doesn't count
-#   ./install.sh --repoint       let an existing trailmark marketplace that
-#                                points elsewhere point here instead
+#   ./install.sh --repoint       let an existing trailmark-claude marketplace
+#                                that points elsewhere point here instead, or
+#                                move trailmark@trailmark from another folder
 
 set -u
 
@@ -64,8 +71,10 @@ PATH="$NEWPATH"; export PATH
 
 case "$0" in */*) SELF_DIR="${0%/*}" ;; *) SELF_DIR=. ;; esac
 HERE="$(CDPATH='' cd -- "$SELF_DIR" && pwd -P)"
-MKT=trailmark
+MKT=trailmark-claude
 PLUGIN=trailmark
+# The marketplace name up to 0.6.3: trailmark@trailmark is moved to the new id.
+OLD_MKT=trailmark
 AGY_PLUGIN=trailmark-antigravity
 CLAUDE=0; CODEX=0; AGY=0; CHECK=0; UNINSTALL=0; OLDNODE=0; REPOINT=0; PREFLIGHT=0
 for a in "$@"; do
@@ -118,12 +127,15 @@ if [ "$UNINSTALL" = 1 ]; then
   if [ "$CLAUDE" = 1 ]; then
     if ! have claude; then warn 'claude is not on PATH, so the Claude Code plugin was left as it is.'; RC=2
     else
-      if OUT="$(claude plugin uninstall "$PLUGIN@$MKT" --json 2>&1)"; then ok "uninstalled $PLUGIN@$MKT"
-      elif printf '%s' "$OUT" | grep -Eq '"failureCode"[[:space:]]*:[[:space:]]*"not_installed"'; then ok "$PLUGIN@$MKT was not installed"
-      else warn "claude plugin uninstall $PLUGIN@$MKT failed: $OUT"; RC=2; fi
-      if OUT="$(claude plugin marketplace remove "$MKT" --json 2>&1)"; then ok "removed the marketplace $MKT"
-      elif printf '%s' "$OUT" | grep -Eq '"failureCode"[[:space:]]*:[[:space:]]*"not_configured"'; then ok "the marketplace $MKT was not configured"
-      else warn "claude plugin marketplace remove $MKT failed: $OUT"; RC=2; fi
+      # The new id, then the old one (trailmark@trailmark, up to 0.6.3).
+      for M in "$MKT" "$OLD_MKT"; do
+        if OUT="$(claude plugin uninstall "$PLUGIN@$M" --json 2>&1)"; then ok "uninstalled $PLUGIN@$M"
+        elif printf '%s' "$OUT" | grep -Eq '"failureCode"[[:space:]]*:[[:space:]]*"not_installed"'; then ok "$PLUGIN@$M was not installed"
+        else warn "claude plugin uninstall $PLUGIN@$M failed: $OUT"; RC=2; fi
+        if OUT="$(claude plugin marketplace remove "$M" --json 2>&1)"; then ok "removed the marketplace $M"
+        elif printf '%s' "$OUT" | grep -Eq '"failureCode"[[:space:]]*:[[:space:]]*"not_configured"'; then ok "the marketplace $M was not configured"
+        else warn "claude plugin marketplace remove $M failed: $OUT"; RC=2; fi
+      done
     fi
   fi
   if [ "$CODEX" = 1 ]; then
@@ -307,10 +319,32 @@ if [ "$CLAUDE" = 1 ]; then
   MLIST="$(claude plugin marketplace list --json 2>/dev/null)" || fail 'claude plugin marketplace list --json failed, so other marketplaces could not be checked.'
   WHERE="$(printf '%s' "$MLIST" | node "$CHECK_JS" marketplace)" || fail 'could not read the output of claude plugin marketplace list --json.'
   if [ -n "$WHERE" ] && [ "$WHERE" != "$HERE" ]; then
-    if [ "$REPOINT" = 1 ]; then warn "the trailmark marketplace pointed at $WHERE; it will point here (--repoint)."
-    else fail "a marketplace named trailmark already points at $WHERE. Run again with --repoint to point it here, or install from that folder."; fi
+    if [ "$REPOINT" = 1 ]; then warn "the $MKT marketplace pointed at $WHERE; it will point here (--repoint)."
+    else fail "a marketplace named $MKT already points at $WHERE. Run again with --repoint to point it here, or install from that folder."; fi
   fi
   ok 'no other Trailmark or jb-memory install'
+  # trailmark@trailmark (the id up to 0.6.3) at user scope:
+  # "on|off|none<TAB>keep<TAB>path", the path last as it can be empty.
+  OLDLINE="$(printf '%s' "$LIST" | node "$CHECK_JS" old-install)" || fail 'could not read the output of claude plugin list --json.'
+  IFS="$(printf '\t')" read -r OLD_STATE OLD_KEEP OLD_PATH <<EOF
+$OLDLINE
+EOF
+  OLD=''; [ "$OLD_STATE" = on ] || [ "$OLD_STATE" = off ] && OLD=1
+  [ -z "$OLD" ] || ok "$PLUGIN@$OLD_MKT (user scope, $OLD_STATE) will be moved to $PLUGIN@$MKT"
+  # A marketplace still named trailmark that points here would take this
+  # folder's place: claude plugin marketplace add finds the folder already
+  # added and keeps the old name. It is removed first unless another installed
+  # plugin comes from it.
+  OLD_WHERE="$(printf '%s' "$MLIST" | node "$CHECK_JS" marketplace "$OLD_MKT")" || fail 'could not read the output of claude plugin marketplace list --json.'
+  REMOVE_OLD_MKT=0
+  [ -n "$OLD_WHERE" ] && [ "$OLD_KEEP" != 1 ] && REMOVE_OLD_MKT=1
+  # Moving an install from another folder (or GitHub) to this one changes where
+  # the plugin comes from, so it needs --repoint, as for trailmark-claude above.
+  if [ -n "$OLD_WHERE" ] && [ "$OLD_WHERE" != "$HERE" ] && { [ -n "$OLD" ] || [ "$REMOVE_OLD_MKT" = 1 ]; }; then
+    if [ "$REPOINT" = 1 ]; then warn "the $OLD_MKT marketplace (the name up to 0.6.3) pointed at $OLD_WHERE; $PLUGIN@$MKT will come from here (--repoint)."
+    else fail "a marketplace named $OLD_MKT (the name up to 0.6.3) points at $OLD_WHERE. Run again with --repoint to move to $PLUGIN@$MKT from this folder, or install from that folder."; fi
+  fi
+  [ "$REMOVE_OLD_MKT" = 1 ] && ok "the marketplace $OLD_MKT ($OLD_WHERE) will be removed"
   # Read-only, so part of the checks: the migration runs them before it
   # removes anything.
   claude plugin validate "$HERE" >/dev/null || fail "claude plugin validate failed; run it by hand to see why: claude plugin validate \"$HERE\""
@@ -347,8 +381,31 @@ if [ "$CHECK" = 1 ]; then echo; echo 'Checks done: nothing was changed.'; exit 0
 
 if [ "$CLAUDE" = 1 ]; then
   step 'Install for Claude Code'
-  claude plugin marketplace add "$HERE" || fail 'claude plugin marketplace add failed.'
-  claude plugin install "$PLUGIN@$MKT" || fail 'claude plugin install failed.'
+  AGAIN=''
+  if [ -n "$OLD" ] || [ "$REMOVE_OLD_MKT" = 1 ]; then AGAIN=" Run this installer again to finish: it installs $PLUGIN@$MKT from this folder."; fi
+  # The run again no longer sees the old id, so it says here what that run skips.
+  if [ "$OLD_STATE" = off ]; then AGAIN="$AGAIN Then turn it off, as $PLUGIN@$OLD_MKT was: claude plugin disable $PLUGIN@$MKT --scope user"; fi
+  if [ -n "$OLD" ]; then
+    OUT="$(claude plugin uninstall "$PLUGIN@$OLD_MKT" --scope user --json 2>&1)" || fail "claude plugin uninstall $PLUGIN@$OLD_MKT failed, so nothing was changed: $OUT"
+    ok "uninstalled $PLUGIN@$OLD_MKT"
+  fi
+  if [ "$REMOVE_OLD_MKT" = 1 ]; then
+    OUT="$(claude plugin marketplace remove "$OLD_MKT" --json 2>&1)" || fail "claude plugin marketplace remove $OLD_MKT failed: $OUT.$AGAIN"
+    ok "removed the marketplace $OLD_MKT"
+  fi
+  claude plugin marketplace add "$HERE" || fail "claude plugin marketplace add failed.$AGAIN"
+  claude plugin install "$PLUGIN@$MKT" || fail "claude plugin install failed.$AGAIN"
+  if [ -n "$OLD" ]; then
+    if [ "$OLD_STATE" = off ]; then
+      if claude plugin disable "$PLUGIN@$MKT" --scope user >/dev/null 2>&1; then ok "turned $PLUGIN@$MKT off, as $PLUGIN@$OLD_MKT was"
+      else warn "$PLUGIN@$OLD_MKT was turned off, and turning $PLUGIN@$MKT off failed. To turn it off: claude plugin disable $PLUGIN@$MKT --scope user"; fi
+    fi
+    if [ -n "$OLD_PATH" ]; then
+      CLEARED="$(node "$CHECK_JS" clear-cache "$OLD_PATH" 2>&1)"; CRC=$?
+      printf '%s\n' "$CLEARED" | sed '/^$/d; s/^/  /'
+      [ $CRC -eq 0 ] || warn 'an old copy was kept in the plugin cache (above), so Trailmark reports another copy until it is gone. Remove that folder by hand.'
+    fi
+  fi
 fi
 
 CODEX_ADDED=0

@@ -100,6 +100,20 @@ Format:
 - Rule going forward: delete remote branches one ref per push, and keep a refused push's full output.
 - Status: open
 
+## 2026-11-30: The Write tool turned a \uFEFF escape into the character itself
+
+- What went wrong: `tools/install-check.js`, written with the Write tool, held a literal byte order mark where its source text had the escape `\uFEFF` in a regular expression. The non-ASCII count (PLAYBOOK "Writing") caught it.
+- Why: the tool's text is decoded before it is written, so a `\u` escape meant for JavaScript became the character.
+- Rule going forward: write such characters in code as `String.fromCharCode(0x...)` (or build the escape from parts), and run the non-ASCII count on every file the Write tool made.
+- Status: open
+
+## 2026-11-30: An installer end-to-end run in a session's folders met the installer's own permission refusal
+
+- What went wrong: `install.ps1`, run from a test release in the scratchpad, in `E:\DevTemp` and in `%LOCALAPPDATA%`, refused each folder, and no migration was tested until the refusal line was turned off in the test copy.
+- Why: the sandbox adds an AppContainer entry (S-1-15-3-...) to every folder the session makes, and `E:\DevTemp` gives Authenticated Users Modify; the installer rightly refuses both.
+- Rule going forward: for an installer run in a session, plan for that refusal: turn it off in the test copy only, with a count that shows the edit was made, and list the permission check as untested.
+- Status: open
+
 ## 2026-11-29: The Write and Edit tools turned a line separator escape into the character
 
 - What went wrong: twice in the per-tool installer work, the escape for U+2028 typed into the Edit or Write tool's text was saved as the character itself. In `tools/install-check.js` it sat inside a regex literal, which broke it ("Invalid regular expression: missing /"). In a script that inserted a test into the three `handoff-checks.test.js` files, it landed in the tests as the character. Escapes for \n and U+0007 in the same text stayed as typed.

@@ -106,6 +106,10 @@ const WIN = process.platform === 'win32';
 const HERE = path.resolve(__dirname, '..');
 const OLD_PLUGIN = 'jb-memory';
 const OLD_CODEX = 'jb-memory-codex';
+// Trailmark's Claude Code id, and the id up to 0.6.3 that the installer moves.
+const TM_MKT = 'trailmark-claude';
+const TM_ID = 'trailmark@' + TM_MKT;
+const TM_OLD_ID = 'trailmark@trailmark';
 const SAFE = /^[\w.+@-]{1,128}$/;
 
 // ---------- options
@@ -750,7 +754,7 @@ function main() {
   if (process.env.CLAUDECODE === '1' && !o.dryRun) fail('this is running inside a Claude Code session. Run it from a terminal of its own: uninstalling the plugin pulls hooks out from under this session.');
   if ((process.env.CODEX_SANDBOX || process.env.CODEX_SANDBOX_NETWORK_DISABLED) && !o.dryRun) fail('this is running inside a Codex session. Run it from a terminal of its own, with the ChatGPT app closed.');
   const man = readJson(path.join(HERE, '.claude-plugin', 'marketplace.json'));
-  if (!man || man.name !== 'trailmark' || !fs.existsSync(path.join(HERE, 'plugins', 'trailmark', '.claude-plugin', 'plugin.json'))) fail(`${HERE} isn't a Trailmark release folder (no trailmark marketplace.json).`);
+  if (!man || man.name !== TM_MKT || !fs.existsSync(path.join(HERE, 'plugins', 'trailmark', '.claude-plugin', 'plugin.json'))) fail(`${HERE} isn't a Trailmark release folder (no ${TM_MKT} marketplace.json).`);
   const claude = o.claude || o.install ? findProgram('claude') : '';
   const codex = o.codex ? findProgram('codex') : '';
   if (o.claude && !claude) fail('the claude command isn\'t on PATH. Install Claude Code 2.1.304 or later first, or run with --codex-only.');
@@ -820,8 +824,8 @@ function main() {
     if (x.tmInstalled && x.tmVersion && relCodex && relCodex.version && cmpVersion(x.tmVersion, relCodex.version) < 0) later(`Codex has trailmark-codex ${x.tmVersion} installed; this release is ${relCodex.version}. In the ChatGPT app: restart it, open Plugins, then Marketplace, then Trailmark for Codex, and choose Upgrade (or reinstall), then trust its hooks again if asked.`);
   }
   if (c) {
-    const tmk = c.marketplaces.find(m => m.name === 'trailmark');
-    if (tmk && tmk.path && !sameReal(tmk.path, HERE) && !o.pass.includes('--repoint')) warn(`the trailmark marketplace points at ${tmk.path}; the installer stops unless you run this with --repoint, which points it here`);
+    const tmk = c.marketplaces.find(m => m.name === TM_MKT);
+    if (tmk && tmk.path && !sameReal(tmk.path, HERE) && !o.pass.includes('--repoint')) warn(`the ${TM_MKT} marketplace points at ${tmk.path}; the installer stops unless you run this with --repoint, which points it here`);
   }
   if (wd.tasks.length) info(`old watchdog tasks: ${wd.tasks.join(', ')}`);
   // --scan runs after the uninstalls (or here, for a dry run), so a repo they
@@ -858,9 +862,12 @@ function main() {
     o.install = false;
   }
   // jb-memory (or Trailmark) turned off at user scope: the installer turns
-  // Trailmark on, so the run says how to turn it off again.
+  // Trailmark on, so the run says how to turn it off again. Trailmark under
+  // its id up to 0.6.3 is the exception: the installer moves it and turns the
+  // new id off again itself (oldOff).
+  const oldOff = !!(c && c.trailmark.some(p => p.id === TM_OLD_ID && p.scope === 'user' && !p.enabled));
   const wasOff = !!(c && ((c.plugins.some(p => p.scope === 'user') && c.plugins.filter(p => p.scope === 'user').every(p => !p.enabled)) ||
-    c.trailmark.some(p => p.id === 'trailmark@trailmark' && p.scope === 'user' && !p.enabled)));
+    c.trailmark.some(p => p.id === TM_ID && p.scope === 'user' && !p.enabled)));
   if (c) {
     for (const p of o.keepUser ? [] : c.plugins) if (p.scope === 'user' || o.projectScopes) plan.push(`uninstall ${p.id} (${p.scope}${p.projectPath ? ', ' + p.projectPath : ''})`);
     // With jb-memory kept at user scope, its marketplace and cache stay too.
@@ -897,7 +904,7 @@ function main() {
   const codexCurrentEarly = () => !useCodex || (x && x.trailmarkMarketplace);
   // Trailmark from this folder at user scope, on or turned off on purpose
   // (the installer would turn it back on).
-  const current = c && c.trailmark.find(p => p.id === 'trailmark@trailmark' && p.scope === 'user' && p.folder && sameReal(p.folder, path.join(HERE, 'plugins', 'trailmark')));
+  const current = c && c.trailmark.find(p => p.id === TM_ID && p.scope === 'user' && p.folder && sameReal(p.folder, path.join(HERE, 'plugins', 'trailmark')));
   const codexCurrent = !useCodex || (x && x.trailmarkMarketplace);
   if (o.install && current && codexCurrent && !c.plugins.length && !watchdog) {
     info(`Trailmark from this folder is already installed${current.enabled ? ' and on' : ' (turned off, and left that way)'}, so the installer is skipped`);
@@ -1061,7 +1068,7 @@ function main() {
       // Kept only while something is installed from it. A jb-memory marketplace
       // that now points at this release (unpacked over the old folder) goes,
       // and the installer adds it again as trailmark.
-      if (still.length || m.name === 'trailmark') { info(`kept the marketplace ${m.name}: ${still.length ? still.map(p => p.id).join(', ') + ' still comes from it' : 'it is Trailmark\'s own'}`); continue; }
+      if (still.length || m.name === 'trailmark' || m.name === TM_MKT) { info(`kept the marketplace ${m.name}: ${still.length ? still.map(p => p.id).join(', ') + ' still comes from it' : 'it is Trailmark\'s own'}`); continue; }
       if (after.plugins.some(p => p.id.split('@')[1] === m.name)) { info(`kept the marketplace ${m.name}: jb-memory is still installed from it`); continue; }
       // A marketplace of yours that offers other plugins too stays; only one
       // that offers nothing but jb-memory (or Trailmark's own release) goes.
@@ -1219,7 +1226,7 @@ function main() {
         // no Trailmark installed: put jb-memory back so you still have a plugin.
         const now = surveyClaude(claude);
         let putBack = false;
-        if (!now.trailmark.some(p => p.id === 'trailmark@trailmark')) {
+        if (!now.trailmark.some(p => p.id === TM_ID || p.id === TM_OLD_ID)) {
           for (const p of removedUser) {
             if (!now.marketplaces.some(m => m.name === p.id.split('@')[1])) continue;
             const rr = run(claude, ['plugin', 'install', p.id, '--scope', 'user']);
@@ -1230,7 +1237,7 @@ function main() {
         // jb-memory is already gone here: say how to finish, or how to go back.
         // Back only from a local copy of the old release that still offers
         // jb-memory: the GitHub repo under the old name is Trailmark now, so
-        // adding it from there gives a marketplace named trailmark instead.
+        // adding it from there gives a marketplace named trailmark-claude instead.
         // An old marketplace kept (for Codex) and still listed: install from it.
         const keptMkt = c && c.oldMarketplaces.find(m => SAFE.test(m.name) && (codexMayUse(m, x) || deferredMkts.includes(m)) && isDirFollow(m.path));
         const back = keptMkt ? { folder: '', name: keptMkt.name } : oldClaudeRelease([o.oldRelease, ...(c ? c.oldMarketplaces.map(m => m.path) : []), ...siblingReleases()]);
@@ -1238,7 +1245,7 @@ function main() {
         if (putBack) later(`jb-memory was put back while Trailmark couldn't be installed. Fix what the installer says, then run this again.`);
         else later(`Neither jb-memory nor Trailmark may be installed now. Fix what the installer says, then run it again: ${WIN ? `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "${path.join(HERE, 'install.ps1')}"${flagText}` : `"${path.join(HERE, 'install.sh')}"${flagText}`}${back ? (back.folder ? `. To go back to jb-memory meanwhile: claude plugin marketplace add "${back.folder}", then claude plugin install jb-memory@${back.name}` : `. To go back to jb-memory meanwhile: claude plugin install jb-memory@${back.name} (its marketplace is still there)`) : '. To go back to jb-memory meanwhile, you need a copy of the old jb-memory release folder (its GitHub repo is Trailmark now; 0.4.5 is in that repo\'s history)'}`);
       }
-      if (installed && wasOff) later(`${c.plugins.some(p => p.scope === 'user' && !p.enabled) ? 'jb-memory' : 'Trailmark'} was turned off at user scope, and the installer turned Trailmark on. To turn it off: claude plugin disable trailmark@trailmark --scope user`);
+      if (installed && wasOff) later(`${c.plugins.some(p => p.scope === 'user' && !p.enabled) ? 'jb-memory' : 'Trailmark'} was turned off at user scope, and the installer turned Trailmark on. To turn it off: claude plugin disable ${TM_ID} --scope user`);
     }
   }
 
@@ -1247,13 +1254,13 @@ function main() {
   let clean = true;
   if (c) {
     const end = surveyClaude(claude);
-    const tm = end.trailmark.find(p => p.id === 'trailmark@trailmark' && p.scope === 'user');
+    const tm = end.trailmark.find(p => p.id === TM_ID && p.scope === 'user');
     if (o.install || current) {
-      if (tm && tm.enabled) ok(`Trailmark ${tm.version} installed and on (trailmark@trailmark, user scope)`);
-      else if (tm && (!o.install || o.mktOnly) && current && !current.enabled) ok(`Trailmark ${tm.version} installed, turned off as before (trailmark@trailmark, user scope)`);
+      if (tm && tm.enabled) ok(`Trailmark ${tm.version} installed and on (${TM_ID}, user scope)`);
+      else if (tm && (((!o.install || o.mktOnly) && current && !current.enabled) || (o.install && oldOff))) ok(`Trailmark ${tm.version} installed, turned off as before (${TM_ID}, user scope)`);
       else { warn('Trailmark isn\'t installed and on at user scope'); clean = false; }
     }
-    const strays = end.trailmark.filter(p => p.id !== 'trailmark@trailmark');
+    const strays = end.trailmark.filter(p => p.id !== TM_ID);
     if (strays.length) { warn(`Trailmark is also installed as ${strays.map(p => p.id).join(', ')}; two copies would each run every hook`); clean = false; }
     if (end.plugins.length && o.keepUser) { info(`jb-memory kept, as said above: ${end.plugins.map(p => `${p.id} (${p.scope})`).join(', ')}`); clean = false; }
     else if (end.plugins.length) { warn(`jb-memory still installed: ${end.plugins.map(p => `${p.id} (${p.scope})`).join(', ')}`); clean = false; } else ok('no jb-memory install left');
@@ -1288,7 +1295,7 @@ function main() {
     todo.forEach((t, i) => out(`  ${i + 1}. ${t}`));
   }
   out('');
-  const tmNow = c ? surveyClaude(claude).trailmark.find(p => p.id === 'trailmark@trailmark' && p.scope === 'user') : null;
+  const tmNow = c ? surveyClaude(claude).trailmark.find(p => p.id === TM_ID && p.scope === 'user') : null;
   if (o.keepUser) out('jb-memory was kept, so Trailmark isn\'t installed yet: once the list above is done, run this again.');
   else if (o.claude && !tmNow) out('Trailmark isn\'t installed for Claude Code yet: once the list above is done, run this again.');
   else if (o.claude) out('Then start a new Claude Code session in a repo you had set up: a status line starting [trailmark] and ending "sandbox on" means it works. Skills are now /trailmark:checkpoint and so on.');

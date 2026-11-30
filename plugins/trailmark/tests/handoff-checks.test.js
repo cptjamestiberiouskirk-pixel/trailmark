@@ -6987,6 +6987,107 @@ test('rename: the installers refuse when jb-memory, the old name, is installed',
   // One id at two scopes is named once, with both (loop round 9).
   assert.strictEqual(run([{ id: 'jb-memory@jb-memory', scope: 'user' }, { id: 'jb-memory@jb-memory', scope: 'project', projectPath: '/r' }]), 'jb-memory@jb-memory (user, project in /r)');
 });
+// From 0.6.4 the Claude Code id is trailmark@trailmark-claude. The installers
+// move trailmark@trailmark (user scope) to it, so neither id counts as another
+// copy there; the old id at another scope still does.
+test('marketplace rename: install-check others skips the new id and the old one at user scope', () => {
+  const check = path.join(ROOT, '..', '..', 'tools', 'install-check.js');
+  const run = (mode, list) => spawnSync(process.execPath, [check, mode], { input: JSON.stringify(list), encoding: 'utf8' }).stdout;
+  assert.strictEqual(run('others', [{ id: 'trailmark@trailmark-claude' }, { id: 'trailmark@trailmark', scope: 'user' }]), '');
+  assert.strictEqual(run('others', [{ id: 'trailmark@trailmark', scope: 'project', projectPath: '/r' }]), 'trailmark@trailmark (project in /r)');
+  assert.strictEqual(run('others-new', [{ id: 'jb-memory@jb-memory' }, { id: 'trailmark@trailmark-claude' }]), '');
+});
+
+test('marketplace rename: install-check old-install reports the old id state, path and keep', () => {
+  const check = path.join(ROOT, '..', '..', 'tools', 'install-check.js');
+  const run = (list) => spawnSync(process.execPath, [check, 'old-install'], { input: JSON.stringify(list), encoding: 'utf8' });
+  const r0 = run([{ id: 'trailmark@trailmark-claude', installPath: '/n' }]);
+  assert.strictEqual(r0.status, 0, r0.stderr);
+  // The path is last: it can be empty, and sh's read with a tab IFS joins two
+  // tabs into one, which would shift keep into the path.
+  assert.strictEqual(r0.stdout, 'none\t0\t');
+  assert.strictEqual(run([{ id: 'trailmark@trailmark', installPath: '/c/0.6.3' }]).stdout, 'on\t0\t/c/0.6.3');
+  assert.strictEqual(run([{ id: 'trailmark@trailmark', enabled: false, installPath: '/c/0.6.3' }]).stdout, 'off\t0\t/c/0.6.3');
+  // Another plugin from the old marketplace keeps that marketplace registered.
+  assert.strictEqual(run([{ id: 'trailmark@trailmark', installPath: '/c' }, { id: 'other@trailmark' }]).stdout, 'on\t1\t/c');
+  // The old id at project scope is not moved.
+  assert.strictEqual(run([{ id: 'trailmark@trailmark', scope: 'project', installPath: '/p' }]).stdout, 'none\t1\t');
+  assert.strictEqual(run('not json').status, 3);
+});
+
+test('marketplace rename: install-check marketplace defaults to trailmark-claude and takes a name', () => {
+  const check = path.join(ROOT, '..', '..', 'tools', 'install-check.js');
+  const a = realTemp('jbmem-mkt-a-');
+  const b = realTemp('jbmem-mkt-b-');
+  const list = JSON.stringify([{ name: 'trailmark', path: a }, { name: 'trailmark-claude', path: b }]);
+  const run = (...args) => spawnSync(process.execPath, [check, 'marketplace', ...args], { input: list, encoding: 'utf8' }).stdout;
+  assert.strictEqual(run(), b);
+  assert.strictEqual(run('trailmark'), a);
+  assert.strictEqual(run('nope'), '');
+});
+
+test('marketplace rename: install-check clear-cache removes only marked copies of the old id', () => {
+  const check = path.join(ROOT, '..', '..', 'tools', 'install-check.js');
+  const run = (p) => spawnSync(process.execPath, [check, 'clear-cache', p], { encoding: 'utf8' });
+  const cfg = realTemp('jbmem-clear-');
+  const cache = path.join(cfg, 'plugins', 'cache');
+  const plug = path.join(cache, 'trailmark', 'trailmark');
+  const mk = (ver, marked) => {
+    const d = path.join(plug, ver);
+    fs.mkdirSync(path.join(d, 'scripts'), { recursive: true });
+    fs.writeFileSync(path.join(d, 'scripts', 'x.js'), '');
+    if (marked) fs.writeFileSync(path.join(d, '.orphaned_at'), '1764460000000');
+    return d;
+  };
+  // Every version marked: all go, and the emptied parents with them.
+  const v1 = mk('0.6.2', true);
+  mk('0.6.3', true);
+  fs.mkdirSync(path.join(cache, 'trailmark-claude', 'trailmark', '0.6.4'), { recursive: true });
+  let r = run(v1);
+  assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /removed .*0\.6\.2/);
+  assert.match(r.stdout, /removed .*0\.6\.3/);
+  assert.ok(!fs.existsSync(path.join(cache, 'trailmark')), 'the emptied trailmark folder stays');
+  assert.ok(fs.existsSync(path.join(cache, 'trailmark-claude', 'trailmark', '0.6.4')), 'the new copy went');
+  // Nothing there any more: nothing to remove.
+  r = run(v1);
+  assert.strictEqual(r.status, 0, r.stdout);
+  assert.match(r.stdout, /nothing to remove/);
+  // An unmarked version is kept and named, exit 4; the marked one still goes.
+  const keep = mk('0.6.1', false);
+  const gone = mk('0.6.3', true);
+  r = run(gone);
+  assert.strictEqual(r.status, 4, r.stdout);
+  assert.match(r.stdout, /kept .*0\.6\.1.*\.orphaned_at/);
+  assert.ok(fs.existsSync(path.join(keep, 'scripts', 'x.js')), 'the unmarked copy went');
+  assert.ok(!fs.existsSync(gone), 'the marked copy stays');
+  // A path of another shape is refused and nothing is touched.
+  const other = path.join(cache, 'trailmark-claude', 'trailmark', '0.6.4');
+  r = run(other);
+  assert.strictEqual(r.status, 4, r.stdout);
+  assert.match(r.stdout, /refused/);
+  assert.ok(fs.existsSync(other));
+  assert.strictEqual(run('').status, 4);
+});
+
+test('marketplace rename: install-check clear-cache refuses a link on the way', () => {
+  const check = path.join(ROOT, '..', '..', 'tools', 'install-check.js');
+  const cfg = realTemp('jbmem-clearlink-');
+  const outside = realTemp('jbmem-clearout-');
+  const victim = path.join(outside, 'trailmark', '0.6.3');
+  fs.mkdirSync(victim, { recursive: true });
+  fs.writeFileSync(path.join(victim, '.orphaned_at'), '1764460000000');
+  fs.writeFileSync(path.join(victim, 'keep.txt'), 'x');
+  const cache = path.join(cfg, 'plugins', 'cache');
+  fs.mkdirSync(cache, { recursive: true });
+  // cache/trailmark is a link (a junction on Windows) to a folder elsewhere.
+  fs.symlinkSync(outside, path.join(cache, 'trailmark'), process.platform === 'win32' ? 'junction' : 'dir');
+  const r = spawnSync(process.execPath, [check, 'clear-cache', path.join(cache, 'trailmark', 'trailmark', '0.6.3')], { encoding: 'utf8' });
+  assert.strictEqual(r.status, 4, r.stdout);
+  assert.match(r.stdout, /refused: .* is a link/);
+  assert.ok(fs.existsSync(path.join(victim, 'keep.txt')), 'a file behind the link was removed');
+});
+
 
 test('installers: agy-installed names the installed trailmark-antigravity folder on one line', () => {
   const check = path.join(ROOT, '..', '..', 'tools', 'install-check.js');
