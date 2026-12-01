@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="532" viewBox="0 0 880 532" role="img" aria-labelledby="title desc" xml:space="preserve">
+<title id="title">trailmark 0.6.3: two sessions, one handoff.md</title>
+<desc id="desc">Animated terminal session. Claude Code session A starts with the line [trailmark] handoff 2 h old, about 900 tokens injected, sandbox on, and reads the handoff at version 3f9a1c07b2e4. Codex session B checkpoints first, so A's write is refused with exit code 3, listing B's added line. A's merged draft leaves out B's line, so the next write is refused with exit code 4, naming B's session. A keeps the line, and the third write is saved with a new version.</desc>
+<style>
+text{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono","DejaVu Sans Mono",monospace;font-size:11.6px;white-space:pre;font-variant-ligatures:none}
+.title{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;font-size:12px;font-weight:500;fill:#94a3b8}
+.badge{font-size:10.5px;fill:#93c5fd}
+.text{fill:#cbd5e1}.dim{fill:#64748b}.prompt{fill:#34d399;font-weight:700}.cmd{fill:#f8fafc}
+.blue{fill:#60a5fa}.red{fill:#f87171}.green{fill:#34d399}.amber{fill:#fbbf24}
+.cover{opacity:0}
+@keyframes blink{0%,49%{opacity:1}50%,100%{opacity:0}}
+.cursor{animation:blink 1.1s step-end infinite}
+@keyframes r0{0%,1.657%{opacity:0}2.134%,97.000%{opacity:1}100%{opacity:0}}.r0{animation:r0 15s linear infinite}
+@keyframes r1{0%,1.657%{opacity:0}2.134%,97.000%{opacity:1}100%{opacity:0}}.r1{animation:r1 15s linear infinite}
+@keyframes r2{0%,6.123%{opacity:0}6.600%,97.000%{opacity:1}100%{opacity:0}}.r2{animation:r2 15s linear infinite}
+@keyframes c2{0%,6.123%{opacity:0;transform:translateX(0)}6.133%{opacity:1;transform:translateX(0);animation-timing-function:steps(57,end)}12.262%,13.729%{opacity:1;transform:translateX(387.60px)}13.996%,100%{opacity:0;transform:translateX(387.60px)}}.c2{animation:c2 15s linear infinite}
+@keyframes r3{0%,14.252%{opacity:0}14.729%,97.000%{opacity:1}100%{opacity:0}}.r3{animation:r3 15s linear infinite}
+@keyframes r4{0%,14.652%{opacity:0}15.129%,97.000%{opacity:1}100%{opacity:0}}.r4{animation:r4 15s linear infinite}
+@keyframes r5{0%,20.186%{opacity:0}20.663%,97.000%{opacity:1}100%{opacity:0}}.r5{animation:r5 15s linear infinite}
+@keyframes r6{0%,21.919%{opacity:0}22.396%,97.000%{opacity:1}100%{opacity:0}}.r6{animation:r6 15s linear infinite}
+@keyframes c6{0%,21.919%{opacity:0;transform:translateX(0)}21.929%{opacity:1;transform:translateX(0);animation-timing-function:steps(119,end)}30.929%,32.396%{opacity:1;transform:translateX(809.20px)}32.662%,100%{opacity:0;transform:translateX(809.20px)}}.c6{animation:c6 15s linear infinite}
+@keyframes r7{0%,32.919%{opacity:0}33.396%,97.000%{opacity:1}100%{opacity:0}}.r7{animation:r7 15s linear infinite}
+@keyframes r8{0%,33.319%{opacity:0}33.796%,97.000%{opacity:1}100%{opacity:0}}.r8{animation:r8 15s linear infinite}
+@keyframes r9{0%,33.719%{opacity:0}34.196%,97.000%{opacity:1}100%{opacity:0}}.r9{animation:r9 15s linear infinite}
+@keyframes r10{0%,34.119%{opacity:0}34.596%,97.000%{opacity:1}100%{opacity:0}}.r10{animation:r10 15s linear infinite}
+@keyframes r11{0%,34.519%{opacity:0}34.996%,97.000%{opacity:1}100%{opacity:0}}.r11{animation:r11 15s linear infinite}
+@keyframes r12{0%,34.919%{opacity:0}35.396%,97.000%{opacity:1}100%{opacity:0}}.r12{animation:r12 15s linear infinite}
+@keyframes r13{0%,40.452%{opacity:0}40.929%,97.000%{opacity:1}100%{opacity:0}}.r13{animation:r13 15s linear infinite}
+@keyframes r14{0%,42.186%{opacity:0}42.663%,97.000%{opacity:1}100%{opacity:0}}.r14{animation:r14 15s linear infinite}
+@keyframes c14{0%,42.186%{opacity:0;transform:translateX(0)}42.196%{opacity:1;transform:translateX(0);animation-timing-function:steps(119,end)}51.196%,52.662%{opacity:1;transform:translateX(809.20px)}52.929%,100%{opacity:0;transform:translateX(809.20px)}}.c14{animation:c14 15s linear infinite}
+@keyframes r15{0%,53.186%{opacity:0}53.663%,97.000%{opacity:1}100%{opacity:0}}.r15{animation:r15 15s linear infinite}
+@keyframes r16{0%,53.586%{opacity:0}54.063%,97.000%{opacity:1}100%{opacity:0}}.r16{animation:r16 15s linear infinite}
+@keyframes r17{0%,53.986%{opacity:0}54.463%,97.000%{opacity:1}100%{opacity:0}}.r17{animation:r17 15s linear infinite}
+@keyframes r18{0%,54.386%{opacity:0}54.863%,97.000%{opacity:1}100%{opacity:0}}.r18{animation:r18 15s linear infinite}
+@keyframes r19{0%,54.786%{opacity:0}55.263%,97.000%{opacity:1}100%{opacity:0}}.r19{animation:r19 15s linear infinite}
+@keyframes r20{0%,60.319%{opacity:0}60.796%,97.000%{opacity:1}100%{opacity:0}}.r20{animation:r20 15s linear infinite}
+@keyframes r21{0%,62.052%{opacity:0}62.529%,97.000%{opacity:1}100%{opacity:0}}.r21{animation:r21 15s linear infinite}
+@keyframes c21{0%,62.052%{opacity:0;transform:translateX(0)}62.062%{opacity:1;transform:translateX(0);animation-timing-function:steps(119,end)}71.062%,72.529%{opacity:1;transform:translateX(809.20px)}72.796%,100%{opacity:0;transform:translateX(809.20px)}}.c21{animation:c21 15s linear infinite}
+@keyframes r22{0%,73.052%{opacity:0}73.529%,97.000%{opacity:1}100%{opacity:0}}.r22{animation:r22 15s linear infinite}
+@keyframes r23{0%,73.452%{opacity:0}73.929%,97.000%{opacity:1}100%{opacity:0}}.r23{animation:r23 15s linear infinite}
+@keyframes r24{0%,76.186%{opacity:0}76.663%,97.000%{opacity:1}100%{opacity:0}}.r24{animation:r24 15s linear infinite}
+@keyframes prog{0%{transform:scaleX(0);opacity:0.65}97.000%{transform:scaleX(1);opacity:0.65}100%{transform:scaleX(1);opacity:0}}.prog-fill{transform-origin:14px 527px;animation:prog 15s linear infinite}
+@media (prefers-reduced-motion: reduce) { .anim-step, .cursor { animation: none !important; opacity: 1 !important; } .cover, .prog-wrap { animation: none !important; display: none !important; } }
+</style>
+<rect x="0.5" y="0.5" width="879" height="531" rx="10" fill="#0b1120" stroke="#1e293b"/>
+<path d="M0.5 36V10.5A10 10 0 0 1 10.5 0.5H869.5A10 10 0 0 1 879.5 10.5V36Z" fill="#0f172a"/>
+<line x1="0.5" y1="36" x2="879.5" y2="36" stroke="#1e293b"/>
+<circle cx="20" cy="18" r="5.5" fill="#ef4444" fill-opacity="0.85"/>
+<circle cx="38" cy="18" r="5.5" fill="#f59e0b" fill-opacity="0.85"/>
+<circle cx="56" cy="18" r="5.5" fill="#22c55e" fill-opacity="0.85"/>
+<text class="title" x="440" y="22" text-anchor="middle">trailmark 0.6.3: two sessions, one handoff.md</text>
+<rect x="739" y="8" width="127" height="20" rx="5" fill="#172033" stroke="#2b3b54"/>
+<text class="badge" x="802.5" y="21.5" text-anchor="middle">node --permission</text>
+<g class="anim-step r0"><text class="dim" x="18.00" y="63.60" textLength="482.80" lengthAdjust="spacingAndGlyphs"># Claude Code session A starts in the repo. The SessionStart hook says:</text></g>
+<g class="anim-step r1"><text class="blue" x="18.00" y="81.10" textLength="74.80" lengthAdjust="spacingAndGlyphs">[trailmark]</text><text class="text" x="99.60" y="81.10" textLength="333.20" lengthAdjust="spacingAndGlyphs">handoff 2 h old, ~900 tokens injected, sandbox on</text></g>
+<g class="anim-step r2"><text class="prompt" x="18.00" y="98.60" textLength="6.80" lengthAdjust="spacingAndGlyphs">$</text><text class="cmd" x="31.60" y="98.60" textLength="387.60" lengthAdjust="spacingAndGlyphs">node &quot;${CLAUDE_PLUGIN_ROOT}/scripts/trailmark.js&quot; handoff</text></g>
+<g class="cover c2"><rect x="31.60" y="87.00" width="848.40" height="17.5" fill="#0b1120"/><rect x="31.60" y="88.50" width="6.80" height="14.00" fill="#e2e8f0"/></g>
+<g class="anim-step r3"><text class="blue" x="18.00" y="116.10" textLength="74.80" lengthAdjust="spacingAndGlyphs">[trailmark]</text><text class="text" x="99.60" y="116.10" textLength="476.00" lengthAdjust="spacingAndGlyphs">handoff version: 3f9a1c07b2e4 (write it back with --base=3f9a1c07b2e4)</text></g>
+<g class="anim-step r4"><text class="dim" x="18.00" y="133.60" textLength="20.40" lengthAdjust="spacingAndGlyphs">...</text></g>
+<g class="anim-step r5"><text class="dim" x="18.00" y="158.10" textLength="571.20" lengthAdjust="spacingAndGlyphs"># Codex session B checkpoints first. Session A then writes from the version it read:</text></g>
+<g class="anim-step r6"><text class="prompt" x="18.00" y="175.60" textLength="6.80" lengthAdjust="spacingAndGlyphs">$</text><text class="cmd" x="31.60" y="175.60" textLength="809.20" lengthAdjust="spacingAndGlyphs">node &quot;${CLAUDE_PLUGIN_ROOT}/scripts/trailmark.js&quot; write-handoff --base=3f9a1c07b2e4 --session=&lt;session-uuid&gt; &lt; draft.md</text></g>
+<g class="cover c6"><rect x="31.60" y="164.00" width="848.40" height="17.5" fill="#0b1120"/><rect x="31.60" y="165.50" width="6.80" height="14.00" fill="#e2e8f0"/></g>
+<g class="anim-step r7"><text class="red" x="18.00" y="193.10" textLength="843.20" lengthAdjust="spacingAndGlyphs">REFUSED: the handoff changed after you read it (you read version 3f9a1c07b2e4, it is now 8d21e5a90f13). Nothing was written.</text></g>
+<g class="anim-step r8"><text class="text" x="18.00" y="210.60" textLength="360.40" lengthAdjust="spacingAndGlyphs">Last written by session b7e2c410 at 2026-11-30 14:02.</text></g>
+<g class="anim-step r9"><text class="dim" x="18.00" y="228.10" textLength="20.40" lengthAdjust="spacingAndGlyphs">...</text></g>
+<g class="anim-step r10"><text class="text" x="18.00" y="245.60" textLength="571.20" lengthAdjust="spacingAndGlyphs">--- CHANGED BY THE OTHER SESSION since the version you read (+ added, - removed) ---</text></g>
+<g class="anim-step r11"><text class="green" x="18.00" y="263.10" textLength="374.00" lengthAdjust="spacingAndGlyphs">+ - Rerun the export test on Windows before the release</text></g>
+<g class="anim-step r12"><text class="dim" x="18.00" y="280.60" textLength="20.40" lengthAdjust="spacingAndGlyphs">...</text></g>
+<g class="anim-step r13"><text class="dim" x="18.00" y="305.10" textLength="455.60" lengthAdjust="spacingAndGlyphs"># Exit code 3. A merges, but its draft leaves out the line B added:</text></g>
+<g class="anim-step r14"><text class="prompt" x="18.00" y="322.60" textLength="6.80" lengthAdjust="spacingAndGlyphs">$</text><text class="cmd" x="31.60" y="322.60" textLength="809.20" lengthAdjust="spacingAndGlyphs">node &quot;${CLAUDE_PLUGIN_ROOT}/scripts/trailmark.js&quot; write-handoff --base=8d21e5a90f13 --session=&lt;session-uuid&gt; &lt; draft.md</text></g>
+<g class="cover c14"><rect x="31.60" y="311.00" width="848.40" height="17.5" fill="#0b1120"/><rect x="31.60" y="312.50" width="6.80" height="14.00" fill="#e2e8f0"/></g>
+<g class="anim-step r15"><text class="red" x="18.00" y="340.10" textLength="659.60" lengthAdjust="spacingAndGlyphs">REFUSED: this write leaves out 1 line written by another session (b7e2c410). Nothing was written.</text></g>
+<g class="anim-step r16"><text class="dim" x="18.00" y="357.60" textLength="20.40" lengthAdjust="spacingAndGlyphs">...</text></g>
+<g class="anim-step r17"><text class="text" x="18.00" y="375.10" textLength="455.60" lengthAdjust="spacingAndGlyphs">--- LINES LEFT OUT (the session that wrote each, then the line) ---</text></g>
+<g class="anim-step r18"><text class="amber" x="18.00" y="392.60" textLength="61.20" lengthAdjust="spacingAndGlyphs">b7e2c410:</text><text class="text" x="86.00" y="392.60" textLength="360.40" lengthAdjust="spacingAndGlyphs">- Rerun the export test on Windows before the release</text></g>
+<g class="anim-step r19"><text class="dim" x="18.00" y="410.10" textLength="20.40" lengthAdjust="spacingAndGlyphs">...</text></g>
+<g class="anim-step r20"><text class="dim" x="18.00" y="434.60" textLength="455.60" lengthAdjust="spacingAndGlyphs"># Exit code 4. A puts the line back word for word and writes again:</text></g>
+<g class="anim-step r21"><text class="prompt" x="18.00" y="452.10" textLength="6.80" lengthAdjust="spacingAndGlyphs">$</text><text class="cmd" x="31.60" y="452.10" textLength="809.20" lengthAdjust="spacingAndGlyphs">node &quot;${CLAUDE_PLUGIN_ROOT}/scripts/trailmark.js&quot; write-handoff --base=8d21e5a90f13 --session=&lt;session-uuid&gt; &lt; draft.md</text></g>
+<g class="cover c21"><rect x="31.60" y="440.50" width="848.40" height="17.5" fill="#0b1120"/><rect x="31.60" y="442.00" width="6.80" height="14.00" fill="#e2e8f0"/></g>
+<g class="anim-step r22"><text class="green" x="18.00" y="469.60" textLength="625.60" lengthAdjust="spacingAndGlyphs">handoff saved: 41 lines, 2804 chars (~701 tokens). Previous version kept as handoff.prev.md.</text></g>
+<g class="anim-step r23"><text class="blue" x="18.00" y="487.10" textLength="74.80" lengthAdjust="spacingAndGlyphs">[trailmark]</text><text class="text" x="99.60" y="487.10" textLength="591.60" lengthAdjust="spacingAndGlyphs">handoff version: c4e07d19a2b8 (this session's next write goes with --base=c4e07d19a2b8)</text></g>
+<g class="anim-step r24"><text class="prompt" x="18.00" y="507.60" textLength="6.80" lengthAdjust="spacingAndGlyphs">$</text><rect class="cursor" x="31.60" y="497.50" width="6.80" height="14.00" fill="#e2e8f0"/></g>
+<g class="prog-wrap">
+  <rect x="14" y="527" width="852" height="2" rx="1" fill="#162033"/>
+  <rect class="prog-fill" x="14" y="527" width="852" height="2" rx="1" fill="#34d399"/>
+</g>
+</svg>
