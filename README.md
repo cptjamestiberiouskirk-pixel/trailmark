@@ -16,6 +16,11 @@
 
 </div>
 
+<div align="center">
+  <img src="docs/hero-demo.svg" alt="Animated terminal walkthrough of Trailmark 0.6.3: SessionStart prints the handoff status and sandbox state, two sessions checkpoint against the same handoff.md, a stale write is refused with exit code 3, a write that leaves out the other session's line is refused with exit code 4, and the merged write is saved with a new version" width="880">
+  <p><em>Two sessions sharing one <code>handoff.md</code>: version check (exit code 3), per-session line guard (exit code 4), and atomic save.</em></p>
+</div>
+
 ## Why
 
 A new Claude Code, Codex or Antigravity session starts cold. After a `/clear`, a restart or a compaction you explain the project again, or the agent rereads the code and sometimes redoes a fix that was already committed. And when you run more than one session or agent in the same repo at once, one agent has no safe way to see what the other just changed without overwriting its notes.
@@ -317,7 +322,7 @@ Questions and bug reports go to [GitHub issues](https://github.com/cptjamestiber
 | `plugins/trailmark/` | The Claude Code plugin (`hooks/hooks.json`, `scripts/`, `skills/`, `tests/`) |
 | `plugins/trailmark-codex/` | The Codex copy |
 | `plugins/trailmark-antigravity/` | The Antigravity copy (`hooks.json` at its root) |
-| `docs/` | `how-it-works.md` and the four screens shown above |
+| `docs/` | `how-it-works.md`, the animated hero terminal (`hero-demo.svg`), and the four screens shown above |
 | `tools/windows/` | `trailmark-watchdog` and the Windows diagnostic scripts |
 | `tools/install-check.js`, `install.*` | The installers |
 | `migrate-from-jb-memory.cmd`, `tools/migrate-from-jb-memory.*` | Moves a jb-memory install to Trailmark |
