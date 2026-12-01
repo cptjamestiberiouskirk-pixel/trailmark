@@ -2262,9 +2262,18 @@ const TAG_LIKE = new RegExp('[<＜﹤](?=' + [
 const NOT_PLAIN = /[^\t\x20-\x7e]/gu;
 const MARKED_PLAIN = /[\t\x20-\x7e]\p{M}+/gu;
 const HEREDOC_END = /^JBMEM_EOF/;
-function startsLikeEndMarker(line) {
+// The two readings, plain text only. A character outside tab and U+0020 to
+// U+007E that is not a mark (U+2028 and U+2029 among them) ends any match of
+// MARKED_PLAIN and is taken out by both, so the readings of two texts joined
+// at such a character are the two texts' readings joined: memory.js
+// handoffShown builds the readings of a line's tails from its parts' with
+// this (Q142).
+function endMarkerReadings(line) {
   const s = String(line);
-  return HEREDOC_END.test(s.replace(NOT_PLAIN, '')) || HEREDOC_END.test(s.replace(MARKED_PLAIN, '').replace(NOT_PLAIN, ''));
+  return [s.replace(NOT_PLAIN, ''), s.replace(MARKED_PLAIN, '').replace(NOT_PLAIN, '')];
+}
+function startsLikeEndMarker(line) {
+  return endMarkerReadings(line).some(r => HEREDOC_END.test(r));
 }
 // Control characters (tab kept) are dropped first: inside a tag name they
 // would hide it from the patterns below.
@@ -2627,7 +2636,7 @@ function buildInjection(dir, { source = 'startup', now = Date.now(), session = '
 }
 
 module.exports = { addCommitDirs, MAX_COMMIT_DIRS, MAX_SWEPT, addMemoryRoot, plainStat, plainExists, shownName, linkedFiles,
-  checkRepoRoot, escapeTags, startsLikeEndMarker, TAG_LIKE, SHOWN_TAG_LIKE, readPlain, handoffStamp, checkSinceFacts, coveredSteps, pruneNotes, AGENT,
+  checkRepoRoot, escapeTags, startsLikeEndMarker, endMarkerReadings, TAG_LIKE, SHOWN_TAG_LIKE, readPlain, handoffStamp, checkSinceFacts, coveredSteps, pruneNotes, AGENT,
   MARKER, HANDOFF, HANDOFF_PREV, PRECOMPACT, SNAPSHOTS, LOCK, PENDING, DEFAULTS, HISTORY, CHECKPOINT_SKILL, SKILL_RULE,
   cleanSession, shortSession, versionOf, withLock, updateState, sessionRecord, otherSessions, lastWriterOf,
   findVersionText, lineDiff, snapshotPath, writeSnapshot, listSnapshots, retryWin, splitDone, lockInfo,
