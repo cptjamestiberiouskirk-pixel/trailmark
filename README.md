@@ -45,9 +45,9 @@ Each screen below marks which hosts support each part. [Host differences](#host-
   <p><em>Claude Code asks for a checkpoint before auto-compaction summarizes the session, saves a git snapshot on PreCompact, and brings both back right after compaction.</em></p>
 </div>
 
-- **Context watch before auto-compaction (Claude Code only):** After each tool call and prompt, Trailmark estimates context tokens from the session's transcript (exiting immediately with no git call below 80% of the compaction point) and asks Claude to run `/trailmark:checkpoint` at 85%, 90% and 95% of auto-compaction. `"contextWatch": {"on": false}` in `.jbmem.json` turns it off.
+- **Context watch before auto-compaction (Claude Code and Antigravity):** In Claude Code, after each tool call and prompt, Trailmark estimates context tokens from the session's transcript (exiting immediately with no git call below 80% of the compaction point) and asks Claude to run `/trailmark:checkpoint` at 85%, 90% and 95% of auto-compaction. In Antigravity, `PreInvocation` reads the conversation's transcript before each model call and asks at the same steps of the model's compaction point, for models whose point is known (see the [Antigravity README](plugins/trailmark-antigravity/README.md)). `"contextWatch": {"on": false}` in `.jbmem.json` turns off the checkpoint requests; in Antigravity the hand-back after a compaction stays.
 - **Snapshot before compaction (Claude Code and Codex):** The `PreCompact` hook writes the branch, `HEAD` and uncommitted tracked file status (with repo-defined git filters turned off) to `snapshots/<session>.md`.
-- **Automatic re-injection after compaction:** In Claude Code, `SessionStart` fires right after compaction and re-injects the budget-capped `handoff.md`, commits on `HEAD` since the handoff's `HEAD`, and that session's own compaction snapshot. The Codex desktop app runs the same hook after compaction, though whether the text reaches the compacted chat has not been checked yet. Antigravity has no compaction hook: run `/tm-checkpoint` before compacting and `/tm-recall` after.
+- **Automatic re-injection after compaction:** In Claude Code, `SessionStart` fires right after compaction and re-injects the budget-capped `handoff.md`, commits on `HEAD` since the handoff's `HEAD`, and that session's own compaction snapshot. The Codex desktop app runs the same hook after compaction, though whether the text reaches the compacted chat has not been checked yet. Antigravity has no compaction hook: its context watch hands the handoff back once, with the commits since its `HEAD`, when no more than two model calls have run since a compaction, with no snapshot.
 - **Session-scoped transcript recovery:** `transcript --since=checkpoint --tail --session=<id>` reads this session's own transcript since its own last checkpoint, and warns if it cannot find that file and has to fall back to the newest transcript in the folder.
 
 ### 3. Cold-start git reconciliation, shell-traced commits and pause watch
@@ -79,7 +79,7 @@ flowchart TD
     Start["Session start: SessionStart hook"]
     Inject["Session-start note: handoff.md, commits on HEAD since the handoff's HEAD, sessions active in the last 3 hours, compaction snapshot"]
     Work["Agent works in the repo"]
-    Hooks["Hooks: commit and gh pr merge logging, pause watch, context watch (Claude Code), PreCompact snapshot (Claude Code and Codex)"]
+    Hooks["Hooks: commit and gh pr merge logging, pause watch, context watch (Claude Code, Antigravity), PreCompact snapshot (Claude Code and Codex)"]
     Skill["Skill: checkpoint or session-end"]
     Writer["Sandboxed writer: node --permission scripts/memory.js"]
     Lock["Take .jbmem.lock"]
@@ -285,9 +285,9 @@ All three copies read and write the same `handoff.md` inside `~/.claude/projects
 | **Commits since the handoff & active-session list at start** | Yes | Yes | Yes |
 | **Milestone reminders** | Commits, PR merges and subagent results (`PostToolUse`) | Commits and PR merges (`PostToolUse`; no subagent reminder) | Commits and PR merges, queued on `PostToolUse` and injected on the next `PreInvocation` (no subagent reminder) |
 | **Pause / reboot watch** | `UserPromptSubmit`, with a `[trailmark]` line shown to you | `UserPromptSubmit`, asks the agent with no message shown (tested in `codex exec`; desktop app not yet checked) | `PreInvocation`, checked once per new input |
-| **Context watch** | Requests a checkpoint at 85%, 90% and 95% of auto-compaction | Not available | Not available |
+| **Context watch** | Requests a checkpoint at 85%, 90% and 95% of auto-compaction | Not available | Requests a checkpoint on `PreInvocation` at 85%, 90% and 95% of the model's compaction point, for models with a known or learned point |
 | **Compaction snapshot** | `PreCompact` git-state snapshot (`snapshots/<session>.md`) | `PreCompact` git-state snapshot (`snapshots/<session>.md`) | No `PreCompact` hook |
-| **Handoff after compaction** | `SessionStart` re-injects handoff, commits on `HEAD` since the handoff's `HEAD`, and snapshot | Desktop app runs `SessionStart` after compaction; whether text reaches the compacted chat is not yet checked | No compaction hook: run `/tm-checkpoint` before compacting and `/tm-recall` after |
+| **Handoff after compaction** | `SessionStart` re-injects handoff, commits on `HEAD` since the handoff's `HEAD`, and snapshot | Desktop app runs `SessionStart` after compaction; whether text reaches the compacted chat is not yet checked | No compaction hook: the context watch hands back the handoff and the commits since its `HEAD` when no more than two model calls have run since a compaction; no snapshot |
 | **Memory writes** | Sandboxed writer (`node --permission`) | Sandboxed writer (`node --permission`), plus approval per write unless memory folder is a writable root | Sandboxed writer (`node --permission`), plus Antigravity terminal sandbox approval (`BypassSandbox`) |
 
 - See the [Codex copy's README](plugins/trailmark-codex/README.md) for every difference and what has been tested.

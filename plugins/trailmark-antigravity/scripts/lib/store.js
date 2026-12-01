@@ -66,6 +66,12 @@ const DEFAULTS = {
   // about to reboot or close the chat asks for a checkpoint. The Claude Code
   // copy reads the same setting from the same .jbmem.json.
   pauseWatch: { on: true },
+  // The context watch (lib/agywatch.js): asks for a checkpoint at these
+  // percentages of the model's compaction point. "on" and "steps" are the
+  // Claude Code copy's settings of the same name in the same .jbmem.json;
+  // "points" (a point per model name) is read by this copy only, and the
+  // Claude Code copy's "reserve" is not read here.
+  contextWatch: { on: true, steps: [85, 90, 95], points: {} },
   // The daily log (notes/): on unless "notes": false, and files older than
   // this many days are deleted when a new day's log starts.
   notesKeepDays: 90,
@@ -649,6 +655,8 @@ const CONFIG_RANGES = {
     memoryMdBytes: [1000, 200000],
   },
   hints: { minMinutesBetween: [0, 24 * 60], freshCheckpointMinutes: [0, 24 * 60] },
+  // point: keep in step with lib/agywatch.js POINT_RANGE.
+  contextWatch: { step: [80, 99], point: [100000, 2000000] },
   staleDays: [1, 3650],
   notesKeepDays: [1, 3650],
 };
@@ -678,11 +686,35 @@ function loadConfig(dir) {
     notes: user.notes !== false,
     notesKeepDays: configInt(user.notesKeepDays, CONFIG_RANGES.notesKeepDays, DEFAULTS.notesKeepDays),
     pauseWatch: { on: !(isPlainObject(user.pauseWatch) && user.pauseWatch.on === false) },
+    contextWatch: contextWatchConfig(user.contextWatch),
   };
   // Kept only so session start can warn that it is ignored (trailmark.js: the
   // sandbox is turned off by JBMEM_SANDBOX=off alone, since 0.3.8).
   if (user.sandbox === false) cfg.sandbox = false;
   return cfg;
+}
+
+// contextWatch in .jbmem.json: "on" (false turns the requests off), "steps"
+// (one to three whole percentages, each clamped, sorted, duplicates dropped)
+// and "points" (model name to compaction point in tokens: up to 20 names of
+// letters, digits and . _ : -, each point a whole number, clamped; anything
+// else is dropped).
+const MODEL_NAME = /^[A-Za-z0-9._:-]{1,100}$/;
+function contextWatchConfig(v) {
+  const d = DEFAULTS.contextWatch;
+  const r = CONFIG_RANGES.contextWatch;
+  const u = isPlainObject(v) ? v : {};
+  let steps = Array.isArray(u.steps) ? u.steps.slice(0, 3).map(x => configInt(x, r.step, NaN)).filter(Number.isFinite) : [];
+  steps = [...new Set(steps)].sort((a, b) => a - b);
+  if (!steps.length) steps = d.steps.slice();
+  const points = {};
+  if (isPlainObject(u.points)) {
+    for (const k of Object.keys(u.points).slice(0, 20)) {
+      const n = configInt(u.points[k], r.point, NaN);
+      if (MODEL_NAME.test(k) && Number.isFinite(n)) points[k] = n;
+    }
+  }
+  return { on: u.on !== false, steps, points };
 }
 
 function isPlainObject(v) { return v !== null && typeof v === 'object' && !Array.isArray(v); }
@@ -2452,7 +2484,10 @@ function checkRepoRoot(dir, root, seen) {
 // Returns { text, summary } for the SessionStart hook.
 // notes: extra lines for Claude (warnings from the launcher's checks), kept
 // inside the size cap like the rest.
-function buildInjection(dir, { source = 'startup', now = Date.now(), session = '', worktree = '', marker = '', notes = [], since = null } = {}) {
+// `spare`: characters the caller adds to the same hook output (the context
+// watch's other notes); the whole then stays under the host's cap.
+function buildInjection(dir, { source = 'startup', now = Date.now(), session = '', worktree = '', marker = '', notes = [], since = null, spare = 0 } = {}) {
+  const keep = Number.isFinite(spare) && spare > 0 ? Math.min(Math.round(spare), 6000) : 0;
   const extra = (Array.isArray(notes) ? notes : []).filter(n => typeof n === 'string' && n).map(n => shortNote(n, 1200));
   const withNotes = (r) => (extra.length ? { ...r, text: [r.text, ...extra].join('\n') } : r);
   const cfg = loadConfig(dir);
@@ -2491,7 +2526,7 @@ function buildInjection(dir, { source = 'startup', now = Date.now(), session = '
   const body = framed(plainBody);
   const stamp = handoffStamp(raw);
   // The reserve covers the framing, a snapshot and the closing lines.
-  const room = Math.min(cfg.budgets.injectChars, CC_CONTEXT_CHARS - 500) - 1100;
+  const room = Math.min(cfg.budgets.injectChars, CC_CONTEXT_CHARS - 500) - 1100 - keep;
   let { text: shown, cut } = truncateAt(body, Math.max(room, 1000));
   const m = /^[0-9a-f]{8}$/.test(marker) ? marker : frameMarker();
   const cutNote = (n) => `[truncated: ${n} of ${body.length} chars shown, over budget.${omittedNote(body, n)} Full file: ${handoffFile}. Run the ${H.skill('memory-prune')} skill.]`;
@@ -2573,7 +2608,7 @@ function buildInjection(dir, { source = 'startup', now = Date.now(), session = '
   // Claude Code replaces hook context over its cap with a short preview, so
   // whatever the budgets say, the whole stays inside injectChars (8,500 by
   // default) and under the cap.
-  const limit = Math.min(cfg.budgets.injectChars, CC_CONTEXT_CHARS - 100);
+  const limit = Math.min(cfg.budgets.injectChars, CC_CONTEXT_CHARS - 100) - keep;
   const assemble = () => [...head, shown, ...(cut ? [cutNote(shown.length)] : []), endLine, ...rest.map(r => r.text)].join('\n');
   let text = assemble();
   // The handoff gives way first, down to 300 characters; a cut note added

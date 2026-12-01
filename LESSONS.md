@@ -14,6 +14,34 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
+## 2026-11-30: A handoff rewritten from its own printout grew a blank line on each write
+
+- What went wrong: a helper took `trailmark.js handoff`'s output, changed one line and wrote it back with `write-handoff`; each of four writes added a trailing blank line (62, 63, 64 lines), and the char count stayed over the 5,800 limit.
+- Why: the printout ends with a newline and the helper kept it, and `write-handoff` adds its own.
+- Rule going forward: a helper that rewrites the handoff from its printout trims trailing whitespace and ends with one newline; check the line count against the read before writing.
+- Status: open
+
+## 2026-11-30: A round's code fix and test went in through heredoc scripts, and the commit was denied twice
+
+- What went wrong: the round 3 fix to `agywatch.js` and its new test were written by node scripts sent in heredocs, which PLAYBOOK "Changing code" step 4 forbids for new code and tests. The commit that followed was denied twice by the lessons hook, because its `Lessons checked:` line sat inside a longer text before the call.
+- Why: the exact-pairs script habit for wording edits was carried over to code, and the lessons line was written as part of a paragraph after a compaction, without rereading step 2 of the lessons check.
+- Rule going forward: code and test edits go through the Edit or Write tool, even when they are small; after a compaction, reread PLAYBOOK's lessons check before the first gated call, and put the `Lessons checked:` line alone as the whole text before each gated call. The denial is a second sighting of the 2026-11-25 stored-as-thinking case, already in PLAYBOOK's lessons check step 2.
+- Status: open
+
+## 2026-11-30: Antigravity's CHECKPOINT rows are not all compactions, and the hook names another transcript
+
+- What went wrong: the first scan for Antigravity compactions counted every `type: "CHECKPOINT"` row. One was a "# Browser Session Checkpoint" with no token fields. The brief's "515,084 input tokens" for a compaction was input plus cache read (3,020 + 512,064): `input_tokens` is only the uncached part. The hook payload's `transcriptPath` names `transcript_full.jsonl`, not the `transcript.jsonl` the brief named; it has the same token rows (263 of 263 in conversation bf7caf16).
+- Why: the scan matched the row type the brief gave without listing what else that type holds, and it read a token field's meaning from its name.
+- Rule going forward: before code keys on a row type in a host's log, list every content prefix and field set seen under that type across all local logs, and match the one wanted by its prefix (COMPACT_PREFIX in `plugins/trailmark-antigravity/scripts/lib/agywatch.js`). A token field's meaning comes from the rows around a known event (here the drop from 513,702 to 39,760 tokens after step 677), not from its name.
+- Status: open
+
+## 2026-11-30: A handoff write run from the scratchpad looked in the wrong memory folder
+
+- What went wrong: a script that printed the handoff with one line changed ran `trailmark.js handoff` with the scratchpad as its working folder, so it read no handoff and refused ("old text not found once"). A later write, also run from the scratchpad, refused with "not set up for this repo". Nothing was written either time.
+- Why: `trailmark.js` finds the memory folder from its working folder, and both were started where the script file was.
+- Rule going forward: a helper that runs `trailmark.js` passes the repo as `cwd` (or runs from the repo), and a "not set up" refusal from a command meant for this repo is read as a wrong working folder first.
+- Status: open
+
 ## 2026-11-30: The Edit tool wrote a line separator escape as the character itself, inside a regex literal
 
 - What went wrong: in Q94, a new test's pattern was written as a regex literal with the escapes for U+2028 and U+2029 in it. The file got the two characters themselves, and Node failed the file with "Invalid regular expression: missing /": in JavaScript a U+2028 ends the line even inside a regex literal. A count of the lines with non-ASCII characters (14 before, 15 after) pointed at it.
