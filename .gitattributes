@@ -11,3 +11,4 @@
 /.claude/** export-ignore
 /dev export-ignore
 /dev/** export-ignore
+/.github/social-preview.png export-ignore

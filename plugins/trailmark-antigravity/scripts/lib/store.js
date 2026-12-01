@@ -66,6 +66,12 @@ const DEFAULTS = {
   // about to reboot or close the chat asks for a checkpoint. The Claude Code
   // copy reads the same setting from the same .jbmem.json.
   pauseWatch: { on: true },
+  // The context watch (lib/agywatch.js): asks for a checkpoint at these
+  // percentages of the model's compaction point. "on" and "steps" are the
+  // Claude Code copy's settings of the same name in the same .jbmem.json;
+  // "points" (a point per model name) is read by this copy only, and the
+  // Claude Code copy's "reserve" is not read here.
+  contextWatch: { on: true, steps: [85, 90, 95], points: {} },
   // The daily log (notes/): on unless "notes": false, and files older than
   // this many days are deleted when a new day's log starts.
   notesKeepDays: 90,
@@ -649,6 +655,8 @@ const CONFIG_RANGES = {
     memoryMdBytes: [1000, 200000],
   },
   hints: { minMinutesBetween: [0, 24 * 60], freshCheckpointMinutes: [0, 24 * 60] },
+  // point: keep in step with lib/agywatch.js POINT_RANGE.
+  contextWatch: { step: [80, 99], point: [100000, 2000000] },
   staleDays: [1, 3650],
   notesKeepDays: [1, 3650],
 };
@@ -678,11 +686,35 @@ function loadConfig(dir) {
     notes: user.notes !== false,
     notesKeepDays: configInt(user.notesKeepDays, CONFIG_RANGES.notesKeepDays, DEFAULTS.notesKeepDays),
     pauseWatch: { on: !(isPlainObject(user.pauseWatch) && user.pauseWatch.on === false) },
+    contextWatch: contextWatchConfig(user.contextWatch),
   };
   // Kept only so session start can warn that it is ignored (trailmark.js: the
   // sandbox is turned off by JBMEM_SANDBOX=off alone, since 0.3.8).
   if (user.sandbox === false) cfg.sandbox = false;
   return cfg;
+}
+
+// contextWatch in .jbmem.json: "on" (false turns the requests off), "steps"
+// (one to three whole percentages, each clamped, sorted, duplicates dropped)
+// and "points" (model name to compaction point in tokens: up to 20 names of
+// letters, digits and . _ : -, each point a whole number, clamped; anything
+// else is dropped).
+const MODEL_NAME = /^[A-Za-z0-9._:-]{1,100}$/;
+function contextWatchConfig(v) {
+  const d = DEFAULTS.contextWatch;
+  const r = CONFIG_RANGES.contextWatch;
+  const u = isPlainObject(v) ? v : {};
+  let steps = Array.isArray(u.steps) ? u.steps.slice(0, 3).map(x => configInt(x, r.step, NaN)).filter(Number.isFinite) : [];
+  steps = [...new Set(steps)].sort((a, b) => a - b);
+  if (!steps.length) steps = d.steps.slice();
+  const points = {};
+  if (isPlainObject(u.points)) {
+    for (const k of Object.keys(u.points).slice(0, 20)) {
+      const n = configInt(u.points[k], r.point, NaN);
+      if (MODEL_NAME.test(k) && Number.isFinite(n)) points[k] = n;
+    }
+  }
+  return { on: u.on !== false, steps, points };
 }
 
 function isPlainObject(v) { return v !== null && typeof v === 'object' && !Array.isArray(v); }
@@ -1078,10 +1110,32 @@ const OWN_HASH = /^[0-9a-f]{16}$/;
 // A line's text for comparing: no indent, no list marker ("-", "*", "+",
 // "1.", "1)", "1a."), no [done] tag in front, each run of whitespace one
 // space. A line that moved, took another number or was marked [done] keeps
-// it; a line with other words does not.
-function lineCore(line) {
+// it; a line with other words does not. A character that shows as nothing
+// and changes no letter or digit (U+00AD, U+034F, U+200B, U+2060 to U+2064,
+// U+FEFF, and the variation selectors U+FE00 to U+FE0F and U+E0100 to
+// U+E01EF) is taken out first, as white space is, since a session's copy can
+// lose it: put back with one lost, a listed line was refused again
+// (RS-S-q69unseenputback). Only these: ZWJ and ZWNJ change how letters and
+// emoji join, a subdivision flag is spelled in tag characters, U+0600 to
+// U+0605 and U+06DD carry a number, and the direction marks U+200E, U+200F
+// and U+061C can change the order right-to-left text shows in, so a line
+// that differs in one of them is another line (review round 1, F1). The bidi
+// embeddings, overrides and isolates (U+202A to U+202E, U+2066 to U+2069) and
+// loose tag characters never get here: the shown form drops them with the
+// other controls. Versions before this one hashed the core without that step
+// (priorCore): the guard reads a writer's hash of either core, and a write
+// turns a writer's old hash of a line in the text into the new one, so the
+// line keeps its writer after a copy without the character is saved (F2,
+// review round 2). Only an old core that still holds such a character counts
+// (no core can, so it is no other line's core; U+FEFF is white space to
+// priorCore), and one that two lines share is not turned (review round 3).
+const UNSEEN = new RegExp('[' + [[0xad], [0x34f], [0x200b], [0x2060, 0x2064], [0xfe00, 0xfe0f], [0xfeff], [0xe0100, 0xe01ef]]
+  .map(([a, b]) => String.fromCodePoint(a) + (b ? '-' + String.fromCodePoint(b) : '')).join('') + ']', 'gu');
+function priorCore(line) {
   return String(line).replace(/^\s*(?:[-*+]|\d+[a-z]?[.)])\s+/i, '').replace(/^\s*\[done\]\s*/i, '').replace(/\s+/g, ' ').trim();
 }
+function lineCore(line) { return priorCore(String(line).replace(UNSEEN, '')); }
+const UNSEEN_IN = new RegExp(UNSEEN.source, 'u');
 function ownHash(core) { return crypto.createHash('sha256').update(core, 'utf8').digest('hex').slice(0, 16); }
 
 // The lines of a handoff that can have a writer: not the frontmatter, a
@@ -1113,9 +1167,25 @@ function ownableLines(text) {
     const shown = escapeTags(lines[i], { asIs: true });
     if (/^\s{0,3}#{1,6}(?:\s|$)/.test(shown) || /^Updated:/.test(shown)) continue;
     const core = lineCore(shown);
-    if (/[\p{L}\p{N}]/u.test(core)) out.push({ line: lines[i], core });
+    if (!/[\p{L}\p{N}]/u.test(core)) continue;
+    const prior = priorCore(shown);
+    out.push({ line: lines[i], core, prior: UNSEEN_IN.test(prior) ? prior : null });
   }
   return out;
+}
+
+// Old line hash -> new, for the lines given (prior: see lineCore). An old
+// core that two lines share is left out: its hash can't tell which line an
+// older version recorded (review round 3).
+function priorMoves(lines) {
+  const map = new Map();
+  for (const l of lines) {
+    if (l.prior === null) continue;
+    const from = ownHash(l.prior), to = ownHash(l.core);
+    map.set(from, map.has(from) && map.get(from) !== to ? null : to);
+  }
+  for (const [from, to] of map) if (to === null) map.delete(from);
+  return map;
 }
 
 // The lines this writer may not leave out: hash -> short ID of the session
@@ -1149,12 +1219,13 @@ function otherOwners(state, sid, now = Date.now()) {
 // A write's lines, applied to the lists inside the state update. Lines new
 // in this text are the writer's and leave every other list. Each list keeps
 // only lines in the text written or in the one it replaced (one step back,
-// so an undo finds its writers), the newest OWN_MAX of them.
-function recordOwners(state, rec, { keep, added }) {
+// so an undo finds its writers), the newest OWN_MAX of them. A hash of a
+// line's old core (moved: priorCore, see lineCore) becomes its new one first.
+function recordOwners(state, rec, { keep, added, moved = new Map() }) {
   const fresh = new Set(added);
   for (const r of Object.values(state.sessions)) {
     if (!isPlainObject(r) || !('own' in r)) continue;
-    const list = Array.isArray(r.own) ? r.own.filter(h => typeof h === 'string' && OWN_HASH.test(h) && keep.has(h) && !fresh.has(h)).slice(-OWN_MAX) : [];
+    const list = Array.isArray(r.own) ? [...new Set(r.own.filter(h => typeof h === 'string' && OWN_HASH.test(h)).map(h => moved.get(h) || h))].filter(h => keep.has(h) && !fresh.has(h)).slice(-OWN_MAX) : [];
     if (list.length) r.own = list; else delete r.own;
   }
   if (rec && fresh.size) rec.own = [...(rec.own || []), ...fresh].slice(-OWN_MAX);
@@ -1209,7 +1280,7 @@ function writeHandoff(dir, content, repoName, facts = null, { base, force = fals
       const told = new Set();
       if (guarded.size) {
         for (const l of ownableLines(old)) {
-          const who = told.has(l.core) ? '' : guarded.get(ownHash(l.core));
+          const who = told.has(l.core) ? '' : guarded.get(ownHash(l.core)) || (l.prior !== null && guarded.get(ownHash(l.prior)));
           if (who) { told.add(l.core); theirs.push({ session: who, line: l.line, core: l.core }); }
         }
       }
@@ -1241,10 +1312,13 @@ function writeHandoff(dir, content, repoName, facts = null, { base, force = fals
     atomicWrite(file, text);
     const version = versionOf(text);
     // Whose lines are whose after this write (recordOwners).
-    const was = new Set(ownableLines(old || '').map(l => l.core));
-    const after = ownableLines(text).map(l => l.core);
+    const wasLines = ownableLines(old || '');
+    const afterLines = ownableLines(text);
+    const was = new Set(wasLines.map(l => l.core));
+    const after = afterLines.map(l => l.core);
     const own = {
-      keep: new Set([...was, ...after].map(ownHash)),
+      keep: new Set([...wasLines, ...afterLines].flatMap(l => l.prior === null ? [ownHash(l.core)] : [ownHash(l.core), ownHash(l.prior)])),
+      moved: priorMoves([...wasLines, ...afterLines]),
       added: sid ? [...new Set(after.filter(c => !was.has(c)))].map(ownHash) : [],
     };
     const warning = recordWrite(dir, sid, { version, from: current, write: true }, own);
@@ -2184,7 +2258,37 @@ const TAG_LIKE = new RegExp('[<＜﹤](?=' + [
 ].join('|') + ')', 'giu');
 // A line that is the skills' heredoc end marker would end the heredoc when a
 // later checkpoint copies the handoff forward; indented, it can't.
+// One test of a line, for the write's check (memory.js endMarkerFree), the
+// lines `handoff` and a refusal print (memory.js handoffShown) and session
+// start's frame (framed below), so that what is refused and what is shown
+// indented are the same lines (RS-S-eofshown: the frame tested the marker
+// after its own control drop alone). Every character but a tab and U+0020 to
+// U+007E is taken out of the whole line before the test: a character that
+// shows as nothing, or that a session's copy loses or changes, would leave
+// the marker at the line's front. A second reading also takes out each of
+// those ASCII characters that has combining marks after it, with the marks:
+// on screen the two are one glyph that is not ASCII (an A and U+0301), and
+// the first reading keeps the A (RS-S-q69combining). A line is taken for the
+// marker when either reading starts with it, so a mark on a letter of the
+// word itself is still refused as before. Spaces and tabs stay, so an
+// indented line is not the marker; a space with a mark after it goes with
+// the mark, so two spaces in front are still an indent.
+const NOT_PLAIN = /[^\t\x20-\x7e]/gu;
+const MARKED_PLAIN = /[\t\x20-\x7e]\p{M}+/gu;
 const HEREDOC_END = /^JBMEM_EOF/;
+// The two readings, plain text only. A character outside tab and U+0020 to
+// U+007E that is not a mark (U+2028 and U+2029 among them) ends any match of
+// MARKED_PLAIN and is taken out by both, so the readings of two texts joined
+// at such a character are the two texts' readings joined: memory.js
+// handoffShown builds the readings of a line's tails from its parts' with
+// this (Q142).
+function endMarkerReadings(line) {
+  const s = String(line);
+  return [s.replace(NOT_PLAIN, ''), s.replace(MARKED_PLAIN, '').replace(NOT_PLAIN, '')];
+}
+function startsLikeEndMarker(line) {
+  return endMarkerReadings(line).some(r => HEREDOC_END.test(r));
+}
 // Control characters (tab kept) are dropped first: inside a tag name they
 // would hide it from the patterns below.
 // Tag characters are invisible text, kept only inside a subdivision flag
@@ -2192,7 +2296,13 @@ const HEREDOC_END = /^JBMEM_EOF/;
 const CONTROLS = /\u{1f3f4}[\u{e0030}-\u{e0039}\u{e0061}-\u{e007a}]{2,6}\u{e007f}|[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\u{e0000}-\u{e007f}]/gu;
 const dropControls = (t) => String(t).replace(CONTROLS, m => (m.length > 2 && m.codePointAt(0) === 0x1f3f4 ? m : ''));
 function framed(text) {
-  return String(text).normalize('NFC').replace(LINE_BREAKS, '\n').replace(CONTROLS, m => (m.length > 2 && m.codePointAt(0) === 0x1f3f4 ? m : '')).split('\n').map(l => (FRAME_LIKE.test(l) || HEREDOC_END.test(l) ? '  ' + l : l).replace(TAG_LIKE, m => m + '\\')).join('\n');
+  return String(text).normalize('NFC').replace(LINE_BREAKS, '\n').replace(CONTROLS, m => (m.length > 2 && m.codePointAt(0) === 0x1f3f4 ? m : '')).split('\n').map((l) => {
+    // The line is tested before its escape and after it: the escape puts a
+    // backslash after a tag's bracket, so either form can be the one that
+    // starts like the marker (RS-S-q69shownform).
+    const marked = startsLikeEndMarker(l) || startsLikeEndMarker(l.replace(TAG_LIKE, m => m + '\\'));
+    return (FRAME_LIKE.test(l) || marked ? '  ' + l : l).replace(TAG_LIKE, m => m + '\\');
+  }).join('\n');
 }
 
 // visibleName shows an invisible character as the text <U+XXXX>, and that
@@ -2383,7 +2493,10 @@ function checkRepoRoot(dir, root, seen) {
 // Returns { text, summary } for the SessionStart hook.
 // notes: extra lines for Claude (warnings from the launcher's checks), kept
 // inside the size cap like the rest.
-function buildInjection(dir, { source = 'startup', now = Date.now(), session = '', worktree = '', marker = '', notes = [], since = null } = {}) {
+// `spare`: characters the caller adds to the same hook output (the context
+// watch's other notes); the whole then stays under the host's cap.
+function buildInjection(dir, { source = 'startup', now = Date.now(), session = '', worktree = '', marker = '', notes = [], since = null, spare = 0 } = {}) {
+  const keep = Number.isFinite(spare) && spare > 0 ? Math.min(Math.round(spare), 6000) : 0;
   const extra = (Array.isArray(notes) ? notes : []).filter(n => typeof n === 'string' && n).map(n => shortNote(n, 1200));
   const withNotes = (r) => (extra.length ? { ...r, text: [r.text, ...extra].join('\n') } : r);
   const cfg = loadConfig(dir);
@@ -2422,7 +2535,7 @@ function buildInjection(dir, { source = 'startup', now = Date.now(), session = '
   const body = framed(plainBody);
   const stamp = handoffStamp(raw);
   // The reserve covers the framing, a snapshot and the closing lines.
-  const room = Math.min(cfg.budgets.injectChars, CC_CONTEXT_CHARS - 500) - 1100;
+  const room = Math.min(cfg.budgets.injectChars, CC_CONTEXT_CHARS - 500) - 1100 - keep;
   let { text: shown, cut } = truncateAt(body, Math.max(room, 1000));
   const m = /^[0-9a-f]{8}$/.test(marker) ? marker : frameMarker();
   const cutNote = (n) => `[truncated: ${n} of ${body.length} chars shown, over budget.${omittedNote(body, n)} Full file: ${handoffFile}. Run the ${H.skill('memory-prune')} skill.]`;
@@ -2504,7 +2617,7 @@ function buildInjection(dir, { source = 'startup', now = Date.now(), session = '
   // Claude Code replaces hook context over its cap with a short preview, so
   // whatever the budgets say, the whole stays inside injectChars (8,500 by
   // default) and under the cap.
-  const limit = Math.min(cfg.budgets.injectChars, CC_CONTEXT_CHARS - 100);
+  const limit = Math.min(cfg.budgets.injectChars, CC_CONTEXT_CHARS - 100) - keep;
   const assemble = () => [...head, shown, ...(cut ? [cutNote(shown.length)] : []), endLine, ...rest.map(r => r.text)].join('\n');
   let text = assemble();
   // The handoff gives way first, down to 300 characters; a cut note added
@@ -2667,7 +2780,7 @@ function claimPreInvocationInput(dir, session, inputHash, now = Date.now()) {
 }
 
 module.exports = { addCommitDirs, MAX_COMMIT_DIRS, MAX_SWEPT, addMemoryRoot, plainStat, plainExists, shownName, linkedFiles,
-  checkRepoRoot, escapeTags, TAG_LIKE, SHOWN_TAG_LIKE, readPlain, handoffStamp, checkSinceFacts, coveredSteps, pruneNotes, AGENT,
+  checkRepoRoot, escapeTags, startsLikeEndMarker, endMarkerReadings, TAG_LIKE, SHOWN_TAG_LIKE, readPlain, handoffStamp, checkSinceFacts, coveredSteps, pruneNotes, AGENT,
   MARKER, HANDOFF, HANDOFF_PREV, PRECOMPACT, SNAPSHOTS, LOCK, PENDING, DEFAULTS, HISTORY, CHECKPOINT_SKILL, SKILL_RULE,
   cleanSession, shortSession, versionOf, withLock, updateState, sessionRecord, otherSessions, lastWriterOf,
   findVersionText, lineDiff, snapshotPath, writeSnapshot, listSnapshots, retryWin, splitDone, lockInfo,

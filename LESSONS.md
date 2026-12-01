@@ -14,6 +14,63 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
+## 2026-11-30: A handoff rewritten from its own printout grew a blank line on each write
+
+- What went wrong: a helper took `trailmark.js handoff`'s output, changed one line and wrote it back with `write-handoff`; each of four writes added a trailing blank line (62, 63, 64 lines), and the char count stayed over the 5,800 limit.
+- Why: the printout ends with a newline and the helper kept it, and `write-handoff` adds its own.
+- Rule going forward: a helper that rewrites the handoff from its printout trims trailing whitespace and ends with one newline; check the line count against the read before writing.
+- Status: open
+
+## 2026-11-30: A round's code fix and test went in through heredoc scripts, and the commit was denied twice
+
+- What went wrong: the round 3 fix to `agywatch.js` and its new test were written by node scripts sent in heredocs, which PLAYBOOK "Changing code" step 4 forbids for new code and tests. The commit that followed was denied twice by the lessons hook, because its `Lessons checked:` line sat inside a longer text before the call.
+- Why: the exact-pairs script habit for wording edits was carried over to code, and the lessons line was written as part of a paragraph after a compaction, without rereading step 2 of the lessons check.
+- Rule going forward: code and test edits go through the Edit or Write tool, even when they are small; after a compaction, reread PLAYBOOK's lessons check before the first gated call, and put the `Lessons checked:` line alone as the whole text before each gated call. The denial is a second sighting of the 2026-11-25 stored-as-thinking case, already in PLAYBOOK's lessons check step 2.
+- Status: open
+
+## 2026-11-30: Antigravity's CHECKPOINT rows are not all compactions, and the hook names another transcript
+
+- What went wrong: the first scan for Antigravity compactions counted every `type: "CHECKPOINT"` row. One was a "# Browser Session Checkpoint" with no token fields. The brief's "515,084 input tokens" for a compaction was input plus cache read (3,020 + 512,064): `input_tokens` is only the uncached part. The hook payload's `transcriptPath` names `transcript_full.jsonl`, not the `transcript.jsonl` the brief named; it has the same token rows (263 of 263 in conversation bf7caf16).
+- Why: the scan matched the row type the brief gave without listing what else that type holds, and it read a token field's meaning from its name.
+- Rule going forward: before code keys on a row type in a host's log, list every content prefix and field set seen under that type across all local logs, and match the one wanted by its prefix (COMPACT_PREFIX in `plugins/trailmark-antigravity/scripts/lib/agywatch.js`). A token field's meaning comes from the rows around a known event (here the drop from 513,702 to 39,760 tokens after step 677), not from its name.
+- Status: open
+
+## 2026-11-30: A handoff write run from the scratchpad looked in the wrong memory folder
+
+- What went wrong: a script that printed the handoff with one line changed ran `trailmark.js handoff` with the scratchpad as its working folder, so it read no handoff and refused ("old text not found once"). A later write, also run from the scratchpad, refused with "not set up for this repo". Nothing was written either time.
+- Why: `trailmark.js` finds the memory folder from its working folder, and both were started where the script file was.
+- Rule going forward: a helper that runs `trailmark.js` passes the repo as `cwd` (or runs from the repo), and a "not set up" refusal from a command meant for this repo is read as a wrong working folder first.
+- Status: open
+
+## 2026-11-30: The Edit tool wrote a line separator escape as the character itself, inside a regex literal
+
+- What went wrong: in Q94, a new test's pattern was written as a regex literal with the escapes for U+2028 and U+2029 in it. The file got the two characters themselves, and Node failed the file with "Invalid regular expression: missing /": in JavaScript a U+2028 ends the line even inside a regex literal. A count of the lines with non-ASCII characters (14 before, 15 after) pointed at it.
+- Why: INFERRED from the result, not traced in the tool: the Edit tool turned the `\u` escapes of its new text into the characters they name.
+- Rule going forward: a pattern or string that needs U+2028 or U+2029 builds them at run time (`new RegExp('[\\n' + String.fromCharCode(0x2028, 0x2029) + ']')`), and after any edit whose text holds a `\u` escape, count the file's non-ASCII lines against the count before. The same holds for a script written with the Write tool: build such characters from code points (`String.fromCodePoint`, `chr()`), never from `\u` escapes in its text.
+- Seen again 2026-11-30 (second sighting, Q94's F1 fix): a Python script written with the Write tool held `\uXXXX` escapes in a raw string; the file got the characters, and the script put eight invisible characters into `UNSEEN` in each `store.js`. `node --check` passed; the non-ASCII line count (3 to 4) found it. So the Write tool does this too, and a `\u{...}` escape was kept as written. PLAYBOOK "Writing code and docs" step 22 already says this for text sent through Edit or Write; it was not followed for a script's own text, and the step could name scripts (`chr()`, `String.fromCodePoint`) when it is next edited.
+- Status: open
+
+## 2026-11-30: A shared file's third copy was missed
+
+- What went wrong: Q94's code edits went into `plugins/trailmark` and `plugins/trailmark-codex`, as `CLAUDE.md` "Conventions" names them, and not into `plugins/trailmark-antigravity`, the third copy since PR #160. CI's `cmp` list in `.github/workflows/tests.yml` names all three; reading it found the gap before any test run, and the Antigravity edits were made by hand and diffed against the Codex ones.
+- Why: the copies were taken from the instruction file's wording, which predates the third copy, and not from the list the check runs.
+- Rule going forward: before editing a file of a plugin copy, list its copies with `git ls-files '*/<file name>'`, not from a sentence that names them. The `for f in` loop in `tests.yml` names only the files that must match byte for byte, so it misses a file that differs per copy (here `memory.js` and `lib/store.js`; the docs reviewer of round 1 pointed this out). `CLAUDE.md`'s wording is the user's to change.
+- Status: open
+
+## 2026-11-30: The shared notes folder a task started from was gone
+
+- What went wrong: Q94's brief named its scope notes at `side-session-notes/local_5685aa10-d282-45b6-80a0-1abe13b0cf77/q94/q94-start.md` in the app's data folder. At 00:06 on 2026-11-30 that whole folder was gone, with the plans of earlier tasks in it, and not in the Recycle Bin. 603 files were rebuilt into `E:/DevTemp/q94-recovered-notes` by replaying the Write and Edit calls of the session transcripts in time order; files that runs made (test outputs) could not be rebuilt.
+- Why: NOT proven. The session that owned the folder shows it was archived and then unarchived near 23:58 on 2026-11-29 (INFERRED: that cleared its notes).
+- Rule going forward: notes another session will start from (a brief's scope notes, a plan) are kept in a folder outside the app's session data as well (`E:/DevTemp/<task>-notes`), and a brief that names a notes file is checked for it before the work starts.
+- Status: open
+
+## 2026-11-30: One push that deleted eleven branches was refused with GH013
+
+- What went wrong: one `git push origin --delete` of 11 merged branches was refused with GH013 "Repository rule violations" for every ref, though both rulesets target only `~DEFAULT_BRANCH` and the rules API listed none for those branches. One ref per push then went through (11 deleted, 00:01 to 00:03). The output filter had dropped GH013's reason lines (from Q94's scope notes, session b1005aa2's report; not re-run here).
+- Why: INFERRED, not confirmed: a limit on how many refs one push may change (a push of 2 refs on 2026-11-27 went through).
+- Rule going forward: delete remote branches one ref per push, and keep a refused push's full output.
+- Status: open
+
 ## 2026-11-29: The Write and Edit tools turned a line separator escape into the character
 
 - What went wrong: twice in the per-tool installer work, the escape for U+2028 typed into the Edit or Write tool's text was saved as the character itself. In `tools/install-check.js` it sat inside a regex literal, which broke it ("Invalid regular expression: missing /"). In a script that inserted a test into the three `handoff-checks.test.js` files, it landed in the tests as the character. Escapes for \n and U+0007 in the same text stayed as typed.
@@ -203,6 +260,7 @@ Format:
 - What went wrong: in the Q85 session (64b5dcb7) the lessons line, written as visible reply text with a paragraph around it before a Bash call, reached the transcript only as a `thinking` block that paraphrased it without the words "Lessons checked:" (175 characters at 19:23:42Z). A retry with a short paragraph and a one-line line went the same way (189 characters at 19:24:46Z). The session that had Q85 before could make no Edit for the same reason (from the supervisor's brief for Q85, not re-checked here). The times are the transcript records' own timestamps (UTC), and the lengths come from a read-only script over that transcript.
 - Why: NOT proven. Text of several sentences before a tool call was stored as a paraphrase in a `thinking` block; short status lines without the phrase were kept as `text`. The lessons hook reads only `text` blocks.
 - Rule going forward: before an Edit, Write, commit or push, write the single line `Lessons checked: <names>` as the whole text before the call, with no paragraph around it, and read the transcript once (a `text` block that starts with it) before the first Edit. The one-line form was stored as `text` here (19:26:25Z), and every Edit after it went through.
+- Seen again 2026-11-30 (from Q94's scope notes, session b1005aa2's report; not re-run here): a lessons line after a paragraph was denied before a push; the line alone passed. The PLAYBOOK step stands.
 - Status: promoted to PLAYBOOK ("The lessons check" step 2)
 
 ## 2026-11-25: A check listed the characters a copy can lose, and each review found more
@@ -333,6 +391,7 @@ Format:
 - Rule going forward: a time in a status, a note or a heading comes from `date` (or a tool's own timestamp) read in the same step. A time taken from someone else's report says whose clock it is.
 - Seen again 2026-11-25 (third sighting, Q70): two status messages to the supervisor were headed 16:41 and 17:00 and arrived at 16:35 and 16:54 by the supervisor's `Get-Date`, and two headings of the plan notes were estimates too. The supervisor pointed it out. The steps that wrote them ran no `date`. Its `PLAYBOOK.md` step waits for Q78, as the second sighting says.
 - Seen again 2026-11-25 (fourth sighting, Q77): a message to the supervisor said its facts were "read 20:20 to 20:22". By `date`, the tier check ended at 20:20:05 and the last fact was read by 20:20:50; the end time was an estimate. The session caught it on the next `date`. This line first said the supervisor had the correction, which went out only by 21:12:47, after the verify reviewer found no such message.
+- Seen again 2026-11-26 04:27Z (fifth sighting, Q78, from its plan notes): the supervisor asked about a run "61 min" into a step; the run was 15 minutes old and the step 2 minutes in (CONFIRMED by that session against `date -u` and the API's own timestamps). The supervisor's figure was one hour off (INFERRED: it used UTC-6; the machine is UTC-5). One call settled it. PLAYBOOK "At each milestone" step 7 holds the rule since PR #158.
 - Status: promoted to PLAYBOOK ("At each milestone" step 7)
 
 ## 2026-11-24: A rule about a guard's input was written, then applied to one line
@@ -1135,6 +1194,7 @@ Format:
 - What went wrong: in RS-T-launchover, the session rewrote the handoff three times by piping `trailmark.js handoff` output through a script that stripped the version line and front matter and replaced one line. Each write kept the output's trailing newline, and the saved handoff grew by one blank line per write (62, 63, 64 lines; CONFIRMED by that session with `cat -A` on the tail, not re-run here).
 - Why: the script did not normalize the end of the text, and the line count in the `handoff saved:` message was not compared with the one before.
 - Rule going forward: a script that rebuilds the handoff from `handoff` output trims trailing whitespace and ends with one newline, and the line count printed after each write is compared with the last one.
+- Seen again 2026-11-27 and 2026-11-30 (second and third sightings): on 2026-11-27 `handoff.md` ended in a run of blank lines (lines 48 to 61 empty, by Read in Q89's session; not re-run here). On 2026-11-30, in Q94, a write of `handoff` output with its version line cut went from 51 to 52 lines with no line added. The cause was not traced either time (HYPOTHESIZED: the saved output kept its trailing blank lines). Seen three times, so it is due for a PLAYBOOK step in a PR of its own.
 - Status: open
 
 ## 2026-11-17: Handoff texts went in through heredocs against the promoted rule

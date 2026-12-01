@@ -1,28 +1,124 @@
+<div align="center">
+
+<img src="plugins/trailmark/.claude-plugin/icon.png" alt="Trailmark icon" width="96" height="96">
+
 # Trailmark
 
+**Shared per-project memory for Claude Code, Codex, and Antigravity. Sessions and worktrees share one version-checked handoff without stepping on each other, and checkpoints keep state current across restarts and compactions (see [Host differences](#host-differences)).**
+
 [![tests](https://github.com/cptjamestiberiouskirk-pixel/trailmark/actions/workflows/tests.yml/badge.svg)](https://github.com/cptjamestiberiouskirk-pixel/trailmark/actions/workflows/tests.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Claude Code](https://img.shields.io/badge/Agent-Claude_Code-D97757)](plugins/trailmark/README.md)
+[![Codex](https://img.shields.io/badge/Agent-Codex-10A37F)](plugins/trailmark-codex/README.md)
+[![Antigravity](https://img.shields.io/badge/Agent-Antigravity-4285F4)](plugins/trailmark-antigravity/README.md)
 
-A per-project memory for Claude Code, Codex and Antigravity. Each repo gets a short handoff note on where the work stands and what to do next, and every new session starts from it.
+[Why](#why) | [Features](#features) | [Architecture](#architecture) | [What you need](#what-you-need) | [Install](#install) | [Quick start](#quick-start) | [Host differences](#host-differences) | [Documentation](#documentation)
 
-![A new session's view: the handoff from the last session, then the commits made since it was written, with the next step one of them may already cover](plugins/trailmark/docs/session-start.png)
+</div>
 
 ## Why
 
-A new Claude Code session starts cold. After a `/clear` or a compaction you explain the project again, or Claude rereads the code and sometimes redoes a fix that was already committed. Claude Code's own memory keeps stable facts about a project. Trailmark adds the part that changes from one session to the next: what was just done, what comes next, the decisions behind it and the questions still open.
+A new Claude Code, Codex or Antigravity session starts cold. After a `/clear`, a restart or a compaction you explain the project again, or the agent rereads the code and sometimes redoes a fix that was already committed. And when you run more than one session or agent in the same repo at once, one agent has no safe way to see what the other just changed without overwriting its notes.
 
-Claude updates the note at milestones (a commit, a merged PR, a subagent's result, before a compaction), and Trailmark hands it to the next session within a fixed size budget. It checks the note against git first, so a session sees the commits made since the note was written.
+Claude Code's own memory keeps stable facts about a project. Trailmark adds the live state register that changes from session to session: what was just done, what comes next, the decisions behind it and the questions still open. Hooks remind the agent to update the note at milestones and before reboots (and before auto-compaction in Claude Code), version and line guards keep parallel sessions from clobbering each other, and every session starts with the note checked against recent git commits.
 
 ## Features
 
-- A handoff in every new session, kept under 8,500 characters so it fits inside Claude Code's 10,000-character hook limit. A cut note says which sections were left out.
-- Commits made since the handoff are listed, with any next step they may already cover.
-- Reminders to checkpoint after commits and PR merges (in Claude Code, after subagent results too), and a git-state snapshot before each compaction.
-- A request to checkpoint as the session nears auto-compaction, so the note is current before Claude Code summarizes the session (Claude Code only).
-- Version-checked writes, so parallel sessions and worktrees can't overwrite each other's notes.
-- One shared note for Claude Code, Codex and Antigravity in the same repo; its `Updated:` line names the agent that wrote it last.
-- Opt-in per repo. Nothing happens in a repo until you set it up there.
+Each screen below marks which hosts support each part. [Host differences](#host-differences) has the full table.
 
-Trailmark runs no background model and makes no network requests, and there's no telemetry. Each hook starts a small launcher: it runs git with hardened settings to look up commits and status, and writes only a few files of its own. The part that writes runs under Node's permission model, which lets it write only in the repo's memory folder and start no programs. [SECURITY.md](SECURITY.md) has the full model and its limits.
+### 1. Several agents and worktrees share one note safely
+
+<div align="center">
+  <img src="docs/screen-1-collaboration.png" alt="One shared handoff.md across Claude Code, Codex, and Antigravity, peer awareness for sessions active in the last 3 hours, and two refused writes: exit code 3 for a stale base version and exit code 4 for dropping another session's lines" width="880">
+  <p><em>One note for every agent and linked worktree. A write based on an older version is refused with exit code 3, and a write that drops another session's lines is refused with exit code 4.</em></p>
+</div>
+
+- **One `handoff.md` per repo:** Claude Code, Codex, and Antigravity read and write the same file in `~/.claude/projects/<project>/memory/`, and so do the repo's linked git worktrees (worktrees of a bare repo each get their own). Its `Updated:` line records the branch, `HEAD`, worktree folder when outside the main checkout, short session ID and agent of the last write.
+- **Peer and resume awareness:** A fresh session is told which other sessions were active in the repo in the last 3 hours. When you resume a session after another session updated `handoff.md`, Trailmark tells the resumed session who wrote it and asks it to re-read the note before acting.
+- **Version check (exit code 3):** `handoff` prints a 12-hex SHA-256 version, and every write must pass `--base=<version>`. If another session wrote in between, `write-handoff` refuses with exit code 3 and prints the other session's `+` / `-` changes plus the current text so the writer merges instead of overwriting.
+- **Per-session line guard (exit code 4):** Even on the latest version, a write that drops lines added by another session seen since this one started is refused with exit code 4, listing each missing line behind its writer's session ID until kept or marked `[done]` (`--drop-others` archives them first when you ask for it). Shared files are updated atomically under `.jbmem.lock` (with lock age capped by the monotonic clock if the system clock moves).
+
+### 2. Context-window awareness and compaction recovery
+
+<div align="center">
+  <img src="docs/screen-2-compaction.png" alt="Context watch checkpoint prompts at 85, 90 and 95 percent of auto-compaction, PreCompact git snapshot, and post-compaction SessionStart re-injection of handoff, commits and snapshot" width="880">
+  <p><em>Claude Code asks for a checkpoint before auto-compaction summarizes the session, saves a git snapshot on PreCompact, and brings both back right after compaction.</em></p>
+</div>
+
+- **Context watch before auto-compaction (Claude Code and Antigravity):** In Claude Code, after each tool call and prompt, Trailmark estimates context tokens from the session's transcript (exiting immediately with no git call below 80% of the compaction point) and asks Claude to run `/trailmark:checkpoint` at 85%, 90% and 95% of auto-compaction. In Antigravity, `PreInvocation` reads the conversation's transcript before each model call and asks at the same steps of the model's compaction point, for models whose point is known (see the [Antigravity README](plugins/trailmark-antigravity/README.md)). `"contextWatch": {"on": false}` in `.jbmem.json` turns off the checkpoint requests; in Antigravity the hand-back after a compaction stays.
+- **Snapshot before compaction (Claude Code and Codex):** The `PreCompact` hook writes the branch, `HEAD` and uncommitted tracked file status (with repo-defined git filters turned off) to `snapshots/<session>.md`.
+- **Automatic re-injection after compaction:** In Claude Code, `SessionStart` fires right after compaction and re-injects the budget-capped `handoff.md`, commits on `HEAD` since the handoff's `HEAD`, and that session's own compaction snapshot. The Codex desktop app runs the same hook after compaction, though whether the text reaches the compacted chat has not been checked yet. Antigravity has no compaction hook: its context watch hands the handoff back once, with the commits since its `HEAD`, when no more than two model calls have run since a compaction, with no snapshot.
+- **Session-scoped transcript recovery:** `transcript --since=checkpoint --tail --session=<id>` reads this session's own transcript since its own last checkpoint, and warns if it cannot find that file and has to fall back to the newest transcript in the folder.
+
+### 3. Cold-start git reconciliation, shell-traced commits and pause watch
+
+<div align="center">
+  <img src="docs/screen-3-session-and-watches.png" alt="SessionStart listing commits made since the handoff and matching them to next steps, shell-aware commit logging with reflog sweep, and pause watch matching reboot prompts while ignoring server restarts" width="880">
+  <p><em>Commits made since the handoff are checked against its next steps so the agent verifies them before redoing work, and prompts about rebooting or closing ask for a checkpoint before you leave.</em></p>
+</div>
+
+- **Commits since the last handoff:** Session start lists the newest 10 commits on `HEAD` since the handoff's recorded `HEAD`, and names any next-step item sharing two or more words with one of them, so the agent checks before redoing finished work.
+- **Shell-aware commit tracking and reflog sweep:** Hooks parse Bash and PowerShell commands (`cd`, `pushd`, `Set-Location`, `git -C`, subshells, heredocs and inline scripts) to log each commit in the repo it ran in, throttle checkpoint reminders after commits and `gh pr merge` (plus subagent completion in Claude Code; queued for the next `PreInvocation` in Antigravity), and sweep the reflog at checkpoints and resumes to catch unhooked commits as `(found later)`.
+- **Pause, reboot and shutdown watch:** Prompts like `"pause for reboot"`, `"shutting down for the night"` or `"commit this, then I'll restart my pc"` ask the agent to checkpoint before the turn ends, while `"restart the server"`, `"don't reboot"`, `"I rebooted"` and quoted or backticked text do not match. Raw prompt text never enters the sandboxed hook.
+
+### 4. Archiving finished work and `node --permission` security
+
+<div align="center">
+  <img src="docs/screen-4-lifecycle-and-security.png" alt="Auto-archiving done items verbatim to archive, park and recall search, budget output, Node permission model grants, and hardened git settings" width="880">
+  <p><em>Finished items move out of the token budget into daily archives automatically, while every write runs under Node's permission model with no network access.</em></p>
+</div>
+
+- **Hard size budgets with transparent cuts:** `handoff.md` targets 120 lines / 7,000 characters and the `SessionStart` injection stays under 8,500 characters (inside Claude Code's 10,000-character hook limit and Codex/Antigravity's 9,000-character inline caps). If the note runs long, the cut line lists the omitted section headings and the full file path.
+- **Archive, park, recall and undo:** Saving a handoff moves `- [done] ...` items verbatim to `archive/<YYYY-MM-DD>.md` (never injected, zero per-session token cost). `park` saves side ideas to `parked/` (only the count loads at start), `recall` searches the handoff, archives, parked ideas and 90-day event logs, `memory-prune` trims stale entries, and `undo-handoff` restores `handoff.prev.md` (only for the session that wrote the current version, while keeping the last 20 copies in `archive/handoff-history/`).
+- **Sandboxed writes and hardened git:** Nothing happens in a repo until you opt in there. Trailmark runs no background model, makes no network requests and sends no telemetry. `scripts/trailmark.js` runs git by full path without a shell (`--no-optional-locks`, repo hooks/filters/transports/pagers/signing off, network-share `.git` paths refused), frames injected text between random per-session markers, and runs the writer under `node --permission` so it can write only in `~/.claude/projects/<project>/memory/` and start no programs. [SECURITY.md](SECURITY.md) has the full model and its limits.
+
+## Architecture
+
+```mermaid
+flowchart TD
+    Start["Session start: SessionStart hook"]
+    Inject["Session-start note: handoff.md, commits on HEAD since the handoff's HEAD, sessions active in the last 3 hours, compaction snapshot"]
+    Work["Agent works in the repo"]
+    Hooks["Hooks: commit and gh pr merge logging, pause watch, context watch (Claude Code, Antigravity), PreCompact snapshot (Claude Code and Codex)"]
+    Skill["Skill: checkpoint or session-end"]
+    Writer["Sandboxed writer: node --permission scripts/memory.js"]
+    Lock["Take .jbmem.lock"]
+    Base{"Is --base the current version?"}
+    Lines{"Are other sessions' lines all kept?"}
+    Exit3["Exit 3: print the other session's changes and the current text"]
+    Exit4["Exit 4: list each missing line and the session that wrote it"]
+    Save["Save handoff.md, move [done] items to archive/, log (found later) commits"]
+    Mem[("Memory folder: ~/.claude/projects/.../memory/")]
+
+    Start --> Inject --> Work
+    Work --> Hooks
+    Hooks -->|"logs and snapshots"| Mem
+    Hooks -->|"checkpoint reminder"| Skill
+    Work --> Skill
+    Skill --> Writer --> Lock --> Base
+    Base -->|"no"| Exit3
+    Exit3 -->|"merge and retry"| Skill
+    Base -->|"yes"| Lines
+    Lines -->|"no"| Exit4
+    Exit4 -->|"keep the lines or mark them [done]"| Skill
+    Lines -->|"yes"| Save --> Mem
+    Mem -->|"next session, /clear, resume or compaction"| Start
+```
+
+The diagram follows one session in any of the three hosts. [Host differences](#host-differences) lists which hooks each host has.
+
+**Session start.** The `SessionStart` hook injects `handoff.md` framed between random per-session markers as notes from earlier sessions, keeping the whole injection under 8,500 characters. After the handoff come the newest 10 commits on `HEAD` since the `HEAD` the handoff recorded (with any next step one of them may already cover) and the other sessions active in the repo in the last 3 hours. After a compaction in Claude Code it adds that session's own `PreCompact` snapshot. A resumed session gets one line with the handoff's age instead of the whole note, and a request to re-read it when another session wrote it in the meantime.
+
+**While the agent works.** Before and after each shell command that commits, the hooks record where it started and read the Bash or PowerShell text (`cd`, `pushd`, `Set-Location`, `git -C`, subshells, heredocs, inline scripts) so each commit is logged from the folder it ran in. After a commit or a `gh pr merge` (and a subagent result in Claude Code), the agent is reminded to checkpoint, at most once in 20 minutes and only when its last checkpoint is over 3 minutes old. Antigravity queues that reminder and shows it on the next `PreInvocation`. The pause watch asks for a checkpoint when a prompt says you are about to reboot, shut down or close the session. In Claude Code the context watch asks at 85%, 90% and 95% of the auto-compaction point, and in Claude Code and Codex the `PreCompact` hook saves the branch, `HEAD` and changed tracked files to `snapshots/<session>.md`.
+
+**Checkpoint.** The `checkpoint` and `session-end` skills read the handoff with its version (the first 12 hex digits of its SHA-256), have the agent rewrite it, and pass the new text to the writer with `--base=<version>`. The writer takes `.jbmem.lock` and checks two things before it saves:
+
+- If another session wrote since that version, it exits with code 3 and prints that session's `+` / `-` changes and the current text. The agent merges and writes again with the new version.
+- If the text leaves out a line added by another session seen since this one started, it exits with code 4 and lists each missing line behind its writer's session ID. The agent puts the line back or marks it `- [done]`. `--drop-others`, used only when you say those lines can go, copies them to the archive and writes anyway.
+
+A saved write moves `[done]` items verbatim to `archive/<YYYY-MM-DD>.md`, keeps the version it replaced as `handoff.prev.md` and in `archive/handoff-history/` (the last 20), and logs as `(found later)` any commit in the session's folders that a reflog sweep finds and no hook logged.
+
+**Launcher and writer.** Every hook and skill command enters through the copy's launcher, `scripts/trailmark.js`, which runs outside the sandbox. It finds the repo's memory folder and runs git by full path without a shell, with repo-controlled hooks, filters, transports, pagers and signing programs turned off. Writes to the memory folder (`scripts/memory.js` for checkpoints, archives and parked ideas; `scripts/hook-*.js` for snapshots, logs and reminders) run under `node --permission`. That lets them write only in `~/.claude/projects/<project>/memory/`, with child processes, worker threads, native addons and WASI turned off.
 
 ## What you need
 
@@ -35,17 +131,30 @@ Install these yourself first. The installers check for them and stop or warn, as
 | Claude Code 2.1.304 or later | The Claude Code plugin | Windows, macOS and Linux | When it installs for Claude Code: stops without the `claude` command, and warns on an older version |
 | The ChatGPT desktop app with Codex mode | The Codex copy | Tested with the app on Windows. With the app on macOS and Linux it is untested, though CI runs the copy's own tests on all three | Doesn't check |
 | The Codex CLI (`codex`) | The Codex copy, to add its marketplace | | With `--codex` (`-Codex`): warns and leaves that step out |
-| Antigravity IDE or the Antigravity CLI (`agy`) | The Antigravity copy | The installer runs `agy plugin install` for it | When it installs for Antigravity: stops without the `agy` command |
+| Antigravity (the IDE or the `agy` CLI) | The Antigravity copy | The installer runs `agy plugin install` for it; by hand, `agy plugin install ./plugins/trailmark-antigravity`, run from the release folder, installs it | When it installs for Antigravity: stops without the `agy` command |
 | bash | `install.sh` on macOS and Linux | It uses `getent` and `getfacl` for its permission checks when they are there. Neither is required | Can't run without it |
 | PowerShell 7 (`pwsh`) | On Windows, the typed commands for `install.ps1` and the optional scripts in `tools/windows` | Not part of Windows: `winget install --id Microsoft.PowerShell --source winget` installs it next to Windows PowerShell 5.1, which stays. Every `pwsh` command in these docs needs it. Double-clicking `install.cmd` needs nothing extra, since it starts the built-in Windows PowerShell 5.1. The optional watchdog needs 5.1, so its commands use `powershell.exe` | Doesn't check which PowerShell runs it |
 
 Trailmark itself needs nothing else: no WSL, no Windows Sandbox and no other package. Its skills run their commands in the shell Claude Code, Codex or Antigravity already uses.
 
-**The sandbox.** In these docs "the sandbox" means Node's permission model (`node --permission`), a part of Node.js itself. It is not the Windows Sandbox feature, and there is nothing to install or turn on for it. It works the same on Windows, macOS and Linux, and CI runs the sandbox check on all three with Node 22, 24 and 26. The installer runs that check on your machine for each copy it installs (`node plugins/trailmark/scripts/trailmark.js --sandbox-check` is the Claude Code plugin's; the Codex and Antigravity copies have the same one) and stops if it fails. Codex has a sandbox of its own that decides where the agent may write; the docs call that one "Codex's sandbox". Antigravity also has a terminal sandbox that asks for approval before commands write outside the workspace.
+<details>
+<summary><strong>About "the sandbox" (Node permission model vs host sandboxes)</strong></summary>
+
+In these docs "the sandbox" means Node's permission model (`node --permission`), a part of Node.js itself. It is not the Windows Sandbox feature, and there is nothing to install or turn on for it. It works the same on Windows, macOS and Linux, and CI runs the sandbox check on all three with Node 22, 24 and 26. The installer runs that check on your machine for each copy it installs (`node plugins/trailmark/scripts/trailmark.js --sandbox-check` is the Claude Code plugin's; the Codex and Antigravity copies have the same one) and stops if it fails.
+
+Codex has a sandbox of its own that decides where the agent may write; the docs call that one "Codex's sandbox". Antigravity also has a terminal sandbox that asks for approval before commands write outside the workspace.
 
 Installed straight from GitHub, no installer runs. `/trailmark:memory-setup` then checks Node and runs the sandbox check when you set up a repo, and session start warns about a Node that is too old.
 
+</details>
+
 ## Install
+
+| Host | Source | Install command | Guide |
+|---|---|---|---|
+| **Claude Code** | GitHub marketplace or release zip | `claude plugin marketplace add cptjamestiberiouskirk-pixel/trailmark` then `claude plugin install trailmark@trailmark` | [Below](#claude-code), [MANUAL.md](MANUAL.md) section 3 |
+| **Codex** | Downloaded release zip | `codex plugin marketplace add <release folder>` then install in the ChatGPT app (or `codex plugin add`) | [Below](#codex), [MANUAL.md](MANUAL.md) section 8 |
+| **Antigravity** | Downloaded release zip | `agy plugin install ./plugins/trailmark-antigravity` from the release folder | [Below](#antigravity), [MANUAL.md](MANUAL.md) section 17 |
 
 ### With the installer
 
@@ -80,7 +189,7 @@ Part of the install happens in the app, so there is no single command for it.
    codex plugin marketplace add <release folder>
    ```
 
-3. Restart the ChatGPT desktop app, open Plugins, choose the `trailmark-codex` marketplace and install `trailmark-codex`. Review and trust its hooks when the app asks. `codex plugin add trailmark-codex@trailmark-codex` installs it from the command line instead (MANUAL.md section 8).
+3. Restart the ChatGPT desktop app, open Plugins, choose the `trailmark-codex` marketplace and install `trailmark-codex`. Review and trust its hooks when the app asks (or under Settings, Hooks configuration, when it does not ask). `codex plugin add trailmark-codex@trailmark-codex` installs it from the command line instead ([MANUAL.md](MANUAL.md), section 8).
 4. On Windows, set `NoDefaultCurrentDirectoryInExePath` ([MANUAL.md](MANUAL.md), section 9) and restart the app once more.
 
 The [Codex copy's README](plugins/trailmark-codex/README.md) and [MANUAL.md](MANUAL.md), section 8, have every step in full, with what has and hasn't been tested.
@@ -100,7 +209,12 @@ The [Antigravity copy's README](plugins/trailmark-antigravity/README.md) and [MA
 
 ### Moving from jb-memory
 
-Coming from jb-memory, Trailmark's name before 0.5.0? Run `node tools/migrate-from-jb-memory.js --dry-run` from the release folder (or `migrate-from-jb-memory.cmd --dry-run` on Windows) to see the plan, then run it without `--dry-run` instead of the installer. It removes jb-memory, installs Trailmark and leaves your notes where they are. [MANUAL.md](MANUAL.md), section 15, has the details, with the steps left for you in the ChatGPT app when jb-memory-codex is installed.
+<details>
+<summary><strong>Upgrading from jb-memory (Trailmark's name before 0.5.0)</strong></summary>
+
+Run `node tools/migrate-from-jb-memory.js --dry-run` from the release folder (or `migrate-from-jb-memory.cmd --dry-run` on Windows) to see the plan, then run it without `--dry-run` instead of the installer. It removes jb-memory, installs Trailmark and leaves your notes where they are. [MANUAL.md](MANUAL.md), section 15, has the details, with the steps left for you in the ChatGPT app when jb-memory-codex is installed.
+
+</details>
 
 ### Updating and uninstalling
 
@@ -108,55 +222,92 @@ Coming from jb-memory, Trailmark's name before 0.5.0? Run `node tools/migrate-fr
 
 ## Quick start
 
-In Claude Code:
+| Step | Claude Code | Codex | Antigravity |
+|---|---|---|---|
+| **1. Set up a repo** | `/trailmark:memory-setup` | `/trailmark:memory-setup` in Claude Code, or run `init` in a terminal ([MANUAL.md](MANUAL.md), section 8, step 6) | `/trailmark:memory-setup` in Claude Code, or run `init --force` with `JBMEM_ANTIGRAVITY_INIT=1` ([MANUAL.md](MANUAL.md), section 17) |
+| **2. Verify session start** | A new session shows `[trailmark] handoff ..., sandbox on` | In a new chat, ask the agent to run `tm-memory-setup` (Codex shows `[trailmark]` only for a warning) | In a new conversation, run `/tm-memory-setup` |
+| **3. Save a checkpoint** | `/trailmark:checkpoint` | Ask the agent to run `tm-checkpoint`, and approve its write outside the workspace | `/tm-checkpoint`, and approve the terminal sandbox prompt |
+| **4. Wrap up a session** | `/trailmark:session-end` | Ask the agent to run `tm-session-end` | `/tm-session-end` |
+
+<details>
+<summary><strong>Steps for each tool</strong></summary>
+
+**In Claude Code:**
 
 1. Open Claude Code in a repo and run `/trailmark:memory-setup`.
 2. Start a new session. Look for a status line like `[trailmark] handoff 2 h old, ~900 tokens injected, sandbox on`.
 3. Work as usual. Run `/trailmark:checkpoint` whenever you want the note brought up to date, and `/trailmark:session-end` before you stop.
 
-In Codex:
+**In Codex:**
 
 1. Set the repo up. If you also use Claude Code in it, run `/trailmark:memory-setup` there. For a repo you use only from Codex, run the `init` command in [MANUAL.md](MANUAL.md), section 8, step 6, yourself in a terminal.
 2. Start a new Codex chat in the repo and ask the agent to run the `tm-memory-setup` skill. It runs the sandbox check and confirms the chat got the handoff. Codex shows a `[trailmark]` message only when there is a warning, so don't wait for a status line.
 3. Work as usual. Ask the agent to run `tm-checkpoint` whenever you want the note brought up to date, and `tm-session-end` before you stop. Codex asks you to approve each checkpoint's write, since the note lives outside the workspace. Parking an idea, a note and a search ask too: each first saves its text in a file there.
 
-In Antigravity:
+**In Antigravity:**
 
 1. Set the repo up. If you also use Claude Code in it, run `/trailmark:memory-setup` there. For a repo you use only from Antigravity, run `init --force` with `JBMEM_ANTIGRAVITY_INIT=1` in a terminal ([MANUAL.md](MANUAL.md), section 17).
 2. Start a new Antigravity conversation in the repo and run `/tm-memory-setup`. It runs the sandbox check and confirms the session-start note arrived.
-3. Work as usual. Run `/tm-checkpoint` whenever you want the note brought up to date, and `/tm-session-end` before you stop. Antigravity's terminal sandbox asks for non-workspace file access approval on writes to the shared memory folder.
+3. Work as usual. Run `/tm-checkpoint` whenever you want the note brought up to date, and `/tm-session-end` before you stop. Each write to the shared memory folder is outside the workspace, so Antigravity's terminal sandbox asks you to approve it.
 
-## Codex
+</details>
 
-The `trailmark-codex` copy brings the same handoff to Codex. In a repo you use from both, either agent can pick up where the other stopped. What differs from the Claude Code plugin:
+### Day-to-day skills
 
-- Its skills are named `tm-checkpoint`, `tm-session-end`, `tm-park`, `tm-recall`, `tm-memory-prune` and `tm-memory-setup`, and you ask the agent to run them.
-- It has no reminder after a subagent's result and no request to checkpoint as the context fills up.
-- Each checkpoint's write needs your approval, unless you make the memory folder a writable root.
+Most of the work happens in hooks. These are the skills you call, under each host's name:
 
-[Its README](plugins/trailmark-codex/README.md) lists every difference and what has been tested.
+| Skill | Claude Code | Codex (ask the agent) | Antigravity | What it does |
+|---|---|---|---|---|
+| Checkpoint | `/trailmark:checkpoint` | `tm-checkpoint` | `/tm-checkpoint` | Rewrites `handoff.md` from the version it read. Finished `[done]` items move verbatim to the day's archive, and commits no hook logged are added to `notes/` as `(found later)` |
+| Session end | `/trailmark:session-end` | `tm-session-end` | `/tm-session-end` | Recovers what the checkpoints missed, shows you the final note to approve, archives finished items and reports memory size |
+| Park | `/trailmark:park` | `tm-park` | `/tm-park` | Saves a side idea to `parked/`. Only the count loads at session start |
+| Recall | `/trailmark:recall` | `tm-recall` | `/tm-recall` | Searches the handoff, archives, parked ideas and the 90-day log, checks the size budget, and undoes the last checkpoint when this session wrote it |
+| Memory prune | `/trailmark:memory-prune` | `tm-memory-prune` | `/tm-memory-prune` | Finds stale, duplicate or finished entries and proposes archiving or deleting them, or moving a stable rule into `.claude/rules`, `.agents/rules` or `AGENTS.md` (only with your approval) |
+| Memory setup | `/trailmark:memory-setup` | `tm-memory-setup` | `/tm-memory-setup` | In Claude Code, turns Trailmark on for the repo. In all three, runs the sandbox check and confirms the hooks work |
 
-## Antigravity
+In Claude Code, type the full `/trailmark:` name: Claude Code's own `/rewind` also answers to `checkpoint`. Codex and Antigravity ask you to approve each write to the memory folder, since it is outside the workspace (unless the folder is configured as a `writable_roots` entry in Codex).
 
-The `trailmark-antigravity` copy brings the same handoff to Antigravity, sharing `~/.claude/projects/<project>/memory/` with Claude Code and Codex. What differs from the Claude Code plugin:
+### Working across agents and worktrees
 
-- Its skills are named `tm-checkpoint`, `tm-session-end`, `tm-park`, `tm-recall`, `tm-memory-prune` and `tm-memory-setup` (available as `/tm-...`).
-- There is no `PreCompact` hook and no context watch; `PostToolUse` milestone reminders are queued in the memory folder and injected on the next `PreInvocation` model call.
-- Trailmark has no MCP server, so the plugin ships no `mcp_config.json`.
-- Writes to the shared memory folder need Antigravity terminal sandbox approval (`BypassSandbox`).
+Claude Code, Codex and Antigravity sessions in one repo all use the same memory folder, so you can switch agents in the middle of a task or run several at once.
 
-[Its README](plugins/trailmark-antigravity/README.md) lists every difference in detail.
+- **One folder per repo.** The folder is found from the repo's shared `.git` (`git rev-parse --git-common-dir`), so the main checkout and every linked worktree use the same `handoff.md`. A separate clone gets its own folder, and so does each worktree of a bare repo.
+- **Who wrote last.** The `Updated:` line names the branch, `HEAD`, the worktree folder when it isn't the main checkout, the short session ID and the agent (`by Claude Code`, `by Codex` or `by Antigravity`).
+- **At start.** Each new session lists the other sessions active in the repo in the last 3 hours, and the commits on its own `HEAD` since the handoff's `HEAD`. If that `HEAD` is on another branch or isn't in this checkout, the note says so.
+- **When two sessions write.** The first write is saved. The second gets exit code 3 with the first one's changes and the current text, merges, and writes again on the new version. A write that leaves out lines added by another session seen since this one started gets exit code 4 and has to keep them, mark them `[done]`, or have you approve `--drop-others`. A refused write saves nothing, and each refusal goes in the day's log in `notes/` (unless `"notes": false` turns the log off).
+- **On resume.** When another session has written the handoff since a resumed session last saw it, the resumed session is told who wrote it and asked to re-read it with `recall` before acting. Commits made in its folders in the meantime that no hook logged are found in the reflog and logged as `(found later)`. Claude Code and Codex report a resume to the hook; whether Antigravity does has not been checked.
+- **Sharing the work.** Any session can checkpoint, or one lead session can own the handoff while the others use `park` for side ideas. `undo-handoff` works only for the session that wrote the current version, so one session can't throw away another's write.
+
+## Host differences
+
+All three copies read and write the same `handoff.md` inside `~/.claude/projects/<project>/memory/`, so any of the three agents can pick up where another stopped.
+
+| Feature | Claude Code (`plugins/trailmark`) | Codex (`plugins/trailmark-codex`) | Antigravity (`plugins/trailmark-antigravity`) |
+|---|---|---|---|
+| **Skill names** | `/trailmark:checkpoint`, `session-end`, `park`, `recall`, `memory-prune`, `memory-setup` | `tm-checkpoint`, `tm-session-end`, `tm-park`, `tm-recall`, `tm-memory-prune`, `tm-memory-setup` (ask agent) | `tm-checkpoint`, `tm-session-end`, `tm-park`, `tm-recall`, `tm-memory-prune`, `tm-memory-setup` (`/tm-...`) |
+| **Shared handoff, version check (exit 3) & line guard (exit 4)** | Yes | Yes | Yes |
+| **Commits since the handoff & active-session list at start** | Yes | Yes | Yes |
+| **Milestone reminders** | Commits, PR merges and subagent results (`PostToolUse`) | Commits and PR merges (`PostToolUse`; no subagent reminder) | Commits and PR merges, queued on `PostToolUse` and injected on the next `PreInvocation` (no subagent reminder) |
+| **Pause / reboot watch** | `UserPromptSubmit`, with a `[trailmark]` line shown to you | `UserPromptSubmit`, asks the agent with no message shown (tested in `codex exec`; desktop app not yet checked) | `PreInvocation`, checked once per new input |
+| **Context watch** | Requests a checkpoint at 85%, 90% and 95% of auto-compaction | Not available | Requests a checkpoint on `PreInvocation` at 85%, 90% and 95% of the model's compaction point, for models with a known or learned point |
+| **Compaction snapshot** | `PreCompact` git-state snapshot (`snapshots/<session>.md`) | `PreCompact` git-state snapshot (`snapshots/<session>.md`) | No `PreCompact` hook |
+| **Handoff after compaction** | `SessionStart` re-injects handoff, commits on `HEAD` since the handoff's `HEAD`, and snapshot | Desktop app runs `SessionStart` after compaction; whether text reaches the compacted chat is not yet checked | No compaction hook: the context watch hands back the handoff and the commits since its `HEAD` when no more than two model calls have run since a compaction; no snapshot |
+| **Memory writes** | Sandboxed writer (`node --permission`) | Sandboxed writer (`node --permission`), plus approval per write unless memory folder is a writable root | Sandboxed writer (`node --permission`), plus Antigravity terminal sandbox approval (`BypassSandbox`) |
+
+- See the [Codex copy's README](plugins/trailmark-codex/README.md) for every difference and what has been tested.
+- Trailmark has no MCP server, so the Antigravity copy ships no `mcp_config.json`. The [Antigravity copy's README](plugins/trailmark-antigravity/README.md) covers its details.
 
 ## Optional: the Windows watchdog
 
-`tools/windows` in the downloaded release (not the GitHub marketplace install, which has no release folder of its own) holds trailmark-watchdog, a separate tool that watches the release folder, and what Claude Code's settings run, for changes and for content that looks malicious. It runs as a scheduled task under your account, needs no admin rights, and never changes anything it watches. Neither plugin installs it. See [MANUAL.md](MANUAL.md), section 10.
+`tools/windows` in the downloaded release (not the GitHub marketplace install, which has no release folder of its own) holds `trailmark-watchdog`, a separate tool that watches the release folder, and what Claude Code's settings run, for changes and for content that looks malicious. It runs as a scheduled task under your account, needs no admin rights, and never changes anything it watches. None of the three copies installs it. See [MANUAL.md](MANUAL.md), section 10.
 
 ## Documentation
 
-| | |
+| Document | Contents |
 |---|---|
 | [MANUAL.md](MANUAL.md) | Installing by hand, setup, every setting, Codex, Antigravity, the watchdog, troubleshooting, uninstalling, moving from jb-memory |
-| [docs/how-it-works.md](docs/how-it-works.md) | Each hook in detail, how commits are traced, parallel sessions, the sandbox, exactly what is read and written |
+| [docs/how-it-works.md](docs/how-it-works.md) | Each hook in detail, how commits are traced, parallel sessions, the sandbox, the size budget, exactly what is read and written |
+| [Codex README](plugins/trailmark-codex/README.md), [Antigravity README](plugins/trailmark-antigravity/README.md) | Each copy's install, its hooks, how it differs from the Claude Code plugin and what has been tested |
 | [SECURITY.md](SECURITY.md) | The threat model, known limits, and how to report a vulnerability |
 | [CHANGELOG.md](CHANGELOG.md) | What changed in each release |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Running the tests, keeping the plugin copies in step, sending changes |
@@ -165,15 +316,18 @@ Questions and bug reports go to [GitHub issues](https://github.com/cptjamestiber
 
 ## Repository layout
 
-| Path | |
+| Path | Purpose |
 |---|---|
-| `plugins/trailmark/` | The Claude Code plugin |
+| `plugins/trailmark/` | The Claude Code plugin (`hooks/hooks.json`, `scripts/`, `skills/`, `tests/`) |
 | `plugins/trailmark-codex/` | The Codex copy |
-| `plugins/trailmark-antigravity/` | The Antigravity copy |
-| `tools/windows/` | trailmark-watchdog and the Windows diagnostic scripts |
+| `plugins/trailmark-antigravity/` | The Antigravity copy (`hooks.json` at its root) |
+| `docs/` | `how-it-works.md` and the four screens shown above |
+| `tools/windows/` | `trailmark-watchdog` and the Windows diagnostic scripts |
 | `tools/install-check.js`, `install.*` | The installers |
 | `migrate-from-jb-memory.cmd`, `tools/migrate-from-jb-memory.*` | Moves a jb-memory install to Trailmark |
 | `.claude-plugin/`, `.agents/plugins/` | The Claude Code and Codex marketplace files |
+| `SHA256SUMS` | Checksums of every file in the release zip except `SHA256SUMS` itself |
+| `.github/workflows/` | CI (`tests.yml`), the PR review gate (`auto-review.yml`), draft releases (`release-draft.yml`) and review evals (`review-evals.yml`) |
 
 ## License
 
