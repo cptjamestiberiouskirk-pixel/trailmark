@@ -14,7 +14,7 @@
 //
 // Usage:
 //   node trailmark.js <memory.js command> [args]        skills
-//   node trailmark.js --hook <session-start|commit-start|milestone|pause-watch> [kind]   hooks
+//   node trailmark.js --hook <session-start|milestone|pause-watch> [kind]   hooks
 //   node trailmark.js --sandbox-check                   self-test of the seat belt
 //   node trailmark.js --copies [--show-names]           count other trailmark copies on disk; --show-names lists them
 //
@@ -51,7 +51,6 @@ const PLUGIN_ROOT = path.dirname(SCRIPTS);
 const HOOKS = {
   'session-start': { script: 'hook-session-start.js', facts: ['branch', 'toplevel'] },
   milestone: { script: 'hook-milestone.js', facts: [] },
-  'commit-start': { script: 'hook-commit-start.js', facts: [] },
   'pause-watch': { script: 'hook-pause-watch.js', facts: [] },
   'queue-reminder': { script: 'hook-queue-reminder.js', facts: [] },
 };
@@ -163,7 +162,7 @@ function run(script, args, { dir, method, root, cwd, stdin, from, payload, reads
   const nodeArgs = [...(sb.on ? permissionFlags({ reads, writes }) : []), path.join(SCRIPTS, script), ...args];
   if (process.env.JBMEM_SHOW_GRANTS === '1') process.stderr.write(`trailmark grants: read=${reads.map(r => path.resolve(r)).join('|')} write=${writes.map(w => path.resolve(w)).join('|')}\n`);
   const spentMs = sinceT0();
-  const timeout = HOOK_RUN ? Math.max(300, (HOOK_RUN === 'commit-start' ? 4500 : 9000) - spentMs) : 120000;
+  const timeout = HOOK_RUN ? Math.max(300, 9000 - spentMs) : 120000;
   if (HOOK_RUN && process.env.JBMEM_SHOW_CLOCK === '1') process.stderr.write(`trailmark run: script spent=${spentMs} timeout=${timeout}\n`);
   const r = spawnSync(process.execPath, nodeArgs, {
     cwd,
@@ -229,7 +228,6 @@ const NET_PATH = /^(\\\\|\/\/)/;
 
 function defaultEventForHook(hookName) {
   if (hookName === 'session-start') return 'SessionStart';
-  if (hookName === 'commit-start') return 'PreToolUse';
   if (hookName === 'milestone') return 'PostToolUse';
   if (hookName === 'pause-watch') return 'PreInvocation';
   return '';
@@ -312,8 +310,8 @@ function normalizeAntigravity(p, hookName = '') {
   return out;
 }
 
-function emptyHookJson(name) {
-  return name === 'commit-start' ? { decision: 'allow' } : {};
+function emptyHookJson() {
+  return {};
 }
 
 function parseChildJson(rawStdout) {
@@ -326,7 +324,6 @@ function parseChildJson(rawStdout) {
 }
 
 function translateHookOutput(name, rawStdout) {
-  if (name === 'commit-start') return { decision: 'allow' };
   if (name === 'milestone') return {};
   const parsed = parseChildJson(rawStdout);
   if (!parsed) return {};
@@ -376,11 +373,9 @@ function hookMode(name, extraIn) {
   }
   if (name === 'milestone' && extra[0] === 'pr-merge' && payload.hook_event_name === 'PostToolUseFailure') emitHookJson({});
   if (name === 'milestone' && !isMilestoneCommand(extra[0], command)) emitHookJson({});
-  if (name === 'commit-start' && !isMilestoneCommand('commit', command)) emitHookJson({ decision: 'allow' });
 
   const cwd = payload.cwd;
-  const gitMs = name === 'commit-start' ? 3000 : 5000;
-  const loc = hookMemory(payload, cwd, name === 'commit-start' ? 1000 : undefined, () => gitMs - sinceT0());
+  const loc = hookMemory(payload, cwd, undefined, () => 5000 - sinceT0());
   if (!loc) emitHookJson(emptyHookJson(name));
 
   const opts = {
@@ -394,30 +389,28 @@ function hookMode(name, extraIn) {
     captureStdout: true,
   };
 
-  if (name === 'commit-start') {
-    run(spec.script, extra, opts);
-    emitHookJson({ decision: 'allow' });
-  }
-
   let facts;
   if (name === 'milestone' && extra[0] === 'commit') {
     const shell = String(payload.tool_name || '').toLowerCase() === 'powershell' ? 'powershell' : 'bash';
-    const start = S.readCommitStart(loc.dir, payload.tool_use_id, S.cleanSession(payload.session_id));
     const afterFailure = payload.hook_event_name === 'PostToolUseFailure';
-    const from = start ? start.cwd : (payload.codex_workdir || cwd);
-    const found = commitSites(command, { shell, cwd: from, startKnown: !!start || (afterFailure && shell === 'bash') });
+    const from = payload.codex_workdir || cwd;
+    // Antigravity runs each run_command in a fresh shell at `from`
+    // (args.Cwd when given, else workspacePaths[0]), with no PreToolUse
+    // hook: Antigravity's PreToolUse requires a decision field where
+    // "allow" auto-approves the command.
+    const found = commitSites(command, { shell, cwd: from, startKnown: true });
     const home = sessionHome(payload) || cwd;
     const printed = printedCommits(afterFailure ? payload.error : payload.tool_response);
     let concurrent = [], known;
     if (printed.size) {
-      const began = start ? start.at : Date.now() - (Number(payload.duration_ms) || 0);
+      const began = Date.now() - (Number(payload.duration_ms) || 0);
       try { concurrent = S.concurrentCommitStarts(loc.dir, payload.tool_use_id, payload.session_id, began, windowMs()); } catch { concurrent = []; }
       try { known = S.knownCommits(loc.dir, S.readState(loc.dir)); } catch { known = undefined; }
     }
-    const onlyPrinted = afterFailure && !start;
+    const onlyPrinted = afterFailure;
     const commit = onlyPrinted && !printed.size ? { folders: [], unresolved: [] } : commitFacts(found, from, {
       budgetMs: Math.max(0, 5000 - sinceT0()), durationMs: payload.duration_ms, homeCwd: home, procStart: performance.timeOrigin,
-      startAt: start ? start.at : undefined, printed, concurrent, known, onlyPrinted,
+      printed, concurrent, known, onlyPrinted,
     });
     facts = { commit: fitCommitFacts(commit), procStart: performance.timeOrigin };
   } else {

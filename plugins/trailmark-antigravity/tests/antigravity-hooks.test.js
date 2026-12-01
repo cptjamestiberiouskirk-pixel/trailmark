@@ -135,7 +135,7 @@ test('Task 3: normalizeAntigravity handles IsDaemon, optional Cwd, and rejects h
   assert.equal(out.codex_workdir, IS_WIN ? undefined : '/TestRepo/project/\\\\evil-host\\share\\dir');
 });
 
-test('Task 3: translateHookOutput converts Claude hook JSON to Antigravity injectSteps / allow / {}', () => {
+test('Task 3: translateHookOutput converts Claude hook JSON to Antigravity injectSteps and never emits allow', () => {
   const ss = translateHookOutput('session-start', JSON.stringify({
     systemMessage: '[trailmark] warning',
     hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: 'handoff body' },
@@ -146,10 +146,11 @@ test('Task 3: translateHookOutput converts Claude hook JSON to Antigravity injec
       { systemMessage: { systemMessage: 'handoff body' } },
     ],
   });
-  assert.deepEqual(translateHookOutput('commit-start', ''), { decision: 'allow' });
+  assert.deepEqual(translateHookOutput('commit-start', ''), {});
+  assert.deepEqual(translateHookOutput('commit-start', JSON.stringify({ decision: 'allow' })), {});
   assert.deepEqual(translateHookOutput('milestone', JSON.stringify({ hookSpecificOutput: { additionalContext: 'x' } })), {});
   assert.deepEqual(translateHookOutput('pause-watch', ''), {});
-  assert.deepEqual(emptyHookJson('commit-start'), { decision: 'allow' });
+  assert.deepEqual(emptyHookJson('commit-start'), {});
   assert.deepEqual(emptyHookJson('session-start'), {});
 });
 
@@ -158,7 +159,7 @@ test('Task 4: missing or empty workspacePaths exits 0, writes nothing, emits val
   try {
     for (const [hook, extra, expected] of [
       ['session-start', [], {}],
-      ['commit-start', [], { decision: 'allow' }],
+      ['commit-start', [], {}],
       ['milestone', ['auto'], {}],
       ['pause-watch', [], {}],
     ]) {
@@ -223,7 +224,7 @@ test('Task 5 & Task 6: shared memory folder + linked worktree equality and JSON-
     const injected = ssJson.injectSteps.map(s => s.systemMessage.systemMessage).join('\n');
     assert.match(injected, /\[trailmark\] Antigravity copy of trailmark\./);
 
-    // PreToolUse commit-start -> must return {"decision":"allow"} and record pending commit.
+    // commit-start is unregistered in Antigravity: exits 0 with {} and writes no pending/ record.
     const preRes = runNode(AGY_LAUNCHER, ['--hook', 'commit-start'], {
       cwd: pluginCwd,
       env: { CLAUDE_CONFIG_DIR: claudeCfg },
@@ -240,7 +241,8 @@ test('Task 5 & Task 6: shared memory folder + linked worktree equality and JSON-
       },
     });
     assert.equal(preRes.status, 0, preRes.stderr);
-    assert.deepEqual(JSON.parse(preRes.stdout.trim()), { decision: 'allow' });
+    assert.deepEqual(JSON.parse(preRes.stdout.trim()), {});
+    assert.equal(fs.existsSync(path.join(agyMain.dir, 'pending')), false);
 
     // Make an actual commit in the worktree, then run PostToolUse with error: "" (success).
     fs.writeFileSync(path.join(wt, 'a.txt'), 'hello\n');
@@ -607,6 +609,145 @@ test('reminder queue: a note written during a lock wait is kept, and repeats of 
     S.queueReminder(dir, sid, 'slow:1', t);
     const st = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
     assert.deepEqual(st.sessions[sid].pendingReminders.map(x => x.code), ['hint:commit', 'bg', 'slow:1']);
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('P0-1: hooks.json has no PreToolUse hook, and PostToolUse traces cd, Set-Location, Cwd, and failed commits without PreToolUse', () => {
+  const hooks = JSON.parse(fs.readFileSync(path.join(PLUGIN_CWD, 'hooks.json'), 'utf8'));
+  assert.deepEqual(Object.keys(hooks.trailmark), ['SessionStart', 'PostToolUse', 'PreInvocation']);
+  assert.equal('PreToolUse' in hooks.trailmark, false);
+  assert.doesNotMatch(JSON.stringify(hooks), /commit-start|PreToolUse/);
+  assert.equal(fs.existsSync(path.join(PLUGIN_CWD, 'scripts', 'hook-commit-start.js')), false);
+  assert.equal(normalizeAntigravity({}, 'commit-start').hook_event_name, '');
+
+  const { base, claudeCfg, repo, gitEnv } = makeTempRepo();
+  const sid = '88888888-9999-4aaa-8bbb-cccccccccccc';
+  try {
+    const realRepo = fs.realpathSync.native(repo);
+    const sub = path.join(realRepo, 'sub');
+    fs.mkdirSync(sub, { recursive: true });
+    const subrepoRaw = path.join(base, 'subrepo');
+    fs.mkdirSync(subrepoRaw, { recursive: true });
+    execFileSync('git', ['init', '-b', 'main'], { cwd: subrepoRaw, env: gitEnv, stdio: 'ignore', windowsHide: true });
+    fs.writeFileSync(path.join(subrepoRaw, 'README.md'), '# subrepo\n');
+    execFileSync('git', ['add', 'README.md'], { cwd: subrepoRaw, env: gitEnv, stdio: 'ignore', windowsHide: true });
+    execFileSync('git', ['commit', '-m', 'subrepo init'], { cwd: subrepoRaw, env: gitEnv, stdio: 'ignore', windowsHide: true });
+    const realSubrepo = fs.realpathSync.native(subrepoRaw);
+
+    const dir = initRepo(AGY_LAUNCHER, claudeCfg, realRepo);
+    const ss = agyHook(AGY_LAUNCHER, 'session-start', [], {
+      conversationId: sid,
+      hookEventName: 'SessionStart',
+      workspacePaths: [realRepo],
+    }, claudeCfg);
+    assert.equal(ss.status, 0, ss.stderr);
+
+    // 1. Bash relative cd into a subfolder of the workspace repo, with no PreToolUse record.
+    fs.writeFileSync(path.join(sub, 'b.txt'), 'b\n');
+    execFileSync('git', ['add', 'sub/b.txt'], { cwd: realRepo, env: gitEnv, stdio: 'ignore', windowsHide: true });
+    execFileSync('git', ['commit', '-m', 'bash sub commit'], { cwd: sub, env: gitEnv, stdio: 'ignore', windowsHide: true });
+    const postBash = runNode(AGY_LAUNCHER, ['--hook', 'milestone', 'auto'], {
+      cwd: PLUGIN_CWD,
+      env: { CLAUDE_CONFIG_DIR: claudeCfg, JBMEM_ANTIGRAVITY_SHELL: 'bash' },
+      input: {
+        conversationId: sid,
+        error: '',
+        hookEventName: 'PostToolUse',
+        toolCall: { id: 'call_bash_sub_01', name: 'run_command', args: { CommandLine: 'cd sub && git commit -m "bash sub commit"' } },
+        workspacePaths: [realRepo],
+      },
+    });
+    assert.equal(postBash.status, 0, postBash.stderr);
+    assert.deepEqual(JSON.parse(postBash.stdout.trim()), {});
+
+    // 2. PowerShell Set-Location into a sibling repo, with no PreToolUse record.
+    fs.writeFileSync(path.join(realSubrepo, 'p.txt'), 'p\n');
+    execFileSync('git', ['add', 'p.txt'], { cwd: realSubrepo, env: gitEnv, stdio: 'ignore', windowsHide: true });
+    execFileSync('git', ['commit', '-m', 'pwsh subrepo commit'], { cwd: realSubrepo, env: gitEnv, stdio: 'ignore', windowsHide: true });
+    const postPwsh = runNode(AGY_LAUNCHER, ['--hook', 'milestone', 'auto'], {
+      cwd: PLUGIN_CWD,
+      env: { CLAUDE_CONFIG_DIR: claudeCfg, JBMEM_ANTIGRAVITY_SHELL: 'powershell' },
+      input: {
+        conversationId: sid,
+        error: '',
+        hookEventName: 'PostToolUse',
+        toolCall: { id: 'call_pwsh_sub_02', name: 'run_command', args: { CommandLine: 'Set-Location ../subrepo; git commit -m "pwsh subrepo commit"' } },
+        workspacePaths: [realRepo],
+      },
+    });
+    assert.equal(postPwsh.status, 0, postPwsh.stderr);
+    assert.deepEqual(JSON.parse(postPwsh.stdout.trim()), {});
+
+    // 3. run_command args.Cwd pointing at the sibling repo, with no PreToolUse record.
+    fs.writeFileSync(path.join(realSubrepo, 'c.txt'), 'c\n');
+    execFileSync('git', ['add', 'c.txt'], { cwd: realSubrepo, env: gitEnv, stdio: 'ignore', windowsHide: true });
+    execFileSync('git', ['commit', '-m', 'cwd subrepo commit'], { cwd: realSubrepo, env: gitEnv, stdio: 'ignore', windowsHide: true });
+    const postCwd = agyHook(AGY_LAUNCHER, 'milestone', ['auto'], {
+      conversationId: sid,
+      error: '',
+      hookEventName: 'PostToolUse',
+      toolCall: { id: 'call_cwd_sub_03', name: 'run_command', args: { Cwd: '../subrepo', CommandLine: 'git commit -m "cwd subrepo commit"' } },
+      workspacePaths: [realRepo],
+    }, claudeCfg);
+    assert.equal(postCwd.status, 0, postCwd.stderr);
+    assert.deepEqual(JSON.parse(postCwd.stdout.trim()), {});
+
+    // 4. Failed run_command (non-empty error) logs neither an older unlogged commit
+    // in the reflog window nor anything from a planted pending/ record, and queues no reminder.
+    S.drainReminders(dir, sid);
+    const pastSec = Math.floor(Date.now() / 1000) - 5;
+    const pastEnv = { ...gitEnv, GIT_AUTHOR_DATE: `${pastSec} +0000`, GIT_COMMITTER_DATE: `${pastSec} +0000` };
+    fs.writeFileSync(path.join(realRepo, 'u.txt'), 'u\n');
+    execFileSync('git', ['add', 'u.txt'], { cwd: realRepo, env: pastEnv, stdio: 'ignore', windowsHide: true });
+    execFileSync('git', ['commit', '-m', 'unlogged direct commit'], { cwd: realRepo, env: pastEnv, stdio: 'ignore', windowsHide: true });
+    fs.mkdirSync(path.join(dir, 'pending'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'pending', 'call_fail_04.json'), JSON.stringify({
+      cwd: realRepo,
+      at: (pastSec - 2) * 1000,
+      session: sid,
+      host: 'antigravity',
+    }) + '\n');
+    const postFail = agyHook(AGY_LAUNCHER, 'milestone', ['auto'], {
+      conversationId: sid,
+      error: 'exit status 1',
+      hookEventName: 'PostToolUse',
+      toolCall: { id: 'call_fail_04', name: 'run_command', args: { CommandLine: 'git commit -m "failed commit"' } },
+      workspacePaths: [realRepo],
+    }, claudeCfg);
+    assert.equal(postFail.status, 0, postFail.stderr);
+    assert.deepEqual(JSON.parse(postFail.stdout.trim()), {});
+    assert.equal(S.sessionRecord(dir, sid).pendingReminders, undefined);
+
+    const readNotes = () => fs.readdirSync(path.join(dir, 'notes'))
+      .filter(f => f.endsWith('.md'))
+      .map(f => fs.readFileSync(path.join(dir, 'notes', f), 'utf8'))
+      .join('\n');
+    const notesBeforeSweep = readNotes();
+    assert.match(notesBeforeSweep, /COMMIT [0-9a-f]+ bash sub commit/);
+    assert.match(notesBeforeSweep, /COMMIT [0-9a-f]+ in="[^"]*subrepo" pwsh subrepo commit/);
+    assert.match(notesBeforeSweep, /COMMIT [0-9a-f]+ in="[^"]*subrepo" cwd subrepo commit/);
+    assert.doesNotMatch(notesBeforeSweep, /COMMIT_UNRESOLVED/);
+    assert.doesNotMatch(notesBeforeSweep, /unlogged direct commit/);
+
+    // 5. write-handoff reflog sweep still finds the unlogged commit as (found later).
+    const stateFile = path.join(dir, '.jbmem-state.json');
+    const st = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+    st.sessions[sid].start = (pastSec - 10) * 1000;
+    fs.writeFileSync(stateFile, JSON.stringify(st));
+    const shown = runNode(AGY_LAUNCHER, ['handoff'], { cwd: realRepo, env: { CLAUDE_CONFIG_DIR: claudeCfg } });
+    assert.equal(shown.status, 0, shown.stderr);
+    const verMatch = /handoff version: ([0-9a-f]{12})/.exec(shown.stdout);
+    assert.ok(verMatch, shown.stdout);
+    const drop = path.join(dir, `incoming-handoff-${sid}.md`);
+    fs.writeFileSync(drop, '# Handoff: repo\n\n## Current state\n- ok\n');
+    const wh = runNode(AGY_LAUNCHER, ['write-handoff', `--base=${verMatch[1]}`, `--session=${sid}`, `--from=${drop}`], {
+      cwd: realRepo,
+      env: { CLAUDE_CONFIG_DIR: claudeCfg },
+    });
+    assert.equal(wh.status, 0, wh.stderr);
+    assert.match(readNotes(), /COMMIT [0-9a-f]+ unlogged direct commit \(found later\)/);
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }

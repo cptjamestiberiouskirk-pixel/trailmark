@@ -15,12 +15,12 @@ d7c1d52607c52e5c0c4479a4850481143d833f4f9522c5bd4ccf9d4dec15d5c0 *./.github/work
 849aa008374a71f20cef1b5a604b6f7ad869ad5c683af86a167a719bbf6b71aa *./.github/workflows/tests.yml
 0c4783ef9495551da26bd242a0cace9f7ad39e46bf1d5af8f51aeb8f338a9112 *./.gitignore
 f31f76ba74260381fad218d7927387f314690a76a5a8dac8fbf4f269a3d7216a *./CHANGELOG.md
-9545c0633597e8b06e920a5a0e9223fcb2c450b5add6bf5c9c4187047c7988d5 *./CONTRIBUTING.md
+927435a5d67e759eda57c5f6c0154c411508220c1628000b35b9fc2a30b6fd21 *./CONTRIBUTING.md
 2d172f3f7cebcf8c0ffd6db4720e86ce14fd91a6b152e07dc6102eb3c2f6ffc4 *./LICENSE
-b66bf26cac2ad0d90958f42853d7b8aaa4868611e5a483cc0def783093f14977 *./MANUAL.md
-1b06ddb1c9504e27ab492d30f8c55ebe3f757155bb71239e9366d7d4537f00a7 *./README.md
-202e51cb767ab46064345767724e3003abaacb78bc9ce5eb98a5825567a4b218 *./SECURITY.md
-f54d3a987ff53733250253ca4c378fad393d17a6d2e101c3c2d519062dcc695e *./docs/how-it-works.md
+3830d845188a5641bbf0a936cf2411f16dd215533bf0a4563a04560d480b37a6 *./MANUAL.md
+4821a5c732c6a5e2a39068d7cb0ba673d0a6ace5fc754b32e3d35652c2598d6d *./README.md
+bc65f167b37a8f3ed426104766d8b4a7dd8199c4b625f983882fd4af51fb2fb6 *./SECURITY.md
+0bc39937f58fdfe05b0b7da27e51d4d2040222df6fa48697a88454542f39cf04 *./docs/how-it-works.md
 686eb48d1cd67319da705d85b5bb75defbaf57c799c9922b3f530f18a12ab119 *./docs/screen-1-collaboration.png
 34937839fd1bd2dce1334603f6c3db30a791527cbfd2631ca1ef233c1b73d3ef *./docs/screen-2-compaction.png
 18a95068f43fc11b95c7af4d1b776f61d494401ef6a3351d65460b74b8b708f9 *./docs/screen-3-session-and-watches.png
@@ -31,10 +31,9 @@ cdb56d8b3c090b2607079740b6c64e184a3f96305f0c2b25e107decfec885729 *./docs/screen-
 71b690b15ec0b8f77c4cbee65895e1b9cefae06d4effe68e9799e6c9993367bd *./migrate-from-jb-memory.cmd
 21bd0d410b5918c5f1f5bdfcc8cb5615e1e93e07c7d462d497ac02a6f32a9bf2 *./plugins/trailmark-antigravity/.antigravity-plugin/plugin.json
 2d172f3f7cebcf8c0ffd6db4720e86ce14fd91a6b152e07dc6102eb3c2f6ffc4 *./plugins/trailmark-antigravity/LICENSE
-6f219d925fbfc3e768b18006c345f013e5c199fd9ce3884e23dbfe30525d3729 *./plugins/trailmark-antigravity/README.md
-dc0e3cd63a9f67c1f883a9387a6c5c26932e5350f7aa7d5671dceedc6f55977c *./plugins/trailmark-antigravity/hooks.json
+42ebb04f52226e0f1ac27a24e519c843b5561bb0ff9219cda5b77c1f640dc344 *./plugins/trailmark-antigravity/README.md
+d1a4bd9f54484831b3ac8c8d2e765171b5e73d0cd397611555b099e5754d1daa *./plugins/trailmark-antigravity/hooks.json
 c4639be388dedef69e648ff60ba7996d8007f34dc3c91fdc2395ba4b10c0bfaf *./plugins/trailmark-antigravity/icon.png
-ec18f59c68dd70459ef8cd890f8e5bfc5fc19ad0aaad2eb63691dab324220683 *./plugins/trailmark-antigravity/scripts/hook-commit-start.js
 70be822e50bf2be86b24703f29f5873f0dd4fc378580eb3b644fad4afc008bcb *./plugins/trailmark-antigravity/scripts/hook-milestone.js
 e4e2239cc10136060556e3bd16d3d27acea00039d0a7f25be3b5785614c141d9 *./plugins/trailmark-antigravity/scripts/hook-pause-watch.js
 55eeef4c545c9a22d2a96984cdbd4181e4192578f33c37770b9afcf92297e6cd *./plugins/trailmark-antigravity/scripts/hook-precompact.js
@@ -53,7 +52,7 @@ f92ba03ebff072803c9b1cb6cb7948f240f40b287f63cf3265c6aa470f990eb7 *./plugins/trai
 30ce2409382ecd53eecb7b979b709dd307f330a7977e20fb96c11403fb7943c9 *./plugins/trailmark-antigravity/scripts/lib/store.js
 cc22c7bab718b869fb29062595e2aa50218709f1ff26354712692761e83b8783 *./plugins/trailmark-antigravity/scripts/lib/transcript.js
 463b43bce9d83cd6e82d9ec7bf9da5550dde4fc7461c1f22f15ccb8e2cc44fea *./plugins/trailmark-antigravity/scripts/memory.js
-34519f0e6127f481b2d5412d11656e1c0eaab3096724adf85592619aba773da7 *./plugins/trailmark-antigravity/scripts/trailmark.js
+f9d2df0d593e39092c34047800dce68869d2fdfb7ddb6d49e3af0c085776f673 *./plugins/trailmark-antigravity/scripts/trailmark.js
 aa1aa0fc4e4842f095869f38913a1d7248b60520e51ae6514c1fb41cc58b8f15 *./plugins/trailmark-antigravity/skills/tm-checkpoint/SKILL.md
 e7a673e1fc9f9705e9632c625301a4415c715f420eab29ea2b7a697730add2fa *./plugins/trailmark-antigravity/skills/tm-memory-prune/SKILL.md
 93432aa1bbb4f5762db28019b8487536d1b7e5a4f4c3d4a4fe550a23b364a0b1 *./plugins/trailmark-antigravity/skills/tm-memory-setup/SKILL.md
@@ -61,7 +60,7 @@ e7a673e1fc9f9705e9632c625301a4415c715f420eab29ea2b7a697730add2fa *./plugins/trai
 5efb55d744136a008dc32f884e61fbfa39a7eee4ac1e733ef8c9e968b756a163 *./plugins/trailmark-antigravity/skills/tm-recall/SKILL.md
 1ed1bb74fd0070094ebb6a92be7e9ad8868bfbf260e526ae84c4a0e3cee17879 *./plugins/trailmark-antigravity/skills/tm-session-end/SKILL.md
 1ed0bf2f7ba6a98c951115e372d8b7c6525e71bf73c13cc1b45a0f1b5176a11f *./plugins/trailmark-antigravity/tests/antigravity-contextwatch.test.js
-e53327b17eb056362cec3128d3ebdab43f75ee3c685d0c68221a33876848301a *./plugins/trailmark-antigravity/tests/antigravity-hooks.test.js
+db096b0380b99326008c70b30c6b32c84d55ee07915db74d3d718ebf8f0dc4c6 *./plugins/trailmark-antigravity/tests/antigravity-hooks.test.js
 03fe3d54a0c89f25830898f1d93766ee4ffc09a736a9814cdbec65e025770633 *./plugins/trailmark-antigravity/tests/fixtures/post-invocation.json
 6be1833778c63c830e7444fb23dad51c214aaadcdf9f69494237f645d9348184 *./plugins/trailmark-antigravity/tests/fixtures/post-tool-use-error.json
 e1a7d85e15596c091e4a042f0755f7238a856ae189442a97c18d0e3b68a04902 *./plugins/trailmark-antigravity/tests/fixtures/post-tool-use-ok.json
@@ -69,7 +68,7 @@ e1a7d85e15596c091e4a042f0755f7238a856ae189442a97c18d0e3b68a04902 *./plugins/trai
 b7c2adaa29ceb18993532c4c78a2e255612fab0e2b1bcf7bcb44431c1b27a5fd *./plugins/trailmark-antigravity/tests/fixtures/pre-tool-use.json
 3930877502da21423628dfdc97c37a8eac0129484bd2608eeae658f86337cc15 *./plugins/trailmark-antigravity/tests/fixtures/session-start.json
 c2d4e967c8d8ec2caab1f2458ac3203df910bf5e5a1c8bdb19d9aaa288971ca1 *./plugins/trailmark-antigravity/tests/fixtures/stop.json
-a1f3c6348704123e5939d5e5d5b59e9177809686250bb972cb116f53f1970eec *./plugins/trailmark-antigravity/tests/handoff-checks.test.js
+edd4798bd598a4e50c1d6d6a40e243a4083ce9c1a6f80cc219692badb6019b05 *./plugins/trailmark-antigravity/tests/handoff-checks.test.js
 39259ec03dcb411c48cabcf0a1a4ffa2bc43ccce6d3ff46dcf9de96d85735ebb *./plugins/trailmark-codex/.codex-plugin/plugin.json
 2d172f3f7cebcf8c0ffd6db4720e86ce14fd91a6b152e07dc6102eb3c2f6ffc4 *./plugins/trailmark-codex/LICENSE
 fd10b55440a5a40fc975afaae55a4f1bb1acf68ba3da5e630c45df49323fb400 *./plugins/trailmark-codex/README.md
@@ -104,7 +103,7 @@ c3b280b642ab6abe49950ad7229d2f17b35cf334518b4045ad47e5d75cbc0c39 *./plugins/trai
 d0006a14e452cf76841b6a9dd7237d2743b4d6216aebfda0ce71fe45cc7579bb *./plugins/trailmark-codex/tests/commit-folders.test.js
 3bf7cc8a9ac076b1500f14e895c40f607467ef35913a99b8277becace0b0ba02 *./plugins/trailmark-codex/tests/commits.test.js
 3980d31cdf925449d865e2b465a1cc9e020d3cf40a2c7ea884e162abc7bf0010 *./plugins/trailmark-codex/tests/copies.test.js
-a1f3c6348704123e5939d5e5d5b59e9177809686250bb972cb116f53f1970eec *./plugins/trailmark-codex/tests/handoff-checks.test.js
+edd4798bd598a4e50c1d6d6a40e243a4083ce9c1a6f80cc219692badb6019b05 *./plugins/trailmark-codex/tests/handoff-checks.test.js
 a9e12c0b2a3095e861bb2f223322b2e201130706fa19d71aa86ea2740635c12f *./plugins/trailmark-codex/tests/hardening.test.js
 37a7f04625411abad55beaa634791ac5d7315fce26c53c7307fc491393748ca1 *./plugins/trailmark-codex/tests/helpers.js
 a7b3faf67be5742e30de943d83745367d0e2c933329de39241552545126a2651 *./plugins/trailmark-codex/tests/pause-watch.test.js
@@ -147,7 +146,7 @@ a00a373a93f3ebbf81ab65d3704b1bc4df9d87063d6480d287e0d47148ec46f5 *./plugins/trai
 82214a33ab560d7ebe11a4f0dc912d9c271a772d9e41d83147c5ff22dcce41f0 *./plugins/trailmark/tests/commits.test.js
 b19bd844c519ebe8c42d34e80a1dbf84ad1162c69fa52c8922874d8122beed69 *./plugins/trailmark/tests/context-watch.test.js
 1ffafe00dd98f3b2c02242fff6455cd7ae14356ac393ee6ea49838f512603780 *./plugins/trailmark/tests/copies.test.js
-a1f3c6348704123e5939d5e5d5b59e9177809686250bb972cb116f53f1970eec *./plugins/trailmark/tests/handoff-checks.test.js
+edd4798bd598a4e50c1d6d6a40e243a4083ce9c1a6f80cc219692badb6019b05 *./plugins/trailmark/tests/handoff-checks.test.js
 026dc68ef467dfae51c8564325a731bd4e98aa5cecd5d8df7cd87c0667252a1b *./plugins/trailmark/tests/hardening.test.js
 810650814ba9d003594bd850df94808f00eb54a5ecc588a8991a6a0a7bc07ecb *./plugins/trailmark/tests/helpers.js
 d60f045862bedca1d80d12f056ab42ce829a3799e917a14d68d9d264b78b1d01 *./plugins/trailmark/tests/pause-watch.test.js

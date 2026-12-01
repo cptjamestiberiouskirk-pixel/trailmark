@@ -14,6 +14,13 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
+## 2026-12-01: A test matched a CLI banner from memory and missed a colon
+
+- What went wrong: a new test in `antigravity-hooks.test.js` parsed `trailmark.js handoff` stdout with `/version ([0-9a-f]{12})/`, and failed on the first `--only` run because the banner prints `[trailmark] handoff version: <id> (write it back with --base=<id>)`.
+- Why: the regex was written from memory instead of reading `memory.js`'s `handoff` print line first.
+- Rule going forward: before writing an assertion or parser against a command's stdout/stderr, read the exact `console.log` / `process.stderr.write` line in the script it calls (or existing test helpers that parse it), never from memory.
+- Status: open
+
 ## 2026-11-30: A handoff rewritten from its own printout grew a blank line on each write
 
 - What went wrong: a helper took `trailmark.js handoff`'s output, changed one line and wrote it back with `write-handoff`; each of four writes added a trailing blank line (62, 63, 64 lines), and the char count stayed over the 5,800 limit.
