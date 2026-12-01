@@ -224,7 +224,7 @@ function hookMemory(payload, cwd, gitTimeoutMs, left) {
   return loc && S.isEnabled(loc.dir) ? loc : null;
 }
 
-const NET_PATH = /^(\\\\|\/\/)/;
+const NET_PATH = /^(?:\\\\|\/\/|[\\/]\?\?[\\/])/;
 
 function defaultEventForHook(hookName) {
   if (hookName === 'session-start') return 'SessionStart';
@@ -293,10 +293,15 @@ function normalizeAntigravity(p, hookName = '') {
     } else if (rawName && rawName.length <= 64) {
       out.tool_name = rawName;
     }
-    const wd = typeof args.Cwd === 'string' && args.Cwd && args.Cwd.length < 4096 ? args.Cwd : '';
-    if (wd) {
-      const resolved = path.isAbsolute(wd) ? path.resolve(wd) : path.resolve(firstWs, wd);
-      if (!NET_PATH.test(resolved) || S.inside(path.resolve(firstWs), resolved)) out.codex_workdir = resolved;
+    const rawWd = typeof args.Cwd === 'string' ? args.Cwd : '';
+    if (rawWd) {
+      if (rawWd.length < 4096) {
+        const resolved = path.resolve(firstWs, rawWd);
+        if ((!NET_PATH.test(rawWd) && !NET_PATH.test(resolved)) || S.inside(path.resolve(firstWs), resolved)) out.codex_workdir = resolved;
+        else out._badWorkdir = true;
+      } else {
+        out._badWorkdir = true;
+      }
     }
   }
 
@@ -393,24 +398,20 @@ function hookMode(name, extraIn) {
   if (name === 'milestone' && extra[0] === 'commit') {
     const shell = String(payload.tool_name || '').toLowerCase() === 'powershell' ? 'powershell' : 'bash';
     const afterFailure = payload.hook_event_name === 'PostToolUseFailure';
-    const from = payload.codex_workdir || cwd;
+    const badWd = payload._badWorkdir === true;
+    const from = badWd ? cwd : (payload.codex_workdir || cwd);
     // Antigravity runs each run_command in a fresh shell at `from`
-    // (args.Cwd when given, else workspacePaths[0]), with no PreToolUse
-    // hook: Antigravity's PreToolUse requires a decision field where
-    // "allow" auto-approves the command.
-    const found = commitSites(command, { shell, cwd: from, startKnown: true });
+    // (args.Cwd resolved against workspacePaths[0] when valid, else
+    // workspacePaths[0]), with no PreToolUse hook: Antigravity's PreToolUse
+    // requires a decision field where "allow" auto-approves the command. A
+    // rejected network or oversize args.Cwd leaves the start folder unknown.
+    const found = commitSites(command, { shell, cwd: badWd ? '' : from, startKnown: true });
     const home = sessionHome(payload) || cwd;
-    const printed = printedCommits(afterFailure ? payload.error : payload.tool_response);
-    let concurrent = [], known;
-    if (printed.size) {
-      const began = Date.now() - (Number(payload.duration_ms) || 0);
-      try { concurrent = S.concurrentCommitStarts(loc.dir, payload.tool_use_id, payload.session_id, began, windowMs()); } catch { concurrent = []; }
-      try { known = S.knownCommits(loc.dir, S.readState(loc.dir)); } catch { known = undefined; }
-    }
+    const printed = afterFailure ? printedCommits(payload.error) : new Set();
     const onlyPrinted = afterFailure;
     const commit = onlyPrinted && !printed.size ? { folders: [], unresolved: [] } : commitFacts(found, from, {
-      budgetMs: Math.max(0, 5000 - sinceT0()), durationMs: payload.duration_ms, homeCwd: home, procStart: performance.timeOrigin,
-      printed, concurrent, known, onlyPrinted,
+      budgetMs: Math.max(0, 5000 - sinceT0()), homeCwd: home, procStart: performance.timeOrigin,
+      printed, onlyPrinted,
     });
     facts = { commit: fitCommitFacts(commit), procStart: performance.timeOrigin };
   } else {
