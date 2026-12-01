@@ -10837,6 +10837,33 @@ test('handoff: a stored line whose marker word is split by U+2028 or U+2029 is s
   assert.ok(shown.includes('x' + String.fromCharCode(0x2028) + '  JBMEM_EOF_' + SA), 'part after the separator\n' + ours);
 }));
 
+// Auto-review round 2 on PR 169 (Q142): the text to the line's end was tested
+// for the first part alone, so a marker word split by a second U+2028 or
+// U+2029, after an earlier one, was shown unindented. The part that starts
+// the split word is indented; the parts before it are not. The last row is
+// the control: its later parts do not spell the marker, so nothing moves.
+test('handoff: a marker word split by a second U+2028 or U+2029 is shown indented (Q142)', startTest(() => {
+  const s = sandbox();
+  delete s.env.CLAUDE_SESSION_ID; delete s.env.CODEX_THREAD_ID;
+  const file = path.join(s.memdir, 'handoff.md');
+  const shownLines = () => s.jbm(['handoff']).stdout.split('\n');
+  const L = String.fromCharCode(0x2028);
+  const P = String.fromCharCode(0x2029);
+  s.start(SA);
+  q69Ok(q69Put(s, '# H\n- A line\n', SA));
+  const rows = [
+    ['x' + L + 'JB' + P + 'MEM_EOF_' + SA, 'x' + L + '  JB' + P + 'MEM_EOF_' + SA],
+    ['x' + P + 'JB' + L + 'MEM_EOF_' + SA, 'x' + P + '  JB' + L + 'MEM_EOF_' + SA],
+    ['x' + L + 'y' + L + 'JB' + L + 'MEM_EOF_' + SA, 'x' + L + 'y' + L + '  JB' + L + 'MEM_EOF_' + SA],
+    ['x' + L + 'JB' + P + 'MEMO_' + SA, 'x' + L + 'JB' + P + 'MEMO_' + SA],
+  ];
+  fs.writeFileSync(file, q69Handoff(s) + rows.map(r => r[0]).join('\n') + '\n');
+  const shown = shownLines();
+  const ours = JSON.stringify(shown.filter(x => x.includes(SA)));
+  assert.ok(shown.includes('- A line'), 'setup: ' + shown.join('\n'));
+  for (const [l, want] of rows) assert.ok(shown.includes(want), 'stored ' + JSON.stringify(l) + ' not shown as ' + JSON.stringify(want) + '\n' + ours);
+}));
+
 // RS-S-roottrim (Q77): repoRoot keeps git's answer as git wrote it, but for
 // the line end git adds. It trimmed every white space character off the end
 // before, so a folder whose name ends in a line feed, a space or a tab, with

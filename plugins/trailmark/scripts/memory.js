@@ -200,12 +200,14 @@ function handoffShown(t) {
     const parts = s.split(SHOWN_ENDS);
     return parts.map((q, j) => {
       if (j % 2) return q;
-      const stored = raw.length === parts.length ? raw[j] : p;
-      // The whole line is tested too, the two ends taken out as any other
-      // character outside printable ASCII is: a copy that loses one inside
-      // the marker word leaves the marker (auto-review round 1 on PR 169).
-      const whole = j === 0 && (startsLikeEndMarker(s) || startsLikeEndMarker(p));
-      return whole || startsLikeEndMarker(q) || startsLikeEndMarker(stored) ? '  ' + q : q;
+      // The text from this part to the line's end is tested, as shown and as
+      // stored, the two ends taken out as any other character outside
+      // printable ASCII is: a copy that loses an end inside the marker word
+      // leaves the marker (auto-review round 1 on PR 169 for the first part,
+      // round 2 for a part after an earlier end). That text starts with the
+      // part, so a part that starts like the marker is indented too.
+      const stored = raw.length === parts.length ? raw.slice(j).join('') : p;
+      return startsLikeEndMarker(parts.slice(j).join('')) || startsLikeEndMarker(stored) ? '  ' + q : q;
     }).join('');
   }).join('');
 }
