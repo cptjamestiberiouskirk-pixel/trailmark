@@ -190,6 +190,27 @@ function writerText(w) {
 // (RS-S-eofshown). Line ends that are controls (a lone CR, U+0085) are
 // dropped by the escape, so the text after them joins the text before.
 const SHOWN_ENDS = new RegExp('([' + String.fromCharCode(0x2028, 0x2029) + '])');
+// For each piece of a split line: whether the text from it to the line's end
+// starts like the marker. The two ends are taken out as any other character
+// outside printable ASCII is, so a copy that loses an end inside the marker
+// word leaves the marker (auto-review round 1 on PR 169 for the first part,
+// round 2 for a part after an earlier end). The readings of a tail are the
+// readings of its pieces joined (S.endMarkerReadings), and only their first
+// characters, as many as the marker has, decide; so the tails are built from
+// the end, each cut to that length, and a line costs time in proportion to
+// its length. Joining each part's whole tail cost the square of the number
+// of ends (Q142's Opus review: 22.8 s for `handoff` with 20,000 of them).
+const MARKER_CHARS = 'JBMEM_EOF'.length;
+function tailsLikeEndMarker(pieces) {
+  const out = new Array(pieces.length);
+  let tail = ['', ''];
+  for (let k = pieces.length - 1; k >= 0; k--) {
+    const own = S.endMarkerReadings(pieces[k]);
+    tail = tail.map((r, n) => (own[n] + r).slice(0, MARKER_CHARS));
+    out[k] = tail.some(startsLikeEndMarker);
+  }
+  return out;
+}
 function handoffShown(t) {
   return t.split(/(\r?\n)/).map((p, i) => {
     if (i % 2) return p;
@@ -199,17 +220,13 @@ function handoffShown(t) {
     // ever did not, each part is tested with the whole stored line.
     const raw = p.split(SHOWN_ENDS);
     const parts = s.split(SHOWN_ENDS);
-    return parts.map((q, j) => {
-      if (j % 2) return q;
-      // The text from this part to the line's end is tested, as shown and as
-      // stored, the two ends taken out as any other character outside
-      // printable ASCII is: a copy that loses an end inside the marker word
-      // leaves the marker (auto-review round 1 on PR 169 for the first part,
-      // round 2 for a part after an earlier end). That text starts with the
-      // part, so a part that starts like the marker is indented too.
-      const stored = raw.length === parts.length ? raw.slice(j).join('') : p;
-      return startsLikeEndMarker(parts.slice(j).join('')) || startsLikeEndMarker(stored) ? '  ' + q : q;
-    }).join('');
+    // A part is indented when the text from it to the line's end starts like
+    // the marker, as shown or as stored. That text starts with the part, so
+    // a part that starts like the marker is indented too.
+    const shown = tailsLikeEndMarker(parts);
+    const whole = raw.length === parts.length ? null : startsLikeEndMarker(p);
+    const stored = whole === null ? tailsLikeEndMarker(raw) : parts.map(() => whole);
+    return parts.map((q, j) => (j % 2 === 0 && (shown[j] || stored[j]) ? '  ' + q : q)).join('');
   }).join('');
 }
 

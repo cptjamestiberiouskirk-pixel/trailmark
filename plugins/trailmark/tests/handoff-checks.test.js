@@ -10864,6 +10864,32 @@ test('handoff: a marker word split by a second U+2028 or U+2029 is shown indente
   for (const [l, want] of rows) assert.ok(shown.includes(want), 'stored ' + JSON.stringify(l) + ' not shown as ' + JSON.stringify(want) + '\n' + ours);
 }));
 
+// Q142's Opus review: the fix above first tested the text from each part to
+// the line's end anew, so a line of n parts took time in n squared (22.8 s
+// for `handoff` with 20,000 separators, about 224 s for the shown text alone
+// at 60,000). One line of 60,000 separators that ends in a split marker word
+// is shown within 20 s, the last part indented. The bound is loose for slow
+// CI runners: the linear version takes about 0.1 s for this line here.
+test('handoff: a line of 60,000 U+2028 separators is shown in time (Q142)', startTest(() => {
+  const s = sandbox();
+  delete s.env.CLAUDE_SESSION_ID; delete s.env.CODEX_THREAD_ID;
+  const file = path.join(s.memdir, 'handoff.md');
+  const L = String.fromCharCode(0x2028);
+  const P = String.fromCharCode(0x2029);
+  s.start(SA);
+  q69Ok(q69Put(s, '# H\n- A line\n', SA));
+  const line = '- ' + Array(60000).fill('a').join(L) + L + 'JB' + P + 'MEM_EOF_' + SA;
+  fs.writeFileSync(file, q69Handoff(s) + line + '\n');
+  const t0 = Date.now();
+  const r = spawnSync(process.execPath, [JBM, 'handoff'], { cwd: s.repo, env: s.env, encoding: 'utf8', timeout: 20000, maxBuffer: 16 * 1024 * 1024 });
+  const ms = Date.now() - t0;
+  assert.ok(!r.error, 'handoff did not finish within 20 s (' + ms + ' ms): ' + (r.error && r.error.code));
+  const shown = r.stdout.split('\n');
+  assert.ok(shown.includes('- A line'), 'setup: status ' + r.status + '\n' + r.stderr);
+  const want = 'a' + L + '  JB' + P + 'MEM_EOF_' + SA;
+  assert.ok(shown.some(x => x.endsWith(want)), 'the split marker word at the end is not indented, ' + ms + ' ms');
+}));
+
 // RS-S-roottrim (Q77): repoRoot keeps git's answer as git wrote it, but for
 // the line end git adds. It trimmed every white space character off the end
 // before, so a folder whose name ends in a line feed, a space or a tab, with
