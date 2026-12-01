@@ -295,13 +295,12 @@ function normalizeAntigravity(p, hookName = '') {
     }
     const rawWd = typeof args.Cwd === 'string' ? args.Cwd : '';
     if (rawWd) {
-      if (rawWd.length < 4096) {
-        const resolved = path.resolve(firstWs, rawWd);
-        if ((!NET_PATH.test(rawWd) && !NET_PATH.test(resolved)) || S.inside(path.resolve(firstWs), resolved)) out.codex_workdir = resolved;
-        else out._badWorkdir = true;
-      } else {
-        out._badWorkdir = true;
-      }
+      const badPrefix = process.platform === 'win32'
+        ? (NET_PATH.test(rawWd) || /^[A-Za-z]:(?![\\/])/.test(rawWd))
+        : /^(?:\/\/|\/\?\?\/)/.test(rawWd);
+      const resolved = !badPrefix && rawWd.length < 4096 ? path.resolve(firstWs, rawWd) : '';
+      if (resolved && resolved.length < 4096 && !NET_PATH.test(resolved)) out.codex_workdir = resolved;
+      else out._badWorkdir = true;
     }
   }
 
@@ -404,7 +403,8 @@ function hookMode(name, extraIn) {
     // (args.Cwd resolved against workspacePaths[0] when valid, else
     // workspacePaths[0]), with no PreToolUse hook: Antigravity's PreToolUse
     // requires a decision field where "allow" auto-approves the command. A
-    // rejected network or oversize args.Cwd leaves the start folder unknown.
+    // rejected network, Windows drive-relative, or >= 4,096-character
+    // resolved args.Cwd leaves the start folder unknown.
     const found = commitSites(command, { shell, cwd: badWd ? '' : from, startKnown: true });
     const home = sessionHome(payload) || cwd;
     const printed = afterFailure ? printedCommits(payload.error) : new Set();

@@ -14,11 +14,18 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
+## 2026-12-01: S.inside copied from Codex overrode NET_PATH on POSIX backslashes and root workspaces, and path.win32.resolve read process.cwd on C:sub
+
+- What went wrong: Round 2 found two gaps in `normalizeAntigravity`'s `args.Cwd` check (`91a28d0`): (1) `|| S.inside(path.resolve(firstWs), resolved)` overrode `NET_PATH.test(rawWd)` whenever `path.resolve` folded `rawWd` inside `firstWs` -- breaking `Task 3` off Windows on `'\\??\\UNC\\...'` (where `\` is a filename character) and accepting `'\\??\\UNC\\...'` under `'Z:\\'` on Windows or `'//...'` under `'/'` off Windows; (2) on Windows, `path.resolve(firstWs, 'E:sub')` skipped `firstWs` on another drive and resolved against `process.cwd()`.
+- Why: `|| S.inside` was carried over from `normalizeCodex` (where the session's own `cwd` may sit on a share, unlike Antigravity where `firstWs` is never a share), and `path.win32.resolve` was assumed not to touch `process.cwd()` once `firstWs` is absolute.
+- Rule going forward: never carry an `S.inside` network-share exception to a host whose workspace root refuses shares; check `args.Cwd` network prefixes with that platform's separators only, reject Windows drive-relative paths (`/^[A-Za-z]:(?![\\/])/`) before `path.resolve`, and run cross-platform path tests on Linux (WSL) as well as Windows before committing.
+- Status: open
+
 ## 2026-12-01: A drive-letter test used E: while the checkout also sat on E:, so its mutant survived
 
 - What went wrong: `M11_drive_rel_cwd_uses_process_cwd` survived (`12/13` caught) because the Windows `\sub` root-relative `Cwd` test in `antigravity-hooks.test.js` `chdir`ed to `path.parse(process.cwd()).root` (`E:\` on the Dev Drive) while setting `workspacePaths` to `E:\TestRepo\project`, so `path.resolve('\\sub')` and `path.resolve(firstWs, '\\sub')` both gave `E:\sub`.
 - Why: the test hardcoded `E:` instead of picking a drive letter guaranteed to differ from `process.cwd()`'s drive (`C:`, `D:` on GitHub Actions, `E:` here).
-- Rule going forward: a Windows test that distinguishes a target path's drive from `process.cwd()`'s drive picks a synthetic drive letter explicitly unequal to `process.parse` / `path.parse(process.cwd()).root`'s drive (`Z:`, or `Y:` if on `Z:`).
+- Rule going forward: a Windows test that distinguishes a target path's drive from `process.cwd()`'s drive picks a synthetic drive letter explicitly unequal to `path.parse(process.cwd()).root`'s drive (`Z:`, or `Y:` if on `Z:`).
 - Status: open
 
 ## 2026-12-01: A test matched a CLI banner from memory and missed a colon

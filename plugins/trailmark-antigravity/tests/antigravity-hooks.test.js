@@ -135,24 +135,46 @@ test('Task 3: normalizeAntigravity handles IsDaemon, optional Cwd, and rejects h
   assert.equal(out.codex_workdir, IS_WIN ? undefined : '/TestRepo/project/\\\\evil-host\\share\\dir');
   assert.equal(out._badWorkdir, IS_WIN ? true : undefined);
 
-  // Double-slash network share, NT device share, and oversize Cwd are rejected
-  // with _badWorkdir on every platform.
-  for (const badCwd of ['//evil-host/share/dir', '\\??\\UNC\\evil-host\\share\\dir', 'x'.repeat(4096)]) {
-    const c = readFixture('pre-tool-use.json');
-    c.toolCall.args.Cwd = badCwd;
-    const r = normalizeAntigravity(c, 'milestone');
-    assert.equal(r.codex_workdir, undefined, badCwd.slice(0, 40));
-    assert.equal(r._badWorkdir, true, badCwd.slice(0, 40));
+  // Forward-slash network share, forward-slash NT device share, and raw or
+  // resolved >= 4096 Cwd are rejected with _badWorkdir on every platform,
+  // including when workspacePaths[0] is a root.
+  for (const wsRoot of [null, IS_WIN ? 'Z:\\' : '/']) {
+    for (const badCwd of ['//evil-host/share/dir', '/??/UNC/evil-host/share/dir', 'x'.repeat(4096), ...(wsRoot ? [] : ['a'.repeat(4090)])]) {
+      const c = readFixture('pre-tool-use.json');
+      if (wsRoot) c.workspacePaths = [wsRoot];
+      c.toolCall.args.Cwd = badCwd;
+      const r = normalizeAntigravity(c, 'milestone');
+      assert.equal(r.codex_workdir, undefined, `${wsRoot || 'fixture'}:${badCwd.slice(0, 32)}`);
+      assert.equal(r._badWorkdir, true, `${wsRoot || 'fixture'}:${badCwd.slice(0, 32)}`);
+    }
   }
 
+  // Backslash NT device path: rejected on Windows (including at a drive root),
+  // plain folder name inside the workspace off Windows.
+  const ntBackslash = readFixture('pre-tool-use.json');
+  if (IS_WIN) ntBackslash.workspacePaths = ['Z:\\'];
+  ntBackslash.toolCall.args.Cwd = '\\??\\UNC\\evil-host\\share\\dir';
+  const rNt = normalizeAntigravity(ntBackslash, 'milestone');
+  assert.equal(rNt.codex_workdir, IS_WIN ? undefined : '/TestRepo/project/\\??\\UNC\\evil-host\\share\\dir');
+  assert.equal(rNt._badWorkdir, IS_WIN ? true : undefined);
+
   // Windows root-relative Cwd (\sub) resolves on workspacePaths[0]'s drive,
-  // not process.cwd()'s drive.
+  // while drive-relative Cwd (C:sub, Z:sub) is rejected without touching process.cwd().
   if (IS_WIN) {
-    const otherDrive = path.parse(process.cwd()).root.toUpperCase().startsWith('Z:') ? 'Y:' : 'Z:';
+    const cwdDrive = path.parse(process.cwd()).root.slice(0, 2);
+    const otherDrive = cwdDrive.toUpperCase() === 'Z:' ? 'Y:' : 'Z:';
     const drv = readFixture('pre-tool-use.json');
     drv.workspacePaths = [`${otherDrive}\\TestRepo\\project`];
     drv.toolCall.args.Cwd = '\\sub';
     assert.equal(normalizeAntigravity(drv, 'milestone').codex_workdir, `${otherDrive}\\sub`);
+    for (const relDrv of [`${cwdDrive}sub`, `${cwdDrive}.`, `${otherDrive}sub`]) {
+      const d = readFixture('pre-tool-use.json');
+      d.workspacePaths = [`${otherDrive}\\TestRepo\\project`];
+      d.toolCall.args.Cwd = relDrv;
+      const rDrv = normalizeAntigravity(d, 'milestone');
+      assert.equal(rDrv.codex_workdir, undefined, relDrv);
+      assert.equal(rDrv._badWorkdir, true, relDrv);
+    }
   }
 });
 
@@ -787,6 +809,7 @@ test('P0-1: hooks.json has no PreToolUse hook, and PostToolUse traces cd, Set-Lo
     assert.match(notesBeforeSweep, /COMMIT [0-9a-f]+ in="[^"]*subrepo" pwsh subrepo commit/);
     assert.match(notesBeforeSweep, /COMMIT [0-9a-f]+ in="[^"]*subrepo" cwd subrepo commit/);
     assert.match(notesBeforeSweep, /COMMIT_UNRESOLVED why=unknown-folder/);
+    assert.equal((notesBeforeSweep.match(/COMMIT_UNRESOLVED/g) || []).length, 1);
     assert.match(notesBeforeSweep, /COMMIT [0-9a-f]+ printed before fail/);
     assert.doesNotMatch(notesBeforeSweep, /unlogged direct commit/);
     assert.doesNotMatch(notesBeforeSweep, /subrepo init/);
