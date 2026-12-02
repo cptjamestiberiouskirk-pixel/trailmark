@@ -345,7 +345,7 @@ test('tier: each copy\'s manifests, its MCP and LSP files, bin, monitors and the
   for (const f of ['plugins/trailmark/tests/fixtures/plugin.json', 'plugins/trailmark/tests/.mcp.json',
     'plugins/trailmark/plugin.json.bak', 'plugins/trailmark/myplugin.json', 'plugins/trailmark/README.md',
     'plugins/trailmark/agents/x.md', 'plugins/trailmark/output-styles/x.md', 'plugins/trailmark/docs/session-start.png',
-    'plugins/trailmark/yarn.lock', 'plugins/trailmark/pnpm-lock.yaml', 'plugins/trailmark/bun.lockb', 'plugins/trailmark/.npmrc',
+    'plugins/trailmark/yarn.lock', 'plugins/trailmark/pnpm-lock.yaml', 'plugins/trailmark/bun.lockb', 'plugins/trailmark/bunxlock', 'plugins/trailmark/.npmrc',
     'plugins/trailmark/tests/node_modules/x.js', 'plugins/trailmark/mcpb', 'plugins/trailmark/tests/x.mcpb',
     '.claude-plugin/other.json', '.mcp.json', 'dev/plugin.json']) {
     assert.equal(lensAlone(f), false, f);
@@ -434,8 +434,8 @@ test('tier: every require in a copy\'s scripts names a plain string, and each re
   const { builtinModules } = require('node:module');
   const calls = (s) => [
     ...[...s.matchAll(/\b(?:require|import)\s*\(\s*([^)]*?)\s*\)/g)].map((m) => m[1]),
-    ...[...s.matchAll(/^\s*(?:import|export)\b[^\n]*?\bfrom\s*(['"`][^'"`]*['"`])/gm)].map((m) => m[1]),
-    ...[...s.matchAll(/^\s*import\s*(['"`][^'"`]*['"`])/gm)].map((m) => m[1]),
+    ...[...s.matchAll(/^[ \t]*(?:import|export)\b[^\n]*?\bfrom\s*(['"`][^'"`]*['"`])/gm)].map((m) => m[1]),
+    ...[...s.matchAll(/^[ \t]*import\s*(['"`][^'"`]*['"`])/gm)].map((m) => m[1]),
   ];
   const plain = (a) => /^(['"`])([^'"`$\\]*)\1$/.exec(a);
   assert.deepEqual(calls("require( './lib/x' ) + require(`./y`) + require(p) + import('a' + b)\nimport z from \"../t.js\";\nexport * from './u.js';\nimport './v.js';")
@@ -448,7 +448,8 @@ test('tier: every require in a copy\'s scripts names a plain string, and each re
     for (const f of listFiles(`plugins/${p}/scripts`).filter((x) => /\.[cm]?js$/i.test(x))) {
       const src = fs.readFileSync(path.join(repoRoot, f), 'utf8');
       assert.doesNotMatch(src, /\bcreateRequire\b/, f);
-      assert.doesNotMatch(src, loose, f);
+      const lm = loose.exec(src);
+      assert.equal(lm, null, lm && `${f}:${src.slice(0, lm.index).split('\n').length}: require used other than as a call (reword a comment that says "require")`);
       for (const a of calls(src)) {
         const m = plain(a);
         assert.ok(m, `${f}: (${a})`);
