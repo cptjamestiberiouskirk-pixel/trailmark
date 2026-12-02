@@ -336,6 +336,44 @@ test('ship: a key-signed comment verifies only for its own repo, PR, head and na
     assert.notEqual(wrongNs, 0);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+test('sign-ship.sh: signs with ~/.ssh/trailmark_ship_yk unless a key file is named as the third argument (Q148)', (t) => {
+  if (spawnSync('bash', ['-c', 'true'], { timeout: 20000 }).status !== 0) return t.skip('bash is needed');
+  const sh = (p) => p.replace(/\\/g, '/');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'jbmem-signship-'));
+  try {
+    const bin = path.join(tmp, 'bin');
+    fs.mkdirSync(bin);
+    fs.mkdirSync(path.join(tmp, 'home'));
+    // Stand-ins for gh and ssh-keygen. Each gives text only it can give (a fixed head, a fixed
+    // signature), so a real gh or ssh-keygen answering in its place fails the first asserts.
+    const head = 'f00d'.repeat(10);
+    fs.writeFileSync(path.join(bin, 'gh'), ['#!/bin/bash',
+      `case "$*" in *headRefOid*) echo ${head} ;; *title*) echo 'stub title' ;; *) exit 3 ;; esac`, ''].join('\n'), { mode: 0o755 });
+    fs.writeFileSync(path.join(bin, 'ssh-keygen'), ['#!/bin/bash',
+      'for a; do echo "$a"; done > "$STUB_ARGS"',
+      'for a; do last=$a; done',
+      'echo STUB-SIGNATURE-Q148 > "$last.sig"', ''].join('\n'), { mode: 0o755 });
+    const run = (...extra) => {
+      const args = path.join(tmp, 'args');
+      fs.rmSync(args, { force: true });
+      const r = spawnSync('bash', [sh(path.join(__dirname, 'sign-ship.sh')), '7', head, ...extra], { cwd: tmp, encoding: 'utf8', timeout: 60000,
+        env: { ...process.env, HOME: sh(path.join(tmp, 'home')), PATH: sh(bin) + path.delimiter + process.env.PATH, STUB_ARGS: sh(args) } });
+      const a = fs.existsSync(args) ? fs.readFileSync(args, 'utf8').split('\n') : [];
+      return { r, a, key: a[a.indexOf('-f') + 1] };
+    };
+    const byDefault = run();
+    assert.match(byDefault.r.stderr, new RegExp(`sha=${head}`), `the stand-in gh answered: ${byDefault.r.stderr}`);
+    assert.equal(byDefault.r.status, 0, byDefault.r.stderr);
+    assert.match(byDefault.r.stdout, /STUB-SIGNATURE-Q148/, 'the stand-in ssh-keygen signed');
+    assert.deepEqual(byDefault.a.slice(0, 2), ['-Y', 'sign']);
+    assert.match(byDefault.key, /(^|\/)home\/\.ssh\/trailmark_ship_yk$/, `default key file: ${byDefault.key}`);
+    // A key file named as the third argument is used as given, a space in its name included.
+    const named = sh(path.join(tmp, 'other key'));
+    const byName = run(named);
+    assert.equal(byName.r.status, 0, byName.r.stderr);
+    assert.equal(byName.key, named);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
 test('decide: medium passes alone unless mediumNeedsOwner', () => {
   const md = { tier: { tier: 'medium' } };
   assert.equal(g.decide(base(md), rules).state, 'success');
