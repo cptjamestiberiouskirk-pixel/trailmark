@@ -1596,7 +1596,7 @@ test('no network: no script loads a network module or calls fetch', () => {
     const hooks = JSON.parse(fs.readFileSync(path.join(ROOT, 'hooks', 'hooks.json'), 'utf8')).hooks;
     for (const list of Object.values(hooks)) for (const m of list) handlers.push(...m.hooks);
   }
-  assert.ok(handlers.length >= 4, `only ${handlers.length} hook handlers read`);
+  assert.ok(handlers.length >= (AGY ? 3 : 4), `only ${handlers.length} hook handlers read`);
   for (const h of handlers) {
     assert.strictEqual(h.type, 'command');
     assert.match([h.command, ...(h.args || [])].join(' '), /^node\b.*trailmark\.js/);
@@ -6192,19 +6192,30 @@ cp.spawnSync = function (file, args, opts, ...rest) {
   // The PreToolUse hook: 3 s, of the 5 s Claude Code or Codex gives it, and
   // git calls of 1 s. 1.5 s gone at the first file: the files after it get
   // 1.5 s each and the call for the root its 1 s. The script gets the
-  // hook's 4.5 s less the 1.5 s.
+  // hook's 4.5 s less the 1.5 s. Antigravity has no PreToolUse hook: its
+  // PreToolUse requires a decision field where "allow" auto-approves the
+  // command, so commit-start answers empty JSON and runs nothing.
   const pre = (id) => ({ tool_name: 'Bash', tool_input: { command: 'git commit -m x' }, tool_use_id: id, hook_event_name: 'PreToolUse' });
   const record = (id) => fs.existsSync(path.join(s.memdir, 'pending', `${id}.json`));
-  h = hook('commit-start', pre('toolu_first1'), 1, 1500);
-  assert.deepStrictEqual({ files: h.files, root: h.root }, { files: [3000, ...Array(6).fill(1500)], root: [1000] }, 'commit-start, 1.5 s gone');
-  assert.deepStrictEqual(h.script, [3000], 'commit-start, 1.5 s gone: the script\'s time');
-  assert.ok(record('toolu_first1'), 'no commit-start record: ' + h.out);
-  // 2.8 s gone at the second file: no third file, no git for the root, and
-  // the record is still written in the repo's memory folder.
-  h = hook('commit-start', pre('toolu_first2'), 2, 2800);
-  assert.deepStrictEqual({ files: h.files, root: h.root }, { files: [3000, 3000], root: [] }, 'commit-start, 2.8 s gone');
-  assert.deepStrictEqual(h.script, [1700], 'commit-start, 2.8 s gone: the script\'s time');
-  assert.ok(record('toolu_first2'), 'no commit-start record when the time ran out: ' + h.out);
+  if (!AGY) {
+    h = hook('commit-start', pre('toolu_first1'), 1, 1500);
+    assert.deepStrictEqual({ files: h.files, root: h.root }, { files: [3000, ...Array(6).fill(1500)], root: [1000] }, 'commit-start, 1.5 s gone');
+    assert.deepStrictEqual(h.script, [3000], 'commit-start, 1.5 s gone: the script\'s time');
+    assert.ok(record('toolu_first1'), 'no commit-start record: ' + h.out);
+    // 2.8 s gone at the second file: no third file, no git for the root, and
+    // the record is still written in the repo's memory folder.
+    h = hook('commit-start', pre('toolu_first2'), 2, 2800);
+    assert.deepStrictEqual({ files: h.files, root: h.root }, { files: [3000, 3000], root: [] }, 'commit-start, 2.8 s gone');
+    assert.deepStrictEqual(h.script, [1700], 'commit-start, 2.8 s gone: the script\'s time');
+    assert.ok(record('toolu_first2'), 'no commit-start record when the time ran out: ' + h.out);
+  } else {
+    h = hook('commit-start', pre('toolu_first1'), 1, 1500);
+    assert.deepStrictEqual(
+      { files: h.files, root: h.root, script: h.script, out: h.out.trim(), rec: record('toolu_first1') },
+      { files: [], root: [], script: [], out: '{}', rec: false },
+      'Antigravity commit-start runs nothing and emits empty JSON',
+    );
+  }
   // The session's last command left it in another repo, one not set up: the
   // lookup from the folder the session started in has the same clock. 3 s
   // gone at the first file read there.
