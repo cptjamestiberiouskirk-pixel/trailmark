@@ -421,6 +421,56 @@ test('tier: the gate\'s own files in dev/ select the security lens (Q149)', () =
   }
 });
 
+test('tier: every file under .github/ selects the security lens (Q157, RS-G-lensgithub)', () => {
+  // auto-review.yml runs on pull_request_target with secrets.REVIEW_OAUTH_TOKEN,
+  // and tests.yml with run-tests.sh are the 9 jobs main requires.
+  const own = ['.github/workflows/auto-review.yml', '.github/workflows/tests.yml', '.github/run-tests.sh', '.github/pull_request_template.md'];
+  for (const f of own) assert.ok(fs.existsSync(path.join(repoRoot, f)), f);
+  for (const f of [...own, '.github/workflows/new.yml', '.github/actions/x/action.yml', '.GitHub/Workflows/Auto-Review.YML']) {
+    assert.equal(lens(f), true, f);
+  }
+  // Neighbors stay out of the lens.
+  for (const f of ['github/workflows/a.yml', '.githubx/a.yml', 'x/.github/workflows/a.yml', 'docs/.github/a.yml',
+    'plugins/trailmark/.github/a.yml', '.gitattributes']) {
+    assert.equal(lensAlone(f), false, f);
+  }
+});
+
+test('tier: REVIEW.md, the gate reviewers\' rules, selects the security lens (Q157, RS-G-lensgithub)', () => {
+  // auto-review.yml's reviewers follow main's REVIEW.md, so a change to it
+  // changes every later review once it merges.
+  assert.ok(fs.existsSync(path.join(repoRoot, 'REVIEW.md')));
+  for (const f of ['REVIEW.md', 'review.md', 'Review.MD']) assert.equal(lens(f), true, f);
+  // Neighbors stay out of the lens.
+  for (const f of ['docs/REVIEW.md', 'dev/REVIEW.md', 'REVIEW.md.bak', 'REVIEWS.md', 'PREVIEW.md', 'review.mdx']) {
+    assert.equal(lensAlone(f), false, f);
+  }
+});
+
+test('tier: the root CLAUDE.md, the rules REVIEW.md points every reviewer to, selects the security lens (Q157)', () => {
+  // It holds the Reviews table (which files get this lens) and the Merging
+  // rule (when a session may set auto-merge).
+  assert.ok(fs.existsSync(path.join(repoRoot, 'CLAUDE.md')));
+  for (const f of ['CLAUDE.md', 'claude.md']) assert.equal(lens(f), true, f);
+  // Neighbors stay out of the lens.
+  for (const f of ['docs/CLAUDE.md', 'CLAUDE.md.bak', 'CLAUDE.local.md', 'XCLAUDE.md', 'claude.mdx']) {
+    assert.equal(lensAlone(f), false, f);
+  }
+});
+
+test('tier: every file under the repo\'s .claude/ folder, the verify skill included, selects the security lens (Q157)', () => {
+  // A project skill can run shell commands as it loads and pre-approve tools,
+  // and a project settings file can add hooks, for every session in the repo.
+  assert.ok(fs.existsSync(path.join(repoRoot, '.claude/skills/verify/SKILL.md')));
+  for (const f of ['.claude/skills/verify/SKILL.md', '.claude/settings.json', '.claude/commands/x.md', '.Claude/Agents/x.md']) {
+    assert.equal(lens(f), true, f);
+  }
+  // Neighbors stay out of the lens (the marketplace file is in it by its own entry).
+  for (const f of ['.claude-plugin/other.json', '.claudex/a.md', 'claude/a.md', 'docs/.claude/settings.json']) {
+    assert.equal(lensAlone(f), false, f);
+  }
+});
+
 test('tier: every require in a copy\'s scripts names a plain string, and each relative one reaches a file in the lens (RS-G-lenswalk)', () => {
   // The walks above read only string requires: a computed require or
   // import(), require used other than as a call (an alias, require?.(), a
