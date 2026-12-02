@@ -402,6 +402,12 @@ test('sign-ship.sh: signs with ~/.ssh/trailmark_ship_yk unless a key file is nam
     const byName = run([named]);
     assert.equal(byName.r.status, 0, byName.r.stderr);
     assert.equal(byName.key, named);
+    // With no stand-in ssh-keygen, the guard stops before the script starts: nothing is signed or run.
+    fs.renameSync(path.join(bin, 'ssh-keygen'), path.join(tmp, 'ssh-keygen.off'));
+    const noStandIn = run();
+    assert.equal(noStandIn.r.status, 97, noStandIn.r.stderr);
+    assert.deepEqual(noStandIn.a, []);
+    assert.doesNotMatch(noStandIn.r.stderr, /Signing:/);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 test('decide: medium passes alone unless mediumNeedsOwner', () => {
