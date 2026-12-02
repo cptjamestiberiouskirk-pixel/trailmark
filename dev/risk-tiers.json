@@ -46,8 +46,8 @@
     "^LICENSE$"
   ],
   "securityLens": [
-    "^plugins/(?:(?!tests/)[^/]+/)+(scripts|bin|hooks|monitors|skills|commands|workflows)/",
-    "^plugins/(?:(?!tests/)[^/]+/)+((plugin|hooks|mcp|mcp_config|\\.mcp|\\.lsp)\\.json|skill\\.md)$",
+    "^plugins/(?:(?!tests/)[^/]+/)+(scripts|bin|hooks|monitors|skills|commands|workflows|node_modules)/",
+    "^plugins/(?:(?!tests/)[^/]+/)+((plugin|hooks|mcp|mcp_config|\\.mcp|\\.lsp|package|package-lock|npm-shrinkwrap)\\.json|skill\\.md|bun\\.lock|[^/]+\\.(mcpb|dxt))$",
     "^\\.claude-plugin/marketplace\\.json$",
     "^\\.agents/plugins/marketplace\\.json$",
     "^dev/(tier|review-gate[^/]*)\\.js$",

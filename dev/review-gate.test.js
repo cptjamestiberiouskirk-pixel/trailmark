@@ -229,10 +229,30 @@ const listFiles = (rel) => {
   return out;
 };
 const copies = () => fs.readdirSync(path.join(repoRoot, 'plugins'), { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
+// The paths a manifest or a marketplace entry names under its code keys: a
+// ./ or ../ path, a ${CLAUDE_PLUGIN_ROOT}/ path inside a command or its args,
+// and "." for the whole copy.
+const codeKeys = new Set(['hooks', 'mcpservers', 'lspservers', 'monitors', 'commands', 'skills', 'workflows', 'apps', 'onboardingskill', 'modules']);
+const tokens = (s) => (s === '.' || s === './' ? ['./']
+  : [...s.matchAll(/(?:\$\{(?:CLAUDE_PLUGIN_ROOT|PLUGIN_ROOT)\}|(?<![\w.$}-])\.{1,2})\/[^\s"'`,;)]*/g)]
+    .map((m) => m[0].replace(/^\$\{(?:CLAUDE_PLUGIN_ROOT|PLUGIN_ROOT)\}/, '.')));
+const named = (v, inCode, out) => {
+  if (typeof v === 'string') { if (inCode) out.push(...tokens(v)); }
+  else if (Array.isArray(v)) v.forEach((x) => named(x, inCode, out));
+  else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) named(x, inCode || codeKeys.has(k.toLowerCase()), out);
+  return out;
+};
+// A path named from a copy's folder selects the lens, as a file or as a folder.
+const inLens = (dir, p) => {
+  const f = path.posix.normalize(`${dir}/${p}`).replace(/\/$/, '');
+  return lens(f) || lens(`${f}/x.js`);
+};
 
 test('tier: every file under each copy\'s scripts folder selects the security lens, whatever its name, extension or subfolder (RS-G-lensscriptnames)', () => {
   // The launcher or a host can start a script under any name (an .mjs, a
   // hook_x.js, a file in a subfolder), so the lens takes the whole folder.
+  // lens() pairs each path with dev/x.js, which must stay out on its own.
+  assert.equal(lensAlone('dev/x.js'), false);
   const found = copies().flatMap((p) => listFiles(`plugins/${p}/scripts`));
   assert.equal(found.length >= 50, true, found.join(' '));
   for (const f of [...found, 'plugins/trailmark/scripts/hook-x.mjs', 'plugins/trailmark/scripts/hook-x.cjs',
@@ -242,17 +262,21 @@ test('tier: every file under each copy\'s scripts folder selects the security le
     assert.equal(lens(f), true, f);
   }
   // A hook starts only the launcher: every script name a hooks.json holds is
-  // trailmark.js, so a hook command that starts a file outside the lens (a
-  // script at the copy's root, say) fails here.
-  const names = (s) => [...s.matchAll(/[\w.-]+\.(?:[cm]?js|sh|ps1|cmd|bat|py|exe)\b/gi)].map((m) => m[0]);
-  assert.deepEqual(names('node "$R/run.sh" x.mjs scripts/trailmark.js'), ['run.sh', 'x.mjs', 'trailmark.js']);
+  // trailmark.js, right after a scripts folder, so a hook command that starts
+  // another file (one at the copy's root, or a trailmark.js in tests/) fails
+  // here. A name with no extension, or a path built from a variable, is not
+  // read.
+  const names = (s) => [...s.matchAll(/[\w.-]+\.(?:[cm]?[jt]sx?|sh|ps1|cmd|bat|py|rb|pl|exe)\b/gi)]
+    .map((m) => (m[0] === 'trailmark.js' && /scripts(?:\/|['"]\s*,\s*['"])$/.test(s.slice(Math.max(0, m.index - 12), m.index)) ? 'ok' : m[0]));
+  assert.deepEqual(names('node "$R/run.sh" x.mjs ./scripts/trailmark.js \'scripts\', \'trailmark.js\' "$R/tests/trailmark.js" ../register.ts'),
+    ['run.sh', 'x.mjs', 'ok', 'ok', 'trailmark.js', 'register.ts']);
   let hooks = 0;
   for (const p of copies()) {
     for (const rel of ['hooks/hooks.json', 'hooks.json']) {
       const f = path.join(repoRoot, 'plugins', p, rel);
       if (!fs.existsSync(f)) continue;
       hooks++;
-      assert.deepEqual([...new Set(names(fs.readFileSync(f, 'utf8')))], ['trailmark.js'], `plugins/${p}/${rel}`);
+      assert.deepEqual([...new Set(names(fs.readFileSync(f, 'utf8')))], ['ok'], `plugins/${p}/${rel}`);
     }
   }
   assert.equal(hooks >= 3, true, String(hooks));
@@ -281,31 +305,48 @@ test('tier: each copy\'s manifests, its MCP and LSP files, bin, monitors and the
     'plugins/trailmark/.mcp.json', 'plugins/trailmark-codex/mcp.json', 'plugins/trailmark-antigravity/mcp_config.json',
     'plugins/trailmark/.lsp.json', 'plugins/trailmark/monitors/monitors.json', 'plugins/trailmark/bin/trailmark',
     'plugins/trailmark/hooks/run.sh', 'plugins/trailmark/commands/x.md', 'plugins/trailmark/workflows/x.js',
+    'plugins/trailmark/servers/db.mcpb', 'plugins/trailmark/x.dxt',
+    // With a package.json and a lockfile at the root, Claude Code installs
+    // the packages into node_modules for the plugin's hooks and MCP servers.
+    'plugins/trailmark/package.json', 'plugins/trailmark/package-lock.json', 'plugins/trailmark/npm-shrinkwrap.json',
+    'plugins/trailmark/bun.lock', 'plugins/trailmark/node_modules/x/index.js',
     'plugins/Trailmark/.Claude-Plugin/Plugin.JSON']) {
     assert.equal(lens(f), true, f);
   }
-  // A path a manifest names for code selects the lens too, wherever it points.
-  const codeKeys = new Set(['hooks', 'mcpservers', 'lspservers', 'monitors', 'commands', 'skills', 'workflows', 'apps', 'onboardingskill']);
-  const named = (v, inCode, out) => {
-    if (typeof v === 'string') { if (inCode && /^\.\.?\//.test(v)) out.push(v); }
-    else if (Array.isArray(v)) v.forEach((x) => named(x, inCode, out));
-    else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) named(x, inCode || codeKeys.has(k.toLowerCase()), out);
-    return out;
-  };
-  assert.deepEqual(named({ name: 'x', logo: './icon.png', hooks: './h/run.json', extensions: { 'com.openai': { hooks: ['./x.json'] } } }, false, []),
-    ['./h/run.json', './x.json']);
+  // A path a manifest names for code selects the lens too, wherever it
+  // points: a ./ path, a ${CLAUDE_PLUGIN_ROOT}/ path inside a command or its
+  // args, or "." for the whole copy (which fails, as the copy's root is not
+  // in the lens). The hooks, MCP, LSP and monitor files are read whole.
+  assert.deepEqual(named({ name: 'x', logo: './icon.png', hooks: './h/run.json', skills: '.',
+    extensions: { 'com.openai': { hooks: ['./x.json'] } },
+    mcpServers: { s: { command: 'node', args: ['${CLAUDE_PLUGIN_ROOT}/server.js', '--db=./d.db'] } } }, false, []),
+  ['./h/run.json', './', './x.json', './server.js', './d.db']);
+  assert.equal(inLens('plugins/trailmark', './'), false);
   for (const m of manifests) {
     const dir = m.replace(/\/(\.[^/]+-plugin\/)?plugin\.json$/, '');
     for (const p of named(JSON.parse(fs.readFileSync(path.join(repoRoot, m), 'utf8')), false, [])) {
-      const f = path.posix.normalize(`${dir}/${p}`);
-      assert.equal(lens(f) || lens(`${f}/x.js`), true, `${m}: ${p}`);
+      assert.equal(inLens(dir, p), true, `${m}: ${p}`);
     }
   }
+  let configs = 0;
+  for (const p of copies()) {
+    for (const rel of ['hooks/hooks.json', 'hooks.json', '.mcp.json', 'mcp.json', 'mcp_config.json', '.lsp.json', 'monitors/monitors.json']) {
+      const f = path.join(repoRoot, 'plugins', p, rel);
+      if (!fs.existsSync(f)) continue;
+      configs++;
+      for (const q of named(JSON.parse(fs.readFileSync(f, 'utf8')), true, [])) assert.equal(inLens(`plugins/${p}`, q), true, `plugins/${p}/${rel}: ${q}`);
+    }
+  }
+  assert.equal(configs >= 3, true, String(configs));
   // Neighbors stay out of the lens. Plugin agents can't add hooks or MCP
-  // servers (Claude Code ignores those fields in them).
+  // servers (Claude Code ignores those fields in them); Claude Code installs
+  // no packages for a yarn, pnpm or binary Bun lockfile and does not read the
+  // plugin's .npmrc.
   for (const f of ['plugins/trailmark/tests/fixtures/plugin.json', 'plugins/trailmark/tests/.mcp.json',
     'plugins/trailmark/plugin.json.bak', 'plugins/trailmark/myplugin.json', 'plugins/trailmark/README.md',
     'plugins/trailmark/agents/x.md', 'plugins/trailmark/output-styles/x.md', 'plugins/trailmark/docs/session-start.png',
+    'plugins/trailmark/yarn.lock', 'plugins/trailmark/pnpm-lock.yaml', 'plugins/trailmark/bun.lockb', 'plugins/trailmark/.npmrc',
+    'plugins/trailmark/tests/node_modules/x.js', 'plugins/trailmark/mcpb', 'plugins/trailmark/tests/x.mcpb',
     '.claude-plugin/other.json', '.mcp.json', 'dev/plugin.json']) {
     assert.equal(lensAlone(f), false, f);
   }
@@ -314,25 +355,32 @@ test('tier: each copy\'s manifests, its MCP and LSP files, bin, monitors and the
 test('tier: a copy nested deeper under plugins/ selects the security lens like a top-level one, and every marketplace source is under plugins/ (RS-G-lensdepth)', () => {
   for (const f of ['plugins/a/b/scripts/lib/x.js', 'plugins/a/b/scripts/trailmark.js', 'plugins/a/b/hooks.json',
     'plugins/a/b/hooks/hooks.json', 'plugins/a/b/.claude-plugin/plugin.json', 'plugins/a/b/plugin.json',
-    'plugins/a/b/skills/x/SKILL.md', 'plugins/a/b/.mcp.json', 'plugins/a/b/bin/x', 'plugins/a/b/c/monitors/monitors.json']) {
+    'plugins/a/b/skills/x/SKILL.md', 'plugins/a/b/.mcp.json', 'plugins/a/b/bin/x', 'plugins/a/b/c/monitors/monitors.json',
+    // Only a folder named exactly tests is passed over, and only above the
+    // matched folder or file.
+    'plugins/tests-x/scripts/x.js', 'plugins/trailmark/testsuite/hooks/hooks.json', 'plugins/trailmark/scripts/tests/x.js',
+    'plugins/trailmark/skills/tests/SKILL.md']) {
     assert.equal(lens(f), true, f);
   }
   // A copy outside plugins/ would select nothing, so each marketplace entry
-  // must load a folder under plugins/: an entry for any other place fails here.
-  const sources = [];
+  // must load a local folder under plugins/ (a string source, or a "local"
+  // one): an entry for any other place or kind of source fails here. A path
+  // an entry names under its own code keys selects the lens too.
+  let entries = 0;
   for (const m of ['.claude-plugin/marketplace.json', '.agents/plugins/marketplace.json']) {
     for (const e of JSON.parse(fs.readFileSync(path.join(repoRoot, m), 'utf8')).plugins || []) {
-      sources.push(typeof e.source === 'string' ? e.source : e.source && e.source.path);
+      entries++;
+      const s = typeof e.source === 'string' ? e.source : e.source && e.source.source === 'local' ? e.source.path : null;
+      const dir = path.posix.normalize(String(s));
+      assert.match(dir, /^plugins\/[^/.]/, `${m}: ${JSON.stringify(e.source)}`);
+      for (const f of ['scripts/trailmark.js', 'hooks.json', 'plugin.json', 'skills/x/SKILL.md']) {
+        assert.equal(lens(`${dir}/${f}`), true, `${dir}/${f}`);
+      }
+      const { source, ...rest } = e;
+      for (const q of named(rest, false, [])) assert.equal(inLens(dir, q), true, `${m}: ${q}`);
     }
   }
-  assert.equal(sources.length >= 2, true, JSON.stringify(sources));
-  for (const s of sources) {
-    const dir = path.posix.normalize(String(s));
-    assert.match(dir, /^plugins\/[^/.]/, String(s));
-    for (const f of ['scripts/trailmark.js', 'hooks.json', 'plugin.json', 'skills/x/SKILL.md']) {
-      assert.equal(lens(`${dir}/${f}`), true, `${dir}/${f}`);
-    }
-  }
+  assert.equal(entries >= 2, true, String(entries));
   // Neighbors stay out of the lens.
   for (const f of ['plugins/a/tests/b/scripts/x.js', 'plugins/a/b/tests/hooks.json', 'plugins/a/b/tests/fixtures/plugin.json',
     'extras/a/scripts/x.js']) {
@@ -375,23 +423,41 @@ test('tier: the gate\'s own files in dev/ select the security lens (Q149)', () =
 
 test('tier: every require in a copy\'s scripts names a plain string, and each relative one reaches a file in the lens (RS-G-lenswalk)', () => {
   // The walks above read only string requires: a computed require or
-  // import(), or createRequire, would load a file they never see, so each of
-  // those fails here. Spaces inside the parentheses and a template literal
-  // with no ${} are read as strings.
-  const calls = (s) => [...s.matchAll(/\b(?:require|import)\s*\(\s*([^)]*?)\s*\)/g)].map((m) => m[1]);
+  // import(), require used other than as a call (an alias, require?.(), a
+  // comment before the parenthesis), createRequire, or a Node module that
+  // loads code by itself (module, vm, worker_threads) would load a file they
+  // never see, so each of those fails here. So does a package name that is
+  // not a Node builtin, which would come from node_modules. Spaces inside the
+  // parentheses, a template literal with no ${} and a static import or
+  // export ... from are read. Not read: a program started with a computed
+  // path (child_process).
+  const { builtinModules } = require('node:module');
+  const calls = (s) => [
+    ...[...s.matchAll(/\b(?:require|import)\s*\(\s*([^)]*?)\s*\)/g)].map((m) => m[1]),
+    ...[...s.matchAll(/^\s*(?:import|export)\b[^\n]*?\bfrom\s*(['"`][^'"`]*['"`])/gm)].map((m) => m[1]),
+    ...[...s.matchAll(/^\s*import\s*(['"`][^'"`]*['"`])/gm)].map((m) => m[1]),
+  ];
   const plain = (a) => /^(['"`])([^'"`$\\]*)\1$/.exec(a);
-  assert.deepEqual(calls("require( './lib/x' ) + require(`./y`) + require(p) + import('a' + b)").map((a) => !!plain(a)),
-    [true, true, false, false]);
+  assert.deepEqual(calls("require( './lib/x' ) + require(`./y`) + require(p) + import('a' + b)\nimport z from \"../t.js\";\nexport * from './u.js';\nimport './v.js';")
+    .map((a) => (plain(a) ? plain(a)[2] : null)), ['./lib/x', './y', null, null, '../t.js', './u.js', './v.js']);
+  const loose = /\brequire\b(?!\s*\(|\.main\b)/;
+  for (const s of ['const r = require;', 'require?.(p)', 'require /* c */ (p)', 'require.call(null, p)']) assert.match(s, loose, s);
+  assert.doesNotMatch('if (require.main === module) require(\'fs\')', loose);
   let n = 0;
   for (const p of copies()) {
     for (const f of listFiles(`plugins/${p}/scripts`).filter((x) => /\.[cm]?js$/i.test(x))) {
       const src = fs.readFileSync(path.join(repoRoot, f), 'utf8');
       assert.doesNotMatch(src, /\bcreateRequire\b/, f);
+      assert.doesNotMatch(src, loose, f);
       for (const a of calls(src)) {
         const m = plain(a);
         assert.ok(m, `${f}: (${a})`);
         n++;
-        if (!/^\.\.?\//.test(m[2])) continue;
+        if (!/^\.\.?(\/|$)/.test(m[2])) {
+          const b = m[2].replace(/^node:/, '');
+          assert.ok(builtinModules.includes(b) && !['module', 'vm', 'worker_threads'].includes(b), `${f}: ${m[2]}`);
+          continue;
+        }
         const base = path.posix.join(path.posix.dirname(f), m[2]);
         const hit = [base, `${base}.js`, `${base}/index.js`].find((c) => {
           const q = path.join(repoRoot, c);
