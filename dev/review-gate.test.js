@@ -69,6 +69,147 @@ test('tier: lenses follow the security and docs lists', () => {
     assert.equal(t.classify([file(f)], rules).lenses.docs, false, f);
   }
 });
+test('tier: every copy of the transcript readers agywatch.js and transcript.js selects the security lens (RS-G-agylens)', () => {
+  // The Antigravity launcher loads both outside the sandbox (agywatch.js reads
+  // the transcript; transcript.js checks the payload's transcript path), and
+  // the Codex launcher loads transcript.js for that path check, so a change to
+  // any copy gets the security review.
+  const plugins = path.join(__dirname, '..', 'plugins');
+  const copies = [];
+  for (const p of fs.readdirSync(plugins)) {
+    for (const n of ['agywatch.js', 'transcript.js']) {
+      if (fs.existsSync(path.join(plugins, p, 'scripts', 'lib', n))) copies.push(`plugins/${p}/scripts/lib/${n}`);
+    }
+  }
+  assert.equal(copies.filter((f) => f.endsWith('/agywatch.js')).length >= 1, true, copies.join(' '));
+  assert.equal(copies.filter((f) => f.endsWith('/transcript.js')).length >= 3, true, copies.join(' '));
+  for (const f of [...copies, 'plugins/Trailmark-Antigravity/scripts/lib/AgyWatch.js']) {
+    assert.equal(t.classify([file(f), file('dev/x.js')], rules).lenses.security, true, f);
+  }
+  // Neighbors stay out of the lens.
+  for (const f of ['plugins/trailmark/scripts/libs/transcript.js', 'plugins/trailmark/lib/transcript.js',
+    'plugins/trailmark/tests/transcript.test.js', 'plugins/trailmark-antigravity/tests/lib/agywatch.js',
+    'plugins/trailmark-antigravity/scripts/agywatch.js', 'dev/lib/transcript.js']) {
+    assert.equal(t.classify([file(f)], rules).lenses.security, false, f);
+  }
+});
+
+test('tier: every scripts/lib file a launcher loads, directly or through another lib file, selects the security lens (RS-G-lenshelpers)', () => {
+  // The launcher scripts/trailmark.js runs outside the sandbox, so each file it
+  // loads runs there too. The walk follows require('./lib/...') in the
+  // launcher and relative requires between lib files, folders and index.js
+  // included, so a file added or split later and loaded by the launcher fails
+  // here until the lens names it.
+  const root = path.join(__dirname, '..');
+  const plugins = path.join(root, 'plugins');
+  const reached = new Set();
+  for (const p of fs.readdirSync(plugins)) {
+    const lib = path.join(plugins, p, 'scripts', 'lib');
+    const launcher = path.join(plugins, p, 'scripts', 'trailmark.js');
+    if (!fs.existsSync(lib)) continue;
+    // Every copy with a lib folder has a launcher, and (below) its walk
+    // reaches the copy's own store.js and paths.js, so no copy drops out unseen.
+    assert.ok(fs.existsSync(launcher), launcher);
+    const todo = [...fs.readFileSync(launcher, 'utf8').matchAll(/require\(['"]\.\/lib\/([\w./-]+)['"]\)/g)].map((m) => path.join(lib, m[1]));
+    const seen = new Set();
+    while (todo.length) {
+      const base = todo.pop();
+      const src = [base, base + '.js', path.join(base, 'index.js')].find((c) => fs.existsSync(c) && fs.statSync(c).isFile());
+      assert.ok(src, base);
+      if (seen.has(src)) continue;
+      seen.add(src);
+      reached.add(path.relative(root, src).split(path.sep).join('/'));
+      for (const m of fs.readFileSync(src, 'utf8').matchAll(/require\(['"](\.{1,2}\/[\w./-]+)['"]\)/g)) todo.push(path.join(path.dirname(src), m[1]));
+    }
+    for (const n of ['store', 'paths']) assert.ok(reached.has(`plugins/${p}/scripts/lib/${n}.js`), `${p}: ${n}.js not reached`);
+  }
+  // The walk found the files this test is about, in more than one copy.
+  for (const n of ['paths', 'hookio', 'pausewords', 'commands', 'health', 'host']) {
+    assert.equal([...reached].filter((f) => f.endsWith(`/lib/${n}.js`)).length >= 2, true, `${n}: ${[...reached].join(' ')}`);
+  }
+  for (const f of reached) {
+    assert.equal(t.classify([file(f), file('dev/x.js')], rules).lenses.security, true, f);
+  }
+  // Neighbors stay out of the lens.
+  for (const f of ['plugins/trailmark/scripts/library/hosts.js', 'plugins/trailmark/tests/lib/paths.js',
+    'plugins/trailmark/scripts/paths.js', 'plugins/trailmark/tests/commands.test.js', 'dev/lib/health.js']) {
+    assert.equal(t.classify([file(f)], rules).lenses.security, false, f);
+  }
+});
+
+test('tier: every file under each copy\'s scripts/lib folder selects the security lens, a new or split one included (RS-G-lensfolder)', () => {
+  // A lib file the launcher loads runs outside the sandbox. The lens covers
+  // the whole folder, so a helper added later, a subfolder or an index.js gets
+  // the security review without a rules change, whether or not the launcher's
+  // requires are literal.
+  const plugins = path.join(__dirname, '..', 'plugins');
+  const found = [];
+  const walk = (dir, rel) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (e.isDirectory()) walk(path.join(dir, e.name), `${rel}/${e.name}`);
+      else found.push(`${rel}/${e.name}`);
+    }
+  };
+  for (const p of fs.readdirSync(plugins)) {
+    const lib = path.join(plugins, p, 'scripts', 'lib');
+    if (fs.existsSync(lib)) walk(lib, `plugins/${p}/scripts/lib`);
+  }
+  assert.equal(found.length >= 30, true, found.join(' '));
+  for (const f of [...found, 'plugins/trailmark/scripts/lib/newhelper.js', 'plugins/trailmark/scripts/lib/sub/paths.js',
+    'plugins/trailmark/scripts/lib/paths/index.js', 'plugins/trailmark/scripts/lib/paths.json',
+    'plugins/Trailmark-Codex/Scripts/LIB/NewHelper.JS']) {
+    assert.equal(t.classify([file(f), file('dev/x.js')], rules).lenses.security, true, f);
+  }
+  // Neighbors stay out of the lens.
+  for (const f of ['plugins/trailmark/scripts/libx.js', 'plugins/trailmark/scripts/library/x.js', 'plugins/trailmark/lib/x.js',
+    'plugins/trailmark/tests/lib/x.js', 'plugins/scripts/lib/x.js', 'dev/scripts/lib/x.js', 'plugins/trailmark/scripts/x/lib/y.js']) {
+    assert.equal(t.classify([file(f)], rules).lenses.security, false, f);
+  }
+});
+
+test('tier: every copy\'s hooks.json selects the security lens (RS-G-lenshooks)', () => {
+  // The host runs each hooks.json command outside the sandbox, before the
+  // launcher starts: the Codex copy's commands are inline node -e code.
+  const plugins = path.join(__dirname, '..', 'plugins');
+  const found = [];
+  for (const p of fs.readdirSync(plugins)) {
+    for (const rel of ['hooks/hooks.json', 'hooks.json']) {
+      if (fs.existsSync(path.join(plugins, p, rel))) found.push(`plugins/${p}/${rel}`);
+    }
+  }
+  assert.equal(found.length >= 3, true, found.join(' '));
+  for (const f of [...found, 'plugins/Trailmark/Hooks/HOOKS.json']) {
+    assert.equal(t.classify([file(f), file('dev/x.js')], rules).lenses.security, true, f);
+  }
+  // Neighbors stay out of the lens.
+  for (const f of ['plugins/trailmark/hooks/myhooks.json', 'plugins/trailmark/hooks/hooks.json.bak',
+    'plugins/trailmark/scripts/hooks.json', 'plugins/trailmark/.claude-plugin/plugin.json', 'dev/hooks.json']) {
+    assert.equal(t.classify([file(f)], rules).lenses.security, false, f);
+  }
+});
+
+test('tier: every script in each copy\'s scripts folder, memory.js and the hook scripts included, selects the security lens (RS-G-lensscripts)', () => {
+  // The launcher starts memory.js and the hook-*.js scripts under node
+  // --permission, but with JBMEM_SANDBOX=off or a Node without --permission it
+  // starts them with no permission flags (sandboxDecision in the launcher).
+  const plugins = path.join(__dirname, '..', 'plugins');
+  const found = [];
+  for (const p of fs.readdirSync(plugins)) {
+    const dir = path.join(plugins, p, 'scripts');
+    if (!fs.existsSync(dir)) continue;
+    for (const n of fs.readdirSync(dir)) if (n.endsWith('.js')) found.push(`plugins/${p}/scripts/${n}`);
+  }
+  assert.equal(found.filter((f) => f.endsWith('/memory.js')).length >= 3, true, found.join(' '));
+  assert.equal(found.filter((f) => /\/hook-[^/]+\.js$/.test(f)).length >= 10, true, found.join(' '));
+  for (const f of [...found, 'plugins/Trailmark/Scripts/Hook-New-Thing.JS']) {
+    assert.equal(t.classify([file(f), file('dev/x.js')], rules).lenses.security, true, f);
+  }
+  // Neighbors stay out of the lens.
+  for (const f of ['plugins/trailmark/scripts/memory.json', 'plugins/trailmark/scripts/mymemory.js',
+    'plugins/trailmark/tests/hook-session-start.test.js', 'plugins/trailmark/scripts/hooks/hook-x.js', 'tools/memory.js']) {
+    assert.equal(t.classify([file(f)], rules).lenses.security, false, f);
+  }
+});
 
 test('candidates: ids come from lens and position; fields are cleaned; bad lines become file-level', () => {
   const c = g.candidates([{ lens: 'regression', findings: [
@@ -194,6 +335,80 @@ test('ship: a key-signed comment verifies only for its own repo, PR, head and na
       '-s', msg + '.sig'], { input: fs.readFileSync(msg) }).status;
     assert.notEqual(wrongNs, 0);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+test('sign-ship.sh: signs with ~/.ssh/trailmark_ship_yk unless a key file is named as the third argument (Q148)', (t) => {
+  if (spawnSync('bash', ['-c', 'true'], { timeout: 20000 }).status !== 0) return t.skip('bash is needed');
+  const sh = (p) => p.replace(/\\/g, '/');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'jbmem-signship-'));
+  try {
+    const bin = path.join(tmp, 'bin');
+    fs.mkdirSync(bin);
+    fs.mkdirSync(path.join(tmp, 'home'));
+    // Stand-ins for gh and ssh-keygen. Each gives text only it can give (a fixed head, a fixed
+    // signature); the guard below checks they are the ones found before the script starts.
+    const head = 'f00d'.repeat(10);
+    fs.writeFileSync(path.join(bin, 'gh'), ['#!/bin/bash',
+      `case "$*" in *headRefOid*) echo ${head} ;; *title*) echo 'stub title' ;; *) exit 3 ;; esac`, ''].join('\n'), { mode: 0o755 });
+    // printf, not echo: echo would take an argument -n as its own option and drop it.
+    fs.writeFileSync(path.join(bin, 'ssh-keygen'), ['#!/bin/bash',
+      `for a; do printf '%s' "$a"; echo; done > "$STUB_ARGS"`,
+      'for a; do last=$a; done',
+      'echo STUB-SIGNATURE-Q148 > "$last.sig"', ''].join('\n'), { mode: 0o755 });
+    // A decoy folder that a BASH_ENV file puts first in PATH once bash has started, as Git for Windows'
+    // bin\bash.exe does with /usr/bin (Q148 round 1: the real ssh-keygen ran in place of the stand-in).
+    const decoy = path.join(tmp, 'decoy');
+    fs.mkdirSync(decoy);
+    for (const n of ['gh', 'ssh-keygen']) fs.writeFileSync(path.join(decoy, n), ['#!/bin/bash', `echo ${n} >> "$DECOY_RAN"`, 'exit 1', ''].join('\n'), { mode: 0o755 });
+    fs.writeFileSync(path.join(tmp, 'decoy-env.sh'), 'd=$DECOY_BIN; if command -v cygpath > /dev/null; then d=$(cygpath -u "$d"); fi; PATH="$d:$PATH"\n');
+    // The guard puts the stand-ins first again inside bash, and starts the script only when gh and
+    // ssh-keygen are the stand-ins, so no real one can run. The script runs without BASH_ENV.
+    const guard = [
+      'd=$STUB_BIN; if command -v cygpath > /dev/null; then d=$(cygpath -u "$d"); fi',
+      'PATH="$d:$PATH"; unset BASH_ENV ENV',
+      'if [ "$(command -v gh)" != "$d/gh" ] || [ "$(command -v ssh-keygen)" != "$d/ssh-keygen" ]; then',
+      '  echo "stand-ins not first: $(command -v gh) $(command -v ssh-keygen)" >&2; exit 97',
+      'fi',
+      'exec "$BASH" "$@"',
+    ].join('\n');
+    const ran = path.join(tmp, 'decoy-ran');
+    const run = (extra = [], { withDecoy = false } = {}) => {
+      const args = path.join(tmp, 'args');
+      fs.rmSync(args, { force: true });
+      fs.rmSync(ran, { force: true });
+      // No token reaches the run, and gh's config is in the temp folder.
+      const env = { ...process.env, HOME: sh(path.join(tmp, 'home')), PATH: sh(bin) + path.delimiter + process.env.PATH,
+        STUB_BIN: sh(bin), STUB_ARGS: sh(args), GH_CONFIG_DIR: sh(path.join(tmp, 'gh-config')) };
+      for (const k of ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN', 'BASH_ENV', 'ENV']) delete env[k];
+      if (withDecoy) Object.assign(env, { BASH_ENV: sh(path.join(tmp, 'decoy-env.sh')), DECOY_BIN: sh(decoy), DECOY_RAN: sh(ran) });
+      const r = spawnSync('bash', ['-c', guard, 'sign-ship', sh(path.join(__dirname, 'sign-ship.sh')), '7', head, ...extra],
+        { cwd: tmp, encoding: 'utf8', timeout: 60000, env });
+      const a = fs.existsSync(args) ? fs.readFileSync(args, 'utf8').split('\n') : [];
+      return { r, a, key: a[a.indexOf('-f') + 1], decoyRan: fs.existsSync(ran) ? fs.readFileSync(ran, 'utf8') : '' };
+    };
+    // With a folder put ahead of the stand-ins after bash starts, the stand-ins still answer and the decoy never runs.
+    const ahead = run([], { withDecoy: true });
+    assert.equal(ahead.decoyRan, '', 'a program from the folder put first in PATH ran');
+    assert.equal(ahead.r.status, 0, ahead.r.stderr);
+    assert.match(ahead.key, /(^|\/)home\/\.ssh\/trailmark_ship_yk$/, `default key file: ${ahead.key}`);
+    const byDefault = run();
+    assert.match(byDefault.r.stderr, new RegExp(`sha=${head}`), `the stand-in gh answered: ${byDefault.r.stderr}`);
+    assert.equal(byDefault.r.status, 0, byDefault.r.stderr);
+    assert.match(byDefault.r.stdout, /STUB-SIGNATURE-Q148/, 'the stand-in ssh-keygen signed');
+    assert.deepEqual(byDefault.a.slice(0, 2), ['-Y', 'sign']);
+    assert.deepEqual(byDefault.a.slice(4, 6), ['-n', 'trailmark-ship']);
+    assert.match(byDefault.key, /(^|\/)home\/\.ssh\/trailmark_ship_yk$/, `default key file: ${byDefault.key}`);
+    // A key file named as the third argument is used as given, a space in its name included.
+    const named = sh(path.join(tmp, 'other key'));
+    const byName = run([named]);
+    assert.equal(byName.r.status, 0, byName.r.stderr);
+    assert.equal(byName.key, named);
+    // With no stand-in ssh-keygen, the guard stops before the script starts: nothing is signed or run.
+    fs.renameSync(path.join(bin, 'ssh-keygen'), path.join(tmp, 'ssh-keygen.off'));
+    const noStandIn = run();
+    assert.equal(noStandIn.r.status, 97, noStandIn.r.stderr);
+    assert.deepEqual(noStandIn.a, []);
+    assert.doesNotMatch(noStandIn.r.stderr, /Signing:/);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 test('decide: medium passes alone unless mediumNeedsOwner', () => {
   const md = { tier: { tier: 'medium' } };

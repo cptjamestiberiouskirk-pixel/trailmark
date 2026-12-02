@@ -50,12 +50,12 @@ Version 0.6.3, for Claude Code, Codex and Antigravity (trailmark-watchdog 1.7.0)
 | | Needed | Notes |
 |---|---|---|
 | Node.js | 22.23.4, 24.22.1 or 26.12.1, or later in the same line | Every hook runs `node`. Older releases miss two fixes to the permission model the sandbox relies on, and the installer refuses them unless you pass `--allow-old-node` / `-AllowOldNode`. Lines before 22, and odd-numbered lines before 26, are refused the same way, since they get no security releases |
-| Claude Code | 2.1.304 or later (the oldest tested) | The hooks use the `args` and `if` options, which 2.1.42 ignores. Versions between the two are untested. The installer warns on an older one. The installers need the `claude` command, with `--codex` / `-Codex` too; the Codex copy itself doesn't (section 8) |
+| Claude Code | 2.1.304 or later (the oldest tested) | The hooks use the `args` and `if` options, which 2.1.42 ignores. Versions between the two are untested. The installer warns on an older one. The installers need the `claude` command only when they install for Claude Code (section 3) |
 | git | Any current release | Optional. Without it nothing breaks, but no commits are logged and the handoff's `Updated:` line has no branch or HEAD |
 | Windows | Windows 10 or 11. PowerShell 7 (`pwsh`) for the commands this manual gives | PowerShell 7 isn't part of Windows: `winget install --id Microsoft.PowerShell --source winget` installs it next to Windows PowerShell 5.1, which stays. Every `pwsh` command in this manual needs it. `install.cmd` and the other `.cmd` files need nothing extra, since they start the built-in Windows PowerShell 5.1. trailmark-watchdog is the exception: it needs 5.1, which its scheduled scans run under, so its commands in section 10 use `powershell.exe` and need no PowerShell 7 |
 | macOS, Linux | bash | The plugin's tests run in CI on Linux, macOS and Windows. The installer is tested on Linux |
-| Codex copy | The ChatGPT desktop app with Codex mode, and the Codex CLI for the marketplace command | Tested with the desktop app on Windows. macOS and Linux are untested there, though CI runs the copy's own tests on all three |
-| Antigravity copy | Antigravity IDE or the Antigravity CLI (`agy`) | Install locally from the release folder with `agy plugin install ./plugins/trailmark-antigravity` (section 17) |
+| Codex copy | The ChatGPT desktop app with Codex mode, and the Codex CLI for the marketplace command (the installer warns and leaves that step out without it) | Tested with the desktop app on Windows. macOS and Linux are untested there, though CI runs the copy's own tests on all three |
+| Antigravity copy | Antigravity IDE or the Antigravity CLI (`agy`) | The installer needs `agy` when it installs for Antigravity, and runs `agy plugin install` (section 17) |
 
 You install these yourself. The installers check for them and install none (section 3 says which check stops the install and which only warns).
 
@@ -65,7 +65,7 @@ You install these yourself. The installers check for them and install none (sect
 
 First put the release folder somewhere permanent that only you can write to, such as `~/tools/trailmark` or `%USERPROFILE%\tools\trailmark`. Claude Code loads the plugin from that folder in place. Moving or deleting it later breaks the install, and anyone who can write to it can change what the hooks run.
 
-This section installs the Claude Code plugin. The installer needs the `claude` command and always installs that plugin; with `--codex` / `-Codex` it also adds the Codex marketplace, and the rest of the Codex install happens in the ChatGPT app (section 8). To use Codex without Claude Code, skip the installer and follow section 8, adding the marketplace by hand in its step 1.
+The installer installs Trailmark for each tool whose command it finds on PATH: `claude` (Claude Code), `codex` (Codex) and `agy` (Antigravity). Name tools with `--claude`, `--codex` and `--antigravity` (`-Claude`, `-Codex`, `-Antigravity`) to install for those only. No tool needs another one. For Codex, the rest of the install happens in the ChatGPT app (section 8). The sections "By hand" and "From a git host" below are for the Claude Code plugin.
 
 ### With the installer
 
@@ -82,30 +82,33 @@ Windows: double-click `install.cmd`, which needs nothing extra. Or run this, whi
 pwsh -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\tools\trailmark\install.ps1"
 ```
 
-The installer downloads nothing and changes no file in the release folder. It stops at the first problem and says what to do. When it's done, set up each repo you want covered (section 4).
+The installer downloads nothing and changes no file in the release folder. It stops at the first problem and says what to do. When it's done, set up each repo you want covered (section 4). When it didn't install for Claude Code, it prints the `init --force` command for a repo used only from Codex or Antigravity (section 8, step 6, and section 17, step 4).
 
 It works through these steps in order:
 
-1. It leaves PATH entries that aren't absolute folders (`.`, an empty entry, a relative or drive-relative folder) out of its own run, and says so. Then it checks Node against the security floors and looks for git and `claude` on PATH.
+1. It leaves PATH entries that aren't absolute folders (`.`, an empty entry, a relative or drive-relative folder) out of its own run, and says so. Then it checks Node against the security floors and looks for git and for the command of each tool it installs for (`claude`, `codex`, `agy`).
 2. It refuses a release folder that someone else could change, and a release that holds links. The exact rules are under "Folder permissions" below.
 3. On Windows, it checks `NoDefaultCurrentDirectoryInExePath` (section 9).
-4. It runs the sandbox check.
-5. It refuses while jb-memory, the name before 0.5.0, is installed at any scope. It also refuses if Trailmark is already installed from another marketplace, or if a marketplace named `trailmark` points at another folder. Two copies would each run every hook.
-6. It runs `claude plugin validate` (part of `--check` and `--preflight` too), then `claude plugin marketplace add <folder>` and `claude plugin install trailmark@trailmark` (user scope).
-7. With `--codex` / `-Codex`, it runs `codex plugin marketplace add <folder>` and prints the steps left for you in the ChatGPT app. When `codex` isn't on PATH it warns and finishes without that step.
+4. It runs the sandbox check of each copy it installs.
+5. For Claude Code, it refuses while jb-memory, the name before 0.5.0, is installed at any scope. It also refuses if Trailmark is already installed from another marketplace, or if a marketplace named `trailmark` points at another folder. Two copies would each run every hook.
+6. For Claude Code, it runs `claude plugin validate` (part of `--check` and `--preflight` too), then `claude plugin marketplace add <folder>` and `claude plugin install trailmark@trailmark` (user scope).
+7. For Codex, it runs `codex plugin marketplace add <folder>` and prints the steps left for you in the ChatGPT app. When `codex` isn't on PATH it warns and finishes without that step.
+8. For Antigravity, it runs `agy plugin validate --strict` (part of `--check` too). When that check fails, `agy plugin list --json` fails or can't be read, or trailmark-antigravity is already installed, it stops if you named `--antigravity`; if `agy` was only found on PATH, it warns, leaves Antigravity as it is and goes on with the other tools. It never installs over a copy that is there: the FAIL or WARN line gives the update command (section 12). Then it runs `agy plugin install <folder>/plugins/trailmark-antigravity`. When every tool found was left out this way, it stops with nothing installed (exit code 1, with `--check` too).
 
 Options:
 
 | install.sh | install.ps1 | Effect |
 |---|---|---|
 | `--check` | `-Check` | Run the checks only; change nothing |
-| `--preflight` | `-Preflight` | The same checks, with jb-memory not counted as another copy. The migration script (section 15) runs this before it removes anything |
-| `--codex` | `-Codex` | Also add the Codex marketplace (section 8) |
+| `--claude` | `-Claude` | Install for Claude Code. Naming any tool installs for the named ones only; with none named, the installer picks each one whose command is on PATH |
+| `--codex` | `-Codex` | Install for Codex: add the Codex marketplace (section 8) |
+| `--antigravity` | `-Antigravity` | Install for Antigravity (section 17) |
+| `--preflight` | `-Preflight` | The same checks, with jb-memory not counted as another copy. With no tool named, for Claude Code only. The migration script (section 15) runs this before it removes anything |
 | (none) | `-Watchdog` | Also install trailmark-watchdog (section 10) |
 | (none) | `-SetNoCwdLookup` | Set `NoDefaultCurrentDirectoryInExePath=1` for your user |
 | `--allow-old-node` | `-AllowOldNode` | Continue on a Node below the security floor |
 | `--repoint` | `-Repoint` | Let an existing `trailmark` marketplace that points elsewhere point here |
-| `--uninstall` | `-Uninstall` | Uninstall the plugin and remove the marketplace (section 14) |
+| `--uninstall` | `-Uninstall` | Uninstall for the named tools, or for each one found (section 14) |
 
 Exit codes:
 
@@ -113,7 +116,7 @@ Exit codes:
 |---|---|
 | 0 | Done |
 | 1 | Stopped at a failed check. The FAIL line says why |
-| 2 | `install.sh` was given an option it doesn't know. From `--uninstall` / `-Uninstall`, a step failed for a reason other than already being gone, or trailmark-codex is still installed in the ChatGPT app (its marketplace is kept until you uninstall it there), or Codex's `config.toml` can't be read |
+| 2 | `install.sh` was given an option it doesn't know. From `--uninstall` / `-Uninstall`, a step failed for a reason other than already being gone, `claude` or `agy` (not `codex`) wasn't on PATH for a tool it uninstalls for, or trailmark-codex is still installed in the ChatGPT app (its marketplace is kept until you uninstall it there), or Codex's `config.toml` can't be read or found (`install.sh` with `HOME` and `CODEX_HOME` both unset) |
 | 3 | From `install.ps1`: Trailmark was installed but trailmark-watchdog wasn't. The watchdog installer's output says why |
 
 #### Folder permissions
@@ -293,7 +296,7 @@ Environment variables:
 
 The Codex copy keeps the same handoff in the same folder as the Claude Code plugin. A Codex chat and a Claude Code session in one repo read and write one handoff, with the same version check. A repo you also use in Claude Code is set up from Claude Code (section 4). A repo you use only from Codex is set up by hand, in step 6 below.
 
-1. Add the marketplace from the release folder (section 3 says where to keep it). If you use Claude Code too, `./install.sh --codex` or `install.ps1 -Codex` installs the Claude Code plugin and then adds it. The installer needs the `claude` command, so for Codex alone add it by hand: `codex plugin marketplace add <release folder>`.
+1. Add the marketplace from the release folder (section 3 says where to keep it). `./install.sh --codex` or `install.ps1 -Codex` adds it, with or without Claude Code. By hand: `codex plugin marketplace add <release folder>`.
 2. Restart the ChatGPT desktop app, open Plugins, choose the `trailmark-codex` marketplace and install `trailmark-codex`. Newer Codex CLIs can install it instead with `codex plugin add trailmark-codex@trailmark-codex`. With Codex 0.169 on Windows, the app (after a restart) and `codex exec` ran the hooks of the Codex copy installed that way.
 3. Review and trust the hooks when the app asks. Each should read `node -e "...PLUGIN_ROOT..." trailmark --hook <name>`. Codex asks again after any change to them. If the app doesn't ask, open its Settings, then Hooks configuration, and trust each hook there.
 4. Checkpoints write outside the workspace, so Codex's sandbox refuses the first try and the skill asks you to approve the write. Parking an idea, a note and a search do the same: each first saves its text in a file in the memory folder. That is the safer default. `plugins/trailmark-codex/README.md`, step 3, explains how to skip the prompts with a writable root and what that costs.
@@ -325,7 +328,7 @@ Every hook starts `node` by name. On Windows, cmd.exe and Node's own child_proce
 [Environment]::SetEnvironmentVariable('NoDefaultCurrentDirectoryInExePath', '1', 'User')
 ```
 
-`install.ps1 -SetNoCwdLookup` does the same. It applies to programs started afterwards, so restart Claude Code, the desktop app and the ChatGPT app. To undo it, set the value to `$null` the same way.
+`install.ps1 -SetNoCwdLookup` does the same. It applies to programs started afterwards, so restart Claude Code, the desktop app, the ChatGPT app and Antigravity. To undo it, set the value to `$null` the same way.
 
 With the setting on Windows 11, Claude Code in the terminal and in the desktop app runs the installed Node (tested). `tools\windows\test-node-lookup.ps1` shows which lookups use the working folder on your PC. Separately from the setting, session start warns if the Node running Trailmark sits in the session's folder or repo, and Trailmark runs git by full path.
 
@@ -407,7 +410,7 @@ The test scripts that call the model use `claude -p`, which uses your Claude Cod
 2. In Claude Code, run `/reload-plugins` or start new sessions. Nothing needs reinstalling, since the plugin is read in place.
 3. If trailmark-watchdog is installed, check the changes it reports against `CHANGELOG.md`, then accept. If the new release has a new `trailmark-watchdog.ps1`, run `install-trailmark-watchdog.ps1` again so the scheduled copy is the new one, then accept with the installed copy.
 4. For Codex, restart the ChatGPT app, open Plugins and choose Upgrade for trailmark-codex when it is offered. Codex runs its own cached copy until then. Then trust the hooks again: open the app's Settings, then Hooks configuration, and trust each Trailmark hook. Don't wait for the app to ask: on Windows, after a reinstall from the CLI (`codex plugin remove`, then `codex plugin add`), it didn't.
-5. For Antigravity, re-run `agy plugin install ./plugins/trailmark-antigravity` from the updated release folder (section 17).
+5. For Antigravity, re-run `agy plugin install ./plugins/trailmark-antigravity` from the updated release folder (section 17). The installer doesn't do this step: it stops or warns instead of installing over a copy that is already there, and prints this command.
 
 ## 13. Troubleshooting
 
@@ -444,11 +447,11 @@ The test scripts that call the model use `claude -p`, which uses your Claude Cod
 ## 14. Uninstall
 
 1. For Codex, uninstall trailmark-codex in the ChatGPT app first. The app shows a plugin only through its marketplace, so the marketplace has to outlive the plugin.
-2. Run `./install.sh --uninstall` or `install.ps1 -Uninstall`. It runs `claude plugin uninstall trailmark@trailmark` and `claude plugin marketplace remove trailmark`. While Codex's `config.toml` still lists trailmark-codex, it keeps the `trailmark-codex` marketplace and says so; run it again after step 1 to remove that too.
+2. Run `./install.sh --uninstall` or `install.ps1 -Uninstall`. It uninstalls for each tool it finds, or for each one you name (`--claude`, `--codex`, `--antigravity`). For Claude Code it runs `claude plugin uninstall trailmark@trailmark` and `claude plugin marketplace remove trailmark`; for Antigravity, `agy plugin uninstall trailmark-antigravity`. While Codex's `config.toml` still lists trailmark-codex, it keeps the `trailmark-codex` marketplace and says so; run it again after step 1 to remove that too.
 3. If you installed trailmark-watchdog, run `install-trailmark-watchdog.ps1 -Uninstall`. It stays until you do.
-4. For Antigravity, run `agy plugin uninstall trailmark-antigravity` (section 17).
+4. For Antigravity, step 2 does it. By hand, run `agy plugin uninstall trailmark-antigravity` (section 17).
 
-The installer's uninstall needs the `claude` command. By hand, step 2 is `claude plugin uninstall trailmark@trailmark` and `claude plugin marketplace remove trailmark` for Claude Code, and `codex plugin marketplace remove trailmark-codex` for Codex once step 1 is done. With Codex alone, do step 1 and then that last command. Newer Codex CLIs also have `codex plugin remove`; with Codex 0.169 on Windows, `codex plugin remove trailmark-codex@trailmark-codex` removed the plugin's entry in `config.toml` and its cached copy, and left the marketplace and the hook-trust records. Whether the app still lists the plugin after that hasn't been checked.
+The installer's uninstall needs the command of each tool it uninstalls for, except Codex, where it also works from `config.toml` alone. By hand, step 2 is `claude plugin uninstall trailmark@trailmark` and `claude plugin marketplace remove trailmark` for Claude Code, and `codex plugin marketplace remove trailmark-codex` for Codex once step 1 is done. With Codex alone, do step 1 and then that last command. Newer Codex CLIs also have `codex plugin remove`; with Codex 0.169 on Windows, `codex plugin remove trailmark-codex@trailmark-codex` removed the plugin's entry in `config.toml` and its cached copy, and left the marketplace and the hook-trust records. Whether the app still lists the plugin after that hasn't been checked.
 
 Nothing in your repos or memory folders is deleted. Each repo's handoff, archive and logs stay in `~/.claude/projects/<key>/memory`; delete them by hand if you want them gone. After that you can delete the release folder.
 
@@ -521,7 +524,7 @@ If the plugin is still installed but its marketplace is already gone, the app ca
 
 Codex keeps a hook-trust record (`[hooks.state."jb-memory-codex@..."]` in `config.toml`) for each hook you trusted, and they stay after the plugin is gone. They do nothing. `--clean-codex-trust` removes them, with `config.toml` backed up to the backup folder first, and only while the ChatGPT app is closed. When an older trailmark-codex is installed, the script reminds you to choose Upgrade in the app.
 
-Then the script runs `install.ps1` or `install.sh`. It adds `-Codex` when Codex is in use (its home folder, `~/.codex` or `CODEX_HOME`, exists, and a link to a folder counts) and the `codex` command is on PATH. On Windows it adds `-Watchdog` when the old jb-watchdog is installed; that installer removes the old watchdog.
+Then the script runs `install.ps1` or `install.sh` with `-Claude` / `--claude`, so it installs for Claude Code and not for each tool on PATH. It adds `-Codex` when Codex is in use (its home folder, `~/.codex` or `CODEX_HOME`, exists, and a link to a folder counts) and the `codex` command is on PATH. On Windows it adds `-Watchdog` when the old jb-watchdog is installed; that installer removes the old watchdog.
 
 When this release is already installed, on or turned off, and nothing else needs the installer (no jb-memory left, the Codex marketplace there when Codex is in use, no watchdog to install), the installer is skipped and the plugin is left as it is. A turned-off Trailmark that only lacks the Codex marketplace gets just that marketplace, and stays off. When jb-memory was turned off at user scope, Trailmark is still installed turned on; the list at the end says how to turn it off.
 
@@ -608,6 +611,8 @@ The Antigravity copy (`plugins/trailmark-antigravity/`) keeps the same handoff i
    ```text
    agy plugin install ./plugins/trailmark-antigravity
    ```
+
+   Or run the installer with `--antigravity` / `-Antigravity` (section 3), which needs neither Claude Code nor Codex and runs this install after its checks.
 
    You can check the plugin statically before installing with `agy plugin validate --strict ./plugins/trailmark-antigravity`. On Windows, `agy plugin install` (1.5.19) sometimes stops with `Access is denied` while it renames a folder under `~/.gemini/config/plugins/.install-<id>/`. Remove the leftover folder and run the install again: in pwsh, `Remove-Item -Recurse -Force ~/.gemini/config/plugins/.install-*`.
 3. On Windows, set `NoDefaultCurrentDirectoryInExePath=1` for your user (section 9) and restart Antigravity so new processes pick it up.

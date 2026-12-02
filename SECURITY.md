@@ -34,9 +34,9 @@ What the release relies on, and what the installers do about each:
 |---|---|---|
 | Node.js 22.23.4, 24.22.1 or 26.12.1, or later in the same line | Every hook, the launcher and the sandbox | Stop without `node`. Stop on an older Node, a line before 22, or line 23 or 25, unless `--allow-old-node` / `-AllowOldNode` is given. Stop when the sandbox check doesn't print `SANDBOX OK` |
 | git (optional) | Commit and branch facts | Warn without it. Trailmark then logs no commits and shows no branch |
-| Claude Code 2.1.304 or later | The Claude Code plugin, and the `claude` command the installers run | Stop without `claude`. Warn on an older version |
-| The ChatGPT desktop app with Codex mode, and the Codex CLI | The Codex copy | Not checked, except that `--codex` / `-Codex` warns when `codex` isn't on PATH |
-| Antigravity IDE or the Antigravity CLI (`agy`) | The Antigravity copy | Not checked |
+| Claude Code 2.1.304 or later | The Claude Code plugin, and the `claude` command the installers run for it | When they install for Claude Code: stop without `claude`, and warn on an older version |
+| The ChatGPT desktop app with Codex mode, and the Codex CLI | The Codex copy | Not checked, except that the installers warn when they install for Codex and `codex` isn't on PATH |
+| Antigravity IDE or the Antigravity CLI (`agy`) | The Antigravity copy | When they install for Antigravity: stop without `agy`. When `agy plugin validate --strict` fails: stop if `--antigravity` was named; if `agy` was only found on PATH, warn and leave Antigravity out |
 
 The installers install none of these and download nothing. A plugin installed straight from GitHub runs no installer: the setup skill then runs the sandbox check, and session start warns about an old Node.
 
@@ -202,8 +202,8 @@ Its limits:
 
 | Tool | Changes |
 |---|---|
-| `install.sh`, `install.ps1` | What `claude plugin marketplace add` and `claude plugin install` write to Claude Code's user settings, and the same for `codex plugin marketplace add` with `--codex` / `-Codex`. With `-SetNoCwdLookup`, one user environment variable. No downloads, no deletes. `--uninstall` / `-Uninstall` removes the plugin and the marketplace from Claude Code's settings, and the trailmark-codex marketplace from Codex when the codex command is there, and leaves memory folders alone |
+| `install.sh`, `install.ps1` | For each tool it installs for (each one found on PATH, or each one named): what `claude plugin marketplace add` and `claude plugin install` write to Claude Code's user settings, what `codex plugin marketplace add` writes to Codex's, and the copy `agy plugin install` makes in `~/.gemini/config/plugins/trailmark-antigravity`. With `-SetNoCwdLookup`, one user environment variable. No downloads, no deletes of its own. `--uninstall` / `-Uninstall` removes the plugin and the marketplace from Claude Code's settings, the trailmark-codex marketplace from Codex when the codex command is there, and runs `agy plugin uninstall trailmark-antigravity`. It leaves memory folders alone |
 | `install-trailmark-watchdog.ps1` | Copies the watchdog to `%LOCALAPPDATA%\trailmark-watchdog` and adds two scheduled tasks as you (no admin). It saves what it prints to `install-trailmark-watchdog.log` in the same folder. `-Uninstall` removes both tasks and the copied script |
 | Diagnostic scripts | The read-only ones change nothing. The test scripts create throwaway repos in the temp folder and their own projects folders, and delete only folders they marked as theirs |
 
-None of the code in this release makes network requests. The `claude` and `codex` commands the installers run, and `claude -p` in the end-to-end tests, talk to their own services as usual.
+None of the code in this release makes network requests. The `claude`, `codex` and `agy` commands the installers run, and `claude -p` in the end-to-end tests, talk to their own services as usual.

@@ -31,7 +31,7 @@ claude plugin marketplace add cptjamestiberiouskirk-pixel/trailmark
 claude plugin install trailmark@trailmark
 ```
 
-You can also [download a release](https://github.com/cptjamestiberiouskirk-pixel/trailmark/releases) and run its installer (`install.sh` on macOS and Linux, `install.cmd` on Windows), which checks your Node version and proves the sandbox works on your machine before it installs anything.
+You can also [download a release](https://github.com/cptjamestiberiouskirk-pixel/trailmark/releases) and run its installer (`install.sh` on macOS and Linux, `install.cmd` on Windows), which checks your Node version and proves the sandbox works on your machine before it installs anything. Add `--claude` (`-Claude` on Windows) to install for Claude Code only: with no tool named it installs for each tool it finds, Codex and Antigravity included.
 
 This is the Claude Code plugin. The Codex copy (`trailmark-codex`) and the Antigravity copy (`trailmark-antigravity`) install from a downloaded release, as well or instead. Their READMEs have the steps: [Codex](https://github.com/cptjamestiberiouskirk-pixel/trailmark/blob/main/plugins/trailmark-codex/README.md), [Antigravity](https://github.com/cptjamestiberiouskirk-pixel/trailmark/blob/main/plugins/trailmark-antigravity/README.md).
 

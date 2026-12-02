@@ -133,10 +133,10 @@ Install these yourself first. The installers check for them and stop or warn, as
 |---|---|---|---|
 | Node.js 24.22.1 or later (22.23.4 or 26.12.1 on those release lines) | All three copies, on Windows, macOS and Linux | Every hook starts `node` from PATH. Use an even-numbered release line: 23 and 25 get no security releases | Stops. On an older Node, or on line 23 or 25, it stops too, unless you pass `--allow-old-node` (`-AllowOldNode`) |
 | git | All three copies | Recommended. Without it the handoff still works, but no commits are logged and the note shows no branch or HEAD | Warns |
-| Claude Code 2.1.304 or later | The Claude Code plugin, and the installers themselves | Windows, macOS and Linux | Stops without the `claude` command. Warns on an older version |
+| Claude Code 2.1.304 or later | The Claude Code plugin | Windows, macOS and Linux | When it installs for Claude Code: stops without the `claude` command, and warns on an older version |
 | The ChatGPT desktop app with Codex mode | The Codex copy | Tested with the app on Windows. With the app on macOS and Linux it is untested, though CI runs the copy's own tests on all three | Doesn't check |
 | The Codex CLI (`codex`) | The Codex copy, to add its marketplace | | With `--codex` (`-Codex`): warns and leaves that step out |
-| Antigravity (the IDE or the `agy` CLI) | The Antigravity copy | `agy plugin install ./plugins/trailmark-antigravity`, run from the release folder, installs it | Doesn't check |
+| Antigravity (the IDE or the `agy` CLI) | The Antigravity copy | The installer runs `agy plugin install` for it; by hand, `agy plugin install ./plugins/trailmark-antigravity`, run from the release folder, installs it | When it installs for Antigravity: stops without the `agy` command |
 | bash | `install.sh` on macOS and Linux | It uses `getent` and `getfacl` for its permission checks when they are there. Neither is required | Can't run without it |
 | PowerShell 7 (`pwsh`) | On Windows, the typed commands for `install.ps1` and the optional scripts in `tools/windows` | Not part of Windows: `winget install --id Microsoft.PowerShell --source winget` installs it next to Windows PowerShell 5.1, which stays. Every `pwsh` command in these docs needs it. Double-clicking `install.cmd` needs nothing extra, since it starts the built-in Windows PowerShell 5.1. The optional watchdog needs 5.1, so its commands use `powershell.exe` | Doesn't check which PowerShell runs it |
 
@@ -145,7 +145,7 @@ Trailmark itself needs nothing else: no WSL, no Windows Sandbox and no other pac
 <details>
 <summary><strong>About "the sandbox" (Node permission model vs host sandboxes)</strong></summary>
 
-In these docs "the sandbox" means Node's permission model (`node --permission`), a part of Node.js itself. It is not the Windows Sandbox feature, and there is nothing to install or turn on for it. It works the same on Windows, macOS and Linux, and CI runs the sandbox check on all three with Node 22, 24 and 26. The installer runs that check (`node plugins/trailmark/scripts/trailmark.js --sandbox-check`, the Claude Code plugin's; the Codex and Antigravity copies have the same one) on your machine and stops if it fails.
+In these docs "the sandbox" means Node's permission model (`node --permission`), a part of Node.js itself. It is not the Windows Sandbox feature, and there is nothing to install or turn on for it. It works the same on Windows, macOS and Linux, and CI runs the sandbox check on all three with Node 22, 24 and 26. The installer runs that check on your machine for each copy it installs (`node plugins/trailmark/scripts/trailmark.js --sandbox-check` is the Claude Code plugin's; the Codex and Antigravity copies have the same one) and stops if it fails.
 
 Codex has a sandbox of its own that decides where the agent may write; the docs call that one "Codex's sandbox". Antigravity also has a terminal sandbox that asks for approval before commands write outside the workspace.
 
@@ -161,6 +161,17 @@ Installed straight from GitHub, no installer runs. `/trailmark:memory-setup` the
 | **Codex** | Downloaded release zip | `codex plugin marketplace add <release folder>` then install in the ChatGPT app (or `codex plugin add`) | [Below](#codex), [MANUAL.md](MANUAL.md) section 8 |
 | **Antigravity** | Downloaded release zip | `agy plugin install ./plugins/trailmark-antigravity` from the release folder | [Below](#antigravity), [MANUAL.md](MANUAL.md) section 17 |
 
+### With the installer
+
+[Download a release](https://github.com/cptjamestiberiouskirk-pixel/trailmark/releases), check it against its `.sha256` file, unzip it somewhere permanent that only you can write to, and run the installer from that folder. It installs Trailmark for each tool whose command it finds on PATH: `claude` (Claude Code), `codex` (Codex) and `agy` (Antigravity). To install for some of them only, name them: `--claude`, `--codex`, `--antigravity` (`-Claude`, `-Codex`, `-Antigravity` on Windows). No tool needs another one: `--antigravity` alone needs neither Claude Code nor Codex. The installer checks Node and git, and proves the sandbox works on your machine for each copy before it installs anything.
+
+| Platform | Command |
+|---|---|
+| macOS, Linux | `./install.sh`, or for example `./install.sh --codex --antigravity` |
+| Windows | double-click `install.cmd`, which needs nothing extra and installs for each tool found. Or, with PowerShell 7 installed ("What you need" above says how to get it), `pwsh -NoProfile -ExecutionPolicy Bypass -File install.ps1`, adding for example `-Codex -Antigravity` |
+
+`--check` (`-Check` on Windows) runs the checks without changing anything. For Codex, part of the install happens in the ChatGPT app (Codex, step 3, below). For a repo you use without Claude Code, the installer prints the `init --force` command that sets it up (Quick start, below).
+
 ### Claude Code
 
 Straight from GitHub:
@@ -170,21 +181,14 @@ claude plugin marketplace add cptjamestiberiouskirk-pixel/trailmark
 claude plugin install trailmark@trailmark
 ```
 
-Or [download a release](https://github.com/cptjamestiberiouskirk-pixel/trailmark/releases), check it against its `.sha256` file, unzip it somewhere permanent that only you can write to, and run the installer. It checks Node, git and Claude Code, and proves the sandbox works on your machine before it installs anything.
-
-| Platform | Command |
-|---|---|
-| macOS, Linux | `./install.sh` |
-| Windows | double-click `install.cmd`, which needs nothing extra. Or, with PowerShell 7 installed ("What you need" above says how to get it), `pwsh -NoProfile -ExecutionPolicy Bypass -File install.ps1` |
-
-`--check` (`-Check` on Windows) runs the checks without changing anything.
+Or run the installer (above) with `--claude` (`-Claude` on Windows). With no tool named it installs for every tool it finds, Codex and Antigravity included.
 
 ### Codex
 
 Part of the install happens in the app, so there is no single command for it.
 
 1. [Download a release](https://github.com/cptjamestiberiouskirk-pixel/trailmark/releases), check it against its `.sha256` file, and unzip it somewhere permanent that only you can write to.
-2. Add the Codex marketplace. If you use Claude Code too, run the installer with `--codex` (`-Codex` on Windows, also through `install.cmd`): it installs the Claude Code plugin, then adds the Codex marketplace. The installer needs Claude Code, so for Codex alone add the marketplace by hand:
+2. Add the Codex marketplace: run the installer with `--codex` (`-Codex` on Windows, also through `install.cmd`), which needs neither Claude Code nor Antigravity. Or add it by hand:
 
    ```text
    codex plugin marketplace add <release folder>
@@ -198,7 +202,7 @@ The [Codex copy's README](plugins/trailmark-codex/README.md) and [MANUAL.md](MAN
 ### Antigravity
 
 1. [Download a release](https://github.com/cptjamestiberiouskirk-pixel/trailmark/releases), check it against its `.sha256` file, and unzip it somewhere permanent that only you can write to.
-2. From the release folder, install the plugin locally:
+2. Run the installer with `--antigravity` (`-Antigravity` on Windows), which needs neither Claude Code nor Codex. Or, from the release folder, install the plugin by hand:
 
    ```text
    agy plugin install ./plugins/trailmark-antigravity

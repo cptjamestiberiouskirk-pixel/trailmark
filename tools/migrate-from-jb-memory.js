@@ -911,7 +911,10 @@ function main() {
   if (o.install && o.claude && !o.mktOnly && !(current && codexCurrentEarly() && !c.plugins.length && !watchdog)) {
     // The installer's own checks, run now: once jb-memory is removed, a
     // refusal would leave no plugin at all.
-    const pf = [WIN ? '-Preflight' : '--preflight'];
+    // The same tools as the install run below, so the preflight makes every
+    // check that run will make (the Codex copy's sandbox and marketplace file).
+    const pf = [WIN ? '-Preflight' : '--preflight', WIN ? '-Claude' : '--claude'];
+    if (useCodex) pf.push(WIN ? '-Codex' : '--codex');
     for (const p of o.pass) {
       if (WIN && p !== '--set-no-cwd-lookup') pf.push({ '--allow-old-node': '-AllowOldNode', '--repoint': '-Repoint' }[p]);
       else if (!WIN && p !== '--set-no-cwd-lookup') pf.push(p);
@@ -926,7 +929,9 @@ function main() {
     ok('the installer\'s checks pass (run first, so nothing is removed if it would refuse)');
   }
   if (o.install) {
-    const flags = [];
+    // Named, so the installer installs for Claude Code (and Codex when asked)
+    // only, not for each tool it would find on PATH.
+    const flags = [WIN ? '-Claude' : '--claude'];
     if (useCodex) flags.push(WIN ? '-Codex' : '--codex');
     if (watchdog) flags.push('-Watchdog');
     for (const p of o.pass) {

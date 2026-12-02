@@ -14,6 +14,13 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
+## 2026-12-02: Another worktree fetched origin/main mid-merge, and execFileSync threw ENOBUFS on 1.05 MB dev/release-state.md
+
+- What went wrong: While resolving `git merge --no-commit --no-ff origin/main` started at `5eed6af`, another worktree sharing `.git` fetched `origin/main` to `1a5b250` (PR #177), so `verify-merge-staging.cjs` comparing against `origin/main` first threw `ENOBUFS` on `1.05 MB` `dev/release-state.md` under `execFileSync`'s default `1 MiB` buffer and then caught 1 missing section (`Q148`).
+- Why: Linked worktrees share `refs/remotes/origin/main` in the common `.git` folder, and `dev/release-state.md` (`4,537+` lines) now exceeds Node's default `1,048,576`-byte `execFileSync` `maxBuffer`.
+- Rule going forward: pass `maxBuffer: 32 * 1024 * 1024` whenever calling `execFileSync('git', ...)` on `dev/release-state.md`, `LESSONS.md`, or branch diffs, and assert `git rev-parse MERGE_HEAD === git rev-parse origin/main` alongside the section-title union check before committing a merge.
+- Status: open
+
 ## 2026-12-02: Raw UTF-16 cap slices split surrogate pairs before safeSlice, and continue after readPlain skipped charging expanded UTF-8 bytes
 
 - What went wrong: Round 2 review on `c1e3569` (`Security` `f14fb148`, `Regression` `b346129b`, `Docs` `69a8b7fe`) found: (1) `l.slice(0, rawCap)` (`16,640`), `collapseSearchWs` (`s.slice(0, max)`), and `oneLine(hText, 120)` cut at raw UTF-16 code-unit offsets without backing off a trailing high surrogate (`0xD800..0xDBFF`), leaving lone surrogates in `hit.text`, `hit.section`, and `16,384`-unit `qLit` / `lScan`, while `searchSnippet`'s `> 200`-unit tail branch omitted `'...'` when `rawTruncated` was true; (2) `if (totalBytesRead + actualBytes > MAX_SEARCH_TOTAL_BYTES) continue;` ran after `readPlain` and before `filesRead++` / `totalBytesRead += actualBytes`, so invalid UTF-8 files (`0x80` -> 3-byte `U+FFFD`) whose raw `st.size` fit within the remaining `16 MB` budget (`totalBytesRead + timing.sizeBytes <= MAX_SEARCH_TOTAL_BYTES`) while decoded `actualBytes` pushed `totalBytesRead + actualBytes` past `16 MB` were read and decoded without advancing either counter; and (3) `termStats` (`new Map()`) was allocated on every non-empty line under a matching section heading before `matchedOnLine < 1 || matchedActive < minActive` rejected the line.
@@ -61,6 +68,13 @@ Format:
 - What went wrong: On the first `--only` run for P0-2 (`20261201-211155-291`), `S.search(dir, 'aut')` matched `'- refreshed tokens during authentication check'` instead of returning `[]` because `if (!isLiteral && !passesTokens) continue` let `lineScanLower.includes(qLit)` bypass token, stem, and `>= 4`-unit prefix boundaries even when the query had letter/digit tokens.
 - Why: `isLiteral` was intended both as a `+2.0` phrase boost for token-matched hits and as a fallback for punctuation-only queries (`---`), and combining both into an unconditional OR bypassed `passesTokens` for short words (`aut` inside `authentication`, `not` inside `noted`).
 - Rule going forward: when a ranked search combines token/prefix matching with a literal substring check, gate candidate admission by `passesTokens` whenever the query has letter/digit tokens (`activeTokens.length > 0`), reserving raw substring admission for zero-token punctuation queries (`activeTokens.length === 0`) and keeping `isLiteral` as a ranking boost only once `passesTokens` holds.
+- Status: open
+
+## 2026-12-01: A process check counted the command it ran in
+
+- What went wrong: before an `--only` run, a check for running release checks (`Get-CimInstance Win32_Process`, pattern built from parts) printed 3, and the run started anyway. All 3 were the Bash call itself: its `bash -c` wrappers carry the call text, which held `dev/release-check.sh`. Reproduced on Q141 (2026-12-01): a call with that text only in a comment matched 3 of its own processes.
+- Why: the pattern is built from parts so the PowerShell line does not match itself, but the wrapper of the Bash call that holds both the check and the run does.
+- Rule going forward: run the check in its own call (the PowerShell tool, or a Bash call without the script name), read the count, then start the run in a later call; a nonzero count is never ignored.
 - Status: open
 
 ## 2026-12-01: S.inside copied from Codex overrode NET_PATH on POSIX backslashes and root workspaces, and path.win32.resolve read process.cwd on C:sub
@@ -140,6 +154,27 @@ Format:
 - What went wrong: one `git push origin --delete` of 11 merged branches was refused with GH013 "Repository rule violations" for every ref, though both rulesets target only `~DEFAULT_BRANCH` and the rules API listed none for those branches. One ref per push then went through (11 deleted, 00:01 to 00:03). The output filter had dropped GH013's reason lines (from Q94's scope notes, session b1005aa2's report; not re-run here).
 - Why: INFERRED, not confirmed: a limit on how many refs one push may change (a push of 2 refs on 2026-11-27 went through).
 - Rule going forward: delete remote branches one ref per push, and keep a refused push's full output.
+- Status: open
+
+## 2026-11-29: The Write and Edit tools turned a line separator escape into the character
+
+- What went wrong: twice in the per-tool installer work, the escape for U+2028 typed into the Edit or Write tool's text was saved as the character itself. In `tools/install-check.js` it sat inside a regex literal, which broke it ("Invalid regular expression: missing /"). In a script that inserted a test into the three `handoff-checks.test.js` files, it landed in the tests as the character. Escapes for \n and U+0007 in the same text stayed as typed.
+- Why: not known; the tools' text handling changes that one escape (U+2029 too, INFERRED from the first case, where both were in one regex).
+- Rule going forward: in code passed through Edit or Write, write U+2028 and U+2029 as numbers (`String.fromCharCode(0x2028)`, or a code-point check such as `k === 8232`), never as an escape. After such an edit, print the line's code points with a script and check them.
+- Status: open
+
+## 2026-11-29: install.ps1, rewritten with the Write tool, lost its CRLF line endings
+
+- What went wrong: after a full rewrite of `install.ps1` with the Write tool, the file had bare LF on all 446 lines, where HEAD had CRLF. `.gitattributes` (`* -text`) stores files byte for byte and its comment says the PowerShell and cmd scripts keep CRLF. Found by a script that counts CRLF and LF per file against HEAD, before any commit; converted back.
+- Why: the Write tool saves the text it is given with LF.
+- Rule going forward: after writing a `.ps1` or `.cmd` file whole, count its line endings against HEAD with a script and convert to CRLF before `--sums`.
+- Status: open
+
+## 2026-11-29: `agy plugin uninstall --help` ran an uninstall
+
+- What went wrong: to read its options, `agy plugin uninstall --help` (agy on this PC, version not read) was run, and it printed `Uninstalled plugin "--help"`. Nothing was removed: the 10 folders under `~/.gemini/config/plugins` matched the 10 names `agy plugin list --json` printed, and `trailmark-antigravity`'s folder time was older than the command.
+- Why: agy's subcommands take `--help` as a plugin name, not as a flag. Only `agy plugin --help` prints help.
+- Rule going forward: read an agy subcommand's options from `agy plugin --help` or the docs, never `<subcommand> --help`; treat any CLI's state-changing subcommand as live until its help has been seen to print without acting.
 - Status: open
 
 ## 2026-11-29: The workflow limits check failed a comment that held the word minutes

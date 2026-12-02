@@ -6988,6 +6988,36 @@ test('rename: the installers refuse when jb-memory, the old name, is installed',
   assert.strictEqual(run([{ id: 'jb-memory@jb-memory', scope: 'user' }, { id: 'jb-memory@jb-memory', scope: 'project', projectPath: '/r' }]), 'jb-memory@jb-memory (user, project in /r)');
 });
 
+test('installers: agy-installed names the installed trailmark-antigravity folder on one line', () => {
+  const check = path.join(ROOT, '..', '..', 'tools', 'install-check.js');
+  const run = (input) => spawnSync(process.execPath, [check, 'agy-installed'], { input, encoding: 'utf8' });
+  let r = run(JSON.stringify([{ name: 'other', path: '/x' }, { name: 'trailmark-antigravity', path: '/p/trailmark-antigravity' }]));
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.strictEqual(r.stdout, '/p/trailmark-antigravity');
+  r = run(JSON.stringify([{ name: 'other', path: '/x' }]));
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.strictEqual(r.stdout, '');
+  // A line break or a line separator in the path can't start a line of its
+  // own in the installer's output.
+  r = run(JSON.stringify([{ name: 'trailmark-antigravity', path: 'a\nFAIL b\u2028c\u0007' }]));
+  assert.strictEqual(r.stdout, 'a FAIL b c ');
+  r = run(JSON.stringify([{ name: 'trailmark-antigravity' }]));
+  assert.strictEqual(r.stdout, 'path not given');
+  // A path of blanks only still reads as installed (round 1: install.ps1
+  // trims, and took the blanks as "not installed").
+  r = run(JSON.stringify([{ name: 'trailmark-antigravity', path: ' \n\t' }]));
+  assert.strictEqual(r.stdout, 'path not given');
+  // The C1 controls, NEL and CSI among them, become spaces too.
+  r = run(JSON.stringify([{ name: 'trailmark-antigravity', path: 'x' + String.fromCharCode(0x85) + 'y' + String.fromCharCode(0x9b) + 'z' + String.fromCharCode(0x80) }]));
+  assert.strictEqual(r.stdout, 'x y z ');
+  // Not the list expected: exit 3, so the installer stops instead of taking
+  // it as "not installed".
+  r = run('not json');
+  assert.strictEqual(r.status, 3);
+  assert.strictEqual(r.stdout, 'unreadable');
+  assert.strictEqual(run('{}').status, 3);
+});
+
 test('rename: an installed jb-memory is named too, the installed Trailmark is not', copiesTest(() => {
   const s = sandbox();
   s.write('# H\n- state\n');
