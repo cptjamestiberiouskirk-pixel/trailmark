@@ -19,13 +19,17 @@
 #      tool's copy of trailmark.
 #   5. Claude Code: refuses if trailmark is already installed from another
 #      marketplace, if jb-memory (its old name) is installed, or if a
-#      marketplace named trailmark points at another folder, since two copies
-#      would each run the hooks (-Repoint allows the last case); then claude
-#      plugin validate. Antigravity: agy plugin validate --strict, and an
+#      marketplace named trailmark-claude points at another folder, since two
+#      copies would each run the hooks (-Repoint allows the last case); then
+#      claude plugin validate. Antigravity: agy plugin validate --strict, and an
 #      earlier install of trailmark-antigravity is left as it is (a stop when
 #      -Antigravity was named, a warning when agy was only found on PATH).
 #   6. Claude Code: claude plugin marketplace add <this folder>, claude plugin
-#      install trailmark@trailmark (user scope).
+#      install trailmark@trailmark-claude (user scope). trailmark@trailmark,
+#      the id up to 0.6.3, is moved first when it is installed at user scope:
+#      uninstalled, its marketplace (trailmark) removed, and after the install
+#      its copy left in Claude Code's plugin cache deleted. Turned off before,
+#      it is turned off again after.
 #   7. Codex: codex plugin marketplace add <this folder>.
 #   8. Antigravity: agy plugin install <this folder>\plugins\trailmark-antigravity.
 #   9. With -Watchdog: runs tools\windows\install-trailmark-watchdog.ps1, which adds
@@ -33,8 +37,9 @@
 #
 # It downloads nothing, changes no file in this folder and touches no repo.
 # Settings it changes: what the claude, codex and agy commands write when a
-# marketplace is added and a plugin installed, and, only with -SetNoCwdLookup,
-# one user environment variable.
+# marketplace is added or removed and a plugin installed or uninstalled, and,
+# only with -SetNoCwdLookup, one user environment variable. The only files it
+# deletes are the old copies of step 6.
 #
 #   .\install.ps1                  install for each tool found on PATH
 #   .\install.ps1 -Claude          install for Claude Code
@@ -45,13 +50,15 @@
 #   .\install.ps1 -SetNoCwdLookup  also set NoDefaultCurrentDirectoryInExePath=1
 #   .\install.ps1 -Check           run the checks only, change nothing
 #   .\install.ps1 -Uninstall       uninstall from the tools named, or from each
-#                                  one found (memory folders are kept)
+#                                  one found; for Claude Code under the new and
+#                                  the old id (memory folders are kept)
 #   .\install.ps1 -AllowOldNode    continue on a Node below the security floor
 #   .\install.ps1 -Preflight       -Check for the migration script, for Claude
 #                                  Code: jb-memory, which it removes after these
 #                                  checks, doesn't count
-#   .\install.ps1 -Repoint         let an existing trailmark marketplace that
-#                                  points elsewhere point here instead
+#   .\install.ps1 -Repoint         let an existing trailmark-claude marketplace
+#                                  that points elsewhere point here instead, or
+#                                  move trailmark@trailmark from another folder
 
 param(
   [switch]$Claude,
@@ -103,8 +110,10 @@ $OutputEncoding = New-Object System.Text.UTF8Encoding $false
 try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch { }
 $here   = (Resolve-Path -LiteralPath (Split-Path -Parent $MyInvocation.MyCommand.Path)).ProviderPath.TrimEnd('\')
 if ($here -match '^[A-Za-z]:$') { $here += '\' }
-$mkt    = 'trailmark'
+$mkt    = 'trailmark-claude'
 $plugin = 'trailmark'
+# The marketplace name up to 0.6.3: trailmark@trailmark is moved to the new id.
+$oldMkt = 'trailmark'
 $agyPlugin = 'trailmark-antigravity'
 
 function Step([string]$t) { Write-Host ''; Write-Host "=== $t" }
@@ -122,11 +131,12 @@ function RunOut([string]$Exe, [string[]]$A) { $o = & $Exe @A 2>$null | ForEach-O
 # argument, which made such code fail silently. Returns the printed value, or
 # $null when the input wasn't the list expected (exit code 3) or node failed.
 $checkJs = Join-Path $here 'tools\install-check.js'
-function NodeCheck([string]$What, [string]$In) {
+function NodeCheck([string]$What, [string]$In, [string]$Arg = '') {
   # Without node the call below fails and leaves an older exit code in
   # $LASTEXITCODE, so a missing node is a failure of its own.
   if (-not (Have 'node')) { return $null }
-  $o = $In | & node $checkJs $What 2>$null
+  $a = @($checkJs, $What); if ($Arg) { $a += $Arg }
+  $o = $In | & node @a 2>$null
   if ($LASTEXITCODE -ne 0) { return $null }
   return ([string]($o -join "`n")).Trim()
 }
@@ -159,14 +169,17 @@ if ($Uninstall) {
   if ($Claude) {
     if (-not (Have 'claude')) { Warn 'claude is not on PATH, so the Claude Code plugin was left as it is.'; $rc = 2 }
     else {
-      $o = Run 'claude' @('plugin', 'uninstall', "$plugin@$mkt", '--json')
-      if ($LASTEXITCODE -eq 0) { Ok "uninstalled $plugin@$mkt" }
-      elseif ($o -match '"failureCode"\s*:\s*"not_installed"') { Ok "$plugin@$mkt was not installed" }
-      else { Warn "claude plugin uninstall $plugin@$mkt failed: $o"; $rc = 2 }
-      $o = Run 'claude' @('plugin', 'marketplace', 'remove', $mkt, '--json')
-      if ($LASTEXITCODE -eq 0) { Ok "removed the marketplace $mkt" }
-      elseif ($o -match '"failureCode"\s*:\s*"not_configured"') { Ok "the marketplace $mkt was not configured" }
-      else { Warn "claude plugin marketplace remove $mkt failed: $o"; $rc = 2 }
+      # The new id, then the old one (trailmark@trailmark, up to 0.6.3).
+      foreach ($m in @($mkt, $oldMkt)) {
+        $o = Run 'claude' @('plugin', 'uninstall', "$plugin@$m", '--json')
+        if ($LASTEXITCODE -eq 0) { Ok "uninstalled $plugin@$m" }
+        elseif ($o -match '"failureCode"\s*:\s*"not_installed"') { Ok "$plugin@$m was not installed" }
+        else { Warn "claude plugin uninstall $plugin@$m failed: $o"; $rc = 2 }
+        $o = Run 'claude' @('plugin', 'marketplace', 'remove', $m, '--json')
+        if ($LASTEXITCODE -eq 0) { Ok "removed the marketplace $m" }
+        elseif ($o -match '"failureCode"\s*:\s*"not_configured"') { Ok "the marketplace $m was not configured" }
+        else { Warn "claude plugin marketplace remove $m failed: $o"; $rc = 2 }
+      }
     }
   }
   if ($Codex) {
@@ -358,10 +371,32 @@ if ($Claude) {
   if ($null -eq $where) { Fail 'could not read the output of claude plugin marketplace list --json.' }
   $hereReal = [string](& node $checkJs real $here)
   if ($where -and -not ($where.TrimEnd('\') -ieq $here) -and -not ($where.TrimEnd('\') -ieq $hereReal.TrimEnd('\'))) {
-    if ($Repoint) { Warn ('the trailmark marketplace pointed at ' + $where + '; it will point here (-Repoint).') }
-    else { Fail ('a marketplace named trailmark already points at ' + $where + '. Run again with -Repoint to point it here, or install from that folder.') }
+    if ($Repoint) { Warn ('the ' + $mkt + ' marketplace pointed at ' + $where + '; it will point here (-Repoint).') }
+    else { Fail ('a marketplace named ' + $mkt + ' already points at ' + $where + '. Run again with -Repoint to point it here, or install from that folder.') }
   }
   Ok 'no other Trailmark or jb-memory install'
+  # trailmark@trailmark (the id up to 0.6.3) at user scope:
+  # "on|off|none<TAB>keep<TAB>path", the path last as it can be empty.
+  $oldLine = NodeCheck 'old-install' $list
+  if ($null -eq $oldLine) { Fail 'could not read the output of claude plugin list --json.' }
+  $oldParts = @(([string]$oldLine) -split "`t", 3) + @('', '', '')
+  $oldState = $oldParts[0]; $oldKeep = $oldParts[1]; $oldPath = $oldParts[2]
+  $old = ($oldState -eq 'on' -or $oldState -eq 'off')
+  if ($old) { Ok "$plugin@$oldMkt (user scope, $oldState) will be moved to $plugin@$mkt" }
+  # A marketplace still named trailmark that points here would take this
+  # folder's place: claude plugin marketplace add finds the folder already
+  # added and keeps the old name. It is removed first unless another installed
+  # plugin comes from it.
+  $oldWhere = NodeCheck 'marketplace' $mlist $oldMkt
+  if ($null -eq $oldWhere) { Fail 'could not read the output of claude plugin marketplace list --json.' }
+  $removeOldMkt = [bool]($oldWhere -and $oldKeep -ne '1')
+  # Moving an install from another folder (or GitHub) to this one changes where
+  # the plugin comes from, so it needs -Repoint, as for trailmark-claude above.
+  if ($oldWhere -and ($old -or $removeOldMkt) -and -not ($oldWhere.TrimEnd('\') -ieq $here) -and -not ($oldWhere.TrimEnd('\') -ieq $hereReal.TrimEnd('\'))) {
+    if ($Repoint) { Warn ('the ' + $oldMkt + ' marketplace (the name up to 0.6.3) pointed at ' + $oldWhere + '; ' + $plugin + '@' + $mkt + ' will come from here (-Repoint).') }
+    else { Fail ('a marketplace named ' + $oldMkt + ' (the name up to 0.6.3) points at ' + $oldWhere + '. Run again with -Repoint to move to ' + $plugin + '@' + $mkt + ' from this folder, or install from that folder.') }
+  }
+  if ($removeOldMkt) { Ok "the marketplace $oldMkt ($oldWhere) will be removed" }
   # Read-only, so part of the checks: the migration runs them before it
   # removes anything.
   $null = Run 'claude' @('plugin', 'validate', $here)
@@ -404,10 +439,36 @@ if ($Check -or $Preflight) { Write-Host ''; Write-Host 'Checks done: nothing was
 
 if ($Claude) {
   Step 'Install for Claude Code'
+  $again = $(if ($old -or $removeOldMkt) { " Run this installer again to finish: it installs $plugin@$mkt from this folder." } else { '' })
+  # The run again no longer sees the old id, so it says here what that run skips.
+  if ($oldState -eq 'off') { $again += " Then turn it off, as $plugin@$oldMkt was: claude plugin disable $plugin@$mkt --scope user" }
+  if ($old) {
+    $o = Run 'claude' @('plugin', 'uninstall', "$plugin@$oldMkt", '--scope', 'user', '--json')
+    if ($LASTEXITCODE -ne 0) { Fail "claude plugin uninstall $plugin@$oldMkt failed, so nothing was changed: $o" }
+    Ok "uninstalled $plugin@$oldMkt"
+  }
+  if ($removeOldMkt) {
+    $o = Run 'claude' @('plugin', 'marketplace', 'remove', $oldMkt, '--json')
+    if ($LASTEXITCODE -ne 0) { Fail ("claude plugin marketplace remove $oldMkt failed: $o." + $again) }
+    Ok "removed the marketplace $oldMkt"
+  }
   & claude plugin marketplace add $here
-  if ($LASTEXITCODE -ne 0) { Fail 'claude plugin marketplace add failed.' }
+  if ($LASTEXITCODE -ne 0) { Fail ('claude plugin marketplace add failed.' + $again) }
   & claude plugin install "$plugin@$mkt"
-  if ($LASTEXITCODE -ne 0) { Fail 'claude plugin install failed.' }
+  if ($LASTEXITCODE -ne 0) { Fail ('claude plugin install failed.' + $again) }
+  if ($old) {
+    if ($oldState -eq 'off') {
+      $null = Run 'claude' @('plugin', 'disable', "$plugin@$mkt", '--scope', 'user')
+      if ($LASTEXITCODE -eq 0) { Ok "turned $plugin@$mkt off, as $plugin@$oldMkt was" }
+      else { Warn "$plugin@$oldMkt was turned off, and turning $plugin@$mkt off failed. To turn it off: claude plugin disable $plugin@$mkt --scope user" }
+    }
+    if ($oldPath) {
+      $cl = & node $checkJs clear-cache $oldPath 2>&1 | ForEach-Object { [string]$_ }
+      $clCode = $LASTEXITCODE
+      foreach ($l in @($cl)) { if ($l) { Write-Host ('  ' + $l) } }
+      if ($clCode -ne 0) { Warn 'an old copy was kept in the plugin cache (above), so Trailmark reports another copy until it is gone. Remove that folder by hand.' }
+    }
+  }
 }
 
 $codexAdded = $false

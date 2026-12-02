@@ -33,7 +33,7 @@ Version 0.6.3, for Claude Code, Codex and Antigravity (trailmark-watchdog 1.7.0)
 | `install.sh` | Installer for macOS and Linux |
 | `install.ps1`, `install.cmd` | Installer for Windows (`install.cmd` runs the `.ps1` without changing the execution policy) |
 | `migrate-from-jb-memory.cmd`, `tools/migrate-from-jb-memory.*` | Moves an install of jb-memory, the name before 0.5.0, to Trailmark (section 15) |
-| `.claude-plugin/marketplace.json` | The Claude Code marketplace, named `trailmark` |
+| `.claude-plugin/marketplace.json` | The Claude Code marketplace, named `trailmark-claude` (`trailmark` up to 0.6.3) |
 | `plugins/trailmark/` | The Claude Code plugin: hooks, six skills, the launcher and its tests |
 | `.agents/plugins/marketplace.json` | The Codex marketplace, named `trailmark-codex` |
 | `plugins/trailmark-codex/` | The same plugin adapted to Codex, sharing each repo's handoff with Claude Code |
@@ -90,8 +90,8 @@ It works through these steps in order:
 2. It refuses a release folder that someone else could change, and a release that holds links. The exact rules are under "Folder permissions" below.
 3. On Windows, it checks `NoDefaultCurrentDirectoryInExePath` (section 9).
 4. It runs the sandbox check of each copy it installs.
-5. For Claude Code, it refuses while jb-memory, the name before 0.5.0, is installed at any scope. It also refuses if Trailmark is already installed from another marketplace, or if a marketplace named `trailmark` points at another folder. Two copies would each run every hook.
-6. For Claude Code, it runs `claude plugin validate` (part of `--check` and `--preflight` too), then `claude plugin marketplace add <folder>` and `claude plugin install trailmark@trailmark` (user scope).
+5. For Claude Code, it refuses while jb-memory, the name before 0.5.0, is installed at any scope. It also refuses if Trailmark is already installed from another marketplace, or if a marketplace named `trailmark-claude` points at another folder. Two copies would each run every hook.
+6. For Claude Code, it runs `claude plugin validate` (part of `--check` and `--preflight` too), then `claude plugin marketplace add <folder>` and `claude plugin install trailmark@trailmark-claude` (user scope). When `trailmark@trailmark`, the id up to 0.6.3, is installed at user scope, it moves it first: it uninstalls the old id, removes the `trailmark` marketplace (unless another plugin you have comes from it), installs the new id from this folder, turns it off if the old one was off, and deletes the old copy Claude Code leaves in its plugin cache (only folders Claude Code marked unused). When the old id came from another folder or from GitHub, it stops instead, unless you run it with `--repoint`. If a step fails partway, run the installer again to finish. Memory folders are not touched.
 7. For Codex, it runs `codex plugin marketplace add <folder>` and prints the steps left for you in the ChatGPT app. When `codex` isn't on PATH it warns and finishes without that step.
 8. For Antigravity, it runs `agy plugin validate --strict` (part of `--check` too). When that check fails, `agy plugin list --json` fails or can't be read, or trailmark-antigravity is already installed, it stops if you named `--antigravity`; if `agy` was only found on PATH, it warns, leaves Antigravity as it is and goes on with the other tools. It never installs over a copy that is there: the FAIL or WARN line gives the update command (section 12). Then it runs `agy plugin install <folder>/plugins/trailmark-antigravity`. When every tool found was left out this way, it stops with nothing installed (exit code 1, with `--check` too).
 
@@ -107,7 +107,7 @@ Options:
 | (none) | `-Watchdog` | Also install trailmark-watchdog (section 10) |
 | (none) | `-SetNoCwdLookup` | Set `NoDefaultCurrentDirectoryInExePath=1` for your user |
 | `--allow-old-node` | `-AllowOldNode` | Continue on a Node below the security floor |
-| `--repoint` | `-Repoint` | Let an existing `trailmark` marketplace that points elsewhere point here |
+| `--repoint` | `-Repoint` | Let an existing `trailmark-claude` marketplace that points elsewhere point here, or move `trailmark@trailmark` installed from another folder or from GitHub to this folder |
 | `--uninstall` | `-Uninstall` | Uninstall for the named tools, or for each one found (section 14) |
 
 Exit codes:
@@ -133,10 +133,10 @@ On Windows, only you, Administrators, SYSTEM, TrustedInstaller and CREATOR OWNER
 node plugins/trailmark/scripts/trailmark.js --sandbox-check
 claude plugin validate <release folder>
 claude plugin marketplace add <release folder>
-claude plugin install trailmark@trailmark
+claude plugin install trailmark@trailmark-claude
 ```
 
-User scope, the default, covers the terminal, the desktop app's local sessions and VS Code, since they read the same settings. `claude plugin list` should show `trailmark@trailmark`, enabled, read from `<release folder>/plugins/trailmark`.
+User scope, the default, covers the terminal, the desktop app's local sessions and VS Code, since they read the same settings. `claude plugin list` should show `trailmark@trailmark-claude`, enabled, read from `<release folder>/plugins/trailmark`.
 
 ### From a git host
 
@@ -144,10 +144,21 @@ Claude Code can also install straight from GitHub, without a local folder:
 
 ```text
 claude plugin marketplace add cptjamestiberiouskirk-pixel/trailmark
-claude plugin install trailmark@trailmark
+claude plugin install trailmark@trailmark-claude
 ```
 
-Claude Code then installs a copy into its plugin cache instead of reading a folder in place, and `claude plugin marketplace update trailmark` fetches new versions. The installers, trailmark-watchdog and the diagnostic scripts assume a local folder, so with a hosted marketplace you use the plugin alone.
+Claude Code then installs a copy into its plugin cache instead of reading a folder in place, and `claude plugin marketplace update trailmark-claude` fetches new versions. The installers, trailmark-watchdog and the diagnostic scripts assume a local folder, so with a hosted marketplace you use the plugin alone.
+
+Up to 0.6.3 the id was `trailmark@trailmark`. To move an install from GitHub to the new id:
+
+```text
+claude plugin uninstall trailmark@trailmark
+claude plugin marketplace remove trailmark
+claude plugin marketplace add cptjamestiberiouskirk-pixel/trailmark
+claude plugin install trailmark@trailmark-claude
+```
+
+Leave out the second command if another plugin you have comes from the `trailmark` marketplace. If the old one was turned off, run `claude plugin disable trailmark@trailmark-claude` after that. With an install from a release folder, Claude Code keeps the old copy in `plugins/cache/trailmark/trailmark` under its config folder (`~/.claude` unless `CLAUDE_CONFIG_DIR` is set), and Trailmark names it as another copy at each session start until you delete that folder. A move from GitHub hasn't been tested; if that folder is there afterwards, delete it the same way.
 
 The Codex copy hasn't been tested from a git host. Add its marketplace from a release folder (section 8).
 
@@ -407,7 +418,7 @@ The test scripts that call the model use `claude -p`, which uses your Claude Cod
 ## 12. Updating
 
 1. Replace the release folder's contents with the new release, keeping the same path.
-2. In Claude Code, run `/reload-plugins` or start new sessions. Nothing needs reinstalling, since the plugin is read in place.
+2. In Claude Code, run `/reload-plugins` or start new sessions. Nothing needs reinstalling, since the plugin is read in place. Coming from 0.6.3 or earlier, run the installer once first: it moves the plugin from `trailmark@trailmark` to its new id, `trailmark@trailmark-claude` (section 3).
 3. If trailmark-watchdog is installed, check the changes it reports against `CHANGELOG.md`, then accept. If the new release has a new `trailmark-watchdog.ps1`, run `install-trailmark-watchdog.ps1` again so the scheduled copy is the new one, then accept with the installed copy.
 4. For Codex, restart the ChatGPT app, open Plugins and choose Upgrade for trailmark-codex when it is offered. Codex runs its own cached copy until then. Then trust the hooks again: open the app's Settings, then Hooks configuration, and trust each Trailmark hook. Don't wait for the app to ask: on Windows, after a reinstall from the CLI (`codex plugin remove`, then `codex plugin add`), it didn't.
 5. For Antigravity, re-run `agy plugin install ./plugins/trailmark-antigravity` from the updated release folder (section 17). The installer doesn't do this step: it stops or warns instead of installing over a copy that is already there, and prints this command.
@@ -447,11 +458,11 @@ The test scripts that call the model use `claude -p`, which uses your Claude Cod
 ## 14. Uninstall
 
 1. For Codex, uninstall trailmark-codex in the ChatGPT app first. The app shows a plugin only through its marketplace, so the marketplace has to outlive the plugin.
-2. Run `./install.sh --uninstall` or `install.ps1 -Uninstall`. It uninstalls for each tool it finds, or for each one you name (`--claude`, `--codex`, `--antigravity`). For Claude Code it runs `claude plugin uninstall trailmark@trailmark` and `claude plugin marketplace remove trailmark`; for Antigravity, `agy plugin uninstall trailmark-antigravity`. While Codex's `config.toml` still lists trailmark-codex, it keeps the `trailmark-codex` marketplace and says so; run it again after step 1 to remove that too.
+2. Run `./install.sh --uninstall` or `install.ps1 -Uninstall`. It uninstalls for each tool it finds, or for each one you name (`--claude`, `--codex`, `--antigravity`). For Claude Code it runs `claude plugin uninstall trailmark@trailmark-claude` and `claude plugin marketplace remove trailmark-claude`, then the same for `trailmark@trailmark` and `trailmark`, the names up to 0.6.3; for Antigravity, `agy plugin uninstall trailmark-antigravity`. While Codex's `config.toml` still lists trailmark-codex, it keeps the `trailmark-codex` marketplace and says so; run it again after step 1 to remove that too.
 3. If you installed trailmark-watchdog, run `install-trailmark-watchdog.ps1 -Uninstall`. It stays until you do.
 4. For Antigravity, step 2 does it. By hand, run `agy plugin uninstall trailmark-antigravity` (section 17).
 
-The installer's uninstall needs the command of each tool it uninstalls for, except Codex, where it also works from `config.toml` alone. By hand, step 2 is `claude plugin uninstall trailmark@trailmark` and `claude plugin marketplace remove trailmark` for Claude Code, and `codex plugin marketplace remove trailmark-codex` for Codex once step 1 is done. With Codex alone, do step 1 and then that last command. Newer Codex CLIs also have `codex plugin remove`; with Codex 0.169 on Windows, `codex plugin remove trailmark-codex@trailmark-codex` removed the plugin's entry in `config.toml` and its cached copy, and left the marketplace and the hook-trust records. Whether the app still lists the plugin after that hasn't been checked.
+The installer's uninstall needs the command of each tool it uninstalls for, except Codex, where it also works from `config.toml` alone. By hand, step 2 is `claude plugin uninstall trailmark@trailmark-claude` and `claude plugin marketplace remove trailmark-claude` for Claude Code (`trailmark@trailmark` and `trailmark` for an install from 0.6.3 or earlier), and `codex plugin marketplace remove trailmark-codex` for Codex once step 1 is done. With Codex alone, do step 1 and then that last command. Newer Codex CLIs also have `codex plugin remove`; with Codex 0.169 on Windows, `codex plugin remove trailmark-codex@trailmark-codex` removed the plugin's entry in `config.toml` and its cached copy, and left the marketplace and the hook-trust records. Whether the app still lists the plugin after that hasn't been checked.
 
 Nothing in your repos or memory folders is deleted. Each repo's handoff, archive and logs stay in `~/.claude/projects/<key>/memory`; delete them by hand if you want them gone. After that you can delete the release folder.
 
@@ -530,7 +541,7 @@ When this release is already installed, on or turned off, and nothing else needs
 
 If the installer stops, the list at the end says how to run it again, or how to put jb-memory back meanwhile. If it stops after jb-memory was removed, the list says how to add jb-memory back from a local copy of the old release, or how to reinstall it from an old marketplace that was kept (for Codex, say). Its GitHub repo under the old name is Trailmark now.
 
-The script warns when this release sits in a downloads, synced or temporary folder, since Claude Code runs the plugin from there. It warns when the `trailmark` marketplace already points at another folder (run it with `--repoint` to point it here). It reports a hook in your Claude Code settings that still runs `jbm.js` (from an install by hand) for you to remove.
+The script warns when this release sits in a downloads, synced or temporary folder, since Claude Code runs the plugin from there. It warns when the `trailmark-claude` marketplace already points at another folder (run it with `--repoint` to point it here). It reports a hook in your Claude Code settings that still runs `jbm.js` (from an install by hand) for you to remove.
 
 #### By hand
 
