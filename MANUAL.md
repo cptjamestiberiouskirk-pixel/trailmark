@@ -192,7 +192,7 @@ You call the skills by their full names:
 | `/trailmark:checkpoint` | Any time you want the handoff brought up to date. Done items are archived word for word |
 | `/trailmark:session-end` | Before you stop for the day. It recovers anything the checkpoints missed from the transcript and asks you to approve the final handoff |
 | `/trailmark:park` | Save one idea for later without cluttering the handoff |
-| `/trailmark:recall` | Search memory, read archived items, measure the budget, undo the last checkpoint |
+| `/trailmark:recall` | Search memory (BM25 + recency, with `--scope`, `--since`, `--limit` and `--json`), read archived items, measure the budget, undo the last checkpoint |
 | `/trailmark:memory-prune` | Shrink what loads every session: archive, dedupe, promote stable facts to path-scoped `.claude/rules` files |
 | `/trailmark:memory-setup` | Set a repo up, or re-check one |
 

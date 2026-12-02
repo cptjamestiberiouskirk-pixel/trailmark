@@ -14,6 +14,34 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
+## 2026-12-01: Prototype-key test put constructor on the matched line, overwriting Object.prototype.constructor in a plain-object mutant
+
+- What went wrong: In `mutate-p0-2.cjs` (`task-1583`, `20/22` caught), `M1_plain_object_termStats` survived because the prototype-key test put `constructor` in both the query and the matched document line (so `termStats.set('constructor', { tf: 1, w: 1 })` overwrote `Object.prototype.constructor` before `termStats.get('constructor')` read it), and `M18_scope_validation_off` in `memory.js` survived because `store.js` threw `Error: --scope takes ...` and `uncaughtException` exited 1 with a stack trace while the test checked `status === 1` only.
+- Why: Lowercasing turned `toString` / `valueOf` / `hasOwnProperty` into non-prototype keys and `/[\p{L}\p{N}]+/gu` stripped underscores from `__proto__`, leaving `constructor` as the sole `Object.prototype` token, which only reads `Object.prototype.constructor` when `constructor` is an unmatched query token on a candidate line (`4+` active query tokens); and a two-layer check (`memory.js` CLI + `store.js` library) needed assertions distinguishing `fail()` from an uncaught throw plus a direct `S.search` throw test.
+- Rule going forward: for a `Map` keyed by lowercased word tokens, test `constructor` both on the matched line and as an unmatched query token on a multi-term hit so a plain-object lookup reads `Object.prototype.constructor`; for a validator present in both `memory.js` and `store.js`, assert clean `fail()` stderr (`!/\bat \w+/`) on the CLI and `assert.throws` on `store.js`, with one mutant per layer.
+- Status: open
+
+## 2026-12-01: Negative fixture line for heading-only query carried one of the query words
+
+- What went wrong: Added `assert.deepStrictEqual(S.search(s.memdir, 'auth handshake', ...).map(h => h.line), [6])` to verify that a line with zero matched terms under `## Auth Handshake` does not match, while line 8 of `design-topic.md` read `'- unrelated bullet under auth'`, which carried the query token `auth` on the line (`matchedOnLine = 1`) and matched `[6, 8]` in run `20261201-212136-777`.
+- Why: The negative control line's own words were not checked against the tokens of the new query added after it.
+- Rule going forward: when adding a negative assertion against an existing fixture, check every line of that fixture for the query's tokens, stems, and `>= 4`-unit prefixes before running `--only`.
+- Status: open
+
+## 2026-12-01: Fixture line numbers shifted by +2 in an edit were adjusted by +3 by hand
+
+- What went wrong: Replacing one frontmatter line with two and inserting one preamble line in `design-topic.md` (`handoff-checks.test.js`) shifted later fixture lines by `+2` (`7, 11, 15, 6, 18`), and adjusting the expected line numbers by `+3` by hand (`8, 12, 16, 7, 19`) failed run `20261201-211811-314`.
+- Why: Expected 1-based line numbers were added up mentally instead of printed from the fixture array (`PLAYBOOK.md` "Writing" step 15).
+- Rule going forward: print 1-based line numbers from the fixture array in a script (or compute `lines.findIndex(...) + 1` in the test) whenever inserting or deleting fixture lines, never by mental arithmetic.
+- Status: promoted to PLAYBOOK
+
+## 2026-12-01: Literal substring fallback bypassed token and prefix boundaries on alphanumeric queries
+
+- What went wrong: On the first `--only` run for P0-2 (`20261201-211155-291`), `S.search(dir, 'aut')` matched `'- refreshed tokens during authentication check'` instead of returning `[]` because `if (!isLiteral && !passesTokens) continue` let `lineScanLower.includes(qLit)` bypass token, stem, and `>= 4`-unit prefix boundaries even when the query had letter/digit tokens.
+- Why: `isLiteral` was intended both as a `+2.0` phrase boost for token-matched hits and as a fallback for punctuation-only queries (`---`), and combining both into an unconditional OR bypassed `passesTokens` for short words (`aut` inside `authentication`, `not` inside `noted`).
+- Rule going forward: when a ranked search combines token/prefix matching with a literal substring check, gate candidate admission by `passesTokens` whenever the query has letter/digit tokens (`activeTokens.length > 0`), reserving raw substring admission for zero-token punctuation queries (`activeTokens.length === 0`) and keeping `isLiteral` as a ranking boost only once `passesTokens` holds.
+- Status: open
+
 ## 2026-12-01: S.inside copied from Codex overrode NET_PATH on POSIX backslashes and root workspaces, and path.win32.resolve read process.cwd on C:sub
 
 - What went wrong: Round 2 found two gaps in `normalizeAntigravity`'s `args.Cwd` check (`91a28d0`): (1) `|| S.inside(path.resolve(firstWs), resolved)` overrode `NET_PATH.test(rawWd)` whenever `path.resolve` folded `rawWd` inside `firstWs` -- breaking `Task 3` off Windows on `'\\??\\UNC\\...'` (where `\` is a filename character) and accepting `'\\??\\UNC\\...'` under `'Z:\\'` on Windows or `'//...'` under `'/'` off Windows; (2) on Windows, `path.resolve(firstWs, 'E:sub')` skipped `firstWs` on another drive and resolved against `process.cwd()`.

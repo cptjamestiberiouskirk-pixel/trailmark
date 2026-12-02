@@ -14,7 +14,7 @@ Every command here runs Trailmark through its launcher, written below as `<launc
 | Need | Command |
 |---|---|
 | Current handoff | `node "<launcher>" handoff` |
-| Search everything (handoff, archive, parked, notes, topic files) | `search`, with the words passed as shown below the table |
+| Search memory (all files by default, ranked by BM25 and recency) | `search`, with the words passed as shown below the table; optional flags: `--scope=handoff` (`archive`, `parked`, `notes`, `topics`, comma-separated), `--since=<YYYY-MM-DD>` (or ISO timestamp), `--limit=<1..200>`, `--json` |
 | Parked ideas, archive files, daily notes, topic files | `node "<launcher>" list parked` (or `archive`, `notes`, `topics`) |
 | What loads every session and what it costs | `node "<launcher>" budget` |
 | Set up or not, handoff age | `node "<launcher>" status` |

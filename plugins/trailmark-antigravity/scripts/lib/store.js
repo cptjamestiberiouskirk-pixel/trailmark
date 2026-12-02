@@ -1931,21 +1931,403 @@ function topicFiles(dir) {
   return walkMd(dir).filter(r => !r.includes('/') && !RESERVED.has(r) && !/^incoming-/.test(r));
 }
 
-function search(dir, query, max = 40) {
-  const q = String(query || '').toLowerCase();
-  if (!q) return [];
-  const hits = [];
-  for (const rel of walkMd(dir)) {
-    // Skip copies of the handoff, which would repeat every hit many times, and
-    // drop files, so a query passed with --from doesn't find itself.
-    if (rel === HANDOFF_PREV || rel.startsWith('archive/handoff-history/') || DROP_NAME.test(rel)) continue;
-    const lines = (readText(path.join(dir, rel)) || '').split(/\r?\n/);
-    lines.forEach((l, i) => {
-      if (hits.length < max && l.toLowerCase().includes(q)) hits.push({ file: rel, line: i + 1, text: oneLine(l, 200) });
-    });
-    if (hits.length >= max) break;
+const SEARCH_SCOPES = new Set(['handoff', 'archive', 'parked', 'notes', 'topics']);
+const SEARCH_STOP_WORDS = new Set((
+  'a an and are as at be been but by can could did do does for from had has have how if in into is it its '
+  + 'may might no not of on or our should so such than that the their them then there these they this to was '
+  + 'we were what when where which who why will with would you your'
+).split(' '));
+const SEARCH_TOKEN_RE = /[\p{L}\p{N}]+/gu;
+const SINCE_ISO_RE = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|([+-])(\d{2}):(\d{2}))?)?$/;
+const DATED_MD_RE = /^(?:archive|notes)\/(\d{4})-(\d{2})-(\d{2})\.md$/;
+const MAX_SEARCH_FILES = 2000;
+const MAX_SEARCH_FILE_BYTES = 4 * 1024 * 1024;
+const MAX_SEARCH_LINE_SCAN = 16384;
+const MAX_SEARCH_QUERY_TOKENS = 32;
+
+function validYmd(y, mo, d) {
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return false;
+  const dt = new Date(0);
+  dt.setUTCFullYear(y, mo - 1, d);
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d;
+}
+
+function localMidnightMs(y, mo, d) {
+  const dt = new Date(0);
+  dt.setFullYear(y, mo - 1, d);
+  dt.setHours(0, 0, 0, 0);
+  return dt.getTime();
+}
+
+// Parses --since=<YYYY-MM-DD | ISO timestamp>: calendar-validated so V8's
+// Date.parse cannot roll 2026-02-30 forward or read trailing numbers as years.
+function parseSearchSince(raw) {
+  if (typeof raw !== 'string' || !raw) return null;
+  const m = SINCE_ISO_RE.exec(raw);
+  if (!m) return null;
+  const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+  if (!validYmd(y, mo, d)) return null;
+  if (m[4] === undefined) return { date: `${m[1]}-${m[2]}-${m[3]}`, ms: localMidnightMs(y, mo, d) };
+  const hh = Number(m[4]), mm = Number(m[5]), ss = m[6] === undefined ? 0 : Number(m[6]);
+  if (hh > 23 || mm > 59 || ss > 59) return null;
+  const frac = m[7] ? Number((m[7] + '000').slice(0, 3)) : 0;
+  if (!m[8]) {
+    const dtLocal = new Date(0);
+    dtLocal.setFullYear(y, mo - 1, d);
+    dtLocal.setHours(hh, mm, ss, frac);
+    return Number.isFinite(dtLocal.getTime()) ? { date: '', ms: dtLocal.getTime() } : null;
   }
-  return hits;
+  if (m[9]) {
+    const oh = Number(m[10]), om = Number(m[11]);
+    if (oh > 23 || om > 59) return null;
+  }
+  const dtUtc = new Date(0);
+  dtUtc.setUTCFullYear(y, mo - 1, d);
+  dtUtc.setUTCHours(hh, mm, ss, frac);
+  let utcMs = dtUtc.getTime();
+  if (m[9]) {
+    const offMs = (Number(m[10]) * 60 + Number(m[11])) * 60000;
+    utcMs += m[9] === '+' ? -offMs : offMs;
+  }
+  return Number.isFinite(utcMs) ? { date: '', ms: utcMs } : null;
+}
+
+// Default (scopes === null) searches every walkMd(dir) file not skipped by
+// HANDOFF_PREV, archive/handoff-history/, or DROP_NAME. Under --scope=topics,
+// top-level .md files outside RESERVED and DROP_NAME match (including user
+// topic files like incoming-webhooks.md that topicFiles() skips conservatively).
+function fileMatchesScopes(rel, scopes) {
+  if (!scopes) return true;
+  if (scopes.has('handoff') && rel === HANDOFF) return true;
+  if (scopes.has('archive') && rel.startsWith('archive/')) return true;
+  if (scopes.has('parked') && rel.startsWith('parked/')) return true;
+  if (scopes.has('notes') && rel.startsWith('notes/')) return true;
+  if (scopes.has('topics') && !rel.includes('/') && !RESERVED.has(rel)) return true;
+  return false;
+}
+
+function searchFileTiming(fullPath, rel) {
+  let st;
+  try { st = plainStat(fullPath); } catch (e) { if (e && e.code === 'ERR_ACCESS_DENIED') throw e; return null; }
+  if (!st.isFile()) return null;
+  const dm = DATED_MD_RE.exec(rel);
+  if (dm) {
+    const fy = Number(dm[1]), fm = Number(dm[2]), fd = Number(dm[3]);
+    if (validYmd(fy, fm, fd)) {
+      const startMs = localMidnightMs(fy, fm, fd);
+      const endMs = localMidnightMs(fy, fm, fd + 1) - 1;
+      return { date: `${dm[1]}-${dm[2]}-${dm[3]}`, recencyMs: startMs, sinceEndMs: endMs };
+    }
+  }
+  const mtimeMs = Number.isFinite(st.mtimeMs) ? st.mtimeMs : st.mtime.getTime();
+  return { date: '', recencyMs: mtimeMs, sinceEndMs: mtimeMs };
+}
+
+function stemSearchToken(word) {
+  let w = String(word);
+  if (w.length < 4 || !/^[a-z]+$/.test(w)) return w;
+  if (w.length >= 5 && (w.endsWith('ies') || w.endsWith('ied'))) return w.slice(0, -3) + 'y';
+  if (w.length >= 5 && /(?:ches|shes|xes|zes|sses)$/.test(w)) w = w.slice(0, -2);
+  else if (w.length >= 4 && w.endsWith('s') && !/(?:ss|us|is|os)$/.test(w)) w = w.slice(0, -1);
+  if (w.length >= 7 && w.endsWith('ation') && /[aeiouy]/.test(w.slice(0, -5))) w = w.slice(0, -3);
+  else if (w.length >= 6 && w.endsWith('ing') && /[aeiouy]/.test(w.slice(0, -3))) {
+    const b = w.slice(0, -3);
+    if (/(bb|dd|ff|gg|mm|nn|pp|rr|tt)$/.test(b)) return b.slice(0, -1);
+    if (b.length === 3 && /^[^aeiouy][aeiouy][^aeiouywx]$/.test(b)) return b + 'e';
+    w = b;
+  } else if (w.length >= 5 && w.endsWith('ed') && /[aeiouy]/.test(w.slice(0, -2))) {
+    const b = w.slice(0, -2);
+    if (/(bb|dd|ff|gg|mm|nn|pp|rr|tt)$/.test(b)) return b.slice(0, -1);
+    if (b.length === 3 && /^[^aeiouy][aeiouy][^aeiouywx]$/.test(b)) return b + 'e';
+    w = b;
+  }
+  if (w.length >= 5 && w.endsWith('e') && /[aeiouy].*[^aeiouy]e$/.test(w)) w = w.slice(0, -1);
+  return w;
+}
+
+function extractSearchTokens(text, stemCache) {
+  const sliced = text.length > MAX_SEARCH_LINE_SCAN ? text.slice(0, MAX_SEARCH_LINE_SCAN) : text;
+  const norm = sliced.normalize('NFC').replace(/\p{Cf}+/gu, '').toLowerCase();
+  const rawList = norm.match(SEARCH_TOKEN_RE);
+  if (!rawList) return [];
+  const out = new Array(rawList.length);
+  for (let i = 0; i < rawList.length; i++) {
+    const raw = rawList[i];
+    let stem = stemCache.get(raw);
+    if (stem === undefined) {
+      stem = stemSearchToken(raw);
+      if (stemCache.size < 8192) stemCache.set(raw, stem);
+    }
+    out[i] = { raw, stem };
+  }
+  return out;
+}
+
+function matchQueryToken(qt, docTokens) {
+  let count = 0;
+  let best = 0;
+  for (let i = 0; i < docTokens.length; i++) {
+    const dt = docTokens[i];
+    let w = 0;
+    if (dt.raw === qt.raw) w = 1.0;
+    else if (dt.stem === qt.stem) w = 0.9;
+    else if (qt.raw.length >= 4 && dt.raw.startsWith(qt.raw)) w = 0.75;
+    if (w > 0) {
+      count++;
+      if (w > best) best = w;
+    }
+  }
+  return { count, weight: best };
+}
+
+// Keeps <= 200 UTF-16 code units without splitting surrogate pairs; centers a
+// window around the earliest matched term when the match falls past the start.
+function searchSnippet(rawLine, qLit, matchTerms, stemCache) {
+  const clean = oneLine(rawLine, Infinity);
+  if (clean.length <= 200) return clean;
+  const scan = clean.length > MAX_SEARCH_LINE_SCAN ? clean.slice(0, MAX_SEARCH_LINE_SCAN) : clean;
+  let pos = qLit ? scan.toLowerCase().indexOf(qLit) : -1;
+  let endPos = pos >= 0 ? pos + qLit.length : -1;
+  if (pos < 0 && matchTerms.length) {
+    const re = new RegExp(SEARCH_TOKEN_RE.source, 'gu');
+    let m;
+    while ((m = re.exec(scan)) !== null) {
+      const raw = m[0].normalize('NFC').replace(/\p{Cf}+/gu, '').toLowerCase();
+      if (!raw) continue;
+      let stem = stemCache.get(raw);
+      if (stem === undefined) stem = stemSearchToken(raw);
+      if (matchTerms.some(qt => raw === qt.raw || stem === qt.stem || (qt.raw.length >= 4 && raw.startsWith(qt.raw)))) {
+        pos = m.index;
+        endPos = m.index + m[0].length;
+        break;
+      }
+    }
+  }
+  const safeSlice = (s, a, b) => {
+    let start = Math.max(0, a);
+    let end = Math.min(s.length, b);
+    if (start > 0 && start < s.length) {
+      const c = s.charCodeAt(start);
+      if (c >= 0xdc00 && c <= 0xdfff) start++;
+    }
+    if (end > start && end < s.length) {
+      const c = s.charCodeAt(end - 1);
+      if (c >= 0xd800 && c <= 0xdbff) end--;
+    }
+    return { start, end, slice: s.slice(start, end) };
+  };
+  if (pos < 0 || (pos < 140 && endPos <= 197)) {
+    return safeSlice(clean, 0, 197).slice + '...';
+  }
+  let targetStart = Math.max(0, pos - 60);
+  if (targetStart + 197 > clean.length) targetStart = Math.max(0, clean.length - 197);
+  if (targetStart === 0) return safeSlice(clean, 0, 197).slice + '...';
+  const avail = 197;
+  if (targetStart + avail >= clean.length) {
+    return '...' + safeSlice(clean, targetStart, clean.length).slice;
+  }
+  return '...' + safeSlice(clean, targetStart, targetStart + 194).slice + '...';
+}
+
+function search(dir, query, opts = 40) {
+  const o = typeof opts === 'number' ? { limit: opts } : (isPlainObject(opts) ? opts : {});
+  let limit = 40;
+  if (o.limit !== undefined) {
+    if (typeof o.limit !== 'number' || !Number.isFinite(o.limit) || o.limit <= 0) return [];
+    limit = Math.min(Math.floor(o.limit), 200);
+  }
+  let scopes = null;
+  if (o.scopes != null) {
+    const rawList = o.scopes instanceof Set ? [...o.scopes] : (Array.isArray(o.scopes) ? o.scopes : null);
+    if (!rawList || !rawList.length || rawList.some(s => typeof s !== 'string' || !SEARCH_SCOPES.has(s))) {
+      throw new Error('--scope takes handoff, archive, parked, notes or topics (comma-separated)');
+    }
+    scopes = new Set(rawList);
+  }
+  let since = null;
+  if (o.since !== undefined && o.since !== null && o.since !== '') {
+    since = isPlainObject(o.since) && Number.isFinite(o.since.ms) ? o.since : parseSearchSince(o.since);
+    if (!since) throw new Error('--since takes YYYY-MM-DD or an ISO timestamp (for example 2026-11-01 or 2026-11-01T00:00:00Z)');
+  }
+  const nowMs = Number.isFinite(o.now) ? o.now : Date.now();
+  const rawQuery = String(query == null ? '' : query).trim();
+  const trimmedQuery = oneLine(rawQuery, MAX_SEARCH_LINE_SCAN);
+  if (!trimmedQuery) return [];
+  const qLit = (rawQuery.length <= MAX_SEARCH_LINE_SCAN ? rawQuery : rawQuery.slice(0, MAX_SEARCH_LINE_SCAN)).toLowerCase();
+
+  const stemCache = new Map();
+  const qExtracted = extractSearchTokens(rawQuery, stemCache);
+  const seenQ = new Set();
+  const qTokens = [];
+  for (let i = 0; i < qExtracted.length && qTokens.length < MAX_SEARCH_QUERY_TOKENS; i++) {
+    const t = qExtracted[i];
+    if (seenQ.has(t.raw)) continue;
+    seenQ.add(t.raw);
+    qTokens.push({ raw: t.raw, stem: t.stem, stop: SEARCH_STOP_WORDS.has(t.raw) });
+  }
+  const hasNonStop = qTokens.some(t => !t.stop);
+  const activeTokens = hasNonStop ? qTokens.filter(t => !t.stop) : qTokens;
+  const minActive = activeTokens.length <= 3 ? activeTokens.length : Math.ceil(activeTokens.length * 0.75);
+
+  const relFiles = walkMd(dir).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const df = new Map();
+  for (const qt of qTokens) df.set(qt.raw, 0);
+
+  let totalCorpusLines = 0;
+  let totalCorpusTokens = 0;
+  const candidates = [];
+  let filesRead = 0;
+
+  for (let fileOrder = 0; fileOrder < relFiles.length && filesRead < MAX_SEARCH_FILES; fileOrder++) {
+    const rel = relFiles[fileOrder];
+    // Skip copies of the handoff, which would repeat every hit many times, and
+    // drop files, so a query passed through one does not find itself.
+    if (rel === HANDOFF_PREV || rel.startsWith('archive/handoff-history/') || DROP_NAME.test(rel)) continue;
+    if (!fileMatchesScopes(rel, scopes)) continue;
+    const fullPath = path.join(dir, rel);
+    const timing = searchFileTiming(fullPath, rel);
+    if (!timing) continue;
+    if (since) {
+      if (since.date && timing.date) {
+        if (timing.date < since.date) continue;
+      } else if (timing.sinceEndMs < since.ms) {
+        continue;
+      }
+    }
+    let content;
+    try { content = readPlain(fullPath, MAX_SEARCH_FILE_BYTES); } catch (e) { if (e && e.code === 'ERR_ACCESS_DENIED') throw e; continue; }
+    filesRead++;
+
+    const lines = content.split(/\r?\n/);
+    let fileNonEmpty = 0;
+    let fileTokens = 0;
+    const fileHits = [];
+    let inFrontmatter = lines[0] === '---';
+    let fence = null;
+    let section = '';
+    let secTokens = [];
+
+    for (let i = 0; i < lines.length; i++) {
+      const l = lines[i];
+      if (i > 0 && inFrontmatter) {
+        if (l === '---') inFrontmatter = false;
+      } else if (!inFrontmatter) {
+        const fm = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(l);
+        if (fence) {
+          if (fm && fm[1][0] === fence[0] && fm[1].length >= fence.length && fm[2].trim() === '') fence = null;
+        } else if (fm && !(fm[1][0] === '`' && fm[2].includes('`'))) {
+          fence = fm[1];
+        } else {
+          const hm = /^#{1,6}\s+(.+)$/.exec(l);
+          if (hm) {
+            section = oneLine(hm[1].replace(/\s+#+\s*$/, ''), 120);
+            secTokens = extractSearchTokens(section, stemCache);
+          }
+        }
+      }
+
+      if (!l.trim()) continue;
+      const lineTokens = extractSearchTokens(l, stemCache);
+      fileNonEmpty++;
+      fileTokens += lineTokens.length;
+      totalCorpusLines++;
+      totalCorpusTokens += lineTokens.length;
+
+      let matchedOnLine = 0;
+      let matchedActive = 0;
+      const termStats = qTokens.length ? new Map() : null;
+
+      for (let k = 0; k < qTokens.length; k++) {
+        const qt = qTokens[k];
+        const lm = matchQueryToken(qt, lineTokens);
+        if (lm.count > 0) df.set(qt.raw, df.get(qt.raw) + 1);
+        let smWeight = 0;
+        if (lm.count === 0 && secTokens.length) {
+          const sm = matchQueryToken(qt, secTokens);
+          if (sm.count > 0) smWeight = 0.5 * sm.weight;
+        }
+        const isAct = !hasNonStop || !qt.stop;
+        if (isAct) {
+          if (lm.count > 0) { matchedOnLine++; matchedActive++; }
+          else if (smWeight > 0) matchedActive++;
+        }
+        if (lm.count > 0 || smWeight > 0) {
+          termStats.set(qt.raw, lm.count > 0 ? { tf: lm.count, w: lm.weight } : { tf: 1, w: smWeight });
+        }
+      }
+
+      const lineScanLower = (l.length <= MAX_SEARCH_LINE_SCAN ? l : l.slice(0, MAX_SEARCH_LINE_SCAN)).toLowerCase();
+      const isLiteral = qLit.length > 0 && lineScanLower.includes(qLit);
+      const passesTokens = activeTokens.length > 0 ? (matchedOnLine >= 1 && matchedActive >= minActive) : isLiteral;
+      if (!passesTokens) continue;
+
+      fileHits.push({
+        file: rel,
+        line: i + 1,
+        section,
+        rawLine: l,
+        isLiteral,
+        allActiveOnLine: activeTokens.length >= 2 && matchedOnLine === activeTokens.length,
+        termStats,
+        recencyMs: timing.recencyMs,
+        fileOrder,
+      });
+    }
+
+    if (fileHits.length) {
+      const fileDl = fileNonEmpty > 0 ? fileTokens / fileNonEmpty : 1;
+      for (const h of fileHits) {
+        h.fileDl = fileDl;
+        candidates.push(h);
+      }
+    }
+  }
+
+  if (!candidates.length) return [];
+
+  const N = Math.max(1, totalCorpusLines);
+  const avgdl = totalCorpusTokens > 0 ? totalCorpusTokens / N : 1;
+  const k1 = 1.2;
+  const b = 0.4;
+  const idfMap = new Map();
+  for (const qt of qTokens) {
+    const d = df.get(qt.raw) || 0;
+    idfMap.set(qt.raw, Math.log(1 + (N - d + 0.5) / (d + 0.5)));
+  }
+
+  const scored = candidates.map((h) => {
+    let bm25 = 0;
+    if (h.termStats) {
+      const normDenom = k1 * (1 - b + b * (h.fileDl / avgdl));
+      for (const qt of qTokens) {
+        const st = h.termStats.get(qt.raw);
+        if (!st) continue;
+        const idf = idfMap.get(qt.raw) || 0;
+        const factor = hasNonStop && qt.stop ? 0.25 : 1.0;
+        bm25 += factor * idf * ((st.w * st.tf * (k1 + 1)) / (st.tf + normDenom));
+      }
+    }
+    const phraseBoost = h.isLiteral ? 2.0 : (h.allActiveOnLine ? 0.75 : 0);
+    const ageDays = h.recencyMs > 0 ? Math.max(0, (nowMs - h.recencyMs) / 86400000) : 365;
+    const recencyBoost = h.recencyMs > 0 && ageDays < 30 ? 0.35 * (1 - ageDays / 30) : 0;
+    const score = Math.round((bm25 + phraseBoost + recencyBoost + 1e-12) * 10000) / 10000;
+    return {
+      file: h.file,
+      line: h.line,
+      section: h.section,
+      score,
+      text: searchSnippet(h.rawLine, qLit, activeTokens.length ? activeTokens : qTokens, stemCache),
+      fileOrder: h.fileOrder,
+    };
+  });
+
+  scored.sort((a, b2) => {
+    if (b2.score !== a.score) return b2.score - a.score;
+    if (a.fileOrder !== b2.fileOrder) return a.fileOrder - b2.fileOrder;
+    return a.line - b2.line;
+  });
+
+  return scored.slice(0, limit).map(({ file, line, section, score, text }) => ({ file, line, section, score, text }));
 }
 
 // ---------- measurement and pruning ----------
@@ -2790,7 +3172,7 @@ module.exports = { addCommitDirs, MAX_COMMIT_DIRS, MAX_SWEPT, addMemoryRoot, pla
   localDate, localTime, estTokens, oneLine, inside, displayPath, fieldText, usablePath, visibleName, splitFrontmatter, atomicWrite, readText,
   isEnabled, loadConfig, readState, writeState, init,
   writeHandoff, stampUpdated, undoHandoff, measureHandoff, rotate,
-  note, lastNote, loggedCommitShas, recordCommitStart, readCommitStart, cleanAgent, markCommitDone, openCommitStart, concurrentCommitStarts, park, listDir, search, topicFiles,
+  note, lastNote, loggedCommitShas, recordCommitStart, readCommitStart, cleanAgent, markCommitDone, openCommitStart, concurrentCommitStarts, park, listDir, search, SEARCH_SCOPES, parseSearchSince, stemSearchToken, topicFiles,
   checkCommitFacts, commitLine, knownCommits, rememberCommits, logFoundCommits, KEEP_SHAS,
   measure, pruneReport, archiveFile, buildInjection, shortNote,
 };
