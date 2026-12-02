@@ -401,7 +401,7 @@ test('tier: every file under each copy\'s skills and commands folders, and any S
   }
   // Neighbors stay out of the lens.
   for (const f of ['plugins/trailmark/tests/skills/x/SKILL.md', 'plugins/trailmark/agents/x.md', 'plugins/trailmark/README.md',
-    'plugins/trailmark-antigravity/rules/AGENTS.md', 'docs/skills/x/SKILL.md', 'plugins/trailmark/myskills/x.md',
+    'plugins/trailmark-antigravity/rules/x.md', 'docs/skills/x/SKILL.md', 'plugins/trailmark/myskills/x.md',
     'plugins/trailmark/skills.md']) {
     assert.equal(lensAlone(f), false, f);
   }
@@ -415,10 +415,111 @@ test('tier: the gate\'s own files in dev/ select the security lens (Q149)', () =
   for (const f of gate) assert.ok(fs.existsSync(path.join(repoRoot, f)), f);
   for (const f of [...gate, 'dev/review-gate-extra.js', 'DEV/Tier.JS']) assert.equal(lens(f), true, f);
   // Neighbors stay out of the lens.
-  for (const f of ['dev/checklist-pick.js', 'dev/release-check.sh', 'dev/lessons.sh', 'dev/x/tier.js', 'dev/tier.json',
-    'dev/risk-tiers.json.bak', 'dev/ship-signers.old', 'tools/tier.js', 'dev/review-evals/run.js']) {
+  for (const f of ['dev/checklist-pick.js', 'dev/lessons.sh', 'dev/x/tier.js', 'dev/tier.json',
+    'dev/risk-tiers.json.bak', 'dev/ship-signers.old', 'tools/tier.js', 'dev/review-evals.js']) {
     assert.equal(lensAlone(f), false, f);
   }
+});
+
+test('tier: every file under .github/ selects the security lens (Q157, RS-G-lensgithub)', () => {
+  // auto-review.yml runs on pull_request_target with secrets.REVIEW_OAUTH_TOKEN,
+  // and tests.yml with run-tests.sh are the 9 jobs main requires.
+  const own = ['.github/workflows/auto-review.yml', '.github/workflows/tests.yml', '.github/run-tests.sh', '.github/pull_request_template.md'];
+  for (const f of own) assert.ok(fs.existsSync(path.join(repoRoot, f)), f);
+  for (const f of [...own, '.github/workflows/new.yml', '.github/actions/x/action.yml', '.GitHub/Workflows/Auto-Review.YML']) {
+    assert.equal(lens(f), true, f);
+  }
+  // Neighbors stay out of the lens.
+  for (const f of ['github/workflows/a.yml', '.githubx/a.yml', 'Xgithub/a.yml', 'x/.github/workflows/a.yml', 'docs/.github/a.yml',
+    'plugins/trailmark/.github/a.yml', '.gitattributes']) {
+    assert.equal(lensAlone(f), false, f);
+  }
+});
+
+test('tier: REVIEW.md, the gate reviewers\' rules, selects the security lens (Q157, RS-G-lensgithub)', () => {
+  // auto-review.yml's reviewers follow main's REVIEW.md, so a change to it
+  // changes every later review once it merges.
+  assert.ok(fs.existsSync(path.join(repoRoot, 'REVIEW.md')));
+  for (const f of ['REVIEW.md', 'review.md', 'Review.MD']) assert.equal(lens(f), true, f);
+  // Neighbors stay out of the lens.
+  for (const f of ['docs/REVIEW.md', 'dev/REVIEW.md', 'REVIEW.md.bak', 'REVIEWS.md', 'PREVIEW.md', 'review.mdx', 'reviewXmd']) {
+    assert.equal(lensAlone(f), false, f);
+  }
+});
+
+test('tier: CLAUDE.md, the rules REVIEW.md points every reviewer to, and every CLAUDE or AGENTS instruction file at any depth select the security lens (Q157)', () => {
+  // The root CLAUDE.md holds the Reviews table (which files get this lens)
+  // and the Merging rule (when a session may set auto-merge). The pattern is
+  // the high list's own one for instruction files.
+  assert.ok(fs.existsSync(path.join(repoRoot, 'CLAUDE.md')));
+  for (const f of ['CLAUDE.md', 'claude.md', 'CLAUDE.local.md', 'AGENTS.md', 'docs/CLAUDE.md', 'dev/CLAUDE.local.md',
+    'plugins/x/agents.md', 'dev/AGENTS.local.md']) {
+    assert.equal(lens(f), true, f);
+  }
+  // Neighbors stay out of the lens.
+  for (const f of ['CLAUDE.md.bak', 'XCLAUDE.md', 'docs/myclaude.md', 'claude.mdx', 'claudeXmd', 'CLAUDE.locals.md',
+    'CLAUDE.localXmd', 'CLAUDEXlocal.md', 'AGENTS.mdx', 'agentsXmd', 'docs/AGENT.md']) {
+    assert.equal(lensAlone(f), false, f);
+  }
+});
+
+test('tier: PLAYBOOK.md, which REVIEW.md names with CLAUDE.md as the reviewers\' rules, selects the security lens (Q157)', () => {
+  assert.ok(fs.existsSync(path.join(repoRoot, 'PLAYBOOK.md')));
+  for (const f of ['PLAYBOOK.md', 'playbook.md']) assert.equal(lens(f), true, f);
+  // Neighbors stay out of the lens.
+  for (const f of ['docs/PLAYBOOK.md', 'PLAYBOOK.md.bak', 'PLAYBOOKS.md', 'playbook.mdx', 'playbookXmd']) {
+    assert.equal(lensAlone(f), false, f);
+  }
+});
+
+test('tier: every file under a .claude/ folder at any depth, the verify skill included, selects the security lens (Q157)', () => {
+  // A project skill can run shell commands as it loads and pre-approve tools,
+  // and a project settings file can add hooks. A nested .claude/ folder's
+  // skills and rules load in a session too.
+  assert.ok(fs.existsSync(path.join(repoRoot, '.claude/skills/verify/SKILL.md')));
+  for (const f of ['.claude/skills/verify/SKILL.md', '.claude/settings.json', '.claude/commands/x.md', '.Claude/Agents/x.md',
+    'docs/.claude/settings.json', 'dev/.claude/skills/x/SKILL.md', 'plugins/trailmark/.claude/rules/x.md']) {
+    assert.equal(lens(f), true, f);
+  }
+  // Neighbors stay out of the lens (the marketplace file is in it by its own entry).
+  for (const f of ['.claude-plugin/other.json', '.claudex/a.md', 'claude/a.md', 'Xclaude/a.md', 'docs/x.claude/a.md',
+    'docs/.claudex/a.md', 'docs/Xclaude/a.md']) {
+    assert.equal(lensAlone(f), false, f);
+  }
+});
+
+test('tier: the dev/ scripts the workflows run, and every dev/ path a workflow names, select the security lens (Q157)', () => {
+  // review-evals.yml runs dev/review-evals/run.js with the review token, and
+  // release-draft.yml runs dev/release-draft.sh with a contents: write token.
+  for (const f of ['dev/review-evals/run.js', 'dev/review-evals/cases.json', 'dev/release-draft.sh']) {
+    assert.ok(fs.existsSync(path.join(repoRoot, f)), f);
+  }
+  for (const f of ['dev/review-evals/run.js', 'dev/review-evals/cases.json', 'dev/review-evals/new/x.js', 'dev/release-draft.sh',
+    'DEV/Release-Draft.SH', 'dev/release-check.sh', 'DEV/Release-Check.SH']) {
+    assert.equal(lens(f), true, f);
+  }
+  // release-draft.sh runs release-check.sh in the same contents: write job.
+  assert.match(fs.readFileSync(path.join(repoRoot, 'dev', 'release-draft.sh'), 'utf8'), /^bash dev\/release-check\.sh /m);
+  // Neighbors stay out of the lens.
+  for (const f of ['dev/review-evals.js', 'dev/review-evalsx/a.js', 'dev/x/review-evals/a.js', 'x/dev/review-evals/a.js',
+    'dev/reviewXevals/a.js', 'dev/release-draft.sh.bak', 'dev/release-draftXsh', 'dev/x/release-draft.sh', 'x/dev/release-draft.sh',
+    'tools/release-draft.sh', 'dev/release-check.sh.bak', 'dev/release-checkXsh', 'dev/release-other.sh', 'dev/lessons.sh']) {
+    assert.equal(lensAlone(f), false, f);
+  }
+  // A workflow that names a dev/ file outside the lens would take later
+  // changes to that file out of the security review. Comment lines are skipped.
+  const dir = path.join(repoRoot, '.github', 'workflows');
+  const named = new Set();
+  for (const n of fs.readdirSync(dir).filter((x) => /\.ya?ml$/.test(x))) {
+    for (const line of fs.readFileSync(path.join(dir, n), 'utf8').split('\n')) {
+      if (/^\s*#/.test(line)) continue;
+      for (const m of line.matchAll(/(?<![\w./-])dev\/[\w./*-]+/g)) named.add(m[0].replace(/\*+$/, 'x').replace(/\.+$/, ''));
+    }
+  }
+  for (const f of ['dev/release-draft.sh', 'dev/review-evals/run.js', 'dev/tier.js', 'dev/review-gate.js']) {
+    assert.ok(named.has(f), `the walk finds ${f}`);
+  }
+  for (const f of named) assert.equal(lens(f), true, f);
 });
 
 test('tier: every require in a copy\'s scripts names a plain string, and each relative one reaches a file in the lens (RS-G-lenswalk)', () => {
