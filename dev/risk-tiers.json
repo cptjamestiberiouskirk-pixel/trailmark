@@ -51,7 +51,14 @@
     "^\\.claude-plugin/marketplace\\.json$",
     "^\\.agents/plugins/marketplace\\.json$",
     "^dev/(tier|review-gate[^/]*)\\.js$",
-    "^dev/(ship-signers|sign-ship\\.sh|risk-tiers\\.json)$"
+    "^dev/(ship-signers|sign-ship\\.sh|risk-tiers\\.json)$",
+    "^dev/review-evals/",
+    "^dev/release-(draft|check)\\.sh$",
+    "^\\.github/",
+    "^review\\.md$",
+    "^playbook\\.md$",
+    "(^|/)(claude|agents)(\\.local)?\\.md$",
+    "(^|/)\\.claude/"
   ],
   "docsLens": "^(?!dev/|claude\\.md$).*\\.md$",
   "weakenedTests": "(^|/)tests/.+\\.[cm]?js$",
