@@ -3,10 +3,13 @@
 # for a touch. Run a copy kept outside the repo, never one from a PR branch.
 # It prints the comment and posts nothing.
 #   sign-ship.sh <pr> <full sha you reviewed> [key file] | gh pr comment <pr> --body-file -
+# The key file is ~/.ssh/trailmark_ship_yk (the YubiKey) unless you name
+# another as the third argument, such as ~/.ssh/trailmark_ship_sk. Its public
+# key must be listed in dev/ship-signers on main.
 set -euo pipefail
 pr=${1:?usage: sign-ship.sh <pr number> <full sha> [key file]}
 want=${2:?usage: sign-ship.sh <pr number> <full sha> [key file]}
-key=${3:-$HOME/.ssh/trailmark_ship_sk}
+key=${3:-$HOME/.ssh/trailmark_ship_yk}
 case "$pr" in *[!0-9]*|'') echo "the PR number must be digits only" >&2; exit 1 ;; esac
 case "$want" in *[!0-9a-f]*|'') echo "the sha must be 40 lowercase hex characters" >&2; exit 1 ;; esac
 [ "${#want}" -eq 40 ] || { echo "the sha must be 40 lowercase hex characters" >&2; exit 1; }
