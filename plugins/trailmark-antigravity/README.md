@@ -31,6 +31,8 @@ You need Node.js 24.22.1 or later (22.23.4 or 26.12.1 on those release lines), A
    agy plugin install ./plugins/trailmark-antigravity
    ```
 
+   Or run the release's installer with `--antigravity` (`install.ps1 -Antigravity` on Windows). It needs neither Claude Code nor Codex. It checks Node and the folder's permissions, runs the sandbox check and `agy plugin validate --strict`, then runs that install. It doesn't install over a copy that is already there: it stops, or only warns when `agy` was found rather than named, and gives the update command (Updating, below).
+
    You can verify the plugin layout before installing with `agy plugin validate --strict ./plugins/trailmark-antigravity`. On Windows, `agy plugin install` (1.5.19) sometimes stops with `Access is denied` while it renames a folder under `~/.gemini/config/plugins/.install-<id>/`. Remove the leftover folder and run the install again: in pwsh, `Remove-Item -Recurse -Force ~/.gemini/config/plugins/.install-*`.
 
 2. **Writes to the memory folder (Antigravity terminal sandbox).** Trailmark stores each repo's handoff in Claude Code's shared memory folder under `~/.claude/projects/<project>/memory/`, which is outside the workspace. Antigravity's terminal sandbox blocks writes outside the workspace by default, so checkpoints, parks, notes and searches ask for non-workspace file access approval (`BypassSandbox`) when running the launcher. Approving each write prompt keeps write access limited to the launcher command you can see.
@@ -77,7 +79,7 @@ Antigravity installs a copy of the plugin into its plugin directory, so re-runni
 agy plugin uninstall trailmark-antigravity
 ```
 
-Your notes stay in `~/.claude/projects/<project>/memory/`. To stop using Trailmark in one repo only, delete `.jbmem.json` from that repo's memory folder. That stops Trailmark for Claude Code and Codex in that repo too, since all share the folder.
+The release's installer does the same with `./install.sh --uninstall --antigravity` (`install.ps1 -Uninstall -Antigravity`). Your notes stay in `~/.claude/projects/<project>/memory/`. To stop using Trailmark in one repo only, delete `.jbmem.json` from that repo's memory folder. That stops Trailmark for Claude Code and Codex in that repo too, since all share the folder.
 
 ## Day to day
 
