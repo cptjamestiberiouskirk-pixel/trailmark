@@ -2353,17 +2353,12 @@ function search(dir, query, opts = 40) {
         }
       }
 
-      let isLiteral = false;
-      if (activeTokens.length > 0) {
-        if (matchedOnLine < 1 || matchedActive < minActive) continue;
-        isLiteral = qLit.length > 0 && collapseSearchWs(lScan, MAX_SEARCH_LINE_SCAN).toLowerCase().includes(qLit);
-      } else {
-        isLiteral = qLit.length > 0 && collapseSearchWs(lScan, MAX_SEARCH_LINE_SCAN).toLowerCase().includes(qLit);
-        if (!isLiteral) continue;
-      }
+      const passesTokens = matchedOnLine >= 1 && matchedActive >= minActive;
+      const isLiteral = qLit.length > 0 && collapseSearchWs(lScan, MAX_SEARCH_LINE_SCAN).toLowerCase().includes(qLit);
+      if (!passesTokens && !isLiteral) continue;
 
       let termStats = null;
-      if (qTokens.length > 0) {
+      if (matchedOnLine >= 1) {
         termStats = new Map();
         for (let k = 0; k < qTokens.length; k++) {
           if (hitWeights[k] > 0) termStats.set(qTokens[k].raw, { tf: hitCounts[k], w: hitWeights[k] });
@@ -2378,6 +2373,7 @@ function search(dir, query, opts = 40) {
         section,
         rawLine: cappedRaw,
         rawTruncated: cappedRaw.length < l.length,
+        passesTokens,
         isLiteral,
         allActiveOnLine: activeTokens.length >= 2 && matchedOnLine === activeTokens.length,
         termStats,
@@ -2419,7 +2415,9 @@ function search(dir, query, opts = 40) {
         bm25 += factor * idf * ((st.w * st.tf * (k1 + 1)) / (st.tf + normDenom));
       }
     }
-    const phraseBoost = h.isLiteral ? 2.0 : (h.allActiveOnLine ? 0.75 : 0);
+    const phraseBoost = h.isLiteral
+      ? (h.passesTokens || activeTokens.length === 0 ? 2.0 : 0.05)
+      : (h.allActiveOnLine ? 0.75 : 0);
     const ageDays = h.recencyMs > 0 ? Math.max(0, (nowMs - h.recencyMs) / 86400000) : 365;
     const recencyBoost = h.recencyMs > 0 && ageDays < 30 ? 0.35 * (1 - ageDays / 30) : 0;
     const score = Math.round((bm25 + phraseBoost + recencyBoost + 1e-12) * 10000) / 10000;

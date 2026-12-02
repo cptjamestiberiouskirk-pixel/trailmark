@@ -14,6 +14,13 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
+## 2026-12-02: Gating search admission on token or prefix match dropped CJK and camelCase substring hits
+
+- What went wrong: PR #180's review gate round 1 on `0cdc034` (`PRRT_kwDOVXIzds6-sw_N` at `plugins/trailmark/scripts/lib/store.js:2344`) caught that dropping lines with `matchedOnLine < 1 || matchedActive < minActive` whenever `activeTokens.length > 0` lost hits inside unspaced `/[\p{L}\p{N}]+/gu` runs (such as Chinese `U+7F13 U+5B58` inside `U+4FEE..U+9898` and `'token'` inside `'refreshToken'`) that `47c31f3`'s `l.toLowerCase().includes(q)` returned, and gate note 2 caught two single-quoted strings in `dev/release-state.md`'s `RS-S-markdoneowner` repro.
+- Why: Token and `>= 4`-unit prefix boundaries were enforced at candidate admission instead of ranking (`BM25` + `+2.0` vs `+0.05` substring-only fallback), and `dev/release-state.md`'s full diff against `origin/main` was not read line-by-line outside the new section.
+- Rule going forward: when upgrading a substring search to ranked token search, let the whitespace-collapsed case-insensitive substring check (`isLiteral`) admit lines alongside token/stem/prefix matches so recall on unspaced scripts (CJK) and compound identifiers (`camelCase`) does not regress, using BM25 and boost tiers (`+2.0` token+literal vs `+0.05` substring-only, with `termStats` gated on `matchedOnLine >= 1`) to rank whole-word matches higher; and read every hunk of `git diff origin/main...HEAD -- dev/release-state.md` before pushing.
+- Status: open
+
 ## 2026-12-02: Another worktree fetched origin/main mid-merge, and execFileSync threw ENOBUFS on 1.05 MB dev/release-state.md
 
 - What went wrong: While resolving `git merge --no-commit --no-ff origin/main` started at `5eed6af`, another worktree sharing `.git` fetched `origin/main` to `1a5b250` (PR #177), so `verify-merge-staging.cjs` comparing against `origin/main` first threw `ENOBUFS` on `1.05 MB` `dev/release-state.md` under `execFileSync`'s default `1 MiB` buffer and then caught 1 missing section (`Q148`).
@@ -75,7 +82,7 @@ Format:
 - What went wrong: On the first `--only` run for P0-2 (`20261201-211155-291`), `S.search(dir, 'aut')` matched `'- refreshed tokens during authentication check'` instead of returning `[]` because `if (!isLiteral && !passesTokens) continue` let `lineScanLower.includes(qLit)` bypass token, stem, and `>= 4`-unit prefix boundaries even when the query had letter/digit tokens.
 - Why: `isLiteral` was intended both as a `+2.0` phrase boost for token-matched hits and as a fallback for punctuation-only queries (`---`), and combining both into an unconditional OR bypassed `passesTokens` for short words (`aut` inside `authentication`, `not` inside `noted`).
 - Rule going forward: when a ranked search combines token/prefix matching with a literal substring check, gate candidate admission by `passesTokens` whenever the query has letter/digit tokens (`activeTokens.length > 0`), reserving raw substring admission for zero-token punctuation queries (`activeTokens.length === 0`) and keeping `isLiteral` as a ranking boost only once `passesTokens` holds.
-- Status: open
+- Status: superseded (by 2026-12-02: Gating search admission on token or prefix match dropped CJK and camelCase substring hits)
 
 ## 2026-12-01: A process check counted the command it ran in
 

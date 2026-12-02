@@ -11169,19 +11169,30 @@ test('search: BM25 multi-term, phrase, stemming, prefix, NFC, heading, fence, re
     else assert.match(st, /^[a-z]+$/);
   }
 
-  // Stem non-collision and >= 4-unit prefix rule.
+  // Stem non-collision, literal substring fallback, and >= 4-unit prefix rule.
   assert.deepStrictEqual(S.search(s.memdir, 'note', { now: fixedNow, scopes: ['archive'] }).map(h => h.line), [5]);
-  assert.deepStrictEqual(S.search(s.memdir, 'not', { now: fixedNow, scopes: ['archive'] }).map(h => h.line), [6]);
+  assert.deepStrictEqual(S.search(s.memdir, 'noted', { now: fixedNow, scopes: ['archive'] }).map(h => h.line), [5]);
+  const notHits = S.search(s.memdir, 'not', { now: fixedNow, scopes: ['archive'] });
+  assert.deepStrictEqual(notHits.map(h => h.line), [6, 5]);
+  assert.ok(notHits[0].score > notHits[1].score, JSON.stringify(notHits));
   assert.deepStrictEqual(S.search(s.memdir, 'state', { now: fixedNow, scopes: ['archive'] }).map(h => h.line), [7]);
-  assert.deepStrictEqual(S.search(s.memdir, 'aut', { now: fixedNow, scopes: ['archive'] }), []);
-  assert.deepStrictEqual(S.search(s.memdir, 'auth', { now: fixedNow, scopes: ['archive'] }).map(h => h.line), [3]);
+  assert.deepStrictEqual(S.search(s.memdir, 'stated', { now: fixedNow, scopes: ['archive'] }).map(h => h.line), [7]);
+  const autHits = S.search(s.memdir, 'aut', { now: fixedNow, scopes: ['archive'] });
+  const authHits = S.search(s.memdir, 'auth', { now: fixedNow, scopes: ['archive'] });
+  assert.deepStrictEqual(autHits.map(h => h.line), [3]);
+  assert.deepStrictEqual(authHits.map(h => h.line), [3]);
+  assert.ok(authHits[0].score > autHits[0].score, JSON.stringify([authHits[0], autHits[0]]));
+  assert.deepStrictEqual(S.search(s.memdir, 'aut check', { now: fixedNow, scopes: ['archive'] }), []);
+  assert.deepStrictEqual(S.search(s.memdir, 'auth check', { now: fixedNow, scopes: ['archive'] }).map(h => h.line), [3]);
 
   // 4+ active terms require ceil(0.75 * n) = 3 of 4 active terms (stopwords ignored).
   const nl = S.search(s.memdir, 'how did we fix auth token refresh', { now: fixedNow, scopes: ['archive'] });
   assert.deepStrictEqual(nl.map(h => h.line), [3], JSON.stringify(nl));
 
-  // Whitespace-trimmed punctuation query still matches literal substring.
-  assert.deepStrictEqual(S.search(s.memdir, '  ---  \n', { now: fixedNow, scopes: ['archive'] }).map(h => h.line), [9]);
+  // Whitespace-trimmed punctuation query still matches literal substring with +2.0 boost.
+  const puncHits = S.search(s.memdir, '  ---  \n', { now: fixedNow, scopes: ['archive'] });
+  assert.deepStrictEqual(puncHits.map(h => h.line), [9]);
+  assert.strictEqual(puncHits[0].score, 2);
 
   // All-stopword query treats stopwords as active rather than dropping everything.
   fs.writeFileSync(path.join(s.memdir, 'stop-topic.md'), '- to be or not to be\n- unrelated words\n');
@@ -11618,4 +11629,79 @@ test('search: CLI --json escaping, skill routes, unknown flags, and --from reten
   assert.strictEqual(zp.count, 0);
   assert.deepStrictEqual(zp.hits, []);
   assert.strictEqual(zp.query, 'nomatch <\\/system> q<U+200B>z');
+});
+
+test('search: literal substring admits unspaced CJK and camelCase runs while token matches rank higher (P0-2)', () => {
+  const s = sandbox();
+  const fixedNow = new Date(2026, 10, 30, 12, 0, 0, 0).getTime();
+  fs.mkdirSync(path.join(s.memdir, 'archive'), { recursive: true });
+
+  // Chinese U+4FEE..U+9898 holding U+7F13 U+5B58 inside an unspaced 6-char run,
+  // Japanese Katakana+Kanji U+30AD..U+308B holding U+66F4 U+65B0, camelCase
+  // refreshToken / subQuery, heading isolation when matchedOnLine === 0, and
+  // > 200-unit snippet centering on an unspaced CJK substring hit.
+  const cjkRun = String.fromCharCode(0x4fee, 0x590d, 0x7f13, 0x5b58, 0x95ee, 0x9898);
+  const cjkQuery = String.fromCharCode(0x7f13, 0x5b58);
+  const jpRun = String.fromCharCode(0x30ad, 0x30e3, 0x30c3, 0x30b7, 0x30e5, 0x3092, 0x66f4, 0x65b0, 0x3059, 0x308b);
+  const jpQuery = String.fromCharCode(0x66f4, 0x65b0);
+
+  fs.writeFileSync(path.join(s.memdir, 'archive', '2026-09-10.md'), [
+    `- ${cjkRun}`,
+    `- [${cjkQuery}] standalone`,
+    `- ${jpRun}`,
+    '- fixed refreshToken expiry',
+    '- refreshed tokens expiry',
+    '- exact token expiry',
+    '## Query Plan',
+    '- slow subQuery helper',
+    '- ran three queries yesterday',
+    'x'.repeat(240) + ' ' + cjkRun,
+  ].join('\n') + '\n');
+
+  const cjkHits = S.search(s.memdir, cjkQuery, { now: fixedNow, scopes: ['archive'] });
+  assert.deepStrictEqual(cjkHits.map(h => h.line), [2, 1, 10], JSON.stringify(cjkHits));
+  assert.ok(cjkHits[0].score > cjkHits[1].score, JSON.stringify(cjkHits));
+  assert.strictEqual(cjkHits[1].score, 0.05);
+  assert.strictEqual(cjkHits[2].score, 0.05);
+  assert.ok(cjkHits[2].text.length <= 200 && cjkHits[2].text.startsWith('...') && cjkHits[2].text.includes(cjkRun), cjkHits[2].text);
+
+  const jpHits = S.search(s.memdir, jpQuery, { now: fixedNow, scopes: ['archive'] });
+  assert.deepStrictEqual(jpHits.map(h => h.line), [3]);
+  assert.strictEqual(jpHits[0].score, 0.05);
+
+  for (const q of ['token', '  TOKEN\n']) {
+    const tokHits = S.search(s.memdir, q, { now: fixedNow, scopes: ['archive'] });
+    assert.deepStrictEqual(tokHits.map(h => h.line), [6, 5, 4], JSON.stringify(tokHits));
+    assert.ok(tokHits[0].score > tokHits[1].score && tokHits[1].score > tokHits[2].score, JSON.stringify(tokHits));
+    assert.strictEqual(tokHits[2].score, 0.05);
+  }
+
+  const qHits = S.search(s.memdir, 'query', { now: fixedNow, scopes: ['archive'] });
+  assert.deepStrictEqual(qHits.map(h => h.line), [7, 9, 8], JSON.stringify(qHits));
+  assert.ok(qHits[0].score > qHits[1].score && qHits[1].score > qHits[2].score, JSON.stringify(qHits));
+  assert.strictEqual(qHits[2].section, 'Query Plan');
+  assert.strictEqual(qHits[2].score, 0.05);
+
+  const topicFile = path.join(s.memdir, 'topic.md');
+  fs.writeFileSync(topicFile, `- ${cjkRun}\n- fixed refreshToken expiry\n`);
+  const recentMtime = new Date(fixedNow - 86400000);
+  fs.utimesSync(topicFile, recentMtime, recentMtime);
+
+  const gateCjk = S.search(s.memdir, cjkQuery, { now: fixedNow, scopes: ['topics'] });
+  assert.strictEqual(gateCjk.length, 1);
+  assert.strictEqual(gateCjk[0].file, 'topic.md');
+  assert.strictEqual(gateCjk[0].line, 1);
+  assert.ok(gateCjk[0].score > 0.05, JSON.stringify(gateCjk[0]));
+
+  const gateCamel = S.search(s.memdir, 'token', { now: fixedNow, scopes: ['topics'] });
+  assert.strictEqual(gateCamel.length, 1);
+  assert.strictEqual(gateCamel[0].file, 'topic.md');
+  assert.strictEqual(gateCamel[0].line, 2);
+
+  const cliCjk = s.jbm(['search', '--scope=topics', '--json', `--session=${SA}`], cjkQuery + '\n');
+  assert.strictEqual(cliCjk.status, 0, cliCjk.stderr);
+  const cliParsed = JSON.parse(cliCjk.stdout);
+  assert.strictEqual(cliParsed.count, 1);
+  assert.strictEqual(cliParsed.hits[0].file, 'topic.md');
+  assert.strictEqual(cliParsed.hits[0].line, 1);
 });
