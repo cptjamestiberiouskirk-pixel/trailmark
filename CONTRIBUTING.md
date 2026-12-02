@@ -55,7 +55,7 @@ scripts/lib/plainfile.js
 tests/handoff-checks.test.js
 ```
 
-The other files differ on purpose. Host-specific code is in `scripts/lib/host.js`, which the Codex and Antigravity copies each have, and in the lines of their `scripts/trailmark.js` marked "Codex:" or "Antigravity:". `scripts/lib/transcript.js`, the hooks file (`hooks/hooks.json`, or `hooks.json` at the plugin root in the Antigravity copy), the skills (`skills/<name>` in the Claude Code copy, `skills/tm-<name>` in the other two) and the test files other than `tests/handoff-checks.test.js` differ more. There are smaller differences in `hook-session-start.js`, `hook-commit-start.js`, `hook-pause-watch.js`, `memory.js`, `lib/paths.js` and `lib/store.js`. When you change one of these, check whether the other copies need the same change.
+The other files differ on purpose. Host-specific code is in `scripts/lib/host.js`, which the Codex and Antigravity copies each have, and in the lines of their `scripts/trailmark.js` marked "Codex:" or "Antigravity:". `scripts/lib/transcript.js`, the hooks file (`hooks/hooks.json`, or `hooks.json` at the plugin root in the Antigravity copy), the skills (`skills/<name>` in the Claude Code copy, `skills/tm-<name>` in the other two) and the test files other than `tests/handoff-checks.test.js` differ more. There are smaller differences in `hook-session-start.js`, `hook-commit-start.js` (Claude Code and Codex copies only), `hook-pause-watch.js`, `memory.js`, `lib/paths.js` and `lib/store.js`. When you change one of these, check whether the other copies need the same change.
 
 ## Sending a change
 
