@@ -87,8 +87,8 @@ test('tier: every copy of the transcript readers agywatch.js and transcript.js s
     assert.equal(t.classify([file(f), file('dev/x.js')], rules).lenses.security, true, f);
   }
   // Neighbors stay out of the lens.
-  for (const f of ['plugins/trailmark/scripts/lib/transcripts.js', 'plugins/trailmark/scripts/lib/transcript.json',
-    'plugins/trailmark/tests/transcript.test.js', 'plugins/trailmark-antigravity/scripts/lib/myagywatch.js',
+  for (const f of ['plugins/trailmark/scripts/libs/transcript.js', 'plugins/trailmark/lib/transcript.js',
+    'plugins/trailmark/tests/transcript.test.js', 'plugins/trailmark-antigravity/tests/lib/agywatch.js',
     'plugins/trailmark-antigravity/scripts/agywatch.js', 'dev/lib/transcript.js']) {
     assert.equal(t.classify([file(f)], rules).lenses.security, false, f);
   }
@@ -106,7 +106,10 @@ test('tier: every scripts/lib file a launcher loads, directly or through another
   for (const p of fs.readdirSync(plugins)) {
     const lib = path.join(plugins, p, 'scripts', 'lib');
     const launcher = path.join(plugins, p, 'scripts', 'trailmark.js');
-    if (!fs.existsSync(launcher)) continue;
+    if (!fs.existsSync(lib)) continue;
+    // Every copy with a lib folder has a launcher, and (below) its walk
+    // reaches the copy's own store.js and paths.js, so no copy drops out unseen.
+    assert.ok(fs.existsSync(launcher), launcher);
     const todo = [...fs.readFileSync(launcher, 'utf8').matchAll(/require\(['"]\.\/lib\/([\w./-]+)['"]\)/g)].map((m) => path.join(lib, m[1]));
     const seen = new Set();
     while (todo.length) {
@@ -118,6 +121,7 @@ test('tier: every scripts/lib file a launcher loads, directly or through another
       reached.add(path.relative(root, src).split(path.sep).join('/'));
       for (const m of fs.readFileSync(src, 'utf8').matchAll(/require\(['"](\.{1,2}\/[\w./-]+)['"]\)/g)) todo.push(path.join(path.dirname(src), m[1]));
     }
+    for (const n of ['store', 'paths']) assert.ok(reached.has(`plugins/${p}/scripts/lib/${n}.js`), `${p}: ${n}.js not reached`);
   }
   // The walk found the files this test is about, in more than one copy.
   for (const n of ['paths', 'hookio', 'pausewords', 'commands', 'health', 'host']) {
@@ -127,8 +131,82 @@ test('tier: every scripts/lib file a launcher loads, directly or through another
     assert.equal(t.classify([file(f), file('dev/x.js')], rules).lenses.security, true, f);
   }
   // Neighbors stay out of the lens.
-  for (const f of ['plugins/trailmark/scripts/lib/hosts.js', 'plugins/trailmark/scripts/lib/paths.json',
+  for (const f of ['plugins/trailmark/scripts/library/hosts.js', 'plugins/trailmark/tests/lib/paths.js',
     'plugins/trailmark/scripts/paths.js', 'plugins/trailmark/tests/commands.test.js', 'dev/lib/health.js']) {
+    assert.equal(t.classify([file(f)], rules).lenses.security, false, f);
+  }
+});
+
+test('tier: every file under each copy\'s scripts/lib folder selects the security lens, a new or split one included (RS-G-lensfolder)', () => {
+  // A lib file the launcher loads runs outside the sandbox. The lens covers
+  // the whole folder, so a helper added later, a subfolder or an index.js gets
+  // the security review without a rules change, whether or not the launcher's
+  // requires are literal.
+  const plugins = path.join(__dirname, '..', 'plugins');
+  const found = [];
+  const walk = (dir, rel) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (e.isDirectory()) walk(path.join(dir, e.name), `${rel}/${e.name}`);
+      else found.push(`${rel}/${e.name}`);
+    }
+  };
+  for (const p of fs.readdirSync(plugins)) {
+    const lib = path.join(plugins, p, 'scripts', 'lib');
+    if (fs.existsSync(lib)) walk(lib, `plugins/${p}/scripts/lib`);
+  }
+  assert.equal(found.length >= 30, true, found.join(' '));
+  for (const f of [...found, 'plugins/trailmark/scripts/lib/newhelper.js', 'plugins/trailmark/scripts/lib/sub/paths.js',
+    'plugins/trailmark/scripts/lib/paths/index.js', 'plugins/trailmark/scripts/lib/paths.json',
+    'plugins/Trailmark-Codex/Scripts/LIB/NewHelper.JS']) {
+    assert.equal(t.classify([file(f), file('dev/x.js')], rules).lenses.security, true, f);
+  }
+  // Neighbors stay out of the lens.
+  for (const f of ['plugins/trailmark/scripts/libx.js', 'plugins/trailmark/scripts/library/x.js', 'plugins/trailmark/lib/x.js',
+    'plugins/trailmark/tests/lib/x.js', 'plugins/scripts/lib/x.js', 'dev/scripts/lib/x.js', 'plugins/trailmark/scripts/x/lib/y.js']) {
+    assert.equal(t.classify([file(f)], rules).lenses.security, false, f);
+  }
+});
+
+test('tier: every copy\'s hooks.json selects the security lens (RS-G-lenshooks)', () => {
+  // The host runs each hooks.json command outside the sandbox, before the
+  // launcher starts: the Codex copy's commands are inline node -e code.
+  const plugins = path.join(__dirname, '..', 'plugins');
+  const found = [];
+  for (const p of fs.readdirSync(plugins)) {
+    for (const rel of ['hooks/hooks.json', 'hooks.json']) {
+      if (fs.existsSync(path.join(plugins, p, rel))) found.push(`plugins/${p}/${rel}`);
+    }
+  }
+  assert.equal(found.length >= 3, true, found.join(' '));
+  for (const f of [...found, 'plugins/Trailmark/Hooks/HOOKS.json']) {
+    assert.equal(t.classify([file(f), file('dev/x.js')], rules).lenses.security, true, f);
+  }
+  // Neighbors stay out of the lens.
+  for (const f of ['plugins/trailmark/hooks/myhooks.json', 'plugins/trailmark/hooks/hooks.json.bak',
+    'plugins/trailmark/scripts/hooks.json', 'plugins/trailmark/.claude-plugin/plugin.json', 'dev/hooks.json']) {
+    assert.equal(t.classify([file(f)], rules).lenses.security, false, f);
+  }
+});
+
+test('tier: every script in each copy\'s scripts folder, memory.js and the hook scripts included, selects the security lens (RS-G-lensscripts)', () => {
+  // The launcher starts memory.js and the hook-*.js scripts under node
+  // --permission, but with JBMEM_SANDBOX=off or a Node without --permission it
+  // starts them with no permission flags (sandboxDecision in the launcher).
+  const plugins = path.join(__dirname, '..', 'plugins');
+  const found = [];
+  for (const p of fs.readdirSync(plugins)) {
+    const dir = path.join(plugins, p, 'scripts');
+    if (!fs.existsSync(dir)) continue;
+    for (const n of fs.readdirSync(dir)) if (n.endsWith('.js')) found.push(`plugins/${p}/scripts/${n}`);
+  }
+  assert.equal(found.filter((f) => f.endsWith('/memory.js')).length >= 3, true, found.join(' '));
+  assert.equal(found.filter((f) => /\/hook-[^/]+\.js$/.test(f)).length >= 10, true, found.join(' '));
+  for (const f of [...found, 'plugins/Trailmark/Scripts/Hook-New-Thing.JS']) {
+    assert.equal(t.classify([file(f), file('dev/x.js')], rules).lenses.security, true, f);
+  }
+  // Neighbors stay out of the lens.
+  for (const f of ['plugins/trailmark/scripts/memory.json', 'plugins/trailmark/scripts/mymemory.js',
+    'plugins/trailmark/tests/hook-session-start.test.js', 'plugins/trailmark/scripts/hooks/hook-x.js', 'tools/memory.js']) {
     assert.equal(t.classify([file(f)], rules).lenses.security, false, f);
   }
 });

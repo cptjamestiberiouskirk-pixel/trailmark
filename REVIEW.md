@@ -27,7 +27,7 @@ From `CLAUDE.md` "Reviews" and `PLAYBOOK.md` "Reviewing":
 
 ## Lens: security
 
-For changes to the files of the security row in `CLAUDE.md` "Reviews". They check or read untrusted input (transcripts, settings files, hook payloads, git output); the launcher and each `scripts/lib` file it loads (`contextwatch.js`, `agywatch.js`, the helpers `paths.js`, `hookio.js`, `pausewords.js`, `commands.js`, `health.js` and `host.js`, and, in the Codex and Antigravity copies, `transcript.js`) do so before the sandbox. Look for input that reaches a shell, a path outside the store, a git command, or a file write, and for limits that a crafted input gets past.
+For changes to the files of the security row in `CLAUDE.md` "Reviews". Most of them check or read untrusted input (transcripts, settings files, hook payloads, git output); the launcher does so before the sandbox. Each `scripts/lib` file it loads, directly or through another lib file, runs there too (every file in that folder but the Claude copy's `transcript.js`, which `memory.js` loads), so the lens takes the whole folder, and the host runs each copy's `hooks.json` commands outside the sandbox (the Codex copy's are inline `node -e` code). `memory.js` and the `hook-*.js` scripts run under `node --permission`, but with no permission flags when `JBMEM_SANDBOX=off` or Node has no `--permission`. Look for input that reaches a shell, a path outside the store, a git command, or a file write, and for limits that a crafted input gets past.
 
 ## Lens: docs
 

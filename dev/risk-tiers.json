@@ -46,8 +46,10 @@
     "^LICENSE$"
   ],
   "securityLens": [
-    "^plugins/[^/]+/scripts/lib/(gitbin|gitfacts|plainfile|store|contextwatch|agywatch|transcript|paths|hookio|pausewords|commands|health|host)\\.js$",
-    "^plugins/[^/]+/scripts/trailmark\\.js$"
+    "^plugins/[^/]+/scripts/lib/",
+    "^plugins/[^/]+/scripts/trailmark\\.js$",
+    "^plugins/[^/]+/scripts/(memory|hook-[a-z0-9-]+)\\.js$",
+    "^plugins/[^/]+/(hooks/)?hooks\\.json$"
   ],
   "docsLens": "^(?!dev/|claude\\.md$).*\\.md$",
   "weakenedTests": "(^|/)tests/.+\\.[cm]?js$",
