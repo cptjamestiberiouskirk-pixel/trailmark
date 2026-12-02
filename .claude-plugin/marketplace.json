@@ -1,5 +1,5 @@
 {
-  "name": "trailmark",
+  "name": "trailmark-claude",
   "owner": { "name": "Jim Burke" },
   "metadata": {
     "description": "Trailmark: a per-project memory for Claude Code and Codex, so every new session picks up where the last one stopped."

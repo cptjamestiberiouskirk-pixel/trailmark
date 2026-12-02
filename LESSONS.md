@@ -14,6 +14,13 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
+## 2026-12-02: A plugin's installPath was taken for the folder its hooks run from
+
+- What went wrong: in the rename session, `claude plugin list --json` gave the user's `installPath` as the cache copy that the installers' move deletes. The session told the user, as a CONFIRMED correction, that open sessions run from that copy, and the user chose how the delete should behave on that basis. A probe then showed a directory-marketplace plugin's hook running with `CLAUDE_PLUGIN_ROOT` set to the source folder, not `installPath`. The warnings written for the wrong claim were dropped before any commit.
+- Why: `installPath` was read as where the plugin runs; it is where Claude Code keeps its copy. Where hooks run is `CLAUDE_PLUGIN_ROOT`, a different fact.
+- Rule going forward: a claim about where a plugin runs rests on what a hook sees (`CLAUDE_PLUGIN_ROOT`, its own script path), seen in a probe, not on `installPath`. When a correction the user acted on turns out wrong, say so in the same turn and ask again.
+- Status: open
+
 ## 2026-12-01: A process check counted the command it ran in
 
 - What went wrong: before an `--only` run, a check for running release checks (`Get-CimInstance Win32_Process`, pattern built from parts) printed 3, and the run started anyway. All 3 were the Bash call itself: its `bash -c` wrappers carry the call text, which held `dev/release-check.sh`. Reproduced on Q141 (2026-12-01): a call with that text only in a comment matched 3 of its own processes.
@@ -98,6 +105,20 @@ Format:
 - What went wrong: one `git push origin --delete` of 11 merged branches was refused with GH013 "Repository rule violations" for every ref, though both rulesets target only `~DEFAULT_BRANCH` and the rules API listed none for those branches. One ref per push then went through (11 deleted, 00:01 to 00:03). The output filter had dropped GH013's reason lines (from Q94's scope notes, session b1005aa2's report; not re-run here).
 - Why: INFERRED, not confirmed: a limit on how many refs one push may change (a push of 2 refs on 2026-11-27 went through).
 - Rule going forward: delete remote branches one ref per push, and keep a refused push's full output.
+- Status: open
+
+## 2026-11-30: The Write tool turned a \uFEFF escape into the character itself
+
+- What went wrong: `tools/install-check.js`, written with the Write tool, held a literal byte order mark where its source text had the escape `\uFEFF` in a regular expression. The non-ASCII count (PLAYBOOK "Writing") caught it.
+- Why: the tool's text is decoded before it is written, so a `\u` escape meant for JavaScript became the character.
+- Rule going forward: write such characters in code as `String.fromCharCode(0x...)` (or build the escape from parts), and run the non-ASCII count on every file the Write tool made.
+- Status: open
+
+## 2026-11-30: An installer end-to-end run in a session's folders met the installer's own permission refusal
+
+- What went wrong: `install.ps1`, run from a test release in the scratchpad, in `E:\DevTemp` and in `%LOCALAPPDATA%`, refused each folder, and no migration was tested until the refusal line was turned off in the test copy.
+- Why: the sandbox adds an AppContainer entry (S-1-15-3-...) to every folder the session makes, and `E:\DevTemp` gives Authenticated Users Modify; the installer rightly refuses both.
+- Rule going forward: for an installer run in a session, plan for that refusal: turn it off in the test copy only, with a count that shows the edit was made, and list the permission check as untested.
 - Status: open
 
 ## 2026-11-29: The Write and Edit tools turned a line separator escape into the character

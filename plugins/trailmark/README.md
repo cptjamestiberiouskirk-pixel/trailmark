@@ -28,8 +28,10 @@ You need Claude Code 2.1.304 or later and Node.js 24.22.1 or later (22.23.4 or 2
 
 ```text
 claude plugin marketplace add cptjamestiberiouskirk-pixel/trailmark
-claude plugin install trailmark@trailmark
+claude plugin install trailmark@trailmark-claude
 ```
+
+Up to 0.6.3 the id was `trailmark@trailmark`. The [manual](https://github.com/cptjamestiberiouskirk-pixel/trailmark/blob/main/MANUAL.md#3-install) (section 3) says how to move to the new one.
 
 You can also [download a release](https://github.com/cptjamestiberiouskirk-pixel/trailmark/releases) and run its installer (`install.sh` on macOS and Linux, `install.cmd` on Windows), which checks your Node version and proves the sandbox works on your machine before it installs anything. Add `--claude` (`-Claude` on Windows) to install for Claude Code only: with no tool named it installs for each tool it finds, Codex and Antigravity included.
 
@@ -68,7 +70,7 @@ Everything lives in Claude Code's own memory folder for the repo, under `~/.clau
 - `archive/` and `parked/` hold finished items and parked ideas, which are never loaded unless you ask.
 - `notes/` is a daily log of events: session starts, commits (short SHA and subject), merges, compactions, refused handoff writes and writes that left another session's lines out. It keeps no prompt or reply text, each day's file is deleted after 90 days, and `"notes": false` in `.jbmem.json` turns it off.
 
-To stop using Trailmark in a repo, delete `.jbmem.json` from its memory folder; that stops it for Codex and Antigravity in that repo too. To remove the plugin, run `claude plugin uninstall trailmark@trailmark` and `claude plugin marketplace remove trailmark`; your notes stay where they are.
+To stop using Trailmark in a repo, delete `.jbmem.json` from its memory folder; that stops it for Codex and Antigravity in that repo too. To remove the plugin, run `claude plugin uninstall trailmark@trailmark-claude` and `claude plugin marketplace remove trailmark-claude`; your notes stay where they are.
 
 ## Learn more
 
