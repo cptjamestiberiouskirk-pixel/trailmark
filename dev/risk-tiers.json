@@ -46,10 +46,12 @@
     "^LICENSE$"
   ],
   "securityLens": [
-    "^plugins/[^/]+/scripts/lib/",
-    "^plugins/[^/]+/scripts/trailmark\\.js$",
-    "^plugins/[^/]+/scripts/(memory|hook-[a-z0-9-]+)\\.js$",
-    "^plugins/[^/]+/(hooks/)?hooks\\.json$"
+    "^plugins/(?:(?!tests/)[^/]+/)+(scripts|bin|hooks|monitors|skills|commands|workflows|node_modules)/",
+    "^plugins/(?:(?!tests/)[^/]+/)+((plugin|hooks|mcp|mcp_config|\\.mcp|\\.lsp|package|package-lock|npm-shrinkwrap)\\.json|skill\\.md|bun\\.lock|[^/]+\\.(mcpb|dxt))$",
+    "^\\.claude-plugin/marketplace\\.json$",
+    "^\\.agents/plugins/marketplace\\.json$",
+    "^dev/(tier|review-gate[^/]*)\\.js$",
+    "^dev/(ship-signers|sign-ship\\.sh|risk-tiers\\.json)$"
   ],
   "docsLens": "^(?!dev/|claude\\.md$).*\\.md$",
   "weakenedTests": "(^|/)tests/.+\\.[cm]?js$",
