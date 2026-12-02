@@ -11237,6 +11237,37 @@ test('search: 200-unit match-centered snippets and astral surrogate-pair boundar
   assert.strictEqual(truncSnip.length, 1);
   assert.strictEqual(truncSnip[0].text, 'trunc-window-anchor...');
 
+  // Surrogate pairs at rawCap (16,640), scan cap (16,384), heading cap (120),
+  // and rawTruncated tail window (> 200 collapsed units): never split and
+  // truncated lines always end with '...'.
+  const grin = String.fromCodePoint(0x1f600);
+  fs.writeFileSync(path.join(s.memdir, 'rawcap-pairs.md'), [
+    '# ' + 'h'.repeat(116) + rocket + ' heading-tail',
+    ' '.repeat(16350) + 'trunc-surrogate-anchor' + ' '.repeat(267) + rocket + 'tail',
+    'a'.repeat(190) + ' '.repeat(16160) + 'trunc-tail-anchor' + ' '.repeat(272) + rocket + 'tail',
+    'a'.repeat(190) + ' '.repeat(16160) + 'trunc-ascii-anchor' + ' '.repeat(280) + 'dropped-tail',
+    'pairlit ' + ' '.repeat(16375) + grin,
+    'pairlit',
+  ].join('\n') + '\n');
+  const ts1 = S.search(s.memdir, 'trunc-surrogate-anchor');
+  assert.strictEqual(ts1.length, 1);
+  assert.strictEqual(hasLoneSurrogate(ts1[0].text), false, ts1[0].text);
+  assert.strictEqual(hasLoneSurrogate(ts1[0].section), false, ts1[0].section);
+  assert.strictEqual(ts1[0].section, 'h'.repeat(116) + '...');
+  assert.strictEqual(ts1[0].text, 'trunc-surrogate-anchor...');
+
+  const ts2 = S.search(s.memdir, 'trunc-tail-anchor');
+  assert.strictEqual(ts2.length, 1);
+  assert.ok(ts2[0].text.length <= 200 && ts2[0].text.startsWith('...') && ts2[0].text.endsWith('...') && ts2[0].text.includes('trunc-tail-anchor') && !hasLoneSurrogate(ts2[0].text), ts2[0].text);
+
+  const ts3 = S.search(s.memdir, 'trunc-ascii-anchor');
+  assert.strictEqual(ts3.length, 1);
+  assert.ok(ts3[0].text.length <= 200 && ts3[0].text.startsWith('...') && ts3[0].text.endsWith('...') && ts3[0].text.includes('trunc-ascii-anchor'), ts3[0].text);
+
+  const pairLitHits = S.search(s.memdir, 'pairlit ' + ' '.repeat(16375) + rocket, { scopes: ['topics'] });
+  assert.strictEqual(pairLitHits.length, 2);
+  assert.strictEqual(pairLitHits[0].score, pairLitHits[1].score, JSON.stringify(pairLitHits));
+
   // Surrogate pairs across start-cut (indices 193..199) and centered window
   // start/end cuts (offsets 55..65): never > 200 UTF-16 units and never split.
   const pairLines = [];
@@ -11354,17 +11385,28 @@ test('search: parseSearchSince, --scope, --since, --limit, and corpus byte/line 
   assert.throws(() => S.search(s.memdir, 'x', { scopes: ['history'] }), /--scope takes/);
   assert.throws(() => S.search(s.memdir, 'x', { since: '2026-02-30' }), /--since takes/);
 
-  // Corpus total-byte cap (16 MB across files) and non-empty line cap (100,000 lines).
+  // Corpus total-byte cap (16 MiB across files, including invalid UTF-8 U+FFFD
+  // expansion) and non-empty line cap (100,000 lines).
   const byteCapDir = path.join(s.base, 'mem-byte-cap');
   fs.mkdirSync(byteCapDir, { recursive: true });
-  const chunk35mb = ('z'.repeat(16380) + '\n').repeat(224); // ~3.67 MB (< 4 MB per-file cap)
+  const chunk35mib = ('z'.repeat(16380) + '\n').repeat(224); // ~3.50 MiB (< 4 MiB per-file cap; 5 * 3.50 MiB > 16 MiB)
   for (let k = 1; k <= 5; k++) {
-    fs.writeFileSync(path.join(byteCapDir, `b${k}.md`), chunk35mb + `- bytecap-probe-${k}\n`);
+    fs.writeFileSync(path.join(byteCapDir, `b${k}.md`), chunk35mib + `- bytecap-probe-${k}\n`);
   }
   fs.writeFileSync(path.join(byteCapDir, 'z-tail.md'), '- bytecap-tail-small\n');
   assert.strictEqual(S.search(byteCapDir, 'bytecap-probe-4').length, 1);
   assert.strictEqual(S.search(byteCapDir, 'bytecap-probe-5').length, 0);
   assert.strictEqual(S.search(byteCapDir, 'bytecap-tail-small').length, 1);
+
+  const utf8ExpandDir = path.join(s.base, 'mem-utf8-expand');
+  fs.mkdirSync(utf8ExpandDir, { recursive: true });
+  const ascii35mb = 'a'.repeat(3499999) + '\n';
+  fs.writeFileSync(path.join(utf8ExpandDir, 'a0.md'), ascii35mb);
+  fs.writeFileSync(path.join(utf8ExpandDir, 'a1.md'), ascii35mb);
+  fs.writeFileSync(path.join(utf8ExpandDir, 'b0.md'), Buffer.alloc(4000000, 0x80));
+  fs.writeFileSync(path.join(utf8ExpandDir, 'b1.md'), Buffer.alloc(4000000, 0x80));
+  fs.writeFileSync(path.join(utf8ExpandDir, 'z-after.md'), '- after-bad-utf8-probe\n');
+  assert.strictEqual(S.search(utf8ExpandDir, 'after-bad-utf8-probe').length, 0);
 
   const lineCapDir = path.join(s.base, 'mem-line-cap');
   fs.mkdirSync(lineCapDir, { recursive: true });

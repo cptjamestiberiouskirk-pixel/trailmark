@@ -14,6 +14,13 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
+## 2026-12-02: Raw UTF-16 cap slices split surrogate pairs before safeSlice, and continue after readPlain skipped charging expanded UTF-8 bytes
+
+- What went wrong: Round 2 review on `c1e3569` (`Security` `f14fb148`, `Regression` `b346129b`, `Docs` `69a8b7fe`) found: (1) `l.slice(0, rawCap)` (`16,640`), `collapseSearchWs` (`s.slice(0, max)`), and `oneLine(hText, 120)` cut at raw UTF-16 code-unit offsets without backing off a trailing high surrogate (`0xD800..0xDBFF`), leaving lone surrogates in `hit.text`, `hit.section`, and `16,384`-unit `qLit` / `lScan`, while `searchSnippet`'s `> 200`-unit tail branch omitted `'...'` when `rawTruncated` was true; (2) `if (totalBytesRead + actualBytes > MAX_SEARCH_TOTAL_BYTES) continue;` ran after `readPlain` and before `filesRead++` / `totalBytesRead += actualBytes`, so invalid UTF-8 files (`0x80` -> 3-byte `U+FFFD`) whose raw `st.size` fit under `16 MB` but decoded `actualBytes` exceeded `16 MB` were read and decoded without advancing either counter; and (3) `termStats` (`new Map()`) was allocated on every line under a matching section heading before `matchedOnLine < 1` rejected the line.
+- Why: Surrogate backoff lived only inside `searchSnippet`'s final `safeSlice` instead of a shared `sliceCodeUnits` helper used at every code-unit cap, `readPlain` work was checked after execution without charging the counter first, and `termStats` was built inside the token scan loop instead of after candidate admission.
+- Rule going forward: route every UTF-16 length cap (`scan`, `rawCap`, `section`, `snippet`) through one helper that backs off a trailing `0xD800..0xDBFF` high surrogate (and append `'...'` whenever an outer cap truncated the line); pass remaining byte budget into `readPlain(fullPath, maxFileBytes)` and charge `filesRead++` and `totalBytesRead += Math.max(sizeBytes, byteLength)` immediately after `readPlain` returns; and allocate per-hit objects only after candidate admission passes.
+- Status: open
+
 ## 2026-12-02: Adding --from to memory.js's unknown-flag message broke RS-S-codexfolder's 10-line pin, and new test cases missed sandbox().base and the 16,384-unit scan end
 
 - What went wrong: Round 2 `--only` run `20261202-005613-41966` failed in 3 places: (1) adding `--from` to `memory.js`'s `unknown search option` string increased the `--from`/`incoming-` line count across `memory.js`, `trailmark.js`, and `lib/store.js` from `10` to `11`, failing `RS-S-codexfolder` (`codex.test.js:628` and `hardening.test.js:1127`); (2) `' '.repeat(16370) + 'trunc-window-anchor'` (`16,370 + 19 = 16,389 > 16,384`) cut `'anchor'` at `MAX_SEARCH_LINE_SCAN`; and (3) `handoff-checks.test.js` wrote `s.dir` instead of `s.base`.
