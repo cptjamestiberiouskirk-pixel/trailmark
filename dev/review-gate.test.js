@@ -69,6 +69,28 @@ test('tier: lenses follow the security and docs lists', () => {
     assert.equal(t.classify([file(f)], rules).lenses.docs, false, f);
   }
 });
+test('tier: every copy of the transcript readers agywatch.js and transcript.js selects the security lens (RS-G-agylens)', () => {
+  // The Codex and Antigravity launchers load them outside the sandbox to read
+  // transcripts, so a change to any copy gets the security review.
+  const plugins = path.join(__dirname, '..', 'plugins');
+  const copies = [];
+  for (const p of fs.readdirSync(plugins)) {
+    for (const n of ['agywatch.js', 'transcript.js']) {
+      if (fs.existsSync(path.join(plugins, p, 'scripts', 'lib', n))) copies.push(`plugins/${p}/scripts/lib/${n}`);
+    }
+  }
+  assert.equal(copies.filter((f) => f.endsWith('/agywatch.js')).length >= 1, true, copies.join(' '));
+  assert.equal(copies.filter((f) => f.endsWith('/transcript.js')).length >= 3, true, copies.join(' '));
+  for (const f of [...copies, 'plugins/Trailmark-Antigravity/scripts/lib/AgyWatch.js']) {
+    assert.equal(t.classify([file(f), file('dev/x.js')], rules).lenses.security, true, f);
+  }
+  // Neighbors stay out of the lens.
+  for (const f of ['plugins/trailmark/scripts/lib/transcripts.js', 'plugins/trailmark/scripts/lib/transcript.json',
+    'plugins/trailmark/tests/transcript.test.js', 'plugins/trailmark-antigravity/scripts/lib/paths.js',
+    'plugins/trailmark-antigravity/scripts/agywatch.js', 'dev/lib/transcript.js']) {
+    assert.equal(t.classify([file(f)], rules).lenses.security, false, f);
+  }
+});
 
 test('candidates: ids come from lens and position; fields are cleaned; bad lines become file-level', () => {
   const c = g.candidates([{ lens: 'regression', findings: [

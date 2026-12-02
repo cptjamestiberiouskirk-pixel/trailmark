@@ -46,7 +46,7 @@
     "^LICENSE$"
   ],
   "securityLens": [
-    "^plugins/[^/]+/scripts/lib/(gitbin|gitfacts|plainfile|store|contextwatch)\\.js$",
+    "^plugins/[^/]+/scripts/lib/(gitbin|gitfacts|plainfile|store|contextwatch|agywatch|transcript)\\.js$",
     "^plugins/[^/]+/scripts/trailmark\\.js$"
   ],
   "docsLens": "^(?!dev/|claude\\.md$).*\\.md$",
