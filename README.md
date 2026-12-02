@@ -157,7 +157,7 @@ Installed straight from GitHub, no installer runs. `/trailmark:memory-setup` the
 
 | Host | Source | Install command | Guide |
 |---|---|---|---|
-| **Claude Code** | GitHub marketplace or release zip | `claude plugin marketplace add cptjamestiberiouskirk-pixel/trailmark` then `claude plugin install trailmark@trailmark` | [Below](#claude-code), [MANUAL.md](MANUAL.md) section 3 |
+| **Claude Code** | GitHub marketplace or release zip | `claude plugin marketplace add cptjamestiberiouskirk-pixel/trailmark` then `claude plugin install trailmark@trailmark-claude` | [Below](#claude-code), [MANUAL.md](MANUAL.md) section 3 |
 | **Codex** | Downloaded release zip | `codex plugin marketplace add <release folder>` then install in the ChatGPT app (or `codex plugin add`) | [Below](#codex), [MANUAL.md](MANUAL.md) section 8 |
 | **Antigravity** | Downloaded release zip | `agy plugin install ./plugins/trailmark-antigravity` from the release folder | [Below](#antigravity), [MANUAL.md](MANUAL.md) section 17 |
 
@@ -178,8 +178,10 @@ Straight from GitHub:
 
 ```text
 claude plugin marketplace add cptjamestiberiouskirk-pixel/trailmark
-claude plugin install trailmark@trailmark
+claude plugin install trailmark@trailmark-claude
 ```
+
+Up to 0.6.3 the id was `trailmark@trailmark`: [MANUAL.md](MANUAL.md) section 3 says how to move to the new one.
 
 Or run the installer (above) with `--claude` (`-Claude` on Windows). With no tool named it installs for every tool it finds, Codex and Antigravity included.
 

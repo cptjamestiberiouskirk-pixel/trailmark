@@ -54,7 +54,7 @@ section="$(awk -v h="## $ver " 'index($0, "## ") == 1 { if (on) exit; on = (inde
   printf '%s\n\n' 'Install from GitHub:'
   printf '%s\n' '```text' \
     "claude plugin marketplace add $REPO" \
-    'claude plugin install trailmark@trailmark' \
+    'claude plugin install trailmark@trailmark-claude' \
     '```' ''
   printf '%s\n\n' "Or download \`trailmark-$ver.zip\`, check it against \`trailmark-$ver.zip.sha256\`, unzip it somewhere only you can write to, and run \`install.sh\` (macOS, Linux) or \`install.cmd\` (Windows)."
   printf '%s\n' "$section"
