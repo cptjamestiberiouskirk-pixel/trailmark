@@ -14,6 +14,13 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
+## 2026-12-02: A plugin's installPath was taken for the folder its hooks run from
+
+- What went wrong: in the rename session, `claude plugin list --json` gave the user's `installPath` as the cache copy that the installers' move deletes. The session told the user, as a CONFIRMED correction, that open sessions run from that copy, and the user chose how the delete should behave on that basis. A probe then showed a directory-marketplace plugin's hook running with `CLAUDE_PLUGIN_ROOT` set to the source folder, not `installPath`. The warnings written for the wrong claim were dropped before any commit.
+- Why: `installPath` was read as where the plugin runs; it is where Claude Code keeps its copy. Where hooks run is `CLAUDE_PLUGIN_ROOT`, a different fact.
+- Rule going forward: a claim about where a plugin runs rests on what a hook sees (`CLAUDE_PLUGIN_ROOT`, its own script path), seen in a probe, not on `installPath`. When a correction the user acted on turns out wrong, say so in the same turn and ask again.
+- Status: open
+
 ## 2026-12-01: A process check counted the command it ran in
 
 - What went wrong: before an `--only` run, a check for running release checks (`Get-CimInstance Win32_Process`, pattern built from parts) printed 3, and the run started anyway. All 3 were the Bash call itself: its `bash -c` wrappers carry the call text, which held `dev/release-check.sh`. Reproduced on Q141 (2026-12-01): a call with that text only in a comment matched 3 of its own processes.

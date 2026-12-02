@@ -826,6 +826,10 @@ function main() {
   if (c) {
     const tmk = c.marketplaces.find(m => m.name === TM_MKT);
     if (tmk && tmk.path && !sameReal(tmk.path, HERE) && !o.pass.includes('--repoint')) warn(`the ${TM_MKT} marketplace points at ${tmk.path}; the installer stops unless you run this with --repoint, which points it here`);
+    // The installer's second stop: trailmark@trailmark (the id up to 0.6.3)
+    // at user scope, from a trailmark marketplace at another folder.
+    const omk = c.marketplaces.find(m => m.name === 'trailmark');
+    if (omk && omk.path && !sameReal(omk.path, HERE) && !o.pass.includes('--repoint') && c.trailmark.some(p => p.id === TM_OLD_ID && p.scope === 'user')) warn(`${TM_OLD_ID} comes from the trailmark marketplace at ${omk.path}; the installer stops unless you run this with --repoint, which moves it to ${TM_ID} from here`);
   }
   if (wd.tasks.length) info(`old watchdog tasks: ${wd.tasks.join(', ')}`);
   // --scan runs after the uninstalls (or here, for a dry run), so a repo they
@@ -1067,7 +1071,7 @@ function main() {
       const still = (after.others || []).concat(after.trailmark).filter(p => p.id.split('@')[1] === m.name);
       // Kept only while something is installed from it. A jb-memory marketplace
       // that now points at this release (unpacked over the old folder) goes,
-      // and the installer adds it again as trailmark.
+      // and the installer adds it again as trailmark-claude.
       if (still.length || m.name === 'trailmark' || m.name === TM_MKT) { info(`kept the marketplace ${m.name}: ${still.length ? still.map(p => p.id).join(', ') + ' still comes from it' : 'it is Trailmark\'s own'}`); continue; }
       if (after.plugins.some(p => p.id.split('@')[1] === m.name)) { info(`kept the marketplace ${m.name}: jb-memory is still installed from it`); continue; }
       // A marketplace of yours that offers other plugins too stays; only one

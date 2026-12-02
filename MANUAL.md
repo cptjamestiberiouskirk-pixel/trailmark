@@ -158,7 +158,7 @@ claude plugin marketplace add cptjamestiberiouskirk-pixel/trailmark
 claude plugin install trailmark@trailmark-claude
 ```
 
-Leave out the second command if another plugin you have comes from the `trailmark` marketplace. If the old one was turned off, run `claude plugin disable trailmark@trailmark-claude` after that. Claude Code keeps the old copy in `plugins/cache/trailmark/trailmark` under its config folder (`~/.claude` unless `CLAUDE_CONFIG_DIR` is set), and Trailmark names it as another copy at each session start until you delete that folder.
+Leave out the second command if another plugin you have comes from the `trailmark` marketplace. If the old one was turned off, run `claude plugin disable trailmark@trailmark-claude` after that. With an install from a release folder, Claude Code keeps the old copy in `plugins/cache/trailmark/trailmark` under its config folder (`~/.claude` unless `CLAUDE_CONFIG_DIR` is set), and Trailmark names it as another copy at each session start until you delete that folder. A move from GitHub hasn't been tested; if that folder is there afterwards, delete it the same way.
 
 The Codex copy hasn't been tested from a git host. Add its marketplace from a release folder (section 8).
 
