@@ -14,6 +14,13 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
+## 2026-12-01: A process check counted the command it ran in
+
+- What went wrong: before an `--only` run, a check for running release checks (`Get-CimInstance Win32_Process`, pattern built from parts) printed 3, and the run started anyway. All 3 were the Bash call itself: its `bash -c` wrappers carry the call text, which held `dev/release-check.sh`. Reproduced on Q141 (2026-12-01): a call with that text only in a comment matched 3 of its own processes.
+- Why: the pattern is built from parts so the PowerShell line does not match itself, but the wrapper of the Bash call that holds both the check and the run does.
+- Rule going forward: run the check in its own call (the PowerShell tool, or a Bash call without the script name), read the count, then start the run in a later call; a nonzero count is never ignored.
+- Status: open
+
 ## 2026-12-01: S.inside copied from Codex overrode NET_PATH on POSIX backslashes and root workspaces, and path.win32.resolve read process.cwd on C:sub
 
 - What went wrong: Round 2 found two gaps in `normalizeAntigravity`'s `args.Cwd` check (`91a28d0`): (1) `|| S.inside(path.resolve(firstWs), resolved)` overrode `NET_PATH.test(rawWd)` whenever `path.resolve` folded `rawWd` inside `firstWs` -- breaking `Task 3` off Windows on `'\\??\\UNC\\...'` (where `\` is a filename character) and accepting `'\\??\\UNC\\...'` under `'Z:\\'` on Windows or `'//...'` under `'/'` off Windows; (2) on Windows, `path.resolve(firstWs, 'E:sub')` skipped `firstWs` on another drive and resolved against `process.cwd()`.
