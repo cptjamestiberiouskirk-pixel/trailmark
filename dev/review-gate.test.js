@@ -70,8 +70,10 @@ test('tier: lenses follow the security and docs lists', () => {
   }
 });
 test('tier: every copy of the transcript readers agywatch.js and transcript.js selects the security lens (RS-G-agylens)', () => {
-  // The Codex and Antigravity launchers load them outside the sandbox to read
-  // transcripts, so a change to any copy gets the security review.
+  // The Antigravity launcher loads both outside the sandbox (agywatch.js reads
+  // the transcript; transcript.js checks the payload's transcript path), and
+  // the Codex launcher loads transcript.js for that path check, so a change to
+  // any copy gets the security review.
   const plugins = path.join(__dirname, '..', 'plugins');
   const copies = [];
   for (const p of fs.readdirSync(plugins)) {
@@ -86,7 +88,7 @@ test('tier: every copy of the transcript readers agywatch.js and transcript.js s
   }
   // Neighbors stay out of the lens.
   for (const f of ['plugins/trailmark/scripts/lib/transcripts.js', 'plugins/trailmark/scripts/lib/transcript.json',
-    'plugins/trailmark/tests/transcript.test.js', 'plugins/trailmark-antigravity/scripts/lib/paths.js',
+    'plugins/trailmark/tests/transcript.test.js', 'plugins/trailmark-antigravity/scripts/lib/myagywatch.js',
     'plugins/trailmark-antigravity/scripts/agywatch.js', 'dev/lib/transcript.js']) {
     assert.equal(t.classify([file(f)], rules).lenses.security, false, f);
   }
