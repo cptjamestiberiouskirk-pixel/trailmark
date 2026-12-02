@@ -87,9 +87,9 @@ test('tier: every copy of the transcript readers agywatch.js and transcript.js s
     assert.equal(t.classify([file(f), file('dev/x.js')], rules).lenses.security, true, f);
   }
   // Neighbors stay out of the lens.
-  for (const f of ['plugins/trailmark/scripts/libs/transcript.js', 'plugins/trailmark/lib/transcript.js',
+  for (const f of ['plugins/trailmark/tests/scripts/lib/transcript.js', 'plugins/trailmark/lib/transcript.js',
     'plugins/trailmark/tests/transcript.test.js', 'plugins/trailmark-antigravity/tests/lib/agywatch.js',
-    'plugins/trailmark-antigravity/scripts/agywatch.js', 'dev/lib/transcript.js']) {
+    'plugins/trailmark-antigravity/docs/agywatch.js', 'dev/lib/transcript.js']) {
     assert.equal(t.classify([file(f)], rules).lenses.security, false, f);
   }
 });
@@ -110,7 +110,7 @@ test('tier: every scripts/lib file a launcher loads, directly or through another
     // Every copy with a lib folder has a launcher, and (below) its walk
     // reaches the copy's own store.js and paths.js, so no copy drops out unseen.
     assert.ok(fs.existsSync(launcher), launcher);
-    const todo = [...fs.readFileSync(launcher, 'utf8').matchAll(/require\(['"]\.\/lib\/([\w./-]+)['"]\)/g)].map((m) => path.join(lib, m[1]));
+    const todo = [...fs.readFileSync(launcher, 'utf8').matchAll(/require\(\s*(['"`])\.\/lib\/([\w./-]+)\1\s*\)/g)].map((m) => path.join(lib, m[2]));
     const seen = new Set();
     while (todo.length) {
       const base = todo.pop();
@@ -119,7 +119,7 @@ test('tier: every scripts/lib file a launcher loads, directly or through another
       if (seen.has(src)) continue;
       seen.add(src);
       reached.add(path.relative(root, src).split(path.sep).join('/'));
-      for (const m of fs.readFileSync(src, 'utf8').matchAll(/require\(['"](\.{1,2}\/[\w./-]+)['"]\)/g)) todo.push(path.join(path.dirname(src), m[1]));
+      for (const m of fs.readFileSync(src, 'utf8').matchAll(/require\(\s*(['"`])(\.{1,2}\/[\w./-]+)\1\s*\)/g)) todo.push(path.join(path.dirname(src), m[2]));
     }
     for (const n of ['store', 'paths']) assert.ok(reached.has(`plugins/${p}/scripts/lib/${n}.js`), `${p}: ${n}.js not reached`);
   }
@@ -131,8 +131,8 @@ test('tier: every scripts/lib file a launcher loads, directly or through another
     assert.equal(t.classify([file(f), file('dev/x.js')], rules).lenses.security, true, f);
   }
   // Neighbors stay out of the lens.
-  for (const f of ['plugins/trailmark/scripts/library/hosts.js', 'plugins/trailmark/tests/lib/paths.js',
-    'plugins/trailmark/scripts/paths.js', 'plugins/trailmark/tests/commands.test.js', 'dev/lib/health.js']) {
+  for (const f of ['plugins/trailmark/library/hosts.js', 'plugins/trailmark/tests/lib/paths.js',
+    'plugins/trailmark/paths.js', 'plugins/trailmark/tests/commands.test.js', 'dev/lib/health.js']) {
     assert.equal(t.classify([file(f)], rules).lenses.security, false, f);
   }
 });
@@ -161,8 +161,8 @@ test('tier: every file under each copy\'s scripts/lib folder selects the securit
     assert.equal(t.classify([file(f), file('dev/x.js')], rules).lenses.security, true, f);
   }
   // Neighbors stay out of the lens.
-  for (const f of ['plugins/trailmark/scripts/libx.js', 'plugins/trailmark/scripts/library/x.js', 'plugins/trailmark/lib/x.js',
-    'plugins/trailmark/tests/lib/x.js', 'plugins/scripts/lib/x.js', 'dev/scripts/lib/x.js', 'plugins/trailmark/scripts/x/lib/y.js']) {
+  for (const f of ['plugins/trailmark/libx.js', 'plugins/trailmark/library/x.js', 'plugins/trailmark/lib/x.js',
+    'plugins/trailmark/tests/lib/x.js', 'plugins/scripts/lib/x.js', 'dev/scripts/lib/x.js', 'plugins/trailmark/tests/x/scripts/lib/y.js']) {
     assert.equal(t.classify([file(f)], rules).lenses.security, false, f);
   }
 });
@@ -182,8 +182,8 @@ test('tier: every copy\'s hooks.json selects the security lens (RS-G-lenshooks)'
     assert.equal(t.classify([file(f), file('dev/x.js')], rules).lenses.security, true, f);
   }
   // Neighbors stay out of the lens.
-  for (const f of ['plugins/trailmark/hooks/myhooks.json', 'plugins/trailmark/hooks/hooks.json.bak',
-    'plugins/trailmark/scripts/hooks.json', 'plugins/trailmark/.claude-plugin/plugin.json', 'dev/hooks.json']) {
+  for (const f of ['plugins/trailmark/myhooks.json', 'plugins/trailmark/hooks.json.bak',
+    'plugins/trailmark/tests/hooks.json', 'plugins/trailmark/tests/fixtures/hooks/hooks.json', 'dev/hooks.json']) {
     assert.equal(t.classify([file(f)], rules).lenses.security, false, f);
   }
 });
@@ -205,10 +205,204 @@ test('tier: every script in each copy\'s scripts folder, memory.js and the hook 
     assert.equal(t.classify([file(f), file('dev/x.js')], rules).lenses.security, true, f);
   }
   // Neighbors stay out of the lens.
-  for (const f of ['plugins/trailmark/scripts/memory.json', 'plugins/trailmark/scripts/mymemory.js',
-    'plugins/trailmark/tests/hook-session-start.test.js', 'plugins/trailmark/scripts/hooks/hook-x.js', 'tools/memory.js']) {
+  for (const f of ['plugins/trailmark/memory.json', 'plugins/trailmark/mymemory.js',
+    'plugins/trailmark/tests/hook-session-start.test.js', 'plugins/trailmark/tests/scripts/hook-x.js', 'tools/memory.js']) {
     assert.equal(t.classify([file(f)], rules).lenses.security, false, f);
   }
+});
+
+// Q149: the lens takes each copy's whole scripts, bin, hooks, monitors,
+// skills, commands and workflows folders, its manifests, the MCP and LSP files
+// a host reads and any SKILL.md, at any depth under plugins/ but outside a
+// tests folder; the two marketplace files; and the gate's own files in dev/.
+const lens = (f) => t.classify([file(f), file('dev/x.js')], rules).lenses.security;
+const lensAlone = (f) => t.classify([file(f)], rules).lenses.security;
+const repoRoot = path.join(__dirname, '..');
+const listFiles = (rel) => {
+  const dir = path.join(repoRoot, ...rel.split('/'));
+  if (!fs.existsSync(dir)) return [];
+  const out = [];
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (e.isDirectory()) out.push(...listFiles(`${rel}/${e.name}`));
+    else out.push(`${rel}/${e.name}`);
+  }
+  return out;
+};
+const copies = () => fs.readdirSync(path.join(repoRoot, 'plugins'), { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
+
+test('tier: every file under each copy\'s scripts folder selects the security lens, whatever its name, extension or subfolder (RS-G-lensscriptnames)', () => {
+  // The launcher or a host can start a script under any name (an .mjs, a
+  // hook_x.js, a file in a subfolder), so the lens takes the whole folder.
+  const found = copies().flatMap((p) => listFiles(`plugins/${p}/scripts`));
+  assert.equal(found.length >= 50, true, found.join(' '));
+  for (const f of [...found, 'plugins/trailmark/scripts/hook-x.mjs', 'plugins/trailmark/scripts/hook-x.cjs',
+    'plugins/trailmark/scripts/memory.mjs', 'plugins/trailmark/scripts/hook_x.js', 'plugins/trailmark/scripts/sub/run.js',
+    'plugins/trailmark/scripts/hooks/hook-x.js', 'plugins/trailmark/scripts/paths.js', 'plugins/trailmark/scripts/memory.json',
+    'plugins/trailmark/scripts/run.sh', 'plugins/Trailmark-Codex/SCRIPTS/Hook_X.MJS']) {
+    assert.equal(lens(f), true, f);
+  }
+  // A hook starts only the launcher: every script name a hooks.json holds is
+  // trailmark.js, so a hook command that starts a file outside the lens (a
+  // script at the copy's root, say) fails here.
+  const names = (s) => [...s.matchAll(/[\w.-]+\.(?:[cm]?js|sh|ps1|cmd|bat|py|exe)\b/gi)].map((m) => m[0]);
+  assert.deepEqual(names('node "$R/run.sh" x.mjs scripts/trailmark.js'), ['run.sh', 'x.mjs', 'trailmark.js']);
+  let hooks = 0;
+  for (const p of copies()) {
+    for (const rel of ['hooks/hooks.json', 'hooks.json']) {
+      const f = path.join(repoRoot, 'plugins', p, rel);
+      if (!fs.existsSync(f)) continue;
+      hooks++;
+      assert.deepEqual([...new Set(names(fs.readFileSync(f, 'utf8')))], ['trailmark.js'], `plugins/${p}/${rel}`);
+    }
+  }
+  assert.equal(hooks >= 3, true, String(hooks));
+  // Neighbors stay out of the lens.
+  for (const f of ['plugins/trailmark/tests/scripts/hook-x.js', 'plugins/trailmark/tests/fixtures/scripts/memory.js',
+    'plugins/trailmark/scriptsx/a.js', 'plugins/trailmark/myscripts/a.js', 'plugins/trailmark/hook-x.mjs',
+    'plugins/scripts.js', 'tools/scripts/x.js', 'dev/scripts/memory.js']) {
+    assert.equal(lensAlone(f), false, f);
+  }
+});
+
+test('tier: each copy\'s manifests, its MCP and LSP files, bin, monitors and the marketplace files select the security lens (RS-G-lensmanifest)', () => {
+  // A host runs code these name. Claude Code: hooks, mcpServers, lspServers
+  // and monitors in plugin.json, .mcp.json, .lsp.json, monitors/monitors.json,
+  // bin/ on the Bash tool's PATH, and hooks or a command source in a
+  // marketplace entry. Codex: hooks in the root plugin.json or in
+  // .codex-plugin/plugin.json, mcp.json and .mcp.json; its marketplace entry
+  // picks the folder that loads. Antigravity: mcp_config.json; its
+  // plugin.json names no code today and is taken with the others.
+  const manifests = copies().flatMap((p) => listFiles(`plugins/${p}`))
+    .filter((f) => /\/plugin\.json$/.test(f) && !f.includes('/tests/'));
+  assert.equal(manifests.length >= 4, true, manifests.join(' '));
+  const markets = ['.claude-plugin/marketplace.json', '.agents/plugins/marketplace.json'];
+  for (const m of markets) assert.ok(fs.existsSync(path.join(repoRoot, m)), m);
+  for (const f of [...manifests, ...markets,
+    'plugins/trailmark/.mcp.json', 'plugins/trailmark-codex/mcp.json', 'plugins/trailmark-antigravity/mcp_config.json',
+    'plugins/trailmark/.lsp.json', 'plugins/trailmark/monitors/monitors.json', 'plugins/trailmark/bin/trailmark',
+    'plugins/trailmark/hooks/run.sh', 'plugins/trailmark/commands/x.md', 'plugins/trailmark/workflows/x.js',
+    'plugins/Trailmark/.Claude-Plugin/Plugin.JSON']) {
+    assert.equal(lens(f), true, f);
+  }
+  // A path a manifest names for code selects the lens too, wherever it points.
+  const codeKeys = new Set(['hooks', 'mcpservers', 'lspservers', 'monitors', 'commands', 'skills', 'workflows', 'apps', 'onboardingskill']);
+  const named = (v, inCode, out) => {
+    if (typeof v === 'string') { if (inCode && /^\.\.?\//.test(v)) out.push(v); }
+    else if (Array.isArray(v)) v.forEach((x) => named(x, inCode, out));
+    else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) named(x, inCode || codeKeys.has(k.toLowerCase()), out);
+    return out;
+  };
+  assert.deepEqual(named({ name: 'x', logo: './icon.png', hooks: './h/run.json', extensions: { 'com.openai': { hooks: ['./x.json'] } } }, false, []),
+    ['./h/run.json', './x.json']);
+  for (const m of manifests) {
+    const dir = m.replace(/\/(\.[^/]+-plugin\/)?plugin\.json$/, '');
+    for (const p of named(JSON.parse(fs.readFileSync(path.join(repoRoot, m), 'utf8')), false, [])) {
+      const f = path.posix.normalize(`${dir}/${p}`);
+      assert.equal(lens(f) || lens(`${f}/x.js`), true, `${m}: ${p}`);
+    }
+  }
+  // Neighbors stay out of the lens. Plugin agents can't add hooks or MCP
+  // servers (Claude Code ignores those fields in them).
+  for (const f of ['plugins/trailmark/tests/fixtures/plugin.json', 'plugins/trailmark/tests/.mcp.json',
+    'plugins/trailmark/plugin.json.bak', 'plugins/trailmark/myplugin.json', 'plugins/trailmark/README.md',
+    'plugins/trailmark/agents/x.md', 'plugins/trailmark/output-styles/x.md', 'plugins/trailmark/docs/session-start.png',
+    '.claude-plugin/other.json', '.mcp.json', 'dev/plugin.json']) {
+    assert.equal(lensAlone(f), false, f);
+  }
+});
+
+test('tier: a copy nested deeper under plugins/ selects the security lens like a top-level one, and every marketplace source is under plugins/ (RS-G-lensdepth)', () => {
+  for (const f of ['plugins/a/b/scripts/lib/x.js', 'plugins/a/b/scripts/trailmark.js', 'plugins/a/b/hooks.json',
+    'plugins/a/b/hooks/hooks.json', 'plugins/a/b/.claude-plugin/plugin.json', 'plugins/a/b/plugin.json',
+    'plugins/a/b/skills/x/SKILL.md', 'plugins/a/b/.mcp.json', 'plugins/a/b/bin/x', 'plugins/a/b/c/monitors/monitors.json']) {
+    assert.equal(lens(f), true, f);
+  }
+  // A copy outside plugins/ would select nothing, so each marketplace entry
+  // must load a folder under plugins/: an entry for any other place fails here.
+  const sources = [];
+  for (const m of ['.claude-plugin/marketplace.json', '.agents/plugins/marketplace.json']) {
+    for (const e of JSON.parse(fs.readFileSync(path.join(repoRoot, m), 'utf8')).plugins || []) {
+      sources.push(typeof e.source === 'string' ? e.source : e.source && e.source.path);
+    }
+  }
+  assert.equal(sources.length >= 2, true, JSON.stringify(sources));
+  for (const s of sources) {
+    const dir = path.posix.normalize(String(s));
+    assert.match(dir, /^plugins\/[^/.]/, String(s));
+    for (const f of ['scripts/trailmark.js', 'hooks.json', 'plugin.json', 'skills/x/SKILL.md']) {
+      assert.equal(lens(`${dir}/${f}`), true, `${dir}/${f}`);
+    }
+  }
+  // Neighbors stay out of the lens.
+  for (const f of ['plugins/a/tests/b/scripts/x.js', 'plugins/a/b/tests/hooks.json', 'plugins/a/b/tests/fixtures/plugin.json',
+    'extras/a/scripts/x.js']) {
+    assert.equal(lensAlone(f), false, f);
+  }
+});
+
+test('tier: every file under each copy\'s skills and commands folders, and any SKILL.md, selects the security lens (RS-G-lensskills)', () => {
+  // A Claude Code skill or command can run shell commands as it loads, before
+  // the model sees it (!`cmd` and ```! blocks), pre-approve tools
+  // (allowed-tools) and register hooks in its frontmatter. The skills in all
+  // three copies also tell the model which launcher commands to run.
+  const found = copies().flatMap((p) => [...listFiles(`plugins/${p}/skills`), ...listFiles(`plugins/${p}/commands`)]);
+  assert.equal(found.filter((f) => f.endsWith('/SKILL.md')).length >= 18, true, found.join(' '));
+  for (const f of [...found, 'plugins/trailmark/skills/x/run.sh', 'plugins/trailmark/SKILL.md',
+    'plugins/trailmark/extra/x/SKILL.md', 'plugins/Trailmark/Skills/X/skill.MD']) {
+    assert.equal(lens(f), true, f);
+  }
+  // Neighbors stay out of the lens.
+  for (const f of ['plugins/trailmark/tests/skills/x/SKILL.md', 'plugins/trailmark/agents/x.md', 'plugins/trailmark/README.md',
+    'plugins/trailmark-antigravity/rules/AGENTS.md', 'docs/skills/x/SKILL.md', 'plugins/trailmark/myskills/x.md',
+    'plugins/trailmark/skills.md']) {
+    assert.equal(lensAlone(f), false, f);
+  }
+});
+
+test('tier: the gate\'s own files in dev/ select the security lens (Q149)', () => {
+  // They decide which reviews a PR gets and whether it may merge (tier.js,
+  // review-gate*.js, risk-tiers.json), and which keys can sign /ship
+  // (ship-signers, sign-ship.sh).
+  const gate = ['dev/tier.js', 'dev/review-gate.js', 'dev/review-gate.test.js', 'dev/risk-tiers.json', 'dev/ship-signers', 'dev/sign-ship.sh'];
+  for (const f of gate) assert.ok(fs.existsSync(path.join(repoRoot, f)), f);
+  for (const f of [...gate, 'dev/review-gate-extra.js', 'DEV/Tier.JS']) assert.equal(lens(f), true, f);
+  // Neighbors stay out of the lens.
+  for (const f of ['dev/checklist-pick.js', 'dev/release-check.sh', 'dev/lessons.sh', 'dev/x/tier.js', 'dev/tier.json',
+    'dev/risk-tiers.json.bak', 'dev/ship-signers.old', 'tools/tier.js', 'dev/review-evals/run.js']) {
+    assert.equal(lensAlone(f), false, f);
+  }
+});
+
+test('tier: every require in a copy\'s scripts names a plain string, and each relative one reaches a file in the lens (RS-G-lenswalk)', () => {
+  // The walks above read only string requires: a computed require or
+  // import(), or createRequire, would load a file they never see, so each of
+  // those fails here. Spaces inside the parentheses and a template literal
+  // with no ${} are read as strings.
+  const calls = (s) => [...s.matchAll(/\b(?:require|import)\s*\(\s*([^)]*?)\s*\)/g)].map((m) => m[1]);
+  const plain = (a) => /^(['"`])([^'"`$\\]*)\1$/.exec(a);
+  assert.deepEqual(calls("require( './lib/x' ) + require(`./y`) + require(p) + import('a' + b)").map((a) => !!plain(a)),
+    [true, true, false, false]);
+  let n = 0;
+  for (const p of copies()) {
+    for (const f of listFiles(`plugins/${p}/scripts`).filter((x) => /\.[cm]?js$/i.test(x))) {
+      const src = fs.readFileSync(path.join(repoRoot, f), 'utf8');
+      assert.doesNotMatch(src, /\bcreateRequire\b/, f);
+      for (const a of calls(src)) {
+        const m = plain(a);
+        assert.ok(m, `${f}: (${a})`);
+        n++;
+        if (!/^\.\.?\//.test(m[2])) continue;
+        const base = path.posix.join(path.posix.dirname(f), m[2]);
+        const hit = [base, `${base}.js`, `${base}/index.js`].find((c) => {
+          const q = path.join(repoRoot, c);
+          return fs.existsSync(q) && fs.statSync(q).isFile();
+        });
+        assert.ok(hit, `${f}: ${m[2]}`);
+        assert.equal(lens(hit), true, `${f}: ${hit}`);
+      }
+    }
+  }
+  assert.equal(n >= 300, true, String(n));
 });
 
 test('candidates: ids come from lens and position; fields are cleaned; bad lines become file-level', () => {
