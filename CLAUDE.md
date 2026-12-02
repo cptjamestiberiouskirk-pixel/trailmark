@@ -43,11 +43,11 @@ Every change gets a regression, security and double-check pass, scoped to the ch
 
 - One reviewer on `git diff <last reviewed>..HEAD`, not the whole repo. Give it the goal, the files, what earlier rounds already fixed, and what the report holds: each finding first with its label and repro, then what was tried and found clean, and nothing that restates the diff. Tell it to use its own temp folder and clear it.
 - The brief also asks the reviewer to check that each new test fails on the commit before its fix, and to probe the fix's neighbors (for the context watch: a window that flips, a repeat ask, a window that shrinks).
-- Choose the model by task. `contextwatch.js` (from 0.6.0), the Antigravity copy's `agywatch.js` and the launcher run before the sandbox and read untrusted input (transcripts, settings files, hook payloads), and the Codex and Antigravity launchers load `transcript.js` there too, so they are in the security row:
+- Choose the model by task. The launcher runs before the sandbox and reads untrusted input (transcripts, settings files, hook payloads), and so does each `scripts/lib` file it loads, directly or through another lib file: `contextwatch.js` (from 0.6.0), the Antigravity copy's `agywatch.js`, `transcript.js` in the Codex and Antigravity copies, and the helpers `paths.js`, `hookio.js`, `pausewords.js`, `commands.js`, `health.js` and (in the Codex and Antigravity copies) `host.js`. So they are in the security row:
 
 | Task | Model |
 |---|---|
-| Security of `scripts/lib/gitbin.js`, `gitfacts.js`, `plainfile.js`, `store.js`, `contextwatch.js`, `agywatch.js`, `transcript.js` and launcher `scripts/trailmark.js` changes | Fable (Opus if Fable's safeguards stop it) |
+| Security of `scripts/lib/gitbin.js`, `gitfacts.js`, `plainfile.js`, `store.js`, `contextwatch.js`, `agywatch.js`, `transcript.js`, `paths.js`, `hookio.js`, `pausewords.js`, `commands.js`, `health.js`, `host.js` and launcher `scripts/trailmark.js` changes | Fable (Opus if Fable's safeguards stop it) |
 | Regression and design judgment | Opus |
 | Docs accuracy, style and links | Sonnet |
 | Tests, checksums, zip | `dev/release-check.sh`, no model |

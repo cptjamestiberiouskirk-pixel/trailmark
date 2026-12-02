@@ -94,6 +94,45 @@ test('tier: every copy of the transcript readers agywatch.js and transcript.js s
   }
 });
 
+test('tier: every scripts/lib file a launcher loads, directly or through another lib file, selects the security lens (RS-G-lenshelpers)', () => {
+  // The launcher scripts/trailmark.js runs outside the sandbox, so each file it
+  // loads runs there too. The walk follows require('./lib/...') in the
+  // launcher and relative requires between lib files, folders and index.js
+  // included, so a file added or split later and loaded by the launcher fails
+  // here until the lens names it.
+  const root = path.join(__dirname, '..');
+  const plugins = path.join(root, 'plugins');
+  const reached = new Set();
+  for (const p of fs.readdirSync(plugins)) {
+    const lib = path.join(plugins, p, 'scripts', 'lib');
+    const launcher = path.join(plugins, p, 'scripts', 'trailmark.js');
+    if (!fs.existsSync(launcher)) continue;
+    const todo = [...fs.readFileSync(launcher, 'utf8').matchAll(/require\(['"]\.\/lib\/([\w./-]+)['"]\)/g)].map((m) => path.join(lib, m[1]));
+    const seen = new Set();
+    while (todo.length) {
+      const base = todo.pop();
+      const src = [base, base + '.js', path.join(base, 'index.js')].find((c) => fs.existsSync(c) && fs.statSync(c).isFile());
+      assert.ok(src, base);
+      if (seen.has(src)) continue;
+      seen.add(src);
+      reached.add(path.relative(root, src).split(path.sep).join('/'));
+      for (const m of fs.readFileSync(src, 'utf8').matchAll(/require\(['"](\.{1,2}\/[\w./-]+)['"]\)/g)) todo.push(path.join(path.dirname(src), m[1]));
+    }
+  }
+  // The walk found the files this test is about, in more than one copy.
+  for (const n of ['paths', 'hookio', 'pausewords', 'commands', 'health', 'host']) {
+    assert.equal([...reached].filter((f) => f.endsWith(`/lib/${n}.js`)).length >= 2, true, `${n}: ${[...reached].join(' ')}`);
+  }
+  for (const f of reached) {
+    assert.equal(t.classify([file(f), file('dev/x.js')], rules).lenses.security, true, f);
+  }
+  // Neighbors stay out of the lens.
+  for (const f of ['plugins/trailmark/scripts/lib/hosts.js', 'plugins/trailmark/scripts/lib/paths.json',
+    'plugins/trailmark/scripts/paths.js', 'plugins/trailmark/tests/commands.test.js', 'dev/lib/health.js']) {
+    assert.equal(t.classify([file(f)], rules).lenses.security, false, f);
+  }
+});
+
 test('candidates: ids come from lens and position; fields are cleaned; bad lines become file-level', () => {
   const c = g.candidates([{ lens: 'regression', findings: [
     { id: 'R 1', severity: 'blocking', path: 'a.js', line: 3, title: '@jim <b>', evidence: 'sk-ant-oat01-xyz' },

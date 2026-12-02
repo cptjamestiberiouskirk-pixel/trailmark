@@ -27,7 +27,7 @@ From `CLAUDE.md` "Reviews" and `PLAYBOOK.md` "Reviewing":
 
 ## Lens: security
 
-For changes to the files of the security row in `CLAUDE.md` "Reviews". They check or read untrusted input (transcripts, settings files, hook payloads, git output); the launcher, `contextwatch.js`, `agywatch.js` and, in the Codex and Antigravity copies, `transcript.js` do so before the sandbox. Look for input that reaches a shell, a path outside the store, a git command, or a file write, and for limits that a crafted input gets past.
+For changes to the files of the security row in `CLAUDE.md` "Reviews". They check or read untrusted input (transcripts, settings files, hook payloads, git output); the launcher and each `scripts/lib` file it loads (`contextwatch.js`, `agywatch.js`, the helpers `paths.js`, `hookio.js`, `pausewords.js`, `commands.js`, `health.js` and `host.js`, and, in the Codex and Antigravity copies, `transcript.js`) do so before the sandbox. Look for input that reaches a shell, a path outside the store, a git command, or a file write, and for limits that a crafted input gets past.
 
 ## Lens: docs
 
