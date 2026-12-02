@@ -53,7 +53,7 @@
     "^dev/(tier|review-gate[^/]*)\\.js$",
     "^dev/(ship-signers|sign-ship\\.sh|risk-tiers\\.json)$",
     "^dev/review-evals/",
-    "^dev/release-draft\\.sh$",
+    "^dev/release-(draft|check)\\.sh$",
     "^\\.github/",
     "^review\\.md$",
     "^playbook\\.md$",

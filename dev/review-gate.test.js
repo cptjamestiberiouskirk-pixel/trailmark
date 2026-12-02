@@ -415,7 +415,7 @@ test('tier: the gate\'s own files in dev/ select the security lens (Q149)', () =
   for (const f of gate) assert.ok(fs.existsSync(path.join(repoRoot, f)), f);
   for (const f of [...gate, 'dev/review-gate-extra.js', 'DEV/Tier.JS']) assert.equal(lens(f), true, f);
   // Neighbors stay out of the lens.
-  for (const f of ['dev/checklist-pick.js', 'dev/release-check.sh', 'dev/lessons.sh', 'dev/x/tier.js', 'dev/tier.json',
+  for (const f of ['dev/checklist-pick.js', 'dev/lessons.sh', 'dev/x/tier.js', 'dev/tier.json',
     'dev/risk-tiers.json.bak', 'dev/ship-signers.old', 'tools/tier.js', 'dev/review-evals.js']) {
     assert.equal(lensAlone(f), false, f);
   }
@@ -495,13 +495,15 @@ test('tier: the dev/ scripts the workflows run, and every dev/ path a workflow n
     assert.ok(fs.existsSync(path.join(repoRoot, f)), f);
   }
   for (const f of ['dev/review-evals/run.js', 'dev/review-evals/cases.json', 'dev/review-evals/new/x.js', 'dev/release-draft.sh',
-    'DEV/Release-Draft.SH']) {
+    'DEV/Release-Draft.SH', 'dev/release-check.sh', 'DEV/Release-Check.SH']) {
     assert.equal(lens(f), true, f);
   }
+  // release-draft.sh runs release-check.sh in the same contents: write job.
+  assert.match(fs.readFileSync(path.join(repoRoot, 'dev', 'release-draft.sh'), 'utf8'), /^bash dev\/release-check\.sh /m);
   // Neighbors stay out of the lens.
   for (const f of ['dev/review-evals.js', 'dev/review-evalsx/a.js', 'dev/x/review-evals/a.js', 'x/dev/review-evals/a.js',
     'dev/reviewXevals/a.js', 'dev/release-draft.sh.bak', 'dev/release-draftXsh', 'dev/x/release-draft.sh', 'x/dev/release-draft.sh',
-    'tools/release-draft.sh', 'dev/release-check.sh']) {
+    'tools/release-draft.sh', 'dev/release-check.sh.bak', 'dev/release-checkXsh', 'dev/release-other.sh', 'dev/lessons.sh']) {
     assert.equal(lensAlone(f), false, f);
   }
   // A workflow that names a dev/ file outside the lens would take later
