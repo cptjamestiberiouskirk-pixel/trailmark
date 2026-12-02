@@ -1938,12 +1938,16 @@ const SEARCH_STOP_WORDS = new Set((
   + 'we were what when where which who why will with would you your'
 ).split(' '));
 const SEARCH_TOKEN_RE = /[\p{L}\p{N}]+/gu;
+const SEARCH_SNIPPET_SPAN_RE = /[\p{L}\p{N}\p{M}\p{Cf}]+/gu;
 const SINCE_ISO_RE = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|([+-])(\d{2}):(\d{2}))?)?$/;
 const DATED_MD_RE = /^(?:archive|notes)\/(\d{4})-(\d{2})-(\d{2})\.md$/;
 const MAX_SEARCH_FILES = 2000;
 const MAX_SEARCH_FILE_BYTES = 4 * 1024 * 1024;
+const MAX_SEARCH_TOTAL_BYTES = 16 * 1024 * 1024;
+const MAX_SEARCH_LINES = 100000;
 const MAX_SEARCH_LINE_SCAN = 16384;
 const MAX_SEARCH_QUERY_TOKENS = 32;
+const MAX_STEM_TOKEN_LEN = 64;
 
 function validYmd(y, mo, d) {
   if (mo < 1 || mo > 12 || d < 1 || d > 31) return false;
@@ -1962,7 +1966,7 @@ function localMidnightMs(y, mo, d) {
 // Parses --since=<YYYY-MM-DD | ISO timestamp>: calendar-validated so V8's
 // Date.parse cannot roll 2026-02-30 forward or read trailing numbers as years.
 function parseSearchSince(raw) {
-  if (typeof raw !== 'string' || !raw) return null;
+  if (typeof raw !== 'string' || !raw || raw.length > 64) return null;
   const m = SINCE_ISO_RE.exec(raw);
   if (!m) return null;
   const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
@@ -2010,22 +2014,24 @@ function searchFileTiming(fullPath, rel) {
   let st;
   try { st = plainStat(fullPath); } catch (e) { if (e && e.code === 'ERR_ACCESS_DENIED') throw e; return null; }
   if (!st.isFile()) return null;
+  const sizeBytes = Number(st.size);
+  if (!Number.isFinite(sizeBytes) || sizeBytes < 0 || sizeBytes > MAX_SEARCH_FILE_BYTES) return null;
   const dm = DATED_MD_RE.exec(rel);
   if (dm) {
     const fy = Number(dm[1]), fm = Number(dm[2]), fd = Number(dm[3]);
     if (validYmd(fy, fm, fd)) {
       const startMs = localMidnightMs(fy, fm, fd);
       const endMs = localMidnightMs(fy, fm, fd + 1) - 1;
-      return { date: `${dm[1]}-${dm[2]}-${dm[3]}`, recencyMs: startMs, sinceEndMs: endMs };
+      return { date: `${dm[1]}-${dm[2]}-${dm[3]}`, recencyMs: startMs, sinceEndMs: endMs, sizeBytes };
     }
   }
   const mtimeMs = Number.isFinite(st.mtimeMs) ? st.mtimeMs : st.mtime.getTime();
-  return { date: '', recencyMs: mtimeMs, sinceEndMs: mtimeMs };
+  return { date: '', recencyMs: mtimeMs, sinceEndMs: mtimeMs, sizeBytes };
 }
 
 function stemSearchToken(word) {
   let w = String(word);
-  if (w.length < 4 || !/^[a-z]+$/.test(w)) return w;
+  if (w.length < 4 || w.length > MAX_STEM_TOKEN_LEN || !/^[a-z]+$/.test(w)) return w;
   if (w.length >= 5 && (w.endsWith('ies') || w.endsWith('ied'))) return w.slice(0, -3) + 'y';
   if (w.length >= 5 && /(?:ches|shes|xes|zes|sses)$/.test(w)) w = w.slice(0, -2);
   else if (w.length >= 4 && w.endsWith('s') && !/(?:ss|us|is|os)$/.test(w)) w = w.slice(0, -1);
@@ -2041,8 +2047,16 @@ function stemSearchToken(word) {
     if (b.length === 3 && /^[^aeiouy][aeiouy][^aeiouywx]$/.test(b)) return b + 'e';
     w = b;
   }
-  if (w.length >= 5 && w.endsWith('e') && /[aeiouy].*[^aeiouy]e$/.test(w)) w = w.slice(0, -1);
+  if (w.length >= 5 && w.endsWith('e') && !/[aeiouy]/.test(w[w.length - 2]) && /[aeiouy]/.test(w.slice(0, -2))) {
+    w = w.slice(0, -1);
+  }
   return w;
+}
+
+function collapseSearchWs(text, max) {
+  const s = String(text);
+  const sliced = s.length <= max ? s : s.slice(0, max);
+  return sliced.replace(/\p{Cc}+/gu, ' ').replace(/\s+/g, ' ').trim();
 }
 
 function extractSearchTokens(text, stemCache) {
@@ -2080,29 +2094,34 @@ function matchQueryToken(qt, docTokens) {
   return { count, weight: best };
 }
 
-// Keeps <= 200 UTF-16 code units without splitting surrogate pairs; centers a
-// window around the earliest matched term when the match falls past the start.
-function searchSnippet(rawLine, qLit, matchTerms, stemCache) {
-  const clean = oneLine(rawLine, Infinity);
-  if (clean.length <= 200) return clean;
-  const scan = clean.length > MAX_SEARCH_LINE_SCAN ? clean.slice(0, MAX_SEARCH_LINE_SCAN) : clean;
-  let pos = qLit ? scan.toLowerCase().indexOf(qLit) : -1;
-  let endPos = pos >= 0 ? pos + qLit.length : -1;
-  if (pos < 0 && matchTerms.length) {
-    const re = new RegExp(SEARCH_TOKEN_RE.source, 'gu');
-    let m;
-    while ((m = re.exec(scan)) !== null) {
-      const raw = m[0].normalize('NFC').replace(/\p{Cf}+/gu, '').toLowerCase();
-      if (!raw) continue;
-      let stem = stemCache.get(raw);
-      if (stem === undefined) stem = stemSearchToken(raw);
-      if (matchTerms.some(qt => raw === qt.raw || stem === qt.stem || (qt.raw.length >= 4 && raw.startsWith(qt.raw)))) {
-        pos = m.index;
-        endPos = m.index + m[0].length;
-        break;
-      }
+function findLiteralSpan(scan, qLit) {
+  if (!qLit) return null;
+  const lo = scan.toLowerCase();
+  const idx = lo.indexOf(qLit);
+  if (idx < 0) return null;
+  if (lo.length === scan.length) return { pos: idx, endPos: idx + qLit.length };
+  const targetEnd = idx + qLit.length;
+  let loPos = 0;
+  let pos = -1;
+  let endPos = scan.length;
+  for (let i = 0; i < scan.length;) {
+    if (loPos <= idx) pos = i;
+    const cp = scan.codePointAt(i);
+    const step = cp > 0xffff ? 2 : 1;
+    loPos += scan.slice(i, i + step).toLowerCase().length;
+    i += step;
+    if (loPos >= targetEnd) {
+      endPos = i;
+      break;
     }
   }
+  return pos >= 0 ? { pos, endPos } : null;
+}
+
+// Keeps <= 200 UTF-16 code units without splitting surrogate pairs; keeps the
+// start of the line when the match begins near index 0, or centers a window
+// around the earliest matched term when the match starts further right.
+function searchSnippet(rawLine, rawTruncated, qLit, matchTerms, stemCache) {
   const safeSlice = (s, a, b) => {
     let start = Math.max(0, a);
     let end = Math.min(s.length, b);
@@ -2116,6 +2135,38 @@ function searchSnippet(rawLine, qLit, matchTerms, stemCache) {
     }
     return { start, end, slice: s.slice(start, end) };
   };
+  const clean = collapseSearchWs(rawLine, MAX_SEARCH_LINE_SCAN + 256);
+  if (clean.length <= 200) {
+    if (!rawTruncated) return clean;
+    return clean.length <= 197 ? clean + '...' : safeSlice(clean, 0, 197).slice + '...';
+  }
+  const scan = clean.length > MAX_SEARCH_LINE_SCAN ? clean.slice(0, MAX_SEARCH_LINE_SCAN) : clean;
+  const lit = findLiteralSpan(scan, qLit);
+  let pos = lit ? lit.pos : -1;
+  let endPos = lit ? lit.endPos : -1;
+  if (pos < 0 && matchTerms.length) {
+    const re = new RegExp(SEARCH_SNIPPET_SPAN_RE.source, 'gu');
+    let m;
+    while ((m = re.exec(scan)) !== null) {
+      const subTokens = m[0].normalize('NFC').replace(/\p{Cf}+/gu, '').toLowerCase().match(SEARCH_TOKEN_RE);
+      if (!subTokens) continue;
+      let hit = false;
+      for (let j = 0; j < subTokens.length; j++) {
+        const raw = subTokens[j];
+        let stem = stemCache.get(raw);
+        if (stem === undefined) stem = stemSearchToken(raw);
+        if (matchTerms.some(qt => raw === qt.raw || stem === qt.stem || (qt.raw.length >= 4 && raw.startsWith(qt.raw)))) {
+          hit = true;
+          break;
+        }
+      }
+      if (hit) {
+        pos = m.index;
+        endPos = m.index + m[0].length;
+        break;
+      }
+    }
+  }
   if (pos < 0 || (pos < 140 && endPos <= 197)) {
     return safeSlice(clean, 0, 197).slice + '...';
   }
@@ -2151,9 +2202,9 @@ function search(dir, query, opts = 40) {
   }
   const nowMs = Number.isFinite(o.now) ? o.now : Date.now();
   const rawQuery = String(query == null ? '' : query).trim();
-  const trimmedQuery = oneLine(rawQuery, MAX_SEARCH_LINE_SCAN);
-  if (!trimmedQuery) return [];
-  const qLit = (rawQuery.length <= MAX_SEARCH_LINE_SCAN ? rawQuery : rawQuery.slice(0, MAX_SEARCH_LINE_SCAN)).toLowerCase();
+  const qClean = collapseSearchWs(rawQuery, MAX_SEARCH_LINE_SCAN);
+  if (!qClean) return [];
+  const qLit = qClean.toLowerCase();
 
   const stemCache = new Map();
   const qExtracted = extractSearchTokens(rawQuery, stemCache);
@@ -2177,8 +2228,9 @@ function search(dir, query, opts = 40) {
   let totalCorpusTokens = 0;
   const candidates = [];
   let filesRead = 0;
+  let totalBytesRead = 0;
 
-  for (let fileOrder = 0; fileOrder < relFiles.length && filesRead < MAX_SEARCH_FILES; fileOrder++) {
+  for (let fileOrder = 0; fileOrder < relFiles.length && filesRead < MAX_SEARCH_FILES && totalBytesRead < MAX_SEARCH_TOTAL_BYTES && totalCorpusLines < MAX_SEARCH_LINES; fileOrder++) {
     const rel = relFiles[fileOrder];
     // Skip copies of the handoff, which would repeat every hit many times, and
     // drop files, so a query passed through one does not find itself.
@@ -2194,40 +2246,64 @@ function search(dir, query, opts = 40) {
         continue;
       }
     }
+    if (totalBytesRead + timing.sizeBytes > MAX_SEARCH_TOTAL_BYTES) continue;
     let content;
     try { content = readPlain(fullPath, MAX_SEARCH_FILE_BYTES); } catch (e) { if (e && e.code === 'ERR_ACCESS_DENIED') throw e; continue; }
+    const actualBytes = Buffer.byteLength(content, 'utf8');
+    if (totalBytesRead + actualBytes > MAX_SEARCH_TOTAL_BYTES) continue;
     filesRead++;
+    totalBytesRead += actualBytes;
 
-    const lines = content.split(/\r?\n/);
+    const lines = stripBom(content).split(/\r?\n/);
     let fileNonEmpty = 0;
     let fileTokens = 0;
     const fileHits = [];
-    let inFrontmatter = lines[0] === '---';
+    const fmEnd = lines[0] === '---' ? lines.indexOf('---', 1) : -1;
     let fence = null;
     let section = '';
     let secTokens = [];
 
-    for (let i = 0; i < lines.length; i++) {
+    for (let i = 0; i < lines.length && totalCorpusLines < MAX_SEARCH_LINES; i++) {
       const l = lines[i];
-      if (i > 0 && inFrontmatter) {
-        if (l === '---') inFrontmatter = false;
-      } else if (!inFrontmatter) {
-        const fm = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(l);
+      const lScan = l.length <= MAX_SEARCH_LINE_SCAN ? l : l.slice(0, MAX_SEARCH_LINE_SCAN);
+      if (!(fmEnd > 0 && i <= fmEnd)) {
+        let sp = 0;
+        while (sp < 3 && sp < lScan.length && lScan.charCodeAt(sp) === 0x20) sp++;
+        const fc = lScan.charCodeAt(sp);
+        let fLen = 0;
+        if (fc === 0x60 || fc === 0x7e) {
+          while (sp + fLen < lScan.length && lScan.charCodeAt(sp + fLen) === fc) fLen++;
+        }
         if (fence) {
-          if (fm && fm[1][0] === fence[0] && fm[1].length >= fence.length && fm[2].trim() === '') fence = null;
-        } else if (fm && !(fm[1][0] === '`' && fm[2].includes('`'))) {
-          fence = fm[1];
+          if (fLen >= fence.length && fc === fence.charCodeAt(0) && lScan.slice(sp + fLen).trim() === '') {
+            fence = null;
+          }
+        } else if (fLen >= 3) {
+          const info = lScan.slice(sp + fLen);
+          if (fc !== 0x60 || !info.includes('`')) fence = lScan.slice(sp, sp + fLen);
         } else {
-          const hm = /^#{1,6}\s+(.+)$/.exec(l);
-          if (hm) {
-            section = oneLine(hm[1].replace(/\s+#+\s*$/, ''), 120);
-            secTokens = extractSearchTokens(section, stemCache);
+          let hLen = 0;
+          while (hLen < 7 && sp + hLen < lScan.length && lScan.charCodeAt(sp + hLen) === 0x23) hLen++;
+          if (hLen >= 1 && hLen <= 6) {
+            const afterH = lScan.charCodeAt(sp + hLen);
+            if (sp + hLen === lScan.length || afterH === 0x20 || afterH === 0x09) {
+              let hText = lScan.slice(sp + hLen + 1).trim();
+              let endH = hText.length;
+              while (endH > 0 && hText.charCodeAt(endH - 1) === 0x23) endH--;
+              if (endH === 0) {
+                hText = '';
+              } else if (endH < hText.length && (hText.charCodeAt(endH - 1) === 0x20 || hText.charCodeAt(endH - 1) === 0x09)) {
+                hText = hText.slice(0, endH).trimEnd();
+              }
+              section = oneLine(hText, 120);
+              secTokens = section ? extractSearchTokens(section, stemCache) : [];
+            }
           }
         }
       }
 
       if (!l.trim()) continue;
-      const lineTokens = extractSearchTokens(l, stemCache);
+      const lineTokens = extractSearchTokens(lScan, stemCache);
       fileNonEmpty++;
       fileTokens += lineTokens.length;
       totalCorpusLines++;
@@ -2235,7 +2311,7 @@ function search(dir, query, opts = 40) {
 
       let matchedOnLine = 0;
       let matchedActive = 0;
-      const termStats = qTokens.length ? new Map() : null;
+      let termStats = null;
 
       for (let k = 0; k < qTokens.length; k++) {
         const qt = qTokens[k];
@@ -2252,20 +2328,27 @@ function search(dir, query, opts = 40) {
           else if (smWeight > 0) matchedActive++;
         }
         if (lm.count > 0 || smWeight > 0) {
+          if (!termStats) termStats = new Map();
           termStats.set(qt.raw, lm.count > 0 ? { tf: lm.count, w: lm.weight } : { tf: 1, w: smWeight });
         }
       }
 
-      const lineScanLower = (l.length <= MAX_SEARCH_LINE_SCAN ? l : l.slice(0, MAX_SEARCH_LINE_SCAN)).toLowerCase();
-      const isLiteral = qLit.length > 0 && lineScanLower.includes(qLit);
-      const passesTokens = activeTokens.length > 0 ? (matchedOnLine >= 1 && matchedActive >= minActive) : isLiteral;
-      if (!passesTokens) continue;
+      let isLiteral = false;
+      if (activeTokens.length > 0) {
+        if (matchedOnLine < 1 || matchedActive < minActive) continue;
+        isLiteral = qLit.length > 0 && collapseSearchWs(lScan, MAX_SEARCH_LINE_SCAN).toLowerCase().includes(qLit);
+      } else {
+        isLiteral = qLit.length > 0 && collapseSearchWs(lScan, MAX_SEARCH_LINE_SCAN).toLowerCase().includes(qLit);
+        if (!isLiteral) continue;
+      }
 
+      const rawCap = MAX_SEARCH_LINE_SCAN + 256;
       fileHits.push({
         file: rel,
         line: i + 1,
         section,
-        rawLine: l,
+        rawLine: l.length <= rawCap ? l : l.slice(0, rawCap),
+        rawTruncated: l.length > rawCap,
         isLiteral,
         allActiveOnLine: activeTokens.length >= 2 && matchedOnLine === activeTokens.length,
         termStats,
@@ -2316,7 +2399,8 @@ function search(dir, query, opts = 40) {
       line: h.line,
       section: h.section,
       score,
-      text: searchSnippet(h.rawLine, qLit, activeTokens.length ? activeTokens : qTokens, stemCache),
+      rawLine: h.rawLine,
+      rawTruncated: h.rawTruncated,
       fileOrder: h.fileOrder,
     };
   });
@@ -2327,7 +2411,14 @@ function search(dir, query, opts = 40) {
     return a.line - b2.line;
   });
 
-  return scored.slice(0, limit).map(({ file, line, section, score, text }) => ({ file, line, section, score, text }));
+  const matchTerms = activeTokens.length ? activeTokens : qTokens;
+  return scored.slice(0, limit).map(h => ({
+    file: h.file,
+    line: h.line,
+    section: h.section,
+    score: h.score,
+    text: searchSnippet(h.rawLine, h.rawTruncated, qLit, matchTerms, stemCache),
+  }));
 }
 
 // ---------- measurement and pruning ----------

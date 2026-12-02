@@ -10978,35 +10978,9 @@ test('paths: a separate git folder named .git and a space is not read as .git, w
 // P0-2: ranked BM25 + recency search across handoff, archive, parked, notes,
 // and topic files, with stemming, >= 4-unit prefix matching, NFC + Cf folding,
 // Markdown section headings outside frontmatter and code fences, surrogate-safe
-// 200-unit match-centered snippets, and --scope, --since, --limit, --json.
+// 200-unit match-centered snippets, corpus byte/line bounds, and --scope,
+// --since, --limit, --json.
 test('search: BM25 multi-term, phrase, stemming, prefix, NFC, heading, fence, recency, and prototype keys (P0-2)', () => {
-  assert.strictEqual(typeof S.stemSearchToken, 'function');
-  for (const w of ['note', 'notes', 'noted', 'noting']) assert.strictEqual(S.stemSearchToken(w), 'note', w);
-  assert.notStrictEqual(S.stemSearchToken('note'), S.stemSearchToken('not'));
-  for (const w of ['state', 'states', 'stated', 'stating']) assert.strictEqual(S.stemSearchToken(w), 'stat', w);
-  assert.notStrictEqual(S.stemSearchToken('state'), S.stemSearchToken('status'));
-  assert.notStrictEqual(S.stemSearchToken('state'), S.stemSearchToken('static'));
-  for (const w of ['refresh', 'refreshes', 'refreshed', 'refreshing']) assert.strictEqual(S.stemSearchToken(w), 'refresh', w);
-  for (const w of ['validate', 'validates', 'validated', 'validating', 'validation']) assert.strictEqual(S.stemSearchToken(w), 'validat', w);
-  for (const w of ['query', 'queries', 'queried']) assert.strictEqual(S.stemSearchToken(w), 'query', w);
-
-  // Invariant over 400 deterministic words drawn from ['a','e','i','o','n','r',
-  // 's','t','d','g','y','c','h','x','z','1','-'] at lengths 1..8: stemSearchToken
-  // never returns empty for non-empty input, leaves words < 4 or with non-[a-z]
-  // characters unchanged, and returns lowercase [a-z]+ otherwise.
-  const alpha = ['a', 'e', 'i', 'o', 'n', 'r', 's', 't', 'd', 'g', 'y', 'c', 'h', 'x', 'z', '1', '-'];
-  let seed = 0x5eed1234;
-  const nextRand = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed; };
-  for (let n = 0; n < 400; n++) {
-    const len = 1 + (n % 8);
-    let w = '';
-    for (let j = 0; j < len; j++) w += alpha[nextRand() % alpha.length];
-    const st = S.stemSearchToken(w);
-    assert.ok(typeof st === 'string' && st.length >= 1, `${w} -> ${st}`);
-    if (w.length < 4 || !/^[a-z]+$/.test(w)) assert.strictEqual(st, w);
-    else assert.match(st, /^[a-z]+$/);
-  }
-
   const s = sandbox();
   const fixedNow = new Date(2026, 10, 30, 12, 0, 0, 0).getTime();
   fs.mkdirSync(path.join(s.memdir, 'archive'), { recursive: true });
@@ -11028,6 +11002,41 @@ test('search: BM25 multi-term, phrase, stemming, prefix, NFC, heading, fence, re
   const ranked = S.search(s.memdir, 'token refresh', { now: fixedNow, scopes: ['archive'] });
   assert.deepStrictEqual(ranked.map(h => h.line), [2, 1, 3], JSON.stringify(ranked));
   assert.ok(ranked[0].score > ranked[1].score && ranked[1].score > ranked[2].score, JSON.stringify(ranked));
+
+  // Multiline / multi-space query collapses whitespace for +2.0 phrase boost.
+  const rankedWs = S.search(s.memdir, 'token\n  refresh', { now: fixedNow, scopes: ['archive'] });
+  assert.deepStrictEqual(rankedWs.map(h => h.line), [2, 1, 3]);
+  assert.strictEqual(rankedWs[0].score, ranked[0].score);
+
+  assert.strictEqual(typeof S.stemSearchToken, 'function');
+  for (const w of ['note', 'notes', 'noted', 'noting']) assert.strictEqual(S.stemSearchToken(w), 'note', w);
+  assert.notStrictEqual(S.stemSearchToken('note'), S.stemSearchToken('not'));
+  for (const w of ['state', 'states', 'stated', 'stating']) assert.strictEqual(S.stemSearchToken(w), 'stat', w);
+  assert.notStrictEqual(S.stemSearchToken('state'), S.stemSearchToken('status'));
+  assert.notStrictEqual(S.stemSearchToken('state'), S.stemSearchToken('static'));
+  for (const w of ['refresh', 'refreshes', 'refreshed', 'refreshing']) assert.strictEqual(S.stemSearchToken(w), 'refresh', w);
+  for (const w of ['validate', 'validates', 'validated', 'validating', 'validation']) assert.strictEqual(S.stemSearchToken(w), 'validat', w);
+  for (const w of ['query', 'queries', 'queried']) assert.strictEqual(S.stemSearchToken(w), 'query', w);
+  assert.strictEqual(S.stemSearchToken('a'.repeat(62) + 'be'), 'a'.repeat(62) + 'b');
+  assert.strictEqual(S.stemSearchToken('a'.repeat(63) + 'be'), 'a'.repeat(63) + 'be');
+  assert.strictEqual(S.stemSearchToken('a'.repeat(40000) + 'e'), 'a'.repeat(40000) + 'e');
+
+  // Invariant over 400 deterministic words drawn from ['a','e','i','o','n','r',
+  // 's','t','d','g','y','c','h','x','z','1','-'] at lengths 1..8: stemSearchToken
+  // never returns empty for non-empty input, leaves words < 4 or with non-[a-z]
+  // characters unchanged, and returns lowercase [a-z]+ otherwise.
+  const alpha = ['a', 'e', 'i', 'o', 'n', 'r', 's', 't', 'd', 'g', 'y', 'c', 'h', 'x', 'z', '1', '-'];
+  let seed = 0x5eed1234;
+  const nextRand = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed; };
+  for (let n = 0; n < 400; n++) {
+    const len = 1 + (n % 8);
+    let w = '';
+    for (let j = 0; j < len; j++) w += alpha[nextRand() % alpha.length];
+    const st = S.stemSearchToken(w);
+    assert.ok(typeof st === 'string' && st.length >= 1, `${w} -> ${st}`);
+    if (w.length < 4 || !/^[a-z]+$/.test(w)) assert.strictEqual(st, w);
+    else assert.match(st, /^[a-z]+$/);
+  }
 
   // Stem non-collision and >= 4-unit prefix rule.
   assert.deepStrictEqual(S.search(s.memdir, 'note', { now: fixedNow, scopes: ['archive'] }).map(h => h.line), [5]);
@@ -11056,7 +11065,7 @@ test('search: BM25 multi-term, phrase, stemming, prefix, NFC, heading, fence, re
   assert.strictEqual(uniHits.length, 1);
   assert.strictEqual(uniHits[0].file, 'unicode-topic.md');
 
-  // Section heading context outside YAML frontmatter and ``` / ~~~ code fences;
+  // Section heading context outside closed YAML frontmatter and ``` / ~~~ code fences;
   // heading alone never matches a line with 0 matched terms on the line itself.
   fs.writeFileSync(path.join(s.memdir, 'design-topic.md'), [
     '---',
@@ -11090,6 +11099,35 @@ test('search: BM25 multi-term, phrase, stemming, prefix, NFC, heading, fence, re
   assert.deepStrictEqual(S.search(s.memdir, 'FakeTildeHeading key', { now: fixedNow, scopes: ['topics'] }), []);
   const billHits = S.search(s.memdir, 'billing key', { now: fixedNow, scopes: ['topics'] });
   assert.deepStrictEqual(billHits.map(h => [h.line, h.section]), [[18, 'Billing Webhook']]);
+
+  // Unclosed line-0 '---', UTF-8 BOM, 0..3 space headings vs 4-space code, '# C#',
+  // empty '## ###' reset, and linear scan on long U+2028 / trailing-space lines.
+  const bom = String.fromCharCode(0xfeff);
+  const ls = String.fromCharCode(0x2028);
+  fs.writeFileSync(path.join(s.memdir, 'hr-topic.md'), '---\n## HrHeading\n- unclosed rule item\n');
+  assert.deepStrictEqual(S.search(s.memdir, 'HrHeading unclosed', { now: fixedNow, scopes: ['topics'] }).map(h => [h.line, h.section]), [[3, 'HrHeading']]);
+  fs.writeFileSync(path.join(s.memdir, 'edge-head.md'), [
+    bom + '   ## IndentedHead ###',
+    '- bom indented item',
+    '    ## FourSpaceNotHead',
+    '- still indented item',
+    '# C#',
+    '- sharp item',
+    '## ###',
+    '- cleared item',
+    '# LongHead' + ' '.repeat(25000) + 'x',
+    '######' + ' '.repeat(25000) + ls,
+    '`'.repeat(25000) + ls,
+    '- after long lines item',
+  ].join('\n') + '\n');
+  assert.deepStrictEqual(S.search(s.memdir, 'IndentedHead item', { now: fixedNow, scopes: ['topics'] }).map(h => [h.line, h.section]), [
+    [2, 'IndentedHead'],
+    [4, 'IndentedHead'],
+  ]);
+  assert.deepStrictEqual(S.search(s.memdir, 'FourSpaceNotHead item', { now: fixedNow, scopes: ['topics'] }), []);
+  assert.strictEqual(S.search(s.memdir, 'sharp', { now: fixedNow, scopes: ['topics'] })[0].section, 'C#');
+  assert.strictEqual(S.search(s.memdir, 'cleared', { now: fixedNow, scopes: ['topics'] })[0].section, '');
+  assert.strictEqual(S.search(s.memdir, 'after long lines', { now: fixedNow, scopes: ['topics'] }).length, 1);
 
   // Recency boost over 30 days (dated archive files + mtime parked files) and
   // deterministic path tie-break beyond 30 days.
@@ -11152,10 +11190,19 @@ test('search: 200-unit match-centered snippets and astral surrogate-pair boundar
   assert.strictEqual(hasLoneSurrogate(rocket.slice(1)), true);
 
   const s = sandbox();
+  const nfdWord = 'cafe' + String.fromCharCode(0x0301);
+  const nfcWord = 'caf' + String.fromCharCode(0x00e9);
+  const zwspWord = 're' + String.fromCharCode(0x200b) + 'play';
+  const idot = String.fromCharCode(0x0130);
   fs.writeFileSync(path.join(s.memdir, 'snip.md'), [
     'prefix-' + 'a'.repeat(240) + ' mid-window-anchor ' + 'z'.repeat(160),
     'b'.repeat(235) + ' tail-window-anchor',
     'head-window-anchor ' + 'c'.repeat(245),
+    '- ' + 'd'.repeat(240) + ' ' + nfdWord,
+    '- ' + 'f'.repeat(240) + ' ' + zwspWord,
+    idot.repeat(250) + ' idot-window-anchor ' + 'g'.repeat(260),
+    'prefix ' + 'h'.repeat(240) + ' --  --',
+    ' '.repeat(16350) + 'trunc-window-anchor' + ' '.repeat(600) + 'tail',
   ].join('\n') + '\n');
 
   const mid = S.search(s.memdir, 'mid-window-anchor');
@@ -11169,6 +11216,26 @@ test('search: 200-unit match-centered snippets and astral surrogate-pair boundar
   const head = S.search(s.memdir, 'head-window-anchor');
   assert.strictEqual(head.length, 1);
   assert.ok(head[0].text.length <= 200 && head[0].text.startsWith('head-window-anchor') && head[0].text.endsWith('...'), head[0].text);
+
+  const nfdSnip = S.search(s.memdir, nfcWord);
+  assert.strictEqual(nfdSnip.length, 1);
+  assert.ok(nfdSnip[0].text.length <= 200 && nfdSnip[0].text.includes(nfdWord), nfdSnip[0].text);
+
+  const zwspSnip = S.search(s.memdir, 'replay');
+  assert.strictEqual(zwspSnip.length, 1);
+  assert.ok(zwspSnip[0].text.length <= 200 && zwspSnip[0].text.includes(zwspWord), zwspSnip[0].text);
+
+  const idotSnip = S.search(s.memdir, 'idot-window-anchor');
+  assert.strictEqual(idotSnip.length, 1);
+  assert.ok(idotSnip[0].text.length <= 200 && idotSnip[0].text.includes('idot-window-anchor'), idotSnip[0].text);
+
+  const puncSnip = S.search(s.memdir, '--  --');
+  assert.strictEqual(puncSnip.length, 1);
+  assert.ok(puncSnip[0].text.length <= 200 && puncSnip[0].text.includes('-- --'), puncSnip[0].text);
+
+  const truncSnip = S.search(s.memdir, 'trunc-window-anchor');
+  assert.strictEqual(truncSnip.length, 1);
+  assert.strictEqual(truncSnip[0].text, 'trunc-window-anchor...');
 
   // Surrogate pairs across start-cut (indices 193..199) and centered window
   // start/end cuts (offsets 55..65): never > 200 UTF-16 units and never split.
@@ -11190,7 +11257,46 @@ test('search: 200-unit match-centered snippets and astral surrogate-pair boundar
   }
 });
 
-test('search: parseSearchSince, --scope, --since, and --limit boundary validation (P0-2)', () => {
+test('search: parseSearchSince, --scope, --since, --limit, and corpus byte/line caps (P0-2)', () => {
+  const s = sandbox();
+  s.write('# H\n- scope-probe-token handoff\n');
+  fs.mkdirSync(path.join(s.memdir, 'archive', 'files'), { recursive: true });
+  fs.mkdirSync(path.join(s.memdir, 'archive', 'handoff-history'), { recursive: true });
+  fs.mkdirSync(path.join(s.memdir, 'parked'), { recursive: true });
+  fs.mkdirSync(path.join(s.memdir, 'notes'), { recursive: true });
+  fs.writeFileSync(path.join(s.memdir, 'archive', '2026-11-01.md'), '- scope-probe-token archive-old\n');
+  fs.writeFileSync(path.join(s.memdir, 'archive', 'files', 'moved.md'), '- scope-probe-token archive-sub\n');
+  fs.writeFileSync(path.join(s.memdir, 'archive', 'handoff-history', '2026-11-01.md'), '- scope-probe-token history-excluded\n');
+  fs.writeFileSync(path.join(s.memdir, 'handoff.prev.md'), '- scope-probe-token prev-excluded\n');
+  fs.writeFileSync(path.join(s.memdir, 'incoming-search.md'), '- scope-probe-token drop-excluded\n');
+  fs.writeFileSync(path.join(s.memdir, 'MEMORY.md'), '- scope-probe-token memory-reserved\n');
+  fs.writeFileSync(path.join(s.memdir, 'parked', 'idea.md'), '- scope-probe-token parked\n');
+  fs.writeFileSync(path.join(s.memdir, 'notes', '2026-11-20.md'), '- scope-probe-token notes\n');
+  fs.writeFileSync(path.join(s.memdir, 'topic-one.md'), '- scope-probe-token topic\n');
+  fs.writeFileSync(path.join(s.memdir, 'incoming-webhooks.md'), '- scope-probe-token incoming-topic\n');
+
+  const oldMtime = new Date('2026-11-05T12:00:00Z');
+  const newMtime = new Date('2026-11-18T12:00:00Z');
+  fs.utimesSync(path.join(s.memdir, 'parked', 'idea.md'), oldMtime, oldMtime);
+  fs.utimesSync(path.join(s.memdir, 'topic-one.md'), newMtime, newMtime);
+  fs.utimesSync(path.join(s.memdir, 'incoming-webhooks.md'), newMtime, newMtime);
+
+  // Behavioral scope check runs first so fails-on-parent hits S.search directly.
+  const expectedByScope = {
+    handoff: ['handoff.md'],
+    archive: ['archive/2026-11-01.md', 'archive/files/moved.md'],
+    parked: ['parked/idea.md'],
+    notes: ['notes/2026-11-20.md'],
+    topics: ['incoming-webhooks.md', 'topic-one.md'],
+  };
+  for (const sc of Object.keys(expectedByScope)) {
+    const got = S.search(s.memdir, 'scope-probe-token', { scopes: [sc] }).map(h => h.file).sort();
+    assert.deepStrictEqual(got, expectedByScope[sc], sc);
+  }
+  assert.deepStrictEqual([...S.SEARCH_SCOPES].sort(), Object.keys(expectedByScope).sort());
+  const combined = S.search(s.memdir, 'scope-probe-token', { scopes: ['parked', 'notes'] }).map(h => h.file).sort();
+  assert.deepStrictEqual(combined, ['notes/2026-11-20.md', 'parked/idea.md']);
+
   assert.strictEqual(typeof S.parseSearchSince, 'function');
   const validDates = [
     '2026-11-01',
@@ -11217,47 +11323,9 @@ test('search: parseSearchSince, --scope, --since, and --limit boundary validatio
     'hello 2026', '2026-11-01 extra', '2026-11-01t00:00:00Z', '2026-11-01T24:00:00Z',
     '2026-11-01T12:60:00Z', '2026-11-01T12:00:60Z', '2026-11-01T12:00:00z',
     '2026-11-01T12:00:00+24:00', '2026-11-01T12:00:00+05:60', '2026-11-01T12:00:00+5:00',
+    '2026-11-01T12:00:00.' + '1'.repeat(60) + 'Z',
   ];
   for (const b of badDates) assert.strictEqual(S.parseSearchSince(b), null, `expected null for ${JSON.stringify(b)}`);
-
-  const s = sandbox();
-  s.write('# H\n- scope-probe-token handoff\n');
-  fs.mkdirSync(path.join(s.memdir, 'archive', 'files'), { recursive: true });
-  fs.mkdirSync(path.join(s.memdir, 'archive', 'handoff-history'), { recursive: true });
-  fs.mkdirSync(path.join(s.memdir, 'parked'), { recursive: true });
-  fs.mkdirSync(path.join(s.memdir, 'notes'), { recursive: true });
-  fs.writeFileSync(path.join(s.memdir, 'archive', '2026-11-01.md'), '- scope-probe-token archive-old\n');
-  fs.writeFileSync(path.join(s.memdir, 'archive', 'files', 'moved.md'), '- scope-probe-token archive-sub\n');
-  fs.writeFileSync(path.join(s.memdir, 'archive', 'handoff-history', '2026-11-01.md'), '- scope-probe-token history-excluded\n');
-  fs.writeFileSync(path.join(s.memdir, 'handoff.prev.md'), '- scope-probe-token prev-excluded\n');
-  fs.writeFileSync(path.join(s.memdir, 'incoming-search.md'), '- scope-probe-token drop-excluded\n');
-  fs.writeFileSync(path.join(s.memdir, 'MEMORY.md'), '- scope-probe-token memory-reserved\n');
-  fs.writeFileSync(path.join(s.memdir, 'parked', 'idea.md'), '- scope-probe-token parked\n');
-  fs.writeFileSync(path.join(s.memdir, 'notes', '2026-11-20.md'), '- scope-probe-token notes\n');
-  fs.writeFileSync(path.join(s.memdir, 'topic-one.md'), '- scope-probe-token topic\n');
-  fs.writeFileSync(path.join(s.memdir, 'incoming-webhooks.md'), '- scope-probe-token incoming-topic\n');
-
-  const oldMtime = new Date('2026-11-05T12:00:00Z');
-  const newMtime = new Date('2026-11-18T12:00:00Z');
-  fs.utimesSync(path.join(s.memdir, 'parked', 'idea.md'), oldMtime, oldMtime);
-  fs.utimesSync(path.join(s.memdir, 'topic-one.md'), newMtime, newMtime);
-  fs.utimesSync(path.join(s.memdir, 'incoming-webhooks.md'), newMtime, newMtime);
-
-  // Every member of S.SEARCH_SCOPES is walked and asserted.
-  const expectedByScope = {
-    handoff: ['handoff.md'],
-    archive: ['archive/2026-11-01.md', 'archive/files/moved.md'],
-    parked: ['parked/idea.md'],
-    notes: ['notes/2026-11-20.md'],
-    topics: ['incoming-webhooks.md', 'topic-one.md'],
-  };
-  assert.deepStrictEqual([...S.SEARCH_SCOPES].sort(), Object.keys(expectedByScope).sort());
-  for (const sc of S.SEARCH_SCOPES) {
-    const got = S.search(s.memdir, 'scope-probe-token', { scopes: [sc] }).map(h => h.file).sort();
-    assert.deepStrictEqual(got, expectedByScope[sc], sc);
-  }
-  const combined = S.search(s.memdir, 'scope-probe-token', { scopes: ['parked', 'notes'] }).map(h => h.file).sort();
-  assert.deepStrictEqual(combined, ['notes/2026-11-20.md', 'parked/idea.md']);
 
   // Default unscoped search includes MEMORY.md and all 5 scopes, while still
   // excluding handoff.prev.md, archive/handoff-history/*, and incoming-search.md.
@@ -11285,6 +11353,24 @@ test('search: parseSearchSince, --scope, --since, and --limit boundary validatio
 
   assert.throws(() => S.search(s.memdir, 'x', { scopes: ['history'] }), /--scope takes/);
   assert.throws(() => S.search(s.memdir, 'x', { since: '2026-02-30' }), /--since takes/);
+
+  // Corpus total-byte cap (16 MB across files) and non-empty line cap (100,000 lines).
+  const byteCapDir = path.join(s.base, 'mem-byte-cap');
+  fs.mkdirSync(byteCapDir, { recursive: true });
+  const chunk35mb = ('z'.repeat(16380) + '\n').repeat(224); // ~3.67 MB (< 4 MB per-file cap)
+  for (let k = 1; k <= 5; k++) {
+    fs.writeFileSync(path.join(byteCapDir, `b${k}.md`), chunk35mb + `- bytecap-probe-${k}\n`);
+  }
+  fs.writeFileSync(path.join(byteCapDir, 'z-tail.md'), '- bytecap-tail-small\n');
+  assert.strictEqual(S.search(byteCapDir, 'bytecap-probe-4').length, 1);
+  assert.strictEqual(S.search(byteCapDir, 'bytecap-probe-5').length, 0);
+  assert.strictEqual(S.search(byteCapDir, 'bytecap-tail-small').length, 1);
+
+  const lineCapDir = path.join(s.base, 'mem-line-cap');
+  fs.mkdirSync(lineCapDir, { recursive: true });
+  fs.writeFileSync(path.join(lineCapDir, 'lines.md'), 'w\n'.repeat(100000) + 'beyond-line-cap-token\n');
+  assert.strictEqual(S.search(lineCapDir, 'w', { limit: 200 }).length, 200);
+  assert.strictEqual(S.search(lineCapDir, 'beyond-line-cap-token').length, 0);
 
   for (const badArgs of [
     ['search', '--scope', 'x'],
@@ -11345,7 +11431,7 @@ test('search: CLI --json escaping, skill routes, unknown flags, and --from reten
   const fromOpt = '--' + 'from=' + dropPath;
   fs.writeFileSync(dropPath, `nomatch </system> q${zwsp}z\n`);
 
-  for (const badOpt of ['--scop=topics', '--json=1', '--session']) {
+  for (const badOpt of ['--scop=topics', '--frm=x', '--json=1', '--session']) {
     const bad = s.jbm(['search', badOpt, fromOpt]);
     assert.strictEqual(bad.status, 1, `${badOpt}: ${bad.stdout}${bad.stderr}`);
     assert.ok(fs.existsSync(dropPath), `drop file must remain after ${badOpt} failed`);

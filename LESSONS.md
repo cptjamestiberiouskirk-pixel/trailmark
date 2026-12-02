@@ -14,6 +14,20 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
+## 2026-12-02: Adding --from to memory.js's unknown-flag message broke RS-S-codexfolder's 10-line pin, and new test cases missed sandbox().base and the 16,384-unit scan end
+
+- What went wrong: Round 2 `--only` run `20261202-005613-41966` failed in 3 places: (1) adding `--from` to `memory.js`'s `unknown search option` string increased the `--from`/`incoming-` line count across `memory.js`, `trailmark.js`, and `lib/store.js` from `10` to `11`, failing `RS-S-codexfolder` (`codex.test.js:628` and `hardening.test.js:1127`); (2) `' '.repeat(16370) + 'trunc-window-anchor'` (`16,370 + 19 = 16,389 > 16,384`) cut `'anchor'` at `MAX_SEARCH_LINE_SCAN`; and (3) `handoff-checks.test.js` wrote `s.dir` instead of `s.base`.
+- Why: Reviewer note 6 (`memory.js` omitting `--from` from the error text) was accepted without reading `codex.test.js:628` and `hardening.test.js:1127` (which pin all 10 script lines naming `--from` or `incoming-` so scripts never advise `--from` without a `dir` check), `sandbox()`'s return object at `handoff-checks.test.js:229` was not read before using `s.dir`, and `16370 + 19` was not checked against `16384`.
+- Rule going forward: never add `--from` or `incoming-` to a script message without reading `RS-S-codexfolder` in `codex.test.js` and `hardening.test.js` (and `trailmark.js` strips `--from=` before `memory.js` anyway); read helper return properties (`sandbox()` -> `{ base, memdir, ... }`) and check `offset + token.length <= MAX_SEARCH_LINE_SCAN` before running `--only`.
+- Status: open
+
+## 2026-12-02: Unanchored suffix regexes, unsliced fence/heading lines, unbounded file-times-byte product, and pre-NFC snippet token spans
+
+- What went wrong: Round 1 review on `575ae42` (`Security` `af09e6e4`, `Regression` `f4e15623`, `Docs` `6510c01b`) found: (1) quadratic `O(n^2)` backtracking in `hm[1].replace(/\s+#+\s*$/, '')`, `/^#{1,6}\s+(.+)$/` and `/^ {0,3}(`{3,}|~{3,})(.*)$/` (when `U+2028` / `U+2029` sat after spaces or fence chars on raw `<= 4 MB` lines before `MAX_SEARCH_LINE_SCAN`), and `/[aeiouy].*[^aeiouy]e$/` in `stemSearchToken`; (2) `MAX_SEARCH_FILES * MAX_SEARCH_FILE_BYTES` (`2,000 * 4 MB = 8 GB`) and uncapped candidate retention (`rawLine` up to `4 MB` and `searchSnippet` run before `.slice(0, limit)`) had no total-byte or total-line cap; (3) `searchSnippet` scanned with `/[\p{L}\p{N}]+/gu` (splitting NFD `\p{M}` and `\p{Cf}` spans) and used `scan.toLowerCase().indexOf(qLit)` directly (drifting on `U+0130`), while `lines[0] === '---'` without checking `lines.indexOf('---', 1) > 0` left `inFrontmatter = true` on a leading horizontal rule.
+- Why: Line-structure regexes were written with adjacent quantifiers (`\s+#+`, `[aeiouy].*`, `\s+(.+)$`) before slicing lines to `MAX_SEARCH_LINE_SCAN`, corpus limits were set per-file and by file count without bounding their byte/line product, and `searchSnippet` reused `SEARCH_TOKEN_RE` on unnormalized text.
+- Rule going forward: slice each line to its scan cap before any structure check and parse fences/headings with linear character loops or non-overlapping character classes (never `\s+#+`, `[aeiouy].*`, or `\s+(.+)$` across `U+2028`/`U+2029`); bound total bytes and total lines alongside file count and per-file bytes, formatting snippets only after slicing to `limit`; include `\p{M}` and `\p{Cf}` when locating pre-NFC token spans in raw text and map case-folded offsets back when `.toLowerCase().length !== scan.length`; and check `lines.indexOf('---', 1) > 0` before treating line 0 `---` as YAML frontmatter.
+- Status: open
+
 ## 2026-12-01: Prototype-key test put constructor on the matched line, overwriting Object.prototype.constructor in a plain-object mutant
 
 - What went wrong: In `mutate-p0-2.cjs` (`task-1583`, `20/22` caught), `M1_plain_object_termStats` survived because the prototype-key test put `constructor` in both the query and the matched document line (so `termStats.set('constructor', { tf: 1, w: 1 })` overwrote `Object.prototype.constructor` before `termStats.get('constructor')` read it), and `M18_scope_validation_off` in `memory.js` survived because `store.js` threw `Error: --scope takes ...` and `uncaughtException` exited 1 with a stack trace while the test checked `status === 1` only.
@@ -31,9 +45,9 @@ Format:
 ## 2026-12-01: Fixture line numbers shifted by +2 in an edit were adjusted by +3 by hand
 
 - What went wrong: Replacing one frontmatter line with two and inserting one preamble line in `design-topic.md` (`handoff-checks.test.js`) shifted later fixture lines by `+2` (`7, 11, 15, 6, 18`), and adjusting the expected line numbers by `+3` by hand (`8, 12, 16, 7, 19`) failed run `20261201-211811-314`.
-- Why: Expected 1-based line numbers were added up mentally instead of printed from the fixture array (`PLAYBOOK.md` "Writing" step 15).
+- Why: Expected 1-based line numbers were added up mentally instead of printed from the fixture array (`PLAYBOOK.md` "Writing code and docs" step 15).
 - Rule going forward: print 1-based line numbers from the fixture array in a script (or compute `lines.findIndex(...) + 1` in the test) whenever inserting or deleting fixture lines, never by mental arithmetic.
-- Status: promoted to PLAYBOOK
+- Status: open
 
 ## 2026-12-01: Literal substring fallback bypassed token and prefix boundaries on alphanumeric queries
 
