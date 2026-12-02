@@ -345,31 +345,61 @@ test('sign-ship.sh: signs with ~/.ssh/trailmark_ship_yk unless a key file is nam
     fs.mkdirSync(bin);
     fs.mkdirSync(path.join(tmp, 'home'));
     // Stand-ins for gh and ssh-keygen. Each gives text only it can give (a fixed head, a fixed
-    // signature), so a real gh or ssh-keygen answering in its place fails the first asserts.
+    // signature); the guard below checks they are the ones found before the script starts.
     const head = 'f00d'.repeat(10);
     fs.writeFileSync(path.join(bin, 'gh'), ['#!/bin/bash',
       `case "$*" in *headRefOid*) echo ${head} ;; *title*) echo 'stub title' ;; *) exit 3 ;; esac`, ''].join('\n'), { mode: 0o755 });
+    // printf, not echo: echo would take an argument -n as its own option and drop it.
     fs.writeFileSync(path.join(bin, 'ssh-keygen'), ['#!/bin/bash',
-      'for a; do echo "$a"; done > "$STUB_ARGS"',
+      `for a; do printf '%s' "$a"; echo; done > "$STUB_ARGS"`,
       'for a; do last=$a; done',
       'echo STUB-SIGNATURE-Q148 > "$last.sig"', ''].join('\n'), { mode: 0o755 });
-    const run = (...extra) => {
+    // A decoy folder that a BASH_ENV file puts first in PATH once bash has started, as Git for Windows'
+    // bin\bash.exe does with /usr/bin (Q148 round 1: the real ssh-keygen ran in place of the stand-in).
+    const decoy = path.join(tmp, 'decoy');
+    fs.mkdirSync(decoy);
+    for (const n of ['gh', 'ssh-keygen']) fs.writeFileSync(path.join(decoy, n), ['#!/bin/bash', `echo ${n} >> "$DECOY_RAN"`, 'exit 1', ''].join('\n'), { mode: 0o755 });
+    fs.writeFileSync(path.join(tmp, 'decoy-env.sh'), 'd=$DECOY_BIN; if command -v cygpath > /dev/null; then d=$(cygpath -u "$d"); fi; PATH="$d:$PATH"\n');
+    // The guard puts the stand-ins first again inside bash, and starts the script only when gh and
+    // ssh-keygen are the stand-ins, so no real one can run. The script runs without BASH_ENV.
+    const guard = [
+      'd=$STUB_BIN; if command -v cygpath > /dev/null; then d=$(cygpath -u "$d"); fi',
+      'PATH="$d:$PATH"; unset BASH_ENV ENV',
+      'if [ "$(command -v gh)" != "$d/gh" ] || [ "$(command -v ssh-keygen)" != "$d/ssh-keygen" ]; then',
+      '  echo "stand-ins not first: $(command -v gh) $(command -v ssh-keygen)" >&2; exit 97',
+      'fi',
+      'exec "$BASH" "$@"',
+    ].join('\n');
+    const ran = path.join(tmp, 'decoy-ran');
+    const run = (extra = [], { withDecoy = false } = {}) => {
       const args = path.join(tmp, 'args');
       fs.rmSync(args, { force: true });
-      const r = spawnSync('bash', [sh(path.join(__dirname, 'sign-ship.sh')), '7', head, ...extra], { cwd: tmp, encoding: 'utf8', timeout: 60000,
-        env: { ...process.env, HOME: sh(path.join(tmp, 'home')), PATH: sh(bin) + path.delimiter + process.env.PATH, STUB_ARGS: sh(args) } });
+      fs.rmSync(ran, { force: true });
+      // No token reaches the run, and gh's config is in the temp folder.
+      const env = { ...process.env, HOME: sh(path.join(tmp, 'home')), PATH: sh(bin) + path.delimiter + process.env.PATH,
+        STUB_BIN: sh(bin), STUB_ARGS: sh(args), GH_CONFIG_DIR: sh(path.join(tmp, 'gh-config')) };
+      for (const k of ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN', 'BASH_ENV', 'ENV']) delete env[k];
+      if (withDecoy) Object.assign(env, { BASH_ENV: sh(path.join(tmp, 'decoy-env.sh')), DECOY_BIN: sh(decoy), DECOY_RAN: sh(ran) });
+      const r = spawnSync('bash', ['-c', guard, 'sign-ship', sh(path.join(__dirname, 'sign-ship.sh')), '7', head, ...extra],
+        { cwd: tmp, encoding: 'utf8', timeout: 60000, env });
       const a = fs.existsSync(args) ? fs.readFileSync(args, 'utf8').split('\n') : [];
-      return { r, a, key: a[a.indexOf('-f') + 1] };
+      return { r, a, key: a[a.indexOf('-f') + 1], decoyRan: fs.existsSync(ran) ? fs.readFileSync(ran, 'utf8') : '' };
     };
+    // With a folder put ahead of the stand-ins after bash starts, the stand-ins still answer and the decoy never runs.
+    const ahead = run([], { withDecoy: true });
+    assert.equal(ahead.decoyRan, '', 'a program from the folder put first in PATH ran');
+    assert.equal(ahead.r.status, 0, ahead.r.stderr);
+    assert.match(ahead.key, /(^|\/)home\/\.ssh\/trailmark_ship_yk$/, `default key file: ${ahead.key}`);
     const byDefault = run();
     assert.match(byDefault.r.stderr, new RegExp(`sha=${head}`), `the stand-in gh answered: ${byDefault.r.stderr}`);
     assert.equal(byDefault.r.status, 0, byDefault.r.stderr);
     assert.match(byDefault.r.stdout, /STUB-SIGNATURE-Q148/, 'the stand-in ssh-keygen signed');
     assert.deepEqual(byDefault.a.slice(0, 2), ['-Y', 'sign']);
+    assert.deepEqual(byDefault.a.slice(4, 6), ['-n', 'trailmark-ship']);
     assert.match(byDefault.key, /(^|\/)home\/\.ssh\/trailmark_ship_yk$/, `default key file: ${byDefault.key}`);
     // A key file named as the third argument is used as given, a space in its name included.
     const named = sh(path.join(tmp, 'other key'));
-    const byName = run(named);
+    const byName = run([named]);
     assert.equal(byName.r.status, 0, byName.r.stderr);
     assert.equal(byName.key, named);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
