@@ -12,10 +12,10 @@
   "strictSkips": false,
   "high": [
     "^\\.github/",
-    "^\\.claude/",
+    "(^|/)\\.claude/",
     "^\\.(agents|claude-plugin)/",
     "(^|/)\\.mcp\\.json$",
-    "(^|/)(claude|agents)(\\.local)?\\.md$",
+    "(^|/)(claude|agents)(\\.(local|override))?\\.md$",
     "^review\\.md$",
     "(^|/)\\.gitattributes$",
     "(^|/)codeowners$",
@@ -57,7 +57,7 @@
     "^\\.github/",
     "^review\\.md$",
     "^playbook\\.md$",
-    "(^|/)(claude|agents)(\\.local)?\\.md$",
+    "(^|/)(claude|agents)(\\.(local|override))?\\.md$",
     "(^|/)\\.claude/"
   ],
   "docsLens": "^(?!dev/|claude\\.md$).*\\.md$",

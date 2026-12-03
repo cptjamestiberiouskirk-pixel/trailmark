@@ -488,6 +488,43 @@ test('tier: every file under a .claude/ folder at any depth, the verify skill in
   }
 });
 
+test('tier: a file under a .claude/ folder at any depth is high, a tier CLAUDE.md "Merging" bars sessions from auto-merging (Q179)', () => {
+  // A nested folder's skill can carry commands and pre-approve tools. At
+  // 396a957 the nested paths here were tier low (the dev/, docs/ and .md
+  // rules) and a/b/.CLAUDE/x medium (no list); the root ones were already
+  // high. CLAUDE.md "Merging" lets a session set auto-merge on a tier:low or
+  // tier:medium PR once its 9 jobs are listed and auto-review/gate reads
+  // success; never on tier:high. auto-review.yml sets the tier:* label from
+  // this classify().
+  for (const f of ['.claude/settings.json', '.Claude/Agents/x.md', 'dev/.claude/skills/x/SKILL.md', 'dev/.claude/rules/x.md',
+    'docs/.claude/settings.json', 'plugins/trailmark/.claude/rules/x.md', 'a/b/.CLAUDE/x']) {
+    assert.equal(t.fileTier(f, rules), 'high', f);
+    assert.equal(t.classify([file(f, '', { status: 'added' })], rules).tier, 'high', f);
+  }
+  // Neighbors keep their own tier. A bare `.claude` with no slash is left out:
+  // it is the deferred RS-G-bareroot, not a wanted result.
+  for (const f of ['.claudex/a.md', 'claude/a.md', 'Xclaude/a.md', 'docs/x.claude/a.md', 'docs/.claudex/a.md',
+    'docs/Xclaude/a.md', 'docs/.claude.md']) {
+    assert.notEqual(t.fileTier(f, rules), 'high', f);
+  }
+});
+
+test('tier: AGENTS.override.md and CLAUDE.override.md at any depth are high and select the security lens (Q179)', () => {
+  // Codex reads AGENTS.override.md in place of AGENTS.md. At a884344 it was
+  // tier low with no security lens, while AGENTS.md was high with it.
+  for (const f of ['AGENTS.override.md', 'agents.override.md', 'docs/AGENTS.override.md', 'plugins/x/Agents.Override.MD',
+    'CLAUDE.override.md', 'dev/claude.override.md']) {
+    assert.equal(t.fileTier(f, rules), 'high', f);
+    assert.equal(lensAlone(f), true, f);
+  }
+  // Neighbors stay out of both.
+  for (const f of ['AGENTS.overrides.md', 'AGENTS.override.mdx', 'AGENTS.override.md.bak', 'AGENTS.overrideXmd',
+    'AGENTSXoverride.md', 'docs/myagents.override.md']) {
+    assert.notEqual(t.fileTier(f, rules), 'high', f);
+    assert.equal(lensAlone(f), false, f);
+  }
+});
+
 test('tier: the dev/ scripts the workflows run, and every dev/ path a workflow names, select the security lens (Q157)', () => {
   // review-evals.yml runs dev/review-evals/run.js with the review token, and
   // release-draft.yml runs dev/release-draft.sh with a contents: write token.

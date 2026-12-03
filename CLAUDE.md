@@ -47,10 +47,24 @@ Every change gets a regression, security and double-check pass, scoped to the ch
 
 | Task | Model |
 |---|---|
-| Security of any file in a plugin copy's `scripts/` folder (launcher `scripts/trailmark.js`, `scripts/memory.js`, the `scripts/hook-*.js` scripts, every file under `scripts/lib/`: `gitbin.js`, `gitfacts.js`, `plainfile.js`, `store.js`, `contextwatch.js`, `agywatch.js`, `transcript.js`, `paths.js`, `hookio.js`, `pausewords.js`, `commands.js`, `health.js`, `host.js` and any added later, and any other file there, whatever its name), in its `bin/`, `hooks/`, `monitors/`, `skills/`, `commands/`, `workflows/` and `node_modules/` folders, its manifests (`plugin.json` at the copy's root or in a `.<host>-plugin/` folder), `hooks.json` (in `hooks/`, or at the Antigravity copy's root), the MCP and LSP files (`.mcp.json`, `mcp.json`, `mcp_config.json`, `.lsp.json`, and `.mcpb` or `.dxt` bundles), the npm dependency files (`package.json`, `package-lock.json`, `npm-shrinkwrap.json`, `bun.lock`) and any `SKILL.md`, at any depth under `plugins/` unless a folder named `tests` comes before them in the path; the marketplace files `.claude-plugin/marketplace.json` and `.agents/plugins/marketplace.json`; the gate's own files `dev/tier.js`, `dev/review-gate*.js`, `dev/risk-tiers.json`, `dev/ship-signers` and `dev/sign-ship.sh`; every file under `.github/` (`auto-review.yml` runs on `pull_request_target` with the review token, and `tests.yml` holds the jobs `main` requires) and the `dev/` scripts its workflows run (`dev/review-evals/` with the review token, `dev/release-draft.sh` and the `dev/release-check.sh` it runs, with a write token); and the rules reviewers and sessions follow: `REVIEW.md`, `PLAYBOOK.md`, every `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` and `AGENTS.local.md` at any depth (this file included), and every file under a `.claude/` folder at any depth (the `verify` skill runs before each commit) changes | Fable (Opus if Fable's safeguards stop it) |
+| Security of the files in "The security row" under this table | Fable (Opus if Fable's safeguards stop it) |
 | Regression and design judgment | Opus |
 | Docs accuracy, style and links | Sonnet |
 | Tests, checksums, zip | `dev/release-check.sh`, no model |
+
+The security row: a change to any of these files.
+
+- In each plugin copy, at any depth under `plugins/` unless a folder named `tests` comes before them in the path:
+  - every file in its `scripts/` folder, whatever its name: the launcher `scripts/trailmark.js`, `scripts/memory.js`, the `scripts/hook-*.js` scripts, and every file under `scripts/lib/` (`gitbin.js`, `gitfacts.js`, `plainfile.js`, `store.js`, `contextwatch.js`, `agywatch.js`, `transcript.js`, `paths.js`, `hookio.js`, `pausewords.js`, `commands.js`, `health.js`, `host.js` and any added later);
+  - its `bin/`, `hooks/`, `monitors/`, `skills/`, `commands/`, `workflows/` and `node_modules/` folders;
+  - its manifests (`plugin.json` at the copy's root or in a `.<host>-plugin/` folder) and `hooks.json` (in `hooks/`, or at the Antigravity copy's root);
+  - the MCP and LSP files (`.mcp.json`, `mcp.json`, `mcp_config.json`, `.lsp.json`, and `.mcpb` or `.dxt` bundles), the npm dependency files (`package.json`, `package-lock.json`, `npm-shrinkwrap.json`, `bun.lock`) and any `SKILL.md`.
+- The marketplace files `.claude-plugin/marketplace.json` and `.agents/plugins/marketplace.json`.
+- The gate's own files `dev/tier.js`, `dev/review-gate*.js`, `dev/risk-tiers.json`, `dev/ship-signers` and `dev/sign-ship.sh`.
+- Every file under `.github/` (`auto-review.yml` runs on `pull_request_target` with the review token, and `tests.yml` holds the jobs `main` requires), and the `dev/` scripts its workflows run: `dev/review-evals/` with the review token, and `dev/release-draft.sh` and the `dev/release-check.sh` it runs, with a write token.
+- The rules reviewers and sessions follow: `REVIEW.md`, `PLAYBOOK.md`, every `CLAUDE.md` and `AGENTS.md` at any depth, with or without `.local` or `.override` before `.md` (this file included), and every file under a `.claude/` folder at any depth (the `verify` skill runs before each commit).
+
+For every round:
 
 - A round runs only the rows its diff touches. The docs row joins when a shipped doc changed (anything outside `dev/` and this file).
 - A reviewer runs at its model's default effort. Set a level only when the user asks for one.
