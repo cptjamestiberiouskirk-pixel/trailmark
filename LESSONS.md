@@ -14,6 +14,13 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
+## 2026-12-02: A handoff rewrite through `trailmark.js handoff` lost the frontmatter's first line, and each round trip added a blank line
+
+- What went wrong: to shorten one handoff line, the Q179 session piped `trailmark.js handoff` through `tail -n +3`, meaning to drop only the version line. The second line is the frontmatter's opening `---`, so the text went in without it, and `write-handoff` saved a second frontmatter block (55 to 60 lines); the next write, from `tail -n +2`, fixed it. Later the same day each `handoff | tail -n +2` round trip added one blank line at the end: `handoff.prev.md` ended with 3 newlines and the next `handoff.md` with 4 (`od -c`).
+- Why: `handoff` prints one version line above the file, not two lines, and prints the file with `console.log` (`plugins/trailmark/scripts/memory.js:406`), which adds a newline after it. `write-handoff` adds a final newline only when one is missing and trims nothing (`plugins/trailmark/scripts/lib/store.js:1296-1297`). The blank lines count in the size `write-handoff` reports ("58 lines, 6062 chars" before the trim, "55 lines, 6059 chars" after), but not at session start, which trims the body before it measures or cuts it (`store.js:3017`).
+- Rule going forward: a script that rewrites the handoff drops only the `[trailmark] handoff version:` line (`tail -n +2`), trims trailing newlines to one, and checks that its text holds `name: handoff` exactly once before it writes. A possible fix for a later version: `write-handoff` trims trailing blank lines itself.
+- Status: open
+
 ## 2026-12-02: Gating search admission on token or prefix match dropped CJK and camelCase substring hits
 
 - What went wrong: PR #180's review gate round 1 on `0cdc034` (`PRRT_kwDOVXIzds6-sw_N` at `plugins/trailmark/scripts/lib/store.js:2344`) caught that dropping lines with `matchedOnLine < 1 || matchedActive < minActive` whenever `activeTokens.length > 0` lost hits inside unspaced `/[\p{L}\p{N}]+/gu` runs (such as Chinese `U+7F13 U+5B58` inside `U+4FEE..U+9898` and `'token'` inside `'refreshToken'`) that `47c31f3`'s `l.toLowerCase().includes(q)` returned, and gate note 2 caught two single-quoted strings in `dev/release-state.md`'s `RS-S-markdoneowner` repro.
