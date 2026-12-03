@@ -12,7 +12,7 @@ Every command here runs Trailmark from the path shown, `${CLAUDE_PLUGIN_ROOT}/sc
 | Need | Command |
 |---|---|
 | Current handoff | `node "${CLAUDE_PLUGIN_ROOT}/scripts/trailmark.js" handoff` |
-| Search everything (handoff, archive, parked, notes, topic files) | `search`, with the words passed as shown below the table |
+| Search memory (all files including `MEMORY.md` by default, ranked by BM25 and recency) | `search`, with the words passed as shown below the table; optional flags (placed right after `search`): `--scope=handoff` (`archive`, `parked`, `notes`, `topics`, comma-separated), `--since=<YYYY-MM-DD>` (or ISO timestamp), `--limit=<1..200>`, `--json` |
 | Parked ideas, archive files, daily notes, topic files | `node "${CLAUDE_PLUGIN_ROOT}/scripts/trailmark.js" list parked` (or `archive`, `notes`, `topics`) |
 | What loads every session and what it costs | `node "${CLAUDE_PLUGIN_ROOT}/scripts/trailmark.js" budget` |
 | Set up or not, handoff age | `node "${CLAUDE_PLUGIN_ROOT}/scripts/trailmark.js" status` |

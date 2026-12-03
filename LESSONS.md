@@ -14,12 +14,75 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
+## 2026-12-02: Gating search admission on token or prefix match dropped CJK and camelCase substring hits
+
+- What went wrong: PR #180's review gate round 1 on `0cdc034` (`PRRT_kwDOVXIzds6-sw_N` at `plugins/trailmark/scripts/lib/store.js:2344`) caught that dropping lines with `matchedOnLine < 1 || matchedActive < minActive` whenever `activeTokens.length > 0` lost hits inside unspaced `/[\p{L}\p{N}]+/gu` runs (such as Chinese `U+7F13 U+5B58` inside `U+4FEE..U+9898` and `'token'` inside `'refreshToken'`) that `47c31f3`'s `l.toLowerCase().includes(q)` returned, and gate note 2 caught two single-quoted strings in `dev/release-state.md`'s `RS-S-markdoneowner` repro.
+- Why: Token and `>= 4`-unit prefix boundaries were enforced at candidate admission instead of ranking (`BM25` + `+2.0` vs `+0.05` substring-only fallback), and `dev/release-state.md`'s full diff against `origin/main` was not read line-by-line outside the new section.
+- Rule going forward: when upgrading a substring search to ranked token search, let the whitespace-collapsed case-insensitive substring check (`isLiteral`) admit lines alongside token/stem/prefix matches so recall on unspaced scripts (CJK) and compound identifiers (`camelCase`) does not regress, using BM25 and boost tiers (`+2.0` token+literal vs `+0.05` substring-only, with `termStats` gated on `matchedOnLine >= 1`) to rank whole-word matches higher; and read every hunk of `git diff origin/main...HEAD -- dev/release-state.md` before pushing.
+- Status: open
+
+## 2026-12-02: Another worktree fetched origin/main mid-merge, and execFileSync threw ENOBUFS on 1.05 MB dev/release-state.md
+
+- What went wrong: While resolving `git merge --no-commit --no-ff origin/main` started at `5eed6af`, another worktree sharing `.git` fetched `origin/main` to `1a5b250` (PR #177), so `verify-merge-staging.cjs` comparing against `origin/main` first threw `ENOBUFS` on `1.05 MB` `dev/release-state.md` under `execFileSync`'s default `1 MiB` buffer and then caught 1 missing section (`Q148`).
+- Why: Linked worktrees share `refs/remotes/origin/main` in the common `.git` folder, and `dev/release-state.md` (`4,537+` lines) now exceeds Node's default `1,048,576`-byte `execFileSync` `maxBuffer`.
+- Rule going forward: pass `maxBuffer: 32 * 1024 * 1024` whenever calling `execFileSync('git', ...)` on `dev/release-state.md`, `LESSONS.md`, or branch diffs, and assert `git rev-parse MERGE_HEAD === git rev-parse origin/main` alongside the section-title union check before committing a merge.
+- Status: open
+
+## 2026-12-02: Raw UTF-16 cap slices split surrogate pairs before safeSlice, and continue after readPlain skipped charging expanded UTF-8 bytes
+
+- What went wrong: Round 2 review on `c1e3569` (`Security` `f14fb148`, `Regression` `b346129b`, `Docs` `69a8b7fe`) found: (1) `l.slice(0, rawCap)` (`16,640`), `collapseSearchWs` (`s.slice(0, max)`), and `oneLine(hText, 120)` cut at raw UTF-16 code-unit offsets without backing off a trailing high surrogate (`0xD800..0xDBFF`), leaving lone surrogates in `hit.text`, `hit.section`, and `16,384`-unit `qLit` / `lScan`, while `searchSnippet`'s `> 200`-unit tail branch omitted `'...'` when `rawTruncated` was true; (2) `if (totalBytesRead + actualBytes > MAX_SEARCH_TOTAL_BYTES) continue;` ran after `readPlain` and before `filesRead++` / `totalBytesRead += actualBytes`, so invalid UTF-8 files (`0x80` -> 3-byte `U+FFFD`) whose raw `st.size` fit within the remaining `16 MB` budget (`totalBytesRead + timing.sizeBytes <= MAX_SEARCH_TOTAL_BYTES`) while decoded `actualBytes` pushed `totalBytesRead + actualBytes` past `16 MB` were read and decoded without advancing either counter; and (3) `termStats` (`new Map()`) was allocated on every non-empty line under a matching section heading before `matchedOnLine < 1 || matchedActive < minActive` rejected the line.
+- Why: Surrogate backoff lived only inside `searchSnippet`'s final `safeSlice` instead of a shared `sliceCodeUnits` helper used at every code-unit cap, `readPlain` work was checked after execution without charging the counter first, and `termStats` was built inside the token scan loop instead of after candidate admission.
+- Rule going forward: route every UTF-16 length cap (`scan`, `rawCap`, `section`, `snippet`) through one helper that backs off a trailing `0xD800..0xDBFF` high surrogate (and append `'...'` whenever an outer cap truncated the line); pass remaining byte budget into `readPlain(fullPath, maxFileBytes)` and charge `filesRead++` and `totalBytesRead += Math.max(sizeBytes, byteLength)` immediately after `readPlain` returns; and allocate per-hit objects only after candidate admission passes.
+- Status: open
+
+## 2026-12-02: Adding --from to memory.js's unknown-flag message broke RS-S-codexfolder's 10-line pin, and new test cases missed sandbox().base and the 16,384-unit scan end
+
+- What went wrong: Round 2 `--only` run `20261202-005613-41966` failed in 3 places: (1) adding `--from` to `memory.js`'s `unknown search option` string increased the `--from`/`incoming-` line count across `memory.js`, `trailmark.js`, and `lib/store.js` from `10` to `11`, failing `RS-S-codexfolder` (`codex.test.js:628` and `hardening.test.js:1127`); (2) `' '.repeat(16370) + 'trunc-window-anchor'` (`16,370 + 19 = 16,389 > 16,384`) cut `'anchor'` at `MAX_SEARCH_LINE_SCAN`; and (3) `handoff-checks.test.js` wrote `s.dir` instead of `s.base`.
+- Why: Reviewer note 6 (`memory.js` omitting `--from` from the error text) was accepted without reading `codex.test.js:628` and `hardening.test.js:1127` (which pin all 10 script lines naming `--from` or `incoming-` so scripts never advise `--from` without a `dir` check), `sandbox()`'s return object at `handoff-checks.test.js:229` was not read before using `s.dir`, and `16370 + 19` was not checked against `16384`.
+- Rule going forward: never add `--from` or `incoming-` to a script message without reading `RS-S-codexfolder` in `codex.test.js` and `hardening.test.js` (and `trailmark.js` strips `--from=` before `memory.js` anyway); read helper return properties (`sandbox()` -> `{ base, memdir, ... }`) and check `offset + token.length <= MAX_SEARCH_LINE_SCAN` before running `--only`.
+- Status: open
+
+## 2026-12-02: Unanchored suffix regexes, unsliced fence/heading lines, unbounded file-times-byte product, and pre-NFC snippet token spans
+
+- What went wrong: Round 1 review on `575ae42` (`Security` `af09e6e4`, `Regression` `f4e15623`, `Docs` `6510c01b`) found: (1) quadratic `O(n^2)` backtracking in `hm[1].replace(/\s+#+\s*$/, '')`, `/^#{1,6}\s+(.+)$/` and `/^ {0,3}(`{3,}|~{3,})(.*)$/` (when `U+2028` / `U+2029` sat after spaces or fence chars on raw `<= 4 MB` lines before `MAX_SEARCH_LINE_SCAN`), and `/[aeiouy].*[^aeiouy]e$/` in `stemSearchToken`; (2) `MAX_SEARCH_FILES * MAX_SEARCH_FILE_BYTES` (`2,000 * 4 MB = 8 GB`) and uncapped candidate retention (`rawLine` up to `4 MB` and `searchSnippet` run before `.slice(0, limit)`) had no total-byte or total-line cap; (3) `searchSnippet` scanned with `/[\p{L}\p{N}]+/gu` (splitting NFD `\p{M}` and `\p{Cf}` spans) and used `scan.toLowerCase().indexOf(qLit)` directly (drifting on `U+0130`), while `lines[0] === '---'` without checking `lines.indexOf('---', 1) > 0` left `inFrontmatter = true` on a leading horizontal rule.
+- Why: Line-structure regexes were written with adjacent quantifiers (`\s+#+`, `[aeiouy].*`, `\s+(.+)$`) before slicing lines to `MAX_SEARCH_LINE_SCAN`, corpus limits were set per-file and by file count without bounding their byte/line product, and `searchSnippet` reused `SEARCH_TOKEN_RE` on unnormalized text.
+- Rule going forward: slice each line to its scan cap before any structure check and parse fences/headings with linear character loops or non-overlapping character classes (never `\s+#+`, `[aeiouy].*`, or `\s+(.+)$` across `U+2028`/`U+2029`); bound total bytes and total lines alongside file count and per-file bytes, formatting snippets only after slicing to `limit`; include `\p{M}` and `\p{Cf}` when locating pre-NFC token spans in raw text and map case-folded offsets back when `.toLowerCase().length !== scan.length`; and check `lines.indexOf('---', 1) > 0` before treating line 0 `---` as YAML frontmatter.
+- Status: open
+
 ## 2026-12-02: A plugin's installPath was taken for the folder its hooks run from
 
 - What went wrong: in the rename session, `claude plugin list --json` gave the user's `installPath` as the cache copy that the installers' move deletes. The session told the user, as a CONFIRMED correction, that open sessions run from that copy, and the user chose how the delete should behave on that basis. A probe then showed a directory-marketplace plugin's hook running with `CLAUDE_PLUGIN_ROOT` set to the source folder, not `installPath`. The warnings written for the wrong claim were dropped before any commit.
 - Why: `installPath` was read as where the plugin runs; it is where Claude Code keeps its copy. Where hooks run is `CLAUDE_PLUGIN_ROOT`, a different fact.
 - Rule going forward: a claim about where a plugin runs rests on what a hook sees (`CLAUDE_PLUGIN_ROOT`, its own script path), seen in a probe, not on `installPath`. When a correction the user acted on turns out wrong, say so in the same turn and ask again.
 - Status: open
+
+## 2026-12-01: Prototype-key test put constructor on the matched line, overwriting Object.prototype.constructor in a plain-object mutant
+
+- What went wrong: In `mutate-p0-2.cjs` (`task-1583`, `20/22` caught), `M1_plain_object_termStats` survived because the prototype-key test put `constructor` in both the query and the matched document line (so `termStats.set('constructor', { tf: 1, w: 1 })` overwrote `Object.prototype.constructor` before `termStats.get('constructor')` read it), and `M18_scope_validation_off` in `memory.js` survived because `store.js` threw `Error: --scope takes ...` and `uncaughtException` exited 1 with a stack trace while the test checked `status === 1` only.
+- Why: Lowercasing turned `toString` / `valueOf` / `hasOwnProperty` into non-prototype keys and `/[\p{L}\p{N}]+/gu` stripped underscores from `__proto__`, leaving `constructor` as the sole `Object.prototype` token, which only reads `Object.prototype.constructor` when `constructor` is an unmatched query token on a candidate line (`4+` active query tokens); and a two-layer check (`memory.js` CLI + `store.js` library) needed assertions distinguishing `fail()` from an uncaught throw plus a direct `S.search` throw test.
+- Rule going forward: for a `Map` keyed by lowercased word tokens, test `constructor` both on the matched line and as an unmatched query token on a multi-term hit so a plain-object lookup reads `Object.prototype.constructor`; for a validator present in both `memory.js` and `store.js`, assert clean `fail()` stderr (`!/\bat \w+/`) on the CLI and `assert.throws` on `store.js`, with one mutant per layer.
+- Status: open
+
+## 2026-12-01: Negative fixture line for heading-only query carried one of the query words
+
+- What went wrong: Added `assert.deepStrictEqual(S.search(s.memdir, 'auth handshake', ...).map(h => h.line), [6])` to verify that a line with zero matched terms under `## Auth Handshake` does not match, while line 8 of `design-topic.md` read `'- unrelated bullet under auth'`, which carried the query token `auth` on the line (`matchedOnLine = 1`) and matched `[6, 8]` in run `20261201-212136-777`.
+- Why: The negative control line's own words were not checked against the tokens of the new query added after it.
+- Rule going forward: when adding a negative assertion against an existing fixture, check every line of that fixture for the query's tokens, stems, and `>= 4`-unit prefixes before running `--only`.
+- Status: open
+
+## 2026-12-01: Fixture line numbers shifted by +2 in an edit were adjusted by +3 by hand
+
+- What went wrong: Replacing one frontmatter line with two and inserting one preamble line in `design-topic.md` (`handoff-checks.test.js`) shifted later fixture lines by `+2` (`7, 11, 15, 6, 18`), and adjusting the expected line numbers by `+3` by hand (`8, 12, 16, 7, 19`) failed run `20261201-211811-314`.
+- Why: Expected 1-based line numbers were added up mentally instead of printed from the fixture array (`PLAYBOOK.md` "Writing code and docs" step 15).
+- Rule going forward: print 1-based line numbers from the fixture array in a script (or compute `lines.findIndex(...) + 1` in the test) whenever inserting or deleting fixture lines, never by mental arithmetic.
+- Status: open
+
+## 2026-12-01: Literal substring fallback bypassed token and prefix boundaries on alphanumeric queries
+
+- What went wrong: On the first `--only` run for P0-2 (`20261201-211155-291`), `S.search(dir, 'aut')` matched `'- refreshed tokens during authentication check'` instead of returning `[]` because `if (!isLiteral && !passesTokens) continue` let `lineScanLower.includes(qLit)` bypass token, stem, and `>= 4`-unit prefix boundaries even when the query had letter/digit tokens.
+- Why: `isLiteral` was intended both as a `+2.0` phrase boost for token-matched hits and as a fallback for punctuation-only queries (`---`), and combining both into an unconditional OR bypassed `passesTokens` for short words (`aut` inside `authentication`, `not` inside `noted`).
+- Rule going forward: when a ranked search combines token/prefix matching with a literal substring check, gate candidate admission by `passesTokens` whenever the query has letter/digit tokens (`activeTokens.length > 0`), reserving raw substring admission for zero-token punctuation queries (`activeTokens.length === 0`) and keeping `isLiteral` as a ranking boost only once `passesTokens` holds.
+- Status: superseded (by 2026-12-02: Gating search admission on token or prefix match dropped CJK and camelCase substring hits)
 
 ## 2026-12-01: A process check counted the command it ran in
 
