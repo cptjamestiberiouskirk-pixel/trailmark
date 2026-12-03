@@ -14,7 +14,14 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
-## 2026-12-03: A Node probe of Windows name aliases failed its own control
+## 2026-12-02: A handoff rewrite through `trailmark.js handoff` lost the frontmatter's first line, and each round trip added a blank line
+
+- What went wrong: to shorten one handoff line, the Q179 session piped `trailmark.js handoff` through `tail -n +3`, meaning to drop only the version line. The second line is the frontmatter's opening `---`, so the text went in without it, and `write-handoff` saved a second frontmatter block (55 to 60 lines); the next write, from `tail -n +2`, fixed it. Later the same day each `handoff | tail -n +2` round trip added one blank line at the end: `handoff.prev.md` ended with 3 newlines and the next `handoff.md` with 4 (`od -c`).
+- Why: `handoff` prints one version line above the file, not two lines, and prints the file with `console.log` (`plugins/trailmark/scripts/memory.js:406`), which adds a newline after it. `write-handoff` adds a final newline only when one is missing and trims nothing (`plugins/trailmark/scripts/lib/store.js:1296-1297`). The blank lines count in the size `write-handoff` reports ("58 lines, 6062 chars" before the trim, "55 lines, 6059 chars" after), but not at session start, which trims the body before it measures or cuts it (`store.js:3017`).
+- Rule going forward: a script that rewrites the handoff drops only the `[trailmark] handoff version:` line (`tail -n +2`), trims trailing newlines to one, and checks that its text holds `name: handoff` exactly once before it writes. A possible fix for a later version: `write-handoff` trims trailing blank lines itself.
+- Status: open
+
+## 2026-12-02: A Node probe of Windows name aliases failed its own control
 
 - What went wrong: Q195's round 1 security reviewer first probed trailing-dot names with Node's `fs`, and even the control `.claude.` (which Win32 strips to `.claude`) read ENOENT.
 - Why: by the reviewer's reading, not re-run here, Node's `fs` on Windows passes namespaced `\\?\` paths, which skip Win32's trailing-dot and trailing-space stripping, so Node does not see the aliases that git and other programs see.
@@ -47,13 +54,6 @@ Format:
 - What went wrong: Q195 ran coordination rule 5's `Get-CimInstance Win32_Process | Where-Object CommandLine -match 'release-check|node --test|boost'` inline, and it listed 3 shells of that same command and its own `pwsh`. Twice the session also ran a one-line `node -e` check, though `PLAYBOOK.md` "Constraints" says every script goes in a file.
 - Why: the pattern sits in the command line of the process that runs it (`PLAYBOOK.md` "Constraints": "probes match themselves"), and the one-line checks looked too small for the rule.
 - Rule going forward: the rule 5 check runs from a script file that leaves out its own name (`heavy.ps1` in Q195's notes folder prints the time and a count), and no check is too small for a file.
-- Status: open
-
-## 2026-12-02: A handoff rewrite through `trailmark.js handoff` lost the frontmatter's first line, and each round trip added a blank line
-
-- What went wrong: to shorten one handoff line, the Q179 session piped `trailmark.js handoff` through `tail -n +3`, meaning to drop only the version line. The second line is the frontmatter's opening `---`, so the text went in without it, and `write-handoff` saved a second frontmatter block (55 to 60 lines); the next write, from `tail -n +2`, fixed it. Later the same day each `handoff | tail -n +2` round trip added one blank line at the end: `handoff.prev.md` ended with 3 newlines and the next `handoff.md` with 4 (`od -c`).
-- Why: `handoff` prints one version line above the file, not two lines, and prints the file with `console.log` (`plugins/trailmark/scripts/memory.js:406`), which adds a newline after it. `write-handoff` adds a final newline only when one is missing and trims nothing (`plugins/trailmark/scripts/lib/store.js:1296-1297`). The blank lines count in the size `write-handoff` reports ("58 lines, 6062 chars" before the trim, "55 lines, 6059 chars" after), but not at session start, which trims the body before it measures or cuts it (`store.js:3017`).
-- Rule going forward: a script that rewrites the handoff drops only the `[trailmark] handoff version:` line (`tail -n +2`), trims trailing newlines to one, and checks that its text holds `name: handoff` exactly once before it writes. A possible fix for a later version: `write-handoff` trims trailing blank lines itself.
 - Status: open
 
 ## 2026-12-02: Gating search admission on token or prefix match dropped CJK and camelCase substring hits
