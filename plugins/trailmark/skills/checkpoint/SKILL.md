@@ -11,7 +11,7 @@ Writing it at each milestone, rather than once at session end, keeps it current 
 
 Other sessions may be working in this repo at the same time (another terminal, a worktree) and they share this one handoff. Every write is checked against the version you read, so one session can't silently undo another's checkpoint. Step 4 covers what to do when the check refuses a write.
 
-The commands below carry this session's ID, filled in by Claude Code, in `--session=...` and in the PowerShell drop-file name. If they show a placeholder in braces instead of an ID, this Claude Code doesn't fill it in: leave `--session` out and name the drop file `incoming-handoff.md`.
+The commands below carry this session's ID, filled in by Claude Code, in `--session=...` and in each PowerShell drop-file name. If they show a placeholder in braces instead of an ID, this Claude Code doesn't fill it in: leave `--session` out and omit `-${CLAUDE_SESSION_ID}` from the drop-file name (`incoming-handoff.md`, `incoming-done.md`, `incoming-decision.md`, `incoming-next.md`).
 
 Every command here runs Trailmark from the path shown, `${CLAUDE_PLUGIN_ROOT}/scripts/trailmark.js`. If the trailmark.js path itself doesn't work (it still has a placeholder in braces in it, or node says it can't find trailmark.js), stop and tell the user which command failed and what it printed. A session started before Trailmark was updated can hold a path that is gone; suggest resuming or restarting the session. Don't look for trailmark.js or memory.js anywhere else, and don't run another copy: one found by searching, such as an older one left in Claude Code's plugin cache, can write without the version check and can overwrite another session's checkpoint.
 
@@ -68,6 +68,34 @@ Every command here runs Trailmark from the path shown, `${CLAUDE_PLUGIN_ROOT}/sc
 5. Report in one line, for example `Checkpoint: 46 lines, ~900 tokens, 3 items archived.` If you merged another session's changes, say so in the same line (`merged changes from session 1a2b3c4d`). Add one more line only for something the user needs to act on, such as a contradiction you found. Don't paste the handoff back unless asked.
 
 There is no approval step here. The previous version is kept as `handoff.prev.md` (`trailmark.js undo-handoff --session=${CLAUDE_SESSION_ID}` restores it, and refuses unless this session wrote the current version), and every overwrite is also copied to `archive/handoff-history/` (the last 20, see `trailmark.js list history`). The trailmark:session-end skill shows the final version for approval.
+
+## Quick update
+
+When only one item closed, one decision landed, or Next actions changed -- and this does not follow a compaction or end the session -- you can patch the handoff after reading `handoff` in step 1 instead of rewriting the whole file. A patch is not a checkpoint: `transcript --since=checkpoint` and checkpoint reminders still measure from your last full `write-handoff`, so run the full steps above after a compaction, at session end, or when several sections changed. `mark-done` (`--section=next|state|deliverables|decisions|risks`, default `next`) puts its `--evidence` line on a continuation line of its own under the item before archiving both; `add-decision` also takes `--by=proposed` for an unconfirmed suggestion. On exit code 2 (over budget), run a full checkpoint to trim the handoff. On exit code 3 (stale `--base`), re-read the current handoff printed in the refusal, re-pick `<n>` if item numbers shifted, and run the patch again with the new version; on exit code 4 (`set-next` left out another session's line), put that line back and run `set-next` again.
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/scripts/trailmark.js" mark-done --base=<version> --item=<n> --session=${CLAUDE_SESSION_ID}
+
+node "${CLAUDE_PLUGIN_ROOT}/scripts/trailmark.js" mark-done --base=<version> --item=<n> --evidence --session=${CLAUDE_SESSION_ID} <<'JBMEM_EOF_${CLAUDE_SESSION_ID}'
+<one-line evidence>
+JBMEM_EOF_${CLAUDE_SESSION_ID}
+
+node "${CLAUDE_PLUGIN_ROOT}/scripts/trailmark.js" add-decision --base=<version> --by=user --session=${CLAUDE_SESSION_ID} <<'JBMEM_EOF_${CLAUDE_SESSION_ID}'
+<one-line decision>
+JBMEM_EOF_${CLAUDE_SESSION_ID}
+
+node "${CLAUDE_PLUGIN_ROOT}/scripts/trailmark.js" set-next --base=<version> --session=${CLAUDE_SESSION_ID} <<'JBMEM_EOF_${CLAUDE_SESSION_ID}'
+1. <action> -- owner: <Claude or user>
+JBMEM_EOF_${CLAUDE_SESSION_ID}
+```
+
+With PowerShell, or when `${CLAUDE_SESSION_ID}` was not filled in (a bare `mark-done` without `--evidence` needs no input): take the memory folder from the first line of `node "${CLAUDE_PLUGIN_ROOT}/scripts/trailmark.js" dir`, save the file only when `dir` shows `set up: true`: otherwise this repo isn't set up for Trailmark: stop, don't save the file (saving it could make the folder), and offer the trailmark:memory-setup skill; then save the text with the Write tool as `incoming-done-${CLAUDE_SESSION_ID}.md`, `incoming-decision-${CLAUDE_SESSION_ID}.md` or `incoming-next-${CLAUDE_SESSION_ID}.md` in that folder and run:
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/scripts/trailmark.js" mark-done --base=<version> --item=<n> --evidence --session=${CLAUDE_SESSION_ID} --from="<memory folder>/incoming-done-${CLAUDE_SESSION_ID}.md"
+node "${CLAUDE_PLUGIN_ROOT}/scripts/trailmark.js" add-decision --base=<version> --by=user --session=${CLAUDE_SESSION_ID} --from="<memory folder>/incoming-decision-${CLAUDE_SESSION_ID}.md"
+node "${CLAUDE_PLUGIN_ROOT}/scripts/trailmark.js" set-next --base=<version> --session=${CLAUDE_SESSION_ID} --from="<memory folder>/incoming-next-${CLAUDE_SESSION_ID}.md"
+```
 
 ## Template
 

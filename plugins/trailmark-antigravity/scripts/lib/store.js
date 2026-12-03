@@ -836,6 +836,7 @@ function otherSessions(dir, session, withinMs = 3 * 3600 * 1000, now = Date.now(
 // The last handoff writer from the state file, with only checked fields, for
 // anything that prints it. Returns null when there is no record.
 const VERSION_RE = /^[0-9a-f]{12}$/;
+const PATCH_CMDS = new Set(['mark-done', 'add-decision', 'set-next']);
 function lastWriterOf(state) {
   const w = state && state.lastWriter;
   if (!isPlainObject(w)) return null;
@@ -847,6 +848,7 @@ function lastWriterOf(state) {
     undo: w.undo === true,
     rotate: w.rotate === true,
     write: w.write === true,
+    patch: typeof w.patch === 'string' && PATCH_CMDS.has(w.patch) ? w.patch : '',
   };
 }
 
@@ -1231,19 +1233,371 @@ function recordOwners(state, rec, { keep, added, moved = new Map() }) {
   if (rec && fresh.size) rec.own = [...(rec.own || []), ...fresh].slice(-OWN_MAX);
 }
 
+const PATCH_SECTIONS = new Set(['next', 'state', 'deliverables', 'decisions', 'risks']);
+const PATCH_BAD_SEPS = new RegExp('[' + String.fromCharCode(0x85, 0x2028, 0x2029) + ']');
+
+function patchErr(msg) {
+  const e = new Error(msg);
+  e.code = 'JBMEM_PATCH';
+  return e;
+}
+
+function leadingWsLen(s) {
+  let k = 0;
+  while (k < s.length && /\s/.test(s[k])) k++;
+  return k;
+}
+
+function sectionMetaForHeading(title) {
+  const t = String(title || '').trim();
+  if (/^bootstrap$/i.test(t)) return { key: 'bootstrap', order: 0 };
+  if (/^(?:current\s+)?state$/i.test(t)) return { key: 'state', order: 1 };
+  if (/^deliverables(?:\s+and\s+locations)?$/i.test(t)) return { key: 'deliverables', order: 2 };
+  if (/^next(?:\s+(?:actions|steps))?$/i.test(t)) return { key: 'next', order: 3 };
+  if (/^decisions$/i.test(t)) return { key: 'decisions', order: 4 };
+  if (/^(?:open\s+questions(?:\s+and\s+risks)?|risks)$/i.test(t)) return { key: 'risks', order: 5 };
+  return { key: null, order: -1 };
+}
+
+// Parses a handoff into lines, closed YAML frontmatter end, fenced-line mask,
+// and level-2 ATX sections using linear character loops.
+function handoffSections(text) {
+  const norm = stripBom(String(text == null ? '' : text)).replace(/\r\n/g, '\n');
+  const lines = (norm.endsWith('\n') ? norm.slice(0, -1) : norm).split('\n');
+  const fmClose = lines[0] === '---' ? lines.indexOf('---', 1) : -1;
+  const bodyStart = fmClose > 0 ? fmClose + 1 : 0;
+  const fenced = new Uint8Array(lines.length);
+  const sections = [];
+  let fence = null;
+  let openSec = null;
+
+  for (let i = bodyStart; i < lines.length; i++) {
+    const l = lines[i];
+    let sp = 0;
+    while (sp < 3 && sp < l.length && l.charCodeAt(sp) === 0x20) sp++;
+    const fc = l.charCodeAt(sp);
+    let fLen = 0;
+    if (fc === 0x60 || fc === 0x7e) {
+      while (sp + fLen < l.length && l.charCodeAt(sp + fLen) === fc) fLen++;
+    }
+    if (fence) {
+      fenced[i] = 1;
+      if (fLen >= fence.length && fc === fence.charCodeAt(0) && l.slice(sp + fLen).trim() === '') {
+        fence = null;
+      }
+      continue;
+    }
+    if (fLen >= 3) {
+      const info = l.slice(sp + fLen);
+      if (fc !== 0x60 || !info.includes('`')) {
+        fence = l.slice(sp, sp + fLen);
+        fenced[i] = 1;
+        continue;
+      }
+    }
+    let hLen = 0;
+    while (hLen < 7 && sp + hLen < l.length && l.charCodeAt(sp + hLen) === 0x23) hLen++;
+    if (hLen === 1 || hLen === 2) {
+      const afterH = l.charCodeAt(sp + hLen);
+      if (sp + hLen === l.length || afterH === 0x20 || afterH === 0x09) {
+        if (openSec) { openSec.end = i; openSec = null; }
+        if (hLen === 2) {
+          let hText = l.slice(sp + hLen + 1).trim();
+          let endH = hText.length;
+          while (endH > 0 && hText.charCodeAt(endH - 1) === 0x23) endH--;
+          if (endH === 0) hText = '';
+          else if (endH < hText.length && (hText.charCodeAt(endH - 1) === 0x20 || hText.charCodeAt(endH - 1) === 0x09)) {
+            hText = hText.slice(0, endH).trimEnd();
+          }
+          const meta = sectionMetaForHeading(hText);
+          openSec = { key: meta.key, order: meta.order, title: hText, raw: l, start: i, end: lines.length };
+          sections.push(openSec);
+        }
+      }
+    }
+  }
+  if (openSec) openSec.end = lines.length;
+  return { lines, bodyStart, fenced, sections };
+}
+
+function parseListItemHead(line) {
+  let sp = 0;
+  while (sp < line.length && line.charCodeAt(sp) === 0x20) sp++;
+  if (sp > 3 || sp !== leadingWsLen(line) || sp >= line.length) return null;
+  const ch = line.charCodeAt(sp);
+  let marker = '';
+  let num = null;
+  let pos = sp;
+  if (ch === 0x2d || ch === 0x2a) {
+    marker = line[sp];
+    pos = sp + 1;
+  } else if (ch >= 0x30 && ch <= 0x39) {
+    let dEnd = sp;
+    while (dEnd < line.length && dEnd - sp < 9 && line.charCodeAt(dEnd) >= 0x30 && line.charCodeAt(dEnd) <= 0x39) dEnd++;
+    const delim = line.charCodeAt(dEnd);
+    if (dEnd === sp || (delim !== 0x2e && delim !== 0x29)) return null;
+    const digits = line.slice(sp, dEnd);
+    marker = line.slice(sp, dEnd + 1);
+    num = Number(digits);
+    pos = dEnd + 1;
+  } else {
+    return null;
+  }
+  const sep = line.charCodeAt(pos);
+  if (sep !== 0x20 && sep !== 0x09) return null;
+  while (pos < line.length && (line.charCodeAt(pos) === 0x20 || line.charCodeAt(pos) === 0x09)) pos++;
+  const rest = line.slice(pos);
+  if (rest.trim() === '') return null;
+  return { indent: sp, lead: line.slice(0, sp), marker, num, rest };
+}
+
+function startsWithFenceLine(s) {
+  let sp = 0;
+  while (sp < s.length && /\s/.test(s[sp])) sp++;
+  const fc = s.charCodeAt(sp);
+  if (fc !== 0x60 && fc !== 0x7e) return false;
+  let n = 0;
+  while (sp + n < s.length && s.charCodeAt(sp + n) === fc) n++;
+  return n >= 3;
+}
+
+function cleanEvidenceLine(raw) {
+  const s = stripBom(String(raw == null ? '' : raw));
+  if (PATCH_BAD_SEPS.test(s)) throw patchErr('evidence contains a Unicode line separator (U+0085, U+2028 or U+2029)');
+  const crlf = s.replace(/\r\n/g, '\n');
+  if (crlf.includes('\r')) throw patchErr('evidence contains a bare carriage return');
+  const withoutVer = crlf.replace(/^\[trailmark\] handoff version: .*(?:\n|$)/gm, '');
+  const body = withoutVer.replace(/\n$/, '');
+  if (body.includes('\n')) throw patchErr('mark-done --evidence takes a single line');
+  const trimmed = body.trim();
+  if (!trimmed) throw patchErr('empty evidence; nothing written');
+  if (trimmed.length > 1000) throw patchErr(`evidence exceeds 1000 characters (${trimmed.length})`);
+  const shown = escapeTags(trimmed, { asIs: true }).trim();
+  if (/^#{1,6}(?:\s|$)/.test(trimmed) || /^#{1,6}(?:\s|$)/.test(shown) || startsWithFenceLine(trimmed) || /^Updated:/i.test(trimmed) || /^Updated:/i.test(shown)) {
+    throw patchErr('evidence cannot be a heading, code fence or Updated: line');
+  }
+  return trimmed;
+}
+
+function cleanDecisionText(raw) {
+  const s = stripBom(String(raw == null ? '' : raw));
+  if (PATCH_BAD_SEPS.test(s)) throw patchErr('decision text contains a Unicode line separator (U+0085, U+2028 or U+2029)');
+  const crlf = s.replace(/\r\n/g, '\n');
+  if (crlf.includes('\r')) throw patchErr('decision text contains a bare carriage return');
+  const withoutVer = crlf.replace(/^\[trailmark\] handoff version: .*(?:\n|$)/gm, '');
+  const body = withoutVer.replace(/\n$/, '');
+  if (body.includes('\n')) throw patchErr('add-decision takes a single line of text');
+  const trimmed = body.trim();
+  if (!trimmed) throw patchErr('empty decision text; nothing written');
+  if (trimmed.length > 1000) throw patchErr(`decision text exceeds 1000 characters (${trimmed.length}); move detail to a topic file`);
+  const noUnseen = trimmed.replace(UNSEEN, '').trim();
+  const shown = escapeTags(trimmed, { asIs: true }).trim();
+  if (/^\[[^\]]*\]/.test(trimmed) || /^\[[^\]]*\]/.test(noUnseen) || /^\[[^\]]*\]/.test(shown)) {
+    throw patchErr('decision text must not start with a [...] tag; pass --by=user or --by=proposed instead');
+  }
+  if (/^#{1,6}(?:\s|$)/.test(trimmed) || /^#{1,6}(?:\s|$)/.test(shown) || startsWithFenceLine(trimmed) || /^Updated:/i.test(trimmed) || /^Updated:/i.test(shown)) {
+    throw patchErr('decision text cannot be a heading, code fence or Updated: line');
+  }
+  return trimmed;
+}
+
+function cleanNextLines(raw) {
+  const s = stripBom(String(raw == null ? '' : raw));
+  if (PATCH_BAD_SEPS.test(s)) throw patchErr('set-next text contains a Unicode line separator (U+0085, U+2028 or U+2029)');
+  const crlf = s.replace(/\r\n/g, '\n');
+  if (crlf.includes('\r')) throw patchErr('set-next text contains a bare carriage return');
+  const withoutVer = crlf.replace(/^\[trailmark\] handoff version: .*(?:\n|$)/gm, '');
+  const arr = withoutVer.split('\n');
+  while (arr.length > 0 && arr[0].trim() === '') arr.shift();
+  while (arr.length > 0 && arr[arr.length - 1].trim() === '') arr.pop();
+  if (!arr.length) throw patchErr('empty next actions content; nothing written');
+  for (let i = 0; i < arr.length; i++) {
+    const l = arr[i];
+    const shown = escapeTags(l, { asIs: true });
+    if (/^\s*#/.test(l) || /^\s*#/.test(shown)) throw patchErr('set-next does not accept headings; pass only the items of Next actions');
+    if (/^\s*Updated:/i.test(l) || /^\s*Updated:/i.test(shown)) throw patchErr('set-next does not accept an Updated: line');
+    if (DONE_RE.test(l) || DONE_RE.test(shown)) throw patchErr('set-next does not accept [done] items; use mark-done to close finished items');
+    if (startsWithFenceLine(l) || startsWithFenceLine(shown) || /^\s*---\s*$/.test(l) || /^\s*---\s*$/.test(shown)) {
+      throw patchErr('set-next does not accept code fences or --- rules');
+    }
+  }
+  return arr;
+}
+
+function applyMarkDone(text, { item, section = 'next', evidence = null } = {}) {
+  if (!PATCH_SECTIONS.has(section)) throw patchErr('--section takes next, state, deliverables, decisions or risks');
+  if (!Number.isInteger(item) || item < 1 || item > 999999) throw patchErr('mark-done needs --item=<positive whole number>');
+  const evLine = evidence === null || evidence === undefined ? null : cleanEvidenceLine(evidence);
+  const parsed = handoffSections(text);
+  const matching = parsed.sections.filter(s => s.key === section);
+  if (!matching.length) throw patchErr(`section "${section}" not found in handoff`);
+  if (matching.length > 1) throw patchErr(`handoff has ${matching.length} "${section}" sections; run a full checkpoint to merge them`);
+  const sec = matching[0];
+  const { lines, fenced } = parsed;
+
+  const cands = [];
+  for (let i = sec.start + 1; i < sec.end; i++) {
+    if (fenced[i]) continue;
+    const head = parseListItemHead(lines[i]);
+    if (!head) continue;
+    let end = i + 1;
+    while (end < sec.end && lines[end].trim() !== '' && leadingWsLen(lines[end]) > head.indent) end++;
+    cands.push({ ...head, start: i, end });
+    i = end - 1;
+  }
+  if (!cands.length) throw patchErr(`section "${section}" has no list items`);
+  const topIndent = Math.min(...cands.map(c => c.indent));
+  const items = cands.filter(c => c.indent === topIndent);
+
+  const allNumbered = items.every(it => it.num !== null);
+  const allBullets = items.every(it => it.num === null);
+  let target = null;
+  if (allNumbered) {
+    if (new Set(items.map(it => it.num)).size !== items.length) {
+      throw patchErr(`ambiguous item numbering in section "${section}"; run a full checkpoint`);
+    }
+    target = items.find(it => it.num === item) || null;
+    if (!target) throw patchErr(`no item numbered ${item} in section "${section}"`);
+  } else if (allBullets) {
+    if (item > items.length) throw patchErr(`section "${section}" has ${items.length} item(s); got --item=${item}`);
+    target = items[item - 1];
+  } else {
+    const lbl = items.filter(it => it.num === item);
+    if (lbl.length > 1) throw patchErr(`ambiguous item numbering in section "${section}"; run a full checkpoint`);
+    const ord = item <= items.length ? items[item - 1] : null;
+    if (lbl.length === 1 && lbl[0] !== ord) throw patchErr(`--item=${item} is ambiguous in mixed section "${section}"`);
+    target = ord || (lbl.length === 1 ? lbl[0] : null);
+    if (!target) throw patchErr(`section "${section}" has ${items.length} item(s); got --item=${item}`);
+  }
+
+  if (DONE_RE.test(lines[target.start])) {
+    throw patchErr(`item ${item} in section "${section}" is already marked [done]`);
+  }
+
+  let hasOtherContent = false;
+  for (let k = sec.start + 1; k < sec.end; k++) {
+    if (k >= target.start && k < target.end) continue;
+    if (lines[k].trim() !== '') { hasOtherContent = true; break; }
+  }
+
+  const markedLine = `${target.lead}${target.marker} [done] ${target.rest}`;
+  const doneBlock = [markedLine, ...lines.slice(target.start + 1, target.end)];
+  if (evLine !== null) doneBlock.push(' '.repeat(target.indent + 2) + evLine);
+
+  if (!hasOtherContent) {
+    const before = lines.slice(0, sec.start);
+    const after = lines.slice(sec.end);
+    while (before.length > parsed.bodyStart && before[before.length - 1].trim() === '') before.pop();
+    while (after.length > 0 && after[0].trim() === '') after.shift();
+    if (after.length > 0) {
+      if (before.length > parsed.bodyStart) {
+        return [...before, ...doneBlock, '', ...after].join('\n') + '\n';
+      }
+      return [...before, ...after, ...doneBlock].join('\n') + '\n';
+    }
+    return [...before, ...doneBlock].join('\n') + '\n';
+  }
+
+  const sep = target.end === sec.end && sec.end < lines.length && lines[sec.end].trim() !== '' ? [''] : [];
+  const out = [...lines.slice(0, target.start), ...doneBlock, ...sep, ...lines.slice(target.end)];
+  return out.join('\n') + '\n';
+}
+
+function applyAddDecision(text, { by, decision, now = new Date() } = {}) {
+  if (by !== 'user' && by !== 'proposed') throw patchErr('add-decision needs --by=user or --by=proposed');
+  const trimmed = cleanDecisionText(decision);
+  const parsed = handoffSections(text);
+  const matching = parsed.sections.filter(s => s.key === 'decisions');
+  if (matching.length > 1) throw patchErr(`handoff has ${matching.length} "decisions" sections; run a full checkpoint to merge them`);
+  const wantKey = trimmed.replace(/\s+/g, ' ').trim();
+  const tag = by === 'user' ? `[user ${localDate(now)}]` : '[proposed]';
+  const newLine = `- ${tag} ${trimmed}`;
+
+  if (matching.length === 1) {
+    const sec = matching[0];
+    for (let i = sec.start + 1; i < sec.end; i++) {
+      if (parsed.fenced[i]) continue;
+      const l = parsed.lines[i];
+      if (DONE_RE.test(l)) continue;
+      const head = parseListItemHead(l);
+      if (!head) continue;
+      const r = head.rest.trim();
+      const tm = /^\[([^\]]+)\][ \t]+(.*)$/.exec(r);
+      const afterTag = (tm ? tm[2] : r).replace(/\s+/g, ' ').trim();
+      if (afterTag === wantKey) return { text: parsed.lines.join('\n') + '\n', unchanged: true };
+    }
+    let lastContent = sec.start;
+    for (let k = sec.end - 1; k > sec.start; k--) {
+      if (parsed.lines[k].trim() !== '') { lastContent = k; break; }
+    }
+    const before = parsed.lines.slice(0, lastContent + 1);
+    const after = parsed.lines.slice(lastContent + 1);
+    if (sec.end < parsed.lines.length && lastContent + 1 === sec.end) after.unshift('');
+    return [...before, newLine, ...after].join('\n') + '\n';
+  }
+
+  const afterSec = parsed.sections.find(s => s.order > 4);
+  if (afterSec) {
+    const before = parsed.lines.slice(0, afterSec.start);
+    const after = parsed.lines.slice(afterSec.start);
+    while (before.length > parsed.bodyStart && before[before.length - 1].trim() === '') before.pop();
+    return [...before, ...(before.length > parsed.bodyStart ? [''] : []), '## Decisions', newLine, '', ...after].join('\n') + '\n';
+  }
+  const before = parsed.lines.slice();
+  while (before.length > parsed.bodyStart && before[before.length - 1].trim() === '') before.pop();
+  return [...before, ...(before.length > parsed.bodyStart ? [''] : []), '## Decisions', newLine].join('\n') + '\n';
+}
+
+function applySetNext(text, { nextText } = {}) {
+  const bodyLines = cleanNextLines(nextText);
+  const parsed = handoffSections(text);
+  const matching = parsed.sections.filter(s => s.key === 'next');
+  if (matching.length > 1) throw patchErr(`handoff has ${matching.length} "next" sections; run a full checkpoint to merge them`);
+  if (matching.length === 1) {
+    const sec = matching[0];
+    const before = parsed.lines.slice(0, sec.start + 1);
+    const after = parsed.lines.slice(sec.end);
+    while (after.length > 0 && after[0].trim() === '') after.shift();
+    return [...before, ...bodyLines, ...(after.length > 0 ? ['', ...after] : [])].join('\n') + '\n';
+  }
+  const afterSec = parsed.sections.find(s => s.order > 3);
+  if (afterSec) {
+    const before = parsed.lines.slice(0, afterSec.start);
+    const after = parsed.lines.slice(afterSec.start);
+    while (before.length > parsed.bodyStart && before[before.length - 1].trim() === '') before.pop();
+    return [...before, ...(before.length > parsed.bodyStart ? [''] : []), '## Next actions', ...bodyLines, '', ...after].join('\n') + '\n';
+  }
+  const before = parsed.lines.slice();
+  while (before.length > parsed.bodyStart && before[before.length - 1].trim() === '') before.pop();
+  return [...before, ...(before.length > parsed.bodyStart ? [''] : []), '## Next actions', ...bodyLines].join('\n') + '\n';
+}
+
 // Writes the handoff only if it is still the version the caller read (base).
 // A mismatch throws code JBMEM_CONFLICT with the current text and version, so
 // the caller can merge and try again. A text that leaves out a line another
 // session added (otherOwners) throws code JBMEM_DROPS_OTHERS with those
 // lines, unless dropOthers is set. force skips both checks (by hand only).
 // [done] items are moved to the archive as part of the same write.
-function writeHandoff(dir, content, repoName, facts = null, { base, force = false, dropOthers = false, session = '' } = {}) {
-  content = stripBom(content);
-  if (!content || !content.trim()) throw new Error('empty handoff content; nothing written');
+function writeHandoff(dir, content, repoName, facts = null, { base, force = false, dropOthers = false, session = '', edit = null, patch = '' } = {}) {
+  const isPatch = typeof edit === 'function';
+  if (isPatch) {
+    if (force || dropOthers) throw patchErr(`${patch || 'patch'} does not accept --force or --drop-others`);
+    if (typeof base !== 'string' || !VERSION_RE.test(base)) {
+      const e = new Error(`${patch || 'patch'} needs --base=<12-character hex version> printed by \`handoff\``);
+      e.code = 'JBMEM_NO_BASE';
+      throw e;
+    }
+  } else {
+    content = stripBom(content);
+    if (!content || !content.trim()) throw new Error('empty handoff content; nothing written');
+  }
   const sid = cleanSession(session);
   return withLock(dir, () => {
     const file = path.join(dir, HANDOFF);
     const old = readTextStrict(file);
+    if (isPatch && old === null) {
+      throw patchErr(`${patch || 'patch'} needs an existing handoff.md; run a full checkpoint first`);
+    }
     const current = versionOf(old);
     if (!force) {
       if (typeof base !== 'string' || !base) {
@@ -1259,13 +1613,28 @@ function writeHandoff(dir, content, repoName, facts = null, { base, force = fals
         e.currentText = old;
         e.baseText = findVersionText(dir, base);
         e.lastWriter = lastWriterOf(st);
+        if (patch) e.patch = patch;
         throw e;
       }
     }
     testPause();
     // `handoff` prints a version line above the file; a model composing from
     // that output can copy it in, where it would go stale at the next write.
-    const clean = content.replace(/\r\n/g, '\n').replace(/^\[trailmark\] handoff version: .*(?:\n|$)/gm, '');
+    let clean;
+    if (isPatch) {
+      const edited = edit(old);
+      if (isPlainObject(edited) && edited.unchanged) {
+        return {
+          ...measureHandoff(dir, loadConfig(dir)), version: current, previous: current, unchanged: true,
+          archived: { moved: 0, already: 0, lines: 0, archive: null }, warning: '', guardOff: '',
+          others: { lines: 0, sessions: [] }, dropped: null,
+        };
+      }
+      const rawOut = typeof edited === 'string' ? edited : edited.text;
+      clean = stripBom(rawOut).replace(/\r\n/g, '\n').replace(/^\[trailmark\] handoff version: .*(?:\n|$)/gm, '');
+    } else {
+      clean = content.replace(/\r\n/g, '\n').replace(/^\[trailmark\] handoff version: .*(?:\n|$)/gm, '');
+    }
     // The lines of other sessions in the handoff as it is (otherOwners), each
     // once. A writer with no session ID is not checked: which lines are its
     // own can't be told.
@@ -1295,6 +1664,7 @@ function writeHandoff(dir, content, repoName, facts = null, { base, force = fals
       e.code = 'JBMEM_DROPS_OTHERS';
       e.current = current;
       e.lines = leftOut.map(l => ({ session: l.session, line: l.line }));
+      if (patch) e.patch = patch;
       throw e;
     }
     const { keep, blocks } = splitDone(clean);
@@ -1321,7 +1691,7 @@ function writeHandoff(dir, content, repoName, facts = null, { base, force = fals
       moved: priorMoves([...wasLines, ...afterLines]),
       added: sid ? [...new Set(after.filter(c => !was.has(c)))].map(ownHash) : [],
     };
-    const warning = recordWrite(dir, sid, { version, from: current, write: true }, own);
+    const warning = recordWrite(dir, sid, patch ? { version, from: current, patch } : { version, from: current, write: true }, own);
     // Other sessions' lines still in the saved text, for the over-budget note.
     const saved = new Set(after);
     const stay = theirs.filter(l => saved.has(l.core));
@@ -1923,7 +2293,7 @@ function walkMd(dir, rel = '') {
 
 // The drop files the launcher removes (DROP_RE in trailmark.js, with its case
 // rule): search skips them, so a query passed in one doesn't find itself.
-const DROP_NAME = new RegExp('^incoming-(handoff|park|note|search)(-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?\\.md$', process.platform === 'win32' ? 'i' : '');
+const DROP_NAME = new RegExp('^incoming-(handoff|done|decision|next|park|note|search)(-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?\\.md$', process.platform === 'win32' ? 'i' : '');
 
 // Drop files (incoming-handoff-<session>.md and the like) are text on its way
 // into write-handoff or park, not topic files.
@@ -3289,7 +3659,7 @@ module.exports = { addCommitDirs, MAX_COMMIT_DIRS, MAX_SWEPT, addMemoryRoot, pla
   CC_MEMORY_MD_LINES, CC_MEMORY_MD_BYTES, CC_CONTEXT_CHARS,
   localDate, localTime, estTokens, oneLine, inside, displayPath, fieldText, usablePath, visibleName, splitFrontmatter, atomicWrite, readText,
   isEnabled, loadConfig, readState, writeState, init,
-  writeHandoff, stampUpdated, undoHandoff, measureHandoff, rotate,
+  writeHandoff, PATCH_CMDS, PATCH_SECTIONS, handoffSections, cleanEvidenceLine, cleanDecisionText, cleanNextLines, applyMarkDone, applyAddDecision, applySetNext, stampUpdated, undoHandoff, measureHandoff, rotate,
   note, lastNote, loggedCommitShas, recordCommitStart, readCommitStart, cleanAgent, markCommitDone, openCommitStart, concurrentCommitStarts, park, listDir, search, SEARCH_SCOPES, parseSearchSince, stemSearchToken, topicFiles,
   checkCommitFacts, commitLine, knownCommits, rememberCommits, logFoundCommits, KEEP_SHAS,
   measure, pruneReport, archiveFile, buildInjection, shortNote,

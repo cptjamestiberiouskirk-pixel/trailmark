@@ -92,14 +92,16 @@ const HOOKS = {
 // command, so the skills never put free text in a shell string: PowerShell 7
 // ends a '...' string at a curly single quote as well, and a $(...) after it
 // would run (RS-S-curlyquote).
-const STDIN_COMMANDS = new Set(['write-handoff', 'park', 'note', 'search']);
+const PATCH_COMMANDS = new Set(['mark-done', 'add-decision', 'set-next']);
+const STDIN_COMMANDS = new Set(['write-handoff', 'mark-done', 'add-decision', 'set-next', 'park', 'note', 'search']);
 
 // The drop files the skills write for --from: incoming-handoff.md,
+// incoming-done.md, incoming-decision.md, incoming-next.md,
 // incoming-park.md, incoming-note.md, incoming-search.md, or any of them with
 // a session ID. Only these are removed after a successful run; any other file
 // named with --from is left in place.
 const SESSION_ID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
-const DROP_RE = new RegExp(`^incoming-(handoff|park|note|search)(-${SESSION_ID})?\\.md$`, process.platform === 'win32' ? 'i' : '');
+const DROP_RE = new RegExp(`^incoming-(handoff|done|decision|next|park|note|search)(-${SESSION_ID})?\\.md$`, process.platform === 'win32' ? 'i' : '');
 
 // True when file is inside dir, by name and, when both exist, by real path,
 // so a link inside the memory folder can't point --from somewhere else.
@@ -162,7 +164,7 @@ function checkFromFile(dir, file) {
 // name carries a session ID and the command names a session, for that
 // session only. Any other command or session reads it and leaves it: it is
 // another command's pending text, or another session's (RS-S-crossdrop).
-const DROP_FOR = new Map([['handoff', 'write-handoff'], ['park', 'park'], ['note', 'note'], ['search', 'search']]);
+const DROP_FOR = new Map([['handoff', 'write-handoff'], ['done', 'mark-done'], ['decision', 'add-decision'], ['next', 'set-next'], ['park', 'park'], ['note', 'note'], ['search', 'search']]);
 function isDropFile(dir, file, cmd, session) {
   const f = path.resolve(file);
   const parent = path.dirname(f);
@@ -783,14 +785,17 @@ function cliMode(args) {
   } else if (STDIN_COMMANDS.has(cmd) && !tty.isatty(0)) {
     stdin = 'inherit';
   }
-  // write-handoff stamps the Updated line with git's branch and HEAD. The
-  // sandboxed script can't run git, so the launcher collects them here.
+  // write-handoff and the handoff patch commands stamp the Updated line with
+  // git's branch and HEAD. The sandboxed script can't run git, so the launcher
+  // collects them here.
   let facts;
-  if (cmd === 'write-handoff') {
+  if (cmd === 'write-handoff' || PATCH_COMMANDS.has(cmd)) {
     facts = handoffFacts(loc, cwd, sessionArg(opts));
-    // At a checkpoint, commits this session made that no hook logged.
-    const sweep = sweepFacts(loc, sessionArg(opts), cwd, 3000);
-    if (sweep) facts.sweep = sweep;
+    if (cmd === 'write-handoff') {
+      // At a checkpoint, commits this session made that no hook logged.
+      const sweep = sweepFacts(loc, sessionArg(opts), cwd, 3000);
+      if (sweep) facts.sweep = sweep;
+    }
   }
   const code = run('memory.js', childArgs, { dir: loc.dir, method: loc.method, root: loc.root, cwd, stdin, from, reads, writes, facts, dirMissing });
   if (code === 0 && dropFile && S.isEnabled(loc.dir)) { try { fs.unlinkSync(dropFile); } catch { /* left in place; the next write replaces it */ } }

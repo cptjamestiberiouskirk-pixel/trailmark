@@ -259,7 +259,7 @@ test('skills: note and search text is never in double quotes; heredocs end at a 
   for (const [name, text] of all) {
     // 0.3.5: a skill that runs trailmark.js says to stop when its path fails, never to go looking for another copy.
     if (/trailmark\.js/.test(text)) assert.match(text, /Don't look for trailmark\.js or memory\.js anywhere else, and don't run another copy/, `${name}: no rule against running another trailmark.js`);
-    assert.doesNotMatch(text, /trailmark\.js" (note|search)[^`\n]*[^=`\n]"</, `${name}: double-quoted note or search text`);
+    assert.doesNotMatch(text, /trailmark\.js" (note|search|mark-done|add-decision|set-next)[^`\n]*[^=`\n]"</, `${name}: double-quoted command text`);
     assert.doesNotMatch(text, /^\s*JBMEM_EOF\s*$/m, `${name}: bare heredoc marker`);
     const opens = text.match(/<<'([^']+)'/g) || [];
     for (const o of opens) {

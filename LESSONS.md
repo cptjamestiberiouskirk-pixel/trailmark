@@ -14,6 +14,13 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
+## 2026-12-02: Same-second `sandbox()` `init` commit swept by setup `write-handoff` matched `/\(found later\)/` in a later non-sweep test
+
+- What went wrong: in `handoff-checks.test.js` (`patch commands: over-budget exit 2, lock busy exit 1, 5 chained patches, git facts without sweep...`), 1 of 3 copies failed during `dev/release-check.sh --sums --quick` (`20261202-234959-1954`) because `q69Log(s)` contained `- 23:49 COMMIT ade0a2c init (found later) session=11111111`, which tripped `assert.doesNotMatch(q69Log(s), /unlogged patch commit|\(found later\)/)` even though the post-checkpoint `unlogged patch commit` was never logged.
+- Why: `sandbox()` commits `init` at 1-second git timestamp granularity (`Math.floor(Date.now() / 1000)`). When `s.start(SA)` runs in that same clock second, the setup `q69Put` (`write-handoff`) sweeps `init` as `(found later)` into `notes/<date>.md` before the commands under test even run.
+- Rule going forward: when testing that a non-sweeping command adds no `(found later)` reflog line to `notes/`, snapshot `const logBefore = q69Log(s)` after setup `write-handoff` calls and assert `q69Log(s) === logBefore` (plus absence of the post-setup commit subject), or backdate the setup `init` commit.
+- Status: open
+
 ## 2026-12-02: A handoff rewrite through `trailmark.js handoff` lost the frontmatter's first line, and each round trip added a blank line
 
 - What went wrong: to shorten one handoff line, the Q179 session piped `trailmark.js handoff` through `tail -n +3`, meaning to drop only the version line. The second line is the frontmatter's opening `---`, so the text went in without it, and `write-handoff` saved a second frontmatter block (55 to 60 lines); the next write, from `tail -n +2`, fixed it. Later the same day each `handoff | tail -n +2` round trip added one blank line at the end: `handoff.prev.md` ended with 3 newlines and the next `handoff.md` with 4 (`od -c`).

@@ -9514,29 +9514,39 @@ test('note and search take free text from --from or stdin, and the skills pass i
   // The command word, quoted or not, at the start or after a space, a comma
   // or a shell operator, and followed by anything but a letter, digit, dash
   // or dot.
-  const CMD = /(^|[\s|;&(,])['"]?(note|search|park)['"]?(?![\w.-])/;
+  const CMD = /(^|[\s|;&(,])['"]?(note|search|park|mark-done|add-decision|set-next)['"]?(?![\w.-])/;
   // node and the launcher's path in quotes, in which only ${NAME} may expand
   // (no $(...) and no backtick).
   const LAUNCHER = /^node "(?:[^"$`]|\$\{[A-Z_]+\})*"$/;
-  const FROM = /(^|\s)--from="<memory folder>\/incoming-(handoff|park|note|search)(-\$\{CLAUDE_SESSION_ID\}|-<session id>)?\.md"(?=\s|$)/g;
+  const FROM = /(^|\s)--from="<memory folder>\/incoming-(handoff|done|decision|next|park|note|search)(-\$\{CLAUDE_SESSION_ID\}|-<session id>)?\.md"(?=\s|$)/g;
   const SESSION = /(^|\s)--session=(<session id>|\$\{CLAUDE_SESSION_ID\})(?=\s|$)/g;
   // A drop file's name or path, in any case (Windows takes any case).
-  const DROP = /^(<memory folder>[\/\\])?incoming-(\*|handoff|park|note|search)(-(\$\{CLAUDE_SESSION_ID\}|<[a-z ]+>|\*))?\.md$/i;
+  const DROP = /^(<memory folder>[\/\\])?incoming-(\*|handoff|done|decision|next|park|note|search)(-(\$\{CLAUDE_SESSION_ID\}|<[a-z ]+>|\*))?\.md$/i;
   // A write through a shell: a cmdlet or tee that writes a file, or a > that
   // does not end a <placeholder>.
   const writes = (code) => /\b(Set-Content|Add-Content|Out-File|New-Item|Tee-Object|tee)\b/i.test(code) || code.replace(/<[^<>]*>/g, '').includes('>');
-  // A drop file in code: a bare name, or the --from of write-handoff, note,
-  // search or park (with the launcher in front, or not). note, search and
-  // park go on to offence's own reading; write-handoff may have only --base,
-  // --session and --drop-others besides. Anything else names the file
-  // outside a command that takes one.
+  // A drop file in code: a bare name, or the matching --from of write-handoff,
+  // mark-done, add-decision, set-next, note, search or park (with the launcher
+  // in front, or not). The commands in CMD go on to offence's own reading;
+  // write-handoff may have only --base, --session and --drop-others besides.
+  const DROP_CMD = { handoff: 'write-handoff', done: 'mark-done', decision: 'add-decision', next: 'set-next', park: 'park', note: 'note', search: 'search' };
   const dropOffence = (code) => {
     if (!/incoming-/i.test(code) || DROP.test(code.trim())) return null;
-    const m = /^\s*(?:(node "[^"]*") )?(write-handoff|note|search|park)(?=\s|$)(.*)$/.exec(code);
+    const m = /^\s*(?:(node "[^"]*") )?(write-handoff|mark-done|add-decision|set-next|note|search|park)(?=\s|$)(.*)$/.exec(code);
     if (!m || (m[1] && !LAUNCHER.test(m[1]))) return `a drop file outside a command that takes one: ${code.trim()}`;
+    const froms = [...m[3].matchAll(/(^|\s)--from="<memory folder>\/incoming-([a-z]+)(?:-\$\{CLAUDE_SESSION_ID\}|-<session id>)?\.md"(?=\s|$)/g)];
+    if (froms.length !== 1 || DROP_CMD[froms[0][2]] !== m[2]) return `a drop file outside its own command: ${code.trim()}`;
     if (m[2] !== 'write-handoff') return null;
     const rest = m[3].replace(FROM, ' ').replace(SESSION, ' ').split(/\s+/).filter(w => w && !/^(--base=(<version>|none)|--drop-others)$/.test(w)).join(' ');
     return rest === '' ? null : `write-handoff with more than its file: ${rest}`;
+  };
+  const ALLOWED = {
+    note: /^$/,
+    search: /^(--scope=[a-z,]+|--since=<[^>]+>|--limit=(?:<n>|\d+)|--json)$/,
+    park: /^(--slug=<slug>|--replace)$/,
+    'mark-done': /^(--base=<version>|--item=(?:<n>|\d+)|--section=(?:next|state|deliverables|decisions|risks)|--evidence)$/,
+    'add-decision': /^(--base=<version>|--by=(?:user|proposed))$/,
+    'set-next': /^(--base=<version>)$/,
   };
   const offence = (code) => {
     if (writes(code)) return `a write through a shell: ${code.trim()}`;
@@ -9548,12 +9558,18 @@ test('note and search take free text from --from or stdin, and the skills pass i
     const before = code.slice(0, m.index + m[1].length).trim();
     if (before && !LAUNCHER.test(before)) return `before the command: ${before}`;
     if (/^['"]/.test(m[0].trim())) return 'a quoted command word';
-    const rest = code.slice(m.index + m[0].length)
+    const cmdName = m[2];
+    const tail = code.slice(m.index + m[0].length);
+    if (cmdName === 'mark-done' && (/(^|\s)--from=/.test(tail) || /<<'JBMEM_EOF_/.test(tail)) && !/(^|\s)--evidence(?=\s|$)/.test(tail)) {
+      return 'mark-done takes input only with --evidence';
+    }
+    const allow = ALLOWED[cmdName];
+    const rest = tail
       .replace(FROM, ' ')
       .replace(SESSION, ' ')
       .replace(/(^|\s)<<'JBMEM_EOF_\$\{CLAUDE_SESSION_ID\}'$/, ' ')
-      .split(/\s+/).filter(w => w && !/^(--slug=<slug>|--replace)$/.test(w)).join(' ');
-    return rest === '' || rest === 'Codex setup check' || rest === 'Antigravity setup check' ? null : rest;
+      .split(/\s+/).filter(w => w && !allow.test(w)).join(' ');
+    return rest === '' || (cmdName === 'note' && (rest === 'Codex setup check' || rest === 'Antigravity setup check')) ? null : rest;
   };
   // Shapes the scan does not read, refused instead of read (RS-S-scanwrites
   // round 1): an HTML element that can hold code, on any line; outside a
@@ -9660,6 +9676,13 @@ test('note and search take free text from --from or stdin, and the skills pass i
     'echo \'<text>\' >> "$F-note.md"', 'Set-Content -Value \'<text>\'', 'node "$(echo \'<words>\' >q; echo <launcher>)" search', 'node "$(id)" search',
     '& node "<launcher>",search,\'<words>\'', 'Start-Process node -ArgumentList \'"<launcher>"\',\'search\',\'<words>\'',
     L + 'write-handoff --from="<memory folder>/INCOMING-handoff.md"',
+    // P0-4: inline text, echo pipe, wrong-kind --from, input without --evidence, and cross-command flags on patch commands.
+    L + 'add-decision --base=<version> --by=user \'<decision>\'', 'echo \'<decision>\' | ' + L + 'add-decision --base=<version> --by=user',
+    L + 'set-next --base=<version> \'1. next\'', L + 'mark-done --base=<version> --item=1 --evidence \'<proof>\'',
+    L + 'add-decision --base=<version> --by=user --from="<memory folder>/incoming-next-<session id>.md"',
+    L + 'mark-done --base=<version> --item=1 --from="<memory folder>/incoming-done-<session id>.md"',
+    L + 'mark-done --base=<version> --item=1 <<\'JBMEM_EOF_${CLAUDE_SESSION_ID}\'',
+    L + 'set-next --base=<version> --slug=<slug> --from="<memory folder>/incoming-next-<session id>.md"',
   ]) assert.notStrictEqual(offence(bad), null, `not found: ${bad}`);
   // Where such a line can sit: each of these is found.
   for (const where of [
@@ -9713,11 +9736,17 @@ test('note and search take free text from --from or stdin, and the skills pass i
     'If the trailmark.js path does not work (node says it can\'t find trailmark.js), stop.', 'It needs Node 18 or later; Node.js is enough.',
     // Round 2: prose after a command's span that the reading lets through.
     'Run `search` (see step 3).', 'Run `search`, `note` and `park`.', 'Run `search` (`' + L + 'note` for a note).', 'Run `search`. Then stop.',
+    '```bash\nnode "${CLAUDE_PLUGIN_ROOT}/scripts/trailmark.js" add-decision --base=<version> --by=user --session=${CLAUDE_SESSION_ID} <<\'JBMEM_EOF_${CLAUDE_SESSION_ID}\'\n<decision>\nJBMEM_EOF_${CLAUDE_SESSION_ID}\n```',
+    '```\n' + L + 'set-next --base=<version> --session=<session id> --from="<memory folder>/incoming-next-<session id>.md"\n```',
   ]) assert.ok(!found(fine), `refused in: ${fine}`);
   for (const good of [
     'node "x/trailmark.js" search <<\'JBMEM_EOF_${CLAUDE_SESSION_ID}\'', 'note --session=<session id> --from="<memory folder>/incoming-note-<session id>.md"',
     L + 'note Codex setup check', L + 'note Antigravity setup check', 'park --slug=<slug> --replace --from="<memory folder>/incoming-park-<session id>.md"', 'search', 'incoming-note-${CLAUDE_SESSION_ID}.md',
     'node "${CLAUDE_PLUGIN_ROOT}/scripts/trailmark.js" note --session=${CLAUDE_SESSION_ID} --from="<memory folder>/incoming-note-${CLAUDE_SESSION_ID}.md"',
+    L + 'mark-done --base=<version> --item=<n> --session=<session id>',
+    L + 'mark-done --base=<version> --item=<n> --section=deliverables --evidence --session=<session id> --from="<memory folder>/incoming-done-<session id>.md"',
+    L + 'add-decision --base=<version> --by=proposed --session=<session id> --from="<memory folder>/incoming-decision-<session id>.md"',
+    L + 'set-next --base=<version> --session=<session id> --from="<memory folder>/incoming-next-<session id>.md"',
   ]) assert.strictEqual(offence(good), null, `refused: ${good}`);
 });
 
@@ -10207,6 +10236,24 @@ test('--from: a drop file named for another command or another session is read a
   fs.writeFileSync(noSession, 'a note with no session flag\n');
   q69Ok(s.jbm(['note', `--from=${noSession}`]));
   assert.ok(!fs.existsSync(noSession), 'a drop file goes when the command names no session');
+  // P0-4: patch drop kinds (done, decision, next) are 1:1 with their commands too.
+  q69Ok(s.jbm(['write-handoff', `--base=${q69Ver(s)}`, `--session=${SA}`], '# H\n\n## Next actions\n1. Open task\n2. Second task\n'));
+  const nextDrop = path.join(s.memdir, `incoming-next-${SA}.md`);
+  fs.writeFileSync(nextDrop, '1. Keep structured patches 1:1\n');
+  q69Ok(s.jbm(['add-decision', `--base=${q69Ver(s)}`, '--by=user', `--session=${SA}`, `--from=${nextDrop}`]));
+  assert.ok(fs.existsSync(nextDrop), 'add-decision left incoming-next drop file');
+  const decDrop = path.join(s.memdir, `incoming-decision-${SA}.md`);
+  fs.writeFileSync(decDrop, 'verified in CI\n');
+  q69Ok(s.jbm(['mark-done', `--base=${q69Ver(s)}`, '--item=1', '--evidence', `--session=${SA}`, `--from=${decDrop}`]));
+  assert.ok(fs.existsSync(decDrop), 'mark-done left incoming-decision drop file');
+  q69Ok(s.jbm(['set-next', `--base=${q69Ver(s)}`, `--session=${SA}`, `--from=${nextDrop}`]));
+  assert.ok(!fs.existsSync(nextDrop), 'set-next removed its own incoming-next drop file');
+  q69Ok(s.jbm(['add-decision', `--base=${q69Ver(s)}`, '--by=proposed', `--session=${SA}`, `--from=${decDrop}`]));
+  assert.ok(!fs.existsSync(decDrop), 'add-decision removed its own incoming-decision drop file');
+  const doneDrop = path.join(s.memdir, `incoming-done-${SA}.md`);
+  fs.writeFileSync(doneDrop, 'closed after set-next\n');
+  q69Ok(s.jbm(['mark-done', `--base=${q69Ver(s)}`, '--item=1', '--evidence', `--session=${SB}`, `--from=${doneDrop}`]));
+  assert.ok(fs.existsSync(doneDrop), 'mark-done by another session left incoming-done drop file');
 });
 
 // RS-S-handoffnotsetup: `handoff` answered NO_HANDOFF with exit 0 in a repo
@@ -11705,3 +11752,788 @@ test('search: literal substring admits unspaced CJK and camelCase runs while tok
   assert.strictEqual(cliParsed.hits[0].file, 'topic.md');
   assert.strictEqual(cliParsed.hits[0].line, 1);
 });
+
+// ---------- P0-4: structured handoff patch commands ----------
+
+test('patch commands: stale --base exits 3 with patch conflict wording and writer tag, nothing written (P0-4)', startTest(() => {
+  const s = sandbox();
+  delete s.env.CLAUDE_SESSION_ID; delete s.env.CODEX_THREAD_ID;
+  s.start(SA);
+  s.start(SB);
+  q69Ok(q69Put(s, '# Handoff: demo\n\n## Next actions\n1. First task\n2. Second task\n\n## Decisions\n- [proposed] keep small\n', SA));
+  const stale = q69Ver(s);
+
+  // B runs mark-done so lastWriter records patch='mark-done' and status shows (mark-done).
+  q69Ok(s.jbm(['mark-done', `--base=${stale}`, '--item=2', `--session=${SB}`]));
+  const stOut = s.jbm(['status', `--session=${SA}`]);
+  q69Ok(stOut);
+  assert.match(stOut.stdout, /last handoff write: session 22222222 \(mark-done\)/);
+
+  const currentBody = q69Handoff(s);
+  const currentVer = q69Ver(s);
+  assert.notStrictEqual(currentVer, stale);
+
+  const staleCases = [
+    ['mark-done', ['mark-done', `--base=${stale}`, '--item=1', `--session=${SA}`], undefined, /confirm the item is still open and check its current item number, then run mark-done again/],
+    ['add-decision', ['add-decision', `--base=${stale}`, '--by=user', `--session=${SA}`], 'ship structured patches\n', /see whether the decision was already added or superseded, then run add-decision again/],
+    ['set-next', ['set-next', `--base=${stale}`, `--session=${SA}`], '1. First task\n3. Added task\n', /start from Next actions in the current handoff below.*run set-next again/],
+  ];
+  for (const [name, argv, input, mergeRe] of staleCases) {
+    const r = s.jbm(argv, input);
+    assert.strictEqual(r.status, 3, `${name}: ${r.stdout}${r.stderr}`);
+    assert.strictEqual(q69Handoff(s), currentBody, `${name} must not write on stale --base`);
+    assert.match(r.stdout, /^REFUSED: the handoff changed after you read it/m, name);
+    assert.match(r.stdout, /Last written by session 22222222 \(mark-done\)/, name);
+    assert.match(r.stdout, mergeRe, name);
+    assert.ok(r.stdout.includes(`(run ${name} again with --base=${currentVer})`), `${name}: ${r.stdout}`);
+  }
+  const notes = q69Log(s);
+  assert.match(notes, /HANDOFF_REFUSED exit=3 cmd=mark-done/);
+  assert.match(notes, /HANDOFF_REFUSED exit=3 cmd=add-decision/);
+  assert.match(notes, /HANDOFF_REFUSED exit=3 cmd=set-next/);
+}));
+
+test('patch commands: --base validation, missing handoff.md (exit 1 before exit 3), and repo not set up (P0-4)', () => {
+  const s = sandbox();
+  delete s.env.CLAUDE_SESSION_ID; delete s.env.CODEX_THREAD_ID;
+  q69Ok(q69Put(s, '# Handoff: demo\n\n## Next actions\n1. Open task\n', SA));
+
+  // Row 2: --base missing, none, short, long, uppercase, non-hex -> exit 1 (and S.writeHandoff throws).
+  for (const badBase of [null, 'none', '0123456789a', '0123456789abc', '0123456789AB', 'zzzzzzzzzzzz']) {
+    const baseOpt = badBase === null ? [] : [`--base=${badBase}`];
+    for (const [cmd, extra, input] of [
+      ['mark-done', ['--item=1'], undefined],
+      ['add-decision', ['--by=user'], 'valid decision\n'],
+      ['set-next', [], '1. Open task\n'],
+    ]) {
+      const r = s.jbm([cmd, ...baseOpt, ...extra, `--session=${SA}`], input);
+      assert.strictEqual(r.status, 1, `${cmd} ${badBase}: ${r.stdout}${r.stderr}`);
+      assert.match(r.stderr, /needs --base=<12-character hex version>|--base takes a value/, `${cmd} ${badBase}: ${r.stderr}`);
+      assert.ok(!/\bat \w+/.test(r.stderr), r.stderr);
+    }
+    assert.throws(
+      () => S.writeHandoff(s.memdir, '', 'repo', null, { base: badBase === null ? undefined : badBase, session: SA, edit: (t) => t, patch: 'set-next' }),
+      (e) => e && e.code === 'JBMEM_NO_BASE' && /needs --base=<12-character hex version>/.test(e.message)
+    );
+  }
+
+  // Row 4: handoff.md missing with a real 12-hex --base -> exit 1 JBMEM_PATCH, NOT exit 3.
+  const realBase = q69Ver(s);
+  fs.unlinkSync(path.join(s.memdir, 'handoff.md'));
+  for (const [cmd, extra, input] of [
+    ['mark-done', ['--item=1'], undefined],
+    ['add-decision', ['--by=proposed'], 'proposed item\n'],
+    ['set-next', [], '1. rebuilt next\n'],
+  ]) {
+    const r = s.jbm([cmd, `--base=${realBase}`, ...extra, `--session=${SA}`], input);
+    assert.strictEqual(r.status, 1, `${cmd} missing handoff: ${r.stdout}${r.stderr}`);
+    assert.match(r.stderr, /needs an existing handoff\.md; run a full checkpoint first/, `${cmd}: ${r.stderr}`);
+  }
+  assert.throws(
+    () => S.writeHandoff(s.memdir, '', 'repo', null, { base: realBase, session: SA, edit: (t) => t, patch: 'mark-done' }),
+    (e) => e && e.code === 'JBMEM_PATCH' && /needs an existing handoff\.md/.test(e.message)
+  );
+
+  // Restore handoff, then test Row 3: repo not set up -> exit 1, drop file kept, and RS-S-codexfolder outside-folder wording.
+  q69Ok(s.jbm(['write-handoff', '--base=none', `--session=${SA}`], '# Handoff: demo\n\n## Next actions\n1. Open task\n'));
+  const v = q69Ver(s);
+  const outside = path.join(s.repo, 'outside-patch.md');
+  fs.writeFileSync(outside, 'outside text\n');
+  const patchCmds = [
+    ['mark-done', `--base=${v}`, '--item=1', '--evidence', `--session=${SA}`],
+    ['add-decision', `--base=${v}`, '--by=user', `--session=${SA}`],
+    ['set-next', `--base=${v}`, `--session=${SA}`],
+  ];
+  for (const c of patchCmds) {
+    const r = s.jbm([...c, `--from=${outside}`]);
+    assert.strictEqual(r.status, 1, c[0]);
+    assert.match(r.stderr, /Save the text there/, c[0]);
+  }
+
+  fs.renameSync(path.join(s.memdir, S.MARKER), path.join(s.memdir, 'marker.off'));
+  for (const [kind, c] of [['done', patchCmds[0]], ['decision', patchCmds[1]], ['next', patchCmds[2]]]) {
+    const drop = path.join(s.memdir, `incoming-${kind}-${SA}.md`);
+    fs.writeFileSync(drop, '1. kept when disabled\n');
+    const r = s.jbm([...c, `--from=${drop}`]);
+    assert.strictEqual(r.status, 1, c[0]);
+    assert.match(r.stderr, /not set up/, c[0]);
+    assert.ok(fs.existsSync(drop), `${kind} drop file must stay when repo is not set up`);
+
+    const outRes = s.jbm([...c, `--from=${outside}`]);
+    assert.strictEqual(outRes.status, 1, c[0]);
+    assert.doesNotMatch(outRes.stderr, /Save the text there/, c[0]);
+    assert.match(outRes.stderr, /not set up/, c[0]);
+  }
+});
+
+test('patch commands: positional words (stdin untouched), forbidden/duplicate flags, --from link checks, drop-file retention, and JBMEM_EOF (P0-4)', async () => {
+  const { spawn } = require('child_process');
+  const s = sandbox();
+  delete s.env.CLAUDE_SESSION_ID; delete s.env.CODEX_THREAD_ID;
+  q69Ok(q69Put(s, '# Handoff: demo\n\n## Next actions\n1. First item\n2. Second item\n', SA));
+  const v = q69Ver(s);
+
+  // Row 5: positional words (and lone --) exit 1 without reading an open non-tty stdin pipe.
+  const spawnOpenStdin = (args) => new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [JBM, ...args], {
+      cwd: s.repo,
+      env: s.env,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+    let stdout = '', stderr = '';
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (d) => { stdout += d; });
+    child.stderr.on('data', (d) => { stderr += d; });
+    const timer = setTimeout(() => {
+      try { child.kill('SIGKILL'); } catch { /* ignore */ }
+      reject(new Error(`hung waiting for stdin on ${args.join(' ')}`));
+    }, 8000);
+    child.on('error', (err) => { clearTimeout(timer); reject(err); });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      try { child.stdin.destroy(); child.stdout.destroy(); child.stderr.destroy(); } catch { /* ignore */ }
+      setTimeout(() => resolve({ status: code, stdout, stderr }), 25);
+    });
+  });
+
+  for (const [posArgs, errRe] of [
+    [['mark-done', `--base=${v}`, '--item=1', 'extra'], /takes no positional arguments; pass options only/],
+    [['mark-done', `--base=${v}`, '--item=1', '--evidence', 'inline proof'], /takes no positional arguments; pass options only/],
+    [['add-decision', `--base=${v}`, '--by=user', 'inline decision'], /takes no positional arguments; pass options only/],
+    [['add-decision', `--base=${v}`, '--by=user', '--', 'after dashdash'], /takes no positional arguments; pass options only/],
+    [['set-next', `--base=${v}`, '1. inline next'], /takes no positional arguments; pass options only/],
+    [['add-decision', '--base=none', '--by=user'], /needs --base=<12-character hex version>/],
+  ]) {
+    const r = await spawnOpenStdin(posArgs);
+    assert.strictEqual(r.status, 1, `${posArgs.join(' ')}: ${r.stdout}${r.stderr}`);
+    assert.match(r.stderr, errRe, r.stderr);
+  }
+
+  // Row 6: unknown flags, duplicate flags, --force, --drop-others, --evidence=1, bare --session, bare --from -> exit 1, drop file kept.
+  const decDrop = path.join(s.memdir, `incoming-decision-${SA}.md`);
+  fs.writeFileSync(decDrop, 'keep this drop on flag error\n');
+  for (const [badArgs, expectedRe] of [
+    [['mark-done', `--base=${v}`, '--item=1', '--force'], /unknown mark-done option --force/],
+    [['mark-done', `--base=${v}`, '--item=1', '--drop-others'], /unknown mark-done option --drop-others/],
+    [['mark-done', `--base=${v}`, '--item=1', '--evidence=1'], /--evidence takes no value/],
+    [['mark-done', `--base=${v}`, '--item=1', '--item=2'], /--item was given more than once/],
+    [['add-decision', `--base=${v}`, '--by=user', '--force', `--from=${decDrop}`], /unknown add-decision option --force/],
+    [['add-decision', `--base=${v}`, '--by=user', '--drop-others', `--from=${decDrop}`], /unknown add-decision option --drop-others/],
+    [['add-decision', `--base=${v}`, '--by=user', '--by=proposed', `--from=${decDrop}`], /--by was given more than once/],
+    [['add-decision', `--base=${v}`, '--by=user', '--session', `--from=${decDrop}`], /--session takes a value/],
+    [['add-decision', `--base=${v}`, '--by=user', '--from'], /--from takes a value/],
+    [['set-next', `--base=${v}`, '--slug=bad'], /unknown set-next option --slug/],
+    [['set-next', `--base=${v}`, '--force'], /unknown set-next option --force/],
+    [['set-next', `--base=${v}`, '--drop-others'], /unknown set-next option --drop-others/],
+  ]) {
+    const r = s.jbm(badArgs, '1. fallback stdin\n');
+    assert.strictEqual(r.status, 1, `${badArgs.join(' ')}: ${r.stdout}${r.stderr}`);
+    assert.match(r.stderr, expectedRe, `${badArgs.join(' ')}: ${r.stderr}`);
+    assert.ok(fs.existsSync(decDrop), `drop file kept on ${badArgs.join(' ')}`);
+  }
+  assert.throws(
+    () => S.writeHandoff(s.memdir, '', 'repo', null, { base: v, force: true, session: SA, edit: (t) => t, patch: 'set-next' }),
+    (e) => e && e.code === 'JBMEM_PATCH' && /does not accept --force or --drop-others/.test(e.message)
+  );
+  assert.throws(
+    () => S.writeHandoff(s.memdir, '', 'repo', null, { base: v, dropOthers: true, session: SA, edit: (t) => t, patch: 'set-next' }),
+    (e) => e && e.code === 'JBMEM_PATCH' && /does not accept --force or --drop-others/.test(e.message)
+  );
+
+  // Row 7: --from given twice, outside folder, symlink, hard link on add-decision.
+  const twice = s.jbm(['add-decision', `--base=${v}`, '--by=user', `--from=${decDrop}`, `--from=${decDrop}`]);
+  assert.strictEqual(twice.status, 1);
+  assert.match(twice.stderr, /--from was given more than once/);
+
+  const outside = path.join(s.repo, 'outside.md');
+  fs.writeFileSync(outside, 'outside decision\n');
+  const outRef = s.jbm(['add-decision', `--base=${v}`, '--by=user', `--from=${outside}`]);
+  assert.strictEqual(outRef.status, 1);
+  assert.match(outRef.stderr, /--from must name a file inside the memory folder/);
+
+  const hardLink = path.join(s.memdir, 'incoming-decision.md');
+  fs.rmSync(hardLink, { force: true });
+  fs.linkSync(outside, hardLink);
+  const hardRef = s.jbm(['add-decision', `--base=${v}`, '--by=user', `--from=${hardLink}`]);
+  assert.strictEqual(hardRef.status, 1);
+  assert.match(hardRef.stderr, /other hard links/);
+  fs.unlinkSync(hardLink);
+
+  if (!NO_LINKS) {
+    const sym = path.join(s.memdir, 'incoming-decision.md');
+    fs.symlinkSync(outside, sym, 'file');
+    const symRef = s.jbm(['add-decision', `--base=${v}`, '--by=user', `--from=${sym}`]);
+    assert.strictEqual(symRef.status, 1);
+    assert.match(symRef.stderr, /inside the memory folder|link/);
+    fs.unlinkSync(sym);
+  }
+
+  // Row 10: JBMEM_EOF line (plain and behind U+200B / ESC / curly quote) refused on all 3 input-taking patch paths.
+  const ch = (...n) => String.fromCharCode(...n);
+  for (const eofLine of [`JBMEM_EOF_${SA}`, `${ch(0x200b)}JBMEM_EOF_${SA}`, `${ch(0x1b)}JBMEM_EOF_${SA}`, `${ch(0x201c)}JBMEM_EOF_${SA}`]) {
+    for (const [args, body] of [
+      [['mark-done', `--base=${v}`, '--item=1', '--evidence', `--session=${SA}`], eofLine + '\n'],
+      [['add-decision', `--base=${v}`, '--by=user', `--session=${SA}`], eofLine + '\n'],
+      [['set-next', `--base=${v}`, `--session=${SA}`], `1. First item\n${eofLine}\n`],
+    ]) {
+      const r = s.jbm(args, body);
+      assert.strictEqual(r.status, 1, `${args[0]}: ${r.stdout}${r.stderr}`);
+      assert.match(r.stderr, /starts with JBMEM_EOF/, r.stderr);
+    }
+  }
+
+  // Row 9: own drop file removed on exit 0, kept on exits 1, 2, 3, and 4.
+  s.start(SA);
+  s.start(SB);
+  q69Ok(q69Put(s, '# Handoff: demo\n\n## Next actions\n1. A item\n2. B guarded item\n', SB));
+  const vNow = q69Ver(s);
+  const nextDrop = path.join(s.memdir, `incoming-next-${SA}.md`);
+  // Exit 4: drops B's line -> kept.
+  fs.writeFileSync(nextDrop, '1. A item only\n');
+  assert.strictEqual(s.jbm(['set-next', `--base=${vNow}`, `--session=${SA}`, `--from=${nextDrop}`]).status, 4);
+  assert.ok(fs.existsSync(nextDrop), 'kept on exit 4');
+  // Exit 3: stale base -> kept.
+  fs.writeFileSync(nextDrop, '1. A item\n2. B guarded item\n');
+  assert.strictEqual(s.jbm(['set-next', `--base=${v}`, `--session=${SA}`, `--from=${nextDrop}`]).status, 3);
+  assert.ok(fs.existsSync(nextDrop), 'kept on exit 3');
+  // Exit 1: invalid heading in set-next -> kept.
+  fs.writeFileSync(nextDrop, '## Bad heading\n');
+  assert.strictEqual(s.jbm(['set-next', `--base=${vNow}`, `--session=${SA}`, `--from=${nextDrop}`]).status, 1);
+  assert.ok(fs.existsSync(nextDrop), 'kept on exit 1');
+  // Exit 0: valid set-next, add-decision, and mark-done --evidence -> each removed.
+  fs.writeFileSync(nextDrop, '1. A item\n2. B guarded item\n3. A added item\n');
+  q69Ok(s.jbm(['set-next', `--base=${vNow}`, `--session=${SA}`, `--from=${nextDrop}`]));
+  assert.ok(!fs.existsSync(nextDrop), 'incoming-next removed on exit 0');
+
+  fs.writeFileSync(decDrop, 'keep drop files tidy\n');
+  q69Ok(s.jbm(['add-decision', `--base=${q69Ver(s)}`, '--by=user', `--session=${SA}`, `--from=${decDrop}`]));
+  assert.ok(!fs.existsSync(decDrop), 'incoming-decision removed on exit 0');
+
+  const doneDrop = path.join(s.memdir, `incoming-done-${SA}.md`);
+  fs.writeFileSync(doneDrop, 'verified exit 0 cleanup\n');
+  q69Ok(s.jbm(['mark-done', `--base=${q69Ver(s)}`, '--item=3', '--evidence', `--session=${SA}`, `--from=${doneDrop}`]));
+  assert.ok(!fs.existsSync(doneDrop), 'incoming-done removed on exit 0');
+
+  // Exit 2 (over budget): saved, drop file kept so caller can trim/retry.
+  fs.writeFileSync(path.join(s.memdir, '.jbmem.json'), JSON.stringify({ version: 1, budgets: { handoffLines: 4, handoffChars: 200 } }) + '\n');
+  fs.writeFileSync(decDrop, 'budget warning decision\n');
+  const over = s.jbm(['add-decision', `--base=${q69Ver(s)}`, '--by=proposed', `--session=${SA}`, `--from=${decDrop}`]);
+  assert.strictEqual(over.status, 2, over.stdout + over.stderr);
+  assert.ok(fs.existsSync(decDrop), 'incoming-decision kept on exit 2');
+});
+
+test('mark-done: item selection, fences, nested continuations, label gaps, and empty-section heading removal (P0-4)', () => {
+  const s = sandbox();
+  delete s.env.CLAUDE_SESSION_ID; delete s.env.CODEX_THREAD_ID;
+
+  // Rows 14, 15, 16, 17, 18: fences (``` and ~~~), + item, 1a., label gaps (1, 3, 4), nested sub-lines, and sub-line after blank line.
+  q69Ok(q69Put(s, [
+    '# Handoff: demo',
+    '',
+    '## Current state',
+    '- state alpha',
+    '- state beta',
+    '',
+    '## Deliverables and locations',
+    '- spec.md -- ready',
+    '',
+    '## Next actions',
+    '```markdown',
+    '1. inside backtick fence',
+    '- bullet inside fence',
+    '```',
+    '~~~text',
+    '2. inside tilde fence',
+    '~~~',
+    '+ plus item ignored',
+    '1a. alpha label ignored',
+    '1. first real item',
+    '3. gapped third item',
+    '  - nested child a',
+    '  - nested child b',
+    '',
+    '  indented paragraph after blank line stays',
+    '4. fourth item',
+    '',
+    '## Decisions',
+    '- [proposed] try patch cli',
+    '',
+    '## Open questions and risks',
+    '- open risk one',
+  ].join('\n') + '\n', SA));
+
+  // Missing gap label 2 -> exit 1.
+  let r = s.jbm(['mark-done', `--base=${q69Ver(s)}`, '--item=2', `--session=${SA}`]);
+  assert.strictEqual(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stderr, /no item numbered 2 in section "next"/);
+
+  // --item=3 hits "3. gapped third item", archives its nested children, and leaves the paragraph after the blank line!
+  q69Ok(s.jbm(['mark-done', `--base=${q69Ver(s)}`, '--item=3', '--evidence', `--session=${SA}`], 'closed gap item 3\n'));
+  const hoAfter3 = q69Handoff(s);
+  assert.ok(!hoAfter3.includes('gapped third item') && !hoAfter3.includes('nested child a'), hoAfter3);
+  assert.ok(hoAfter3.includes('  indented paragraph after blank line stays'), hoAfter3);
+  assert.ok(hoAfter3.includes('1. inside backtick fence') && hoAfter3.includes('2. inside tilde fence'), hoAfter3);
+  assert.ok(hoAfter3.includes('+ plus item ignored') && hoAfter3.includes('1a. alpha label ignored'), hoAfter3);
+  const archAfter3 = q69Archive(s);
+  assert.match(archAfter3, /^3\. \[done\] gapped third item\n  - nested child a\n  - nested child b\n  closed gap item 3$/m);
+
+  // Row 19 (D8): closing the sole item in Deliverables, Decisions, and Risks removes each emptied heading cleanly,
+  // including when the following heading is indented up to 3 spaces (`  ## Open questions and risks`).
+  q69Ok(s.jbm(['mark-done', `--base=${q69Ver(s)}`, '--section=deliverables', '--item=1', `--session=${SA}`]));
+  assert.doesNotMatch(q69Handoff(s), /## Deliverables/);
+  q69Ok(s.jbm(['mark-done', `--base=${q69Ver(s)}`, '--section=decisions', '--item=1', `--session=${SA}`]));
+  assert.doesNotMatch(q69Handoff(s), /## Decisions/);
+  q69Ok(s.jbm(['mark-done', `--base=${q69Ver(s)}`, '--section=risks', '--item=1', `--session=${SA}`]));
+  assert.doesNotMatch(q69Handoff(s), /## Open questions/);
+  q69Ok(s.jbm(['mark-done', `--base=${q69Ver(s)}`, '--section=state', '--item=2', `--session=${SA}`]));
+  assert.match(q69Handoff(s), /## Current state\n- state alpha\n/);
+
+  // Unit & CLI negative checks (Row 11): bad --section, --item=0/out-of-range, all-"1." list, mixed ambiguous list, duplicate heading, already [done].
+  for (const [badArgs, errRe] of [
+    [['mark-done', `--base=${q69Ver(s)}`, '--item=1', '--section=bootstrap'], /--section takes next, state, deliverables, decisions or risks/],
+    [['mark-done', `--base=${q69Ver(s)}`, '--item=0'], /mark-done needs --item=<positive whole number>/],
+    [['mark-done', `--base=${q69Ver(s)}`, '--section=state', '--item=5'], /section "state" has 1 item\(s\); got --item=5/],
+    [['mark-done', `--base=${q69Ver(s)}`, '--section=decisions', '--item=1'], /section "decisions" not found in handoff/],
+  ]) {
+    r = s.jbm(badArgs);
+    assert.strictEqual(r.status, 1, `${badArgs.join(' ')}: ${r.stderr}`);
+    assert.match(r.stderr, errRe);
+  }
+
+  for (const [doc, opts, errRe] of [
+    ['# H\n\n## Next actions\n1. first\n1. second\n', { item: 1 }, /ambiguous item numbering/],
+    ['# H\n\n## Next actions\n- bullet first\n1. numbered second\n', { item: 1 }, /--item=1 is ambiguous in mixed section/],
+    ['# H\n\n## Next\n1. one\n\n## Next actions\n1. two\n', { item: 1 }, /has 2 "next" sections/],
+    ['# H\n\n## Next actions\n1. [done] already finished\n', { item: 1 }, /already marked \[done\]/],
+  ]) {
+    assert.throws(() => S.applyMarkDone(doc, opts), (e) => e && e.code === 'JBMEM_PATCH' && errRe.test(e.message), doc);
+  }
+
+  // Indented next-section heading (`  ## Decisions`) is preserved when an emptied section above it is removed.
+  const withIndentedNextSec = S.applyMarkDone('# H\n\n## Next actions\n1. sole task\n\n  ## Decisions\n- [proposed] stays\n', { item: 1, evidence: 'proof' });
+  const splitIndented = S.splitDone(withIndentedNextSec);
+  assert.ok(!splitIndented.keep.includes('## Next actions'), splitIndented.keep);
+  assert.ok(splitIndented.keep.includes('  ## Decisions\n- [proposed] stays'), splitIndented.keep);
+  assert.deepStrictEqual(splitIndented.blocks, [['1. [done] sole task', '  proof']]);
+});
+
+test('mark-done: closing another active session\'s item with and without --evidence archives verbatim without exit 4 (P0-4)', startTest(() => {
+  const s = sandbox();
+  delete s.env.CLAUDE_SESSION_ID; delete s.env.CODEX_THREAD_ID;
+  s.start(SA);
+  s.start(SB);
+  q69Ok(q69Put(s, '# Handoff: demo\n\n## Next actions\n1. A item\n', SA));
+  q69Ok(q69Put(s, '# Handoff: demo\n\n## Next actions\n1. A item\n2. B item without evidence\n3. B item with evidence\n4. B item still open\n', SB));
+
+  // Row 12: A marks B's item 2 done without --evidence -> exit 0, archived verbatim, B's items 3 & 4 stay.
+  q69Ok(s.jbm(['mark-done', `--base=${q69Ver(s)}`, '--item=2', `--session=${SA}`]));
+  assert.ok(!q69Handoff(s).includes('B item without evidence'));
+  assert.ok(q69Handoff(s).includes('3. B item with evidence') && q69Handoff(s).includes('4. B item still open'));
+  assert.match(q69Archive(s), /^2\. \[done\] B item without evidence$/m);
+
+  // Row 13: A marks B's item 3 done WITH --evidence -> exit 0 (continuation line keeps B's item core intact), archive holds both lines.
+  q69Ok(s.jbm(['mark-done', `--base=${q69Ver(s)}`, '--item=3', '--evidence', `--session=${SA}`], 'merged in abc1234 after green CI\n'));
+  assert.ok(!q69Handoff(s).includes('B item with evidence'));
+  assert.ok(q69Handoff(s).includes('4. B item still open'));
+  assert.match(q69Archive(s), /^3\. \[done\] B item with evidence\n  merged in abc1234 after green CI$/m);
+}));
+
+test('mark-done: bare mark-done never reads an open stdin pipe, and --evidence checks tty and --from pairing (P0-4)', async () => {
+  const { spawn } = require('child_process');
+  const s = sandbox();
+  delete s.env.CLAUDE_SESSION_ID; delete s.env.CODEX_THREAD_ID;
+  q69Ok(q69Put(s, '# Handoff: demo\n\n## Next actions\n1. Close without stdin\n2. Close with evidence\n', SA));
+
+  // Row 20: spawn bare mark-done with an open pipe on fd 0 that the parent never closes -> exits 0 promptly.
+  const v = q69Ver(s);
+  const res = await new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [JBM, 'mark-done', `--base=${v}`, '--item=1', `--session=${SA}`], {
+      cwd: s.repo,
+      env: s.env,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+    let stdout = '', stderr = '';
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (d) => { stdout += d; });
+    child.stderr.on('data', (d) => { stderr += d; });
+    const timer = setTimeout(() => {
+      try { child.kill('SIGKILL'); } catch { /* ignore */ }
+      reject(new Error('bare mark-done hung waiting for open stdin pipe'));
+    }, 8000);
+    child.on('error', (err) => { clearTimeout(timer); reject(err); });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      try { child.stdin.destroy(); child.stdout.destroy(); child.stderr.destroy(); } catch { /* ignore */ }
+      setTimeout(() => resolve({ status: code, stdout, stderr }), 25);
+    });
+  });
+  assert.strictEqual(res.status, 0, res.stdout + res.stderr);
+  assert.ok(!q69Handoff(s).includes('Close without stdin'));
+
+  // Row 21a: mark-done with --from and without --evidence -> exit 1, drop file kept.
+  const doneDrop = path.join(s.memdir, `incoming-done-${SA}.md`);
+  fs.writeFileSync(doneDrop, 'unused evidence\n');
+  const noEv = s.jbm(['mark-done', `--base=${q69Ver(s)}`, '--item=2', `--session=${SA}`, `--from=${doneDrop}`]);
+  assert.strictEqual(noEv.status, 1, noEv.stdout + noEv.stderr);
+  assert.match(noEv.stderr, /mark-done takes input text only with --evidence/);
+  assert.ok(fs.existsSync(doneDrop), 'drop file kept when --evidence was omitted');
+
+  // Row 21b: --evidence on a tty with no --from -> exit 1 with the pinned readStdin tty message.
+  const ttyStub = path.join(s.base, 'tty-true.js');
+  fs.writeFileSync(ttyStub, "require('tty').isatty = (fd) => fd === 0;\n");
+  const ttyRun = spawnSync(process.execPath, [
+    '--require', ttyStub,
+    path.join(ROOT, 'scripts', 'memory.js'),
+    'mark-done', `--base=${q69Ver(s)}`, '--item=2', '--evidence', `--session=${SA}`,
+  ], {
+    cwd: s.repo,
+    env: { ...s.env, JBMEM_DIR: s.memdir, JBMEM_METHOD: 'formula-unverified', JBMEM_ROOT: s.repo },
+    encoding: 'utf8',
+  });
+  assert.strictEqual(ttyRun.status, 1, ttyRun.stdout + ttyRun.stderr);
+  assert.match(ttyRun.stderr, /pipe the content on stdin \(heredoc\), or pass --from=<file in the memory folder>/);
+});
+
+test('add-decision: --by validation, leading tag refusal, 1000-char boundary, deduplication, section creation, and live forms (P0-4)', () => {
+  const s = sandbox();
+  delete s.env.CLAUDE_SESSION_ID; delete s.env.CODEX_THREAD_ID;
+  const ch = (...n) => String.fromCharCode(...n);
+
+  // Row 24: handoff with NO Decisions section -> created right before Open questions and risks.
+  q69Ok(q69Put(s, [
+    '# Handoff: demo',
+    '',
+    '## Current state',
+    '- ready',
+    '',
+    '## Open questions and risks',
+    '- watch latency',
+  ].join('\n') + '\n', SA));
+
+  // Row 22: missing/bad --by, leading [...] tag (plain and behind U+200B / ESC), empty, multi-line, separators, lone CR, heading, fence, Updated:, > 1000 chars -> exit 1.
+  const v0 = q69Ver(s);
+  for (const [args, body, errRe] of [
+    [['add-decision', `--base=${v0}`, `--session=${SA}`], 'valid text\n', /add-decision needs --by=user or --by=proposed/],
+    [['add-decision', `--base=${v0}`, '--by=relayed', `--session=${SA}`], 'valid text\n', /add-decision needs --by=user or --by=proposed/],
+    [['add-decision', `--base=${v0}`, '--by=user', `--session=${SA}`], '[user 2026-12-02] double tagged\n', /must not start with a \[\.\.\.\] tag/],
+    [['add-decision', `--base=${v0}`, '--by=proposed', `--session=${SA}`], '[proposed] double tagged\n', /must not start with a \[\.\.\.\] tag/],
+    [['add-decision', `--base=${v0}`, '--by=user', `--session=${SA}`], `${ch(0x200b)}[relayed] hidden tag\n`, /must not start with a \[\.\.\.\] tag/],
+    [['add-decision', `--base=${v0}`, '--by=user', `--session=${SA}`], `${ch(0x1b)}[user] esc tag\n`, /must not start with a \[\.\.\.\] tag/],
+    [['add-decision', `--base=${v0}`, '--by=user', `--session=${SA}`], '   \n', /empty decision text/],
+    [['add-decision', `--base=${v0}`, '--by=user', `--session=${SA}`], 'line one\nline two\n', /single line of text/],
+    [['add-decision', `--base=${v0}`, '--by=user', `--session=${SA}`], `a${ch(0x2028)}b\n`, /Unicode line separator/],
+    [['add-decision', `--base=${v0}`, '--by=user', `--session=${SA}`], `a${ch(0x2029)}b\n`, /Unicode line separator/],
+    [['add-decision', `--base=${v0}`, '--by=user', `--session=${SA}`], `a${ch(0x85)}b\n`, /Unicode line separator/],
+    [['add-decision', `--base=${v0}`, '--by=user', `--session=${SA}`], 'a\rb\n', /bare carriage return/],
+    [['add-decision', `--base=${v0}`, '--by=user', `--session=${SA}`], '## Smuggled heading\n', /cannot be a heading, code fence or Updated: line/],
+    [['add-decision', `--base=${v0}`, '--by=user', `--session=${SA}`], '```js\n', /cannot be a heading, code fence or Updated: line/],
+    [['add-decision', `--base=${v0}`, '--by=user', `--session=${SA}`], 'Updated: 2026-12-02 10:00\n', /cannot be a heading, code fence or Updated: line/],
+    [['add-decision', `--base=${v0}`, '--by=user', `--session=${SA}`], 'd'.repeat(1001) + '\n', /exceeds 1000 characters/],
+  ]) {
+    const bad = s.jbm(args, body);
+    assert.strictEqual(bad.status, 1, `${body.slice(0, 30)}: ${bad.stdout}${bad.stderr}`);
+    assert.match(bad.stderr, errRe);
+  }
+
+  // Exact 1000-character boundary passes, and creates ## Decisions before ## Open questions and risks.
+  const d1000 = 'k'.repeat(1000);
+  q69Ok(s.jbm(['add-decision', `--base=${v0}`, '--by=user', `--session=${SA}`], d1000 + '\n'));
+  const hoCreated = q69Handoff(s);
+  const decIdx = hoCreated.indexOf('## Decisions\n');
+  const riskIdx = hoCreated.indexOf('## Open questions and risks\n');
+  assert.ok(decIdx > 0 && riskIdx > decIdx, hoCreated);
+  assert.match(hoCreated, new RegExp(`^- \\[user \\d{4}-\\d{2}-\\d{2}\\] ${d1000}$`, 'm'));
+
+  // Row 25 & Row 23: real live Decisions forms kept untouched; duplicate text after tag exits 0 with no write; different text writes.
+  q69Ok(q69Put(s, [
+    '# Handoff: demo',
+    '',
+    '## Decisions',
+    '- [user 2026-11-24, typed in session b1005aa2] keep gate files outside worker claims',
+    '- [relayed 2026-11-24 by the supervisor] merge origin/main instead of rebasing',
+    '```text',
+    '- [user 2026-11-24] inside fence does not block real decision',
+    '```',
+    '## Open questions and risks',
+    '- check blank line insertion when none preceded risks',
+  ].join('\n') + '\n', SA));
+
+  const vBeforeDup = q69Ver(s);
+  const prevBeforeDup = fs.readFileSync(path.join(s.memdir, 'handoff.prev.md'), 'utf8');
+  const dup1 = s.jbm(['add-decision', `--base=${vBeforeDup}`, '--by=proposed', `--session=${SA}`], 'keep   gate files outside worker claims\n');
+  q69Ok(dup1);
+  assert.match(dup1.stdout, /decision already in handoff; nothing written\./);
+  assert.strictEqual(q69Ver(s), vBeforeDup, 'duplicate decision must not rewrite handoff.md');
+  assert.strictEqual(fs.readFileSync(path.join(s.memdir, 'handoff.prev.md'), 'utf8'), prevBeforeDup);
+
+  const dup2 = s.jbm(['add-decision', `--base=${vBeforeDup}`, '--by=user', `--session=${SA}`], 'merge origin/main instead of rebasing\n');
+  q69Ok(dup2);
+  assert.strictEqual(q69Ver(s), vBeforeDup);
+
+  // Text matching only a fenced line IS written, preserves both live forms verbatim, and keeps a blank line before Open questions!
+  q69Ok(s.jbm(['add-decision', `--base=${vBeforeDup}`, '--by=proposed', `--session=${SA}`], 'inside fence does not block real decision\n'));
+  const hoAfterAdd = q69Handoff(s);
+  assert.notStrictEqual(q69Ver(s), vBeforeDup);
+  assert.ok(hoAfterAdd.includes('- [user 2026-11-24, typed in session b1005aa2] keep gate files outside worker claims'), hoAfterAdd);
+  assert.ok(hoAfterAdd.includes('- [relayed 2026-11-24 by the supervisor] merge origin/main instead of rebasing'), hoAfterAdd);
+  assert.ok(hoAfterAdd.includes('- [proposed] inside fence does not block real decision\n\n## Open questions and risks'), hoAfterAdd);
+});
+
+test('set-next: Q69 exit 4 guard, forbidden line shapes, version-line stripping, and section creation (P0-4)', startTest(() => {
+  const s = sandbox();
+  delete s.env.CLAUDE_SESSION_ID; delete s.env.CODEX_THREAD_ID;
+  const ch = (...n) => String.fromCharCode(...n);
+  s.start(SA);
+  s.start(SB);
+
+  // Missing Next actions section is created right before Decisions.
+  q69Ok(q69Put(s, '# Handoff: demo\n\n## Current state\n- green\n\n## Decisions\n- [proposed] keep simple\n', SA));
+  q69Ok(s.jbm(['set-next', `--base=${q69Ver(s)}`, `--session=${SA}`], '[trailmark] handoff version: 0123456789ab (copied header)\n1. A first step\n'));
+  const created = q69Handoff(s);
+  assert.ok(!created.includes('[trailmark] handoff version:'), created);
+  assert.ok(created.indexOf('## Next actions\n1. A first step\n\n## Decisions') > 0, created);
+
+  // B adds a guarded item in Next actions via set-next.
+  q69Ok(s.jbm(['set-next', `--base=${q69Ver(s)}`, `--session=${SB}`], '1. A first step\n2. B active step\n'));
+  const vGuarded = q69Ver(s);
+  const beforeRefusal = q69Handoff(s);
+
+  // Row 26: A runs set-next omitting B's line -> exit 4, patch dropsOthers wording (no --drop-others suggestion).
+  const dropped = s.jbm(['set-next', `--base=${vGuarded}`, `--session=${SA}`], '1. A rewrote only its own step\n');
+  assert.strictEqual(dropped.status, 4, dropped.stdout + dropped.stderr);
+  assert.strictEqual(q69Handoff(s), beforeRefusal);
+  assert.match(dropped.stdout, /Put each line back word for word in Next actions.*run set-next again/);
+  assert.doesNotMatch(dropped.stdout, /--drop-others/);
+  assert.match(dropped.stdout, /^22222222: 2\. B active step$/m);
+  assert.ok(dropped.stdout.includes(`(run set-next again with --base=${vGuarded})`), dropped.stdout);
+
+  // Putting B's line back (renumbered) saves with exit 0.
+  q69Ok(s.jbm(['set-next', `--base=${vGuarded}`, `--session=${SA}`], '1. A rewrote its step\n2. A second step\n3. B active step\n'));
+  assert.ok(q69Handoff(s).includes('3. B active step'));
+
+  // Row 27: heading, Updated:, separators, lone CR, empty, [done] line, fence, --- -> exit 1.
+  const vCheck = q69Ver(s);
+  for (const [badBody, errRe] of [
+    ['   \n\n', /empty next actions content/],
+    ['## Next actions\n1. item\n', /does not accept headings/],
+    [`${ch(0x1b)}# Hidden heading\n`, /does not accept headings/],
+    ['Updated: 2026-12-02 12:00\n', /does not accept an Updated: line/],
+    [`${ch(0x1b)}Updated: hidden\n`, /does not accept an Updated: line/],
+    [`1. a${ch(0x2028)}b\n`, /Unicode line separator/],
+    [`1. a${ch(0x2029)}b\n`, /Unicode line separator/],
+    [`1. a${ch(0x85)}b\n`, /Unicode line separator/],
+    ['1. a\rb\n', /bare carriage return/],
+    ['1. [done] finished here\n', /does not accept \[done\] items/],
+    ['- [DONE] finished bullet\n', /does not accept \[done\] items/],
+    ['```bash\n1. item\n```\n', /does not accept code fences or --- rules/],
+    ['~~~\n1. item\n~~~\n', /does not accept code fences or --- rules/],
+    ['---\n', /does not accept code fences or --- rules/],
+  ]) {
+    const r = s.jbm(['set-next', `--base=${vCheck}`, `--session=${SA}`], badBody);
+    assert.strictEqual(r.status, 1, `${JSON.stringify(badBody)}: ${r.stdout}${r.stderr}`);
+    assert.match(r.stderr, errRe);
+  }
+}));
+
+test('patch commands: over-budget exit 2, lock busy exit 1, 5 chained patches, git facts without sweep, lastWrite/undo, and DROP_NAME search skip (P0-4)', startTest(() => {
+  const s = sandbox();
+  delete s.env.CLAUDE_SESSION_ID; delete s.env.CODEX_THREAD_ID;
+  s.start(SA);
+
+  // Initial checkpoint sets SA's lastWrite.
+  q69Ok(q69Put(s, [
+    '# Handoff: demo',
+    '',
+    '## Current state',
+    '- baseline state',
+    '',
+    '## Next actions',
+    '1. task one',
+    '2. task two',
+    '',
+    '## Decisions',
+    '- [proposed] initial plan',
+    '',
+    '## Open questions and risks',
+    '- watch drift',
+  ].join('\n') + '\n', SA));
+
+  const recAfterCkpt = S.sessionRecord(s.memdir, SA);
+  assert.ok(Number.isFinite(recAfterCkpt.lastWrite) && recAfterCkpt.lastWrite > 0);
+  const ckptLastWrite = recAfterCkpt.lastWrite;
+  const ckptBasis = S.checkpointTime(s.memdir, SA);
+  const logBeforePatches = q69Log(s);
+
+  // Row 32: make an unlogged git commit on a new branch; patch updates branch + HEAD on Updated:, WITHOUT logging (found later) in notes/.
+  s.g('config', 'core.autocrlf', 'false');
+  s.g('checkout', '-qb', 'feat/patch-branch');
+  fs.writeFileSync(path.join(s.repo, 'patch.txt'), 'new commit\n');
+  s.g('add', 'patch.txt');
+  s.g('commit', '-qm', 'unlogged patch commit');
+  const head7 = s.g('rev-parse', '--short', 'HEAD');
+
+  // Row 31: 5 chained patches -> exact expected structure with zero blank-line drift.
+  q69Ok(s.jbm(['set-next', `--base=${q69Ver(s)}`, `--session=${SA}`], '1. step alpha\n2. step beta\n3. step gamma\n'));
+  q69Ok(s.jbm(['add-decision', `--base=${q69Ver(s)}`, '--by=user', `--session=${SA}`], 'keep patches lock-atomic\n'));
+  q69Ok(s.jbm(['mark-done', `--base=${q69Ver(s)}`, '--item=2', '--evidence', `--session=${SA}`], 'beta verified\n'));
+  q69Ok(s.jbm(['add-decision', `--base=${q69Ver(s)}`, '--by=proposed', `--session=${SA}`], 'defer skill slimming to P0-4c\n'));
+  const preLastPatch = q69Handoff(s);
+  q69Ok(s.jbm(['set-next', `--base=${q69Ver(s)}`, `--session=${SA}`], '1. step alpha\n2. step delta\n'));
+
+  const chained = q69Handoff(s);
+  assert.match(chained, new RegExp(`^Updated: .*\\| branch feat/patch-branch \\| HEAD ${head7.slice(0, 7)}`, 'm'), chained);
+  assert.strictEqual(q69Log(s), logBeforePatches, 'patches must not run reflog sweep');
+  assert.doesNotMatch(q69Log(s), /unlogged patch commit/);
+  assert.doesNotMatch(chained, /\n\n\n/, 'no triple newlines after 5 chained patches');
+  const bodyLines = chained.replace(/^---\n[\s\S]*?\n---\n/, '').replace(/\n$/, '').split('\n');
+  assert.strictEqual(bodyLines.length, 17, JSON.stringify(bodyLines));
+
+  // Row 33: lastWrite and checkpointTime stay at the full checkpoint's timestamp, and undo-handoff restores preLastPatch!
+  assert.strictEqual(S.sessionRecord(s.memdir, SA).lastWrite, ckptLastWrite);
+  assert.deepStrictEqual(S.checkpointTime(s.memdir, SA), ckptBasis);
+  q69Ok(s.jbm(['undo-handoff', `--session=${SA}`]));
+  assert.strictEqual(q69Handoff(s), preLastPatch);
+
+  // Row 30: Lock busy > 10 s -> exit 1 JBMEM_LOCKED ("another trailmark command is using the memory folder").
+  const lockFile = path.join(s.memdir, '.jbmem.lock');
+  const host = String(os.hostname() || 'unknown').replace(/\s+/g, '_').slice(0, 64);
+  fs.writeFileSync(lockFile, `pid ${process.pid} host ${host} token deadbeef01234567\n`);
+  const fastDeadlineStub = path.join(s.base, 'fast-lock-timeout.js');
+  fs.writeFileSync(fastDeadlineStub, [
+    "const origNow = performance.now.bind(performance);",
+    "let calls = 0;",
+    "performance.now = () => { calls++; return origNow() + (calls > 2 ? 12000 : 0); };",
+  ].join('\n'));
+  try {
+    const locked = spawnSync(process.execPath, [
+      '--require', fastDeadlineStub,
+      path.join(ROOT, 'scripts', 'memory.js'),
+      'mark-done', `--base=${q69Ver(s)}`, '--item=1', `--session=${SA}`,
+    ], {
+      cwd: s.repo,
+      env: { ...s.env, JBMEM_DIR: s.memdir, JBMEM_METHOD: 'formula-unverified', JBMEM_ROOT: s.repo },
+      encoding: 'utf8',
+    });
+    assert.strictEqual(locked.status, 1, locked.stdout + locked.stderr);
+    assert.match(locked.stderr, /another trailmark command is using the memory folder/);
+  } finally {
+    fs.rmSync(lockFile, { force: true });
+  }
+
+  // Row 29: Over budget -> saved and exits 2.
+  fs.writeFileSync(path.join(s.memdir, '.jbmem.json'), JSON.stringify({ version: 1, budgets: { handoffLines: 6, handoffChars: 300 } }) + '\n');
+  const over = s.jbm(['set-next', `--base=${q69Ver(s)}`, `--session=${SA}`], '1. step alpha\n2. step omega\n');
+  assert.strictEqual(over.status, 2, over.stdout + over.stderr);
+  assert.match(over.stdout, /OVER BUDGET/);
+  assert.ok(q69Handoff(s).includes('2. step omega'));
+  fs.writeFileSync(path.join(s.memdir, '.jbmem.json'), JSON.stringify({ version: 1 }) + '\n');
+
+  // Row 35: DROP_NAME widening -> incoming-done/decision/next skipped by search and --scope=topics, while incoming-nextsteps.md IS found.
+  const needle = 'patchdropneedle99';
+  for (const dropName of ['incoming-done.md', 'incoming-decision.md', 'incoming-next.md', `incoming-next-${SA}.md`]) {
+    fs.writeFileSync(path.join(s.memdir, dropName), `${needle} in ${dropName}\n`);
+  }
+  fs.writeFileSync(path.join(s.memdir, 'incoming-nextsteps.md'), `${needle} in real topic\n`);
+
+  for (const searchArgs of [['search', needle], ['search', '--scope=topics', needle]]) {
+    const sr = s.jbm(searchArgs);
+    q69Ok(sr);
+    assert.match(sr.stdout, /^incoming-nextsteps\.md:1: .*patchdropneedle99/m, sr.stdout);
+    assert.doesNotMatch(sr.stdout, /incoming-(done|decision|next)(-[0-9a-f-]+)?\.md:/i, sr.stdout);
+  }
+  const upperNext = path.join(s.memdir, 'Incoming-Next.md');
+  fs.writeFileSync(upperNext, '1. case check next\n');
+  q69Ok(s.jbm(['set-next', `--base=${q69Ver(s)}`, `--session=${SA}`, `--from=${upperNext}`]));
+  if (WIN) assert.ok(!fs.existsSync(upperNext), 'Incoming-Next.md removed on Windows');
+  else assert.ok(fs.existsSync(upperNext), 'Incoming-Next.md kept off Windows');
+}));
+
+test('checkpoint: the skills\' own patch commands, run beside a session with lines of its own, save with exit 0 and keep other sessions\' lines (P0-4)', startTest(() => {
+  const s = sandbox();
+  delete s.env.CLAUDE_SESSION_ID; delete s.env.CODEX_THREAD_ID;
+  const claude = S.AGENT === 'Claude Code';
+  const skillPath = path.join(ROOT, 'skills', (claude ? '' : 'tm-') + 'checkpoint', 'SKILL.md');
+  const text = fs.readFileSync(skillPath, 'utf8');
+
+  // Verify the Quick update section states the set up: true check BEFORE creating any patch drop file.
+  const quickIdx = text.indexOf('## Quick update');
+  assert.ok(quickIdx > 0, 'Quick update section present');
+  const quickText = text.slice(quickIdx);
+  const setupPos = quickText.indexOf('only when `dir` shows `set up: true`');
+  const dropPos = quickText.indexOf('incoming-done-');
+  assert.ok(setupPos > 0 && dropPos > setupPos, 'set up: true check precedes patch drop-file creation');
+
+  const found = (quickText.match(/node "[^"\n]+" (?:mark-done|add-decision|set-next) --base=<version>[^`\n]*/g) || []).map(c => c.trim());
+  const routeSet = [...new Set(found.map(c => (/ --from="/.test(c) ? 'file' : / <<'/.test(c) ? 'stdin' : 'plain')))].sort();
+  assert.deepStrictEqual(routeSet, claude ? ['file', 'plain', 'stdin'] : ['file', 'plain'], found.join(' | '));
+  assert.strictEqual(found.length, claude ? 7 : 4, found.join(' | '));
+
+  const argvOf = (c) => {
+    const out = [];
+    let cur = '', quoted = false;
+    for (const ch of c.replace(/ <<'[^']*'$/, '')) {
+      if (ch === '"') quoted = !quoted;
+      else if (ch === ' ' && !quoted) { if (cur) out.push(cur); cur = ''; }
+      else cur += ch;
+    }
+    if (cur) out.push(cur);
+    assert.strictEqual(out[0], 'node', c);
+    return out.slice(2);
+  };
+
+  s.start(SA);
+  s.start(SB);
+  const memdir = s.jbm(['dir']).stdout.split('\n')[0];
+  q69Ok(q69Put(s, [
+    '# Handoff: demo',
+    '',
+    '## Next actions',
+    '1. A task one',
+    '2. A task two',
+    '3. A task three',
+  ].join('\n') + '\n', SA));
+  q69Ok(q69Put(s, [
+    '# Handoff: demo',
+    '',
+    '## Next actions',
+    '1. A task one',
+    '2. A task two',
+    '3. A task three',
+    '4. B live task stays',
+    '',
+    '## Decisions',
+    '- [proposed] B live decision stays',
+  ].join('\n') + '\n', SB));
+
+  let seq = 0;
+  for (const rawCmd of found) {
+    seq++;
+    const v = q69Ver(s);
+    const nextOpenNum = (/^(\d+)\. A /m.exec(q69Handoff(s)) || ['', '1'])[1];
+    const a = argvOf(rawCmd
+      .replace(/\$\{CLAUDE_SESSION_ID\}|<session id>/g, () => SA)
+      .replace(/<version>/g, () => v)
+      .replace(/<n>/g, () => nextOpenNum)
+      .replace(/<memory folder>/g, () => memdir));
+    const kind = a[0];
+    const fromArg = a.find(x => x.startsWith('--from='));
+    const from = fromArg ? fromArg.slice('--from='.length) : '';
+    const needsText = kind !== 'mark-done' || a.includes('--evidence');
+    const body = kind === 'mark-done'
+      ? `proof from skill command ${seq}\n`
+      : kind === 'add-decision'
+        ? `decision from skill command ${seq}\n`
+        : `1. A fresh task ${seq}a\n2. A fresh task ${seq}b\n3. B live task stays\n`;
+    if (from) fs.writeFileSync(from, body);
+    const r = s.jbm(a, !from && needsText ? body : undefined);
+    assert.strictEqual(r.status, 0, `${rawCmd}\n${r.stdout}${r.stderr}`);
+    if (from) assert.ok(!fs.existsSync(from), `drop file removed after ${rawCmd}`);
+    const ho = q69Handoff(s);
+    assert.ok(ho.includes('B live task stays'), `B next line kept after ${rawCmd}:\n${ho}`);
+    assert.ok(ho.includes('B live decision stays'), `B decision kept after ${rawCmd}:\n${ho}`);
+  }
+}));

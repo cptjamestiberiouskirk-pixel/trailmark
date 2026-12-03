@@ -65,6 +65,19 @@ Every command here runs Trailmark through its launcher, written below as `<launc
 
 There is no approval step here. The previous version is kept as `handoff.prev.md` (`trailmark.js undo-handoff --session=<session id>` restores it, and refuses unless this session wrote the current version), and every overwrite is also copied to `archive/handoff-history/` (the last 20, see `trailmark.js list history`). The tm-session-end skill shows the final version for approval.
 
+## Quick update
+
+When only one item closed, one decision landed, or Next actions changed -- and this does not follow a compaction or end the session -- you can patch the handoff after reading `handoff` in step 1 instead of rewriting the whole file. A patch is not a checkpoint: `transcript --since=checkpoint` and checkpoint reminders still measure from your last full `write-handoff`, so run the full steps above after a compaction, at session end, or when several sections changed. `mark-done` (`--section=next|state|deliverables|decisions|risks`, default `next`) puts its `--evidence` line on a continuation line of its own under the item before archiving both; `add-decision` also takes `--by=proposed` for an unconfirmed suggestion. On exit code 2 (over budget), run a full checkpoint to trim the handoff. On exit code 3 (stale `--base`), re-read the current handoff printed in the refusal, re-pick `<n>` if item numbers shifted, and run the patch again with the new version; on exit code 4 (`set-next` left out another session's line), put that line back and run `set-next` again.
+
+A bare `mark-done` without `--evidence` needs no input; for `mark-done --evidence`, `add-decision` and `set-next`, get the memory folder from the first line of `node "<launcher>" dir`, create the file only when `dir` shows `set up: true`: otherwise this repo isn't set up for Trailmark: stop, don't create the file (making it could make the folder), and offer the tm-memory-setup skill, and then create the file `incoming-done-<session id>.md`, `incoming-decision-<session id>.md` or `incoming-next-<session id>.md` in that folder with your file-editing tool (apply_patch), retrying the action with escalated permissions if it or the command below fails with `EPERM`, "access denied" or a note that the path is outside the writable folders (justification: "Trailmark saves the handoff in its memory folder"), and run:
+
+```text
+node "<launcher>" mark-done --base=<version> --item=<n> --session=<session id>
+node "<launcher>" mark-done --base=<version> --item=<n> --evidence --session=<session id> --from="<memory folder>/incoming-done-<session id>.md"
+node "<launcher>" add-decision --base=<version> --by=user --session=<session id> --from="<memory folder>/incoming-decision-<session id>.md"
+node "<launcher>" set-next --base=<version> --session=<session id> --from="<memory folder>/incoming-next-<session id>.md"
+```
+
 ## Template
 
 ```text
