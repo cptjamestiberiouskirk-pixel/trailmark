@@ -12509,6 +12509,13 @@ test('patch commands: over-budget exit 2, lock busy exit 1, 5 chained patches, g
   q69Ok(s.jbm(['set-next', `--base=${q69Ver(s)}`, `--session=${SA}`, `--from=${upperNext}`]));
   if (WIN) assert.ok(!fs.existsSync(upperNext), 'Incoming-Next.md removed on Windows');
   else assert.ok(fs.existsSync(upperNext), 'Incoming-Next.md kept off Windows');
+
+  // Patch run as a session whose state record has neither `start` nor `first` must not run sweepFacts (so no 'commit sweep skipped' line prints).
+  const SC = '33333333-3333-4333-8333-333333333333';
+  S.updateState(s.memdir, SC, (_st, r) => { delete r.first; delete r.start; });
+  const unstartedPatch = s.jbm(['add-decision', `--base=${q69Ver(s)}`, '--by=proposed', `--session=${SC}`], 'no sweep on unstarted session\n');
+  q69Ok(unstartedPatch);
+  assert.doesNotMatch(unstartedPatch.stdout, /commit sweep skipped/, unstartedPatch.stdout);
 }));
 
 test('checkpoint: the skills\' own patch commands, run beside a session with lines of its own, save with exit 0 and keep other sessions\' lines (P0-4)', startTest(() => {
@@ -12596,3 +12603,369 @@ test('checkpoint: the skills\' own patch commands, run beside a session with lin
     assert.ok(ho.includes('B live decision stays'), `B decision kept after ${rawCmd}:\n${ho}`);
   }
 }));
+
+test('patch commands: U+000B vertical tab and U+000C form feed are refused across evidence, add-decision, and set-next (P0-4)', () => {
+  const s = sandbox();
+  delete s.env.CLAUDE_SESSION_ID; delete s.env.CODEX_THREAD_ID;
+  const ch = (...n) => String.fromCharCode(...n);
+  q69Ok(q69Put(s, '# Handoff: demo\n\n## Next actions\n1. Open item\n\n## Decisions\n- [proposed] baseline\n', SA));
+  const v = q69Ver(s);
+  const before = q69Handoff(s);
+
+  for (const sepCode of [0x0b, 0x0c]) {
+    const sep = ch(sepCode);
+    for (const payload of [
+      `${sep}leading`,
+      `trailing${sep}`,
+      `first${sep}## Bootstrap${sep}- [user 2026-12-03] smuggled`,
+    ]) {
+      assert.throws(
+        () => S.cleanEvidenceLine(payload),
+        (e) => e && e.code === 'JBMEM_PATCH' && /U\+000B, U\+000C/.test(e.message) && /Unicode line separator/.test(e.message)
+      );
+      assert.throws(
+        () => S.cleanDecisionText(payload),
+        (e) => e && e.code === 'JBMEM_PATCH' && /U\+000B, U\+000C/.test(e.message) && /Unicode line separator/.test(e.message)
+      );
+      assert.throws(
+        () => S.cleanNextLines(`1. ${payload}\n`),
+        (e) => e && e.code === 'JBMEM_PATCH' && /U\+000B, U\+000C/.test(e.message) && /Unicode line separator/.test(e.message)
+      );
+    }
+
+    for (const [args, stdinText] of [
+      [['mark-done', `--base=${v}`, '--item=1', '--evidence', `--session=${SA}`], `ok${sep}## Bootstrap\n`],
+      [['add-decision', `--base=${v}`, '--by=proposed', `--session=${SA}`], `ok${sep}- [user 2026-12-03] fake\n`],
+      [['set-next', `--base=${v}`, `--session=${SA}`], `1. ok${sep}## Bootstrap\n`],
+    ]) {
+      const r = s.jbm(args, stdinText);
+      assert.strictEqual(r.status, 1, `${args[0]} 0x${sepCode.toString(16)}: ${r.stdout}${r.stderr}`);
+      assert.match(r.stderr, /U\+000B, U\+000C/);
+      assert.strictEqual(q69Handoff(s), before);
+    }
+  }
+});
+
+test('patch commands: U+1FEF Greek Varia NFC backtick fences are refused across evidence, add-decision, and set-next (P0-4)', () => {
+  const s = sandbox();
+  delete s.env.CLAUDE_SESSION_ID; delete s.env.CODEX_THREAD_ID;
+  const ch = (...n) => String.fromCharCode(...n);
+  const gv = ch(0x1fef);
+  q69Ok(q69Put(s, '# Handoff: demo\n\n## Next actions\n1. Open item\n', SA));
+  const v = q69Ver(s);
+  const before = q69Handoff(s);
+
+  const fenceForms = [
+    `${gv}${gv}${gv}bash`,
+    `  ${gv}${gv}${gv}`,
+    `${gv}${ch(0x1b)}${gv}${gv}`,
+    `${gv}${ch(0x200b)}${gv}${gv}js`,
+    `${gv}${ch(0x0300)}${gv}${gv}`,
+  ];
+  for (const f of fenceForms) {
+    assert.throws(
+      () => S.cleanEvidenceLine(f),
+      (e) => e && e.code === 'JBMEM_PATCH' && /cannot be a heading, code fence or Updated: line/.test(e.message),
+      f
+    );
+    assert.throws(
+      () => S.cleanDecisionText(f),
+      (e) => e && e.code === 'JBMEM_PATCH' && /cannot be a heading, code fence or Updated: line/.test(e.message),
+      f
+    );
+    assert.throws(
+      () => S.cleanNextLines(`${f}\n1. body\n`),
+      (e) => e && e.code === 'JBMEM_PATCH' && /does not accept code fences or --- rules/.test(e.message),
+      f
+    );
+  }
+
+  for (const [args, body] of [
+    [['mark-done', `--base=${v}`, '--item=1', '--evidence', `--session=${SA}`], `${gv}${gv}${gv}bash\n`],
+    [['add-decision', `--base=${v}`, '--by=user', `--session=${SA}`], `${gv}${ch(0x1b)}${gv}${gv}\n`],
+    [['set-next', `--base=${v}`, `--session=${SA}`], `${gv}${gv}${gv}bash\n1. Open item\n${gv}${ch(0x1b)}${gv}${gv}\n`],
+  ]) {
+    const r = s.jbm(args, body);
+    assert.strictEqual(r.status, 1, `${args[0]}: ${r.stdout}${r.stderr}`);
+    assert.strictEqual(q69Handoff(s), before);
+  }
+});
+
+test('set-next: all Q69 priorCore [done] prefixes (+, numbered-alpha, bare, no-space, invisible) are refused (P0-4)', startTest(() => {
+  const s = sandbox();
+  delete s.env.CLAUDE_SESSION_ID; delete s.env.CODEX_THREAD_ID;
+  const ch = (...n) => String.fromCharCode(...n);
+  s.start(SA);
+  s.start(SB);
+  q69Ok(q69Put(s, '# Handoff: demo\n\n## Next actions\n1. B active task\n', SB));
+  const v = q69Ver(s);
+  const before = q69Handoff(s);
+
+  const badDoneLines = [
+    '+ [done] B active task',
+    '+ [DONE]B active task',
+    '- [done]B active task',
+    '* [done]B active task',
+    '1a. [done] B active task',
+    '12Z) [done]B active task',
+    '[done] B active task',
+    '  [done]B active task',
+    `+${ch(0x200b)} [done] B active task`,
+    `${ch(0x200b)}[done]B active task`,
+    `${ch(0x1b)}[done] B active task`,
+    `1a. [do${ch(0x200c)}ne]B active task`,
+  ];
+  for (const line of badDoneLines) {
+    assert.throws(
+      () => S.cleanNextLines(`${line}\n`),
+      (e) => e && e.code === 'JBMEM_PATCH' && /does not accept \[done\] items/.test(e.message),
+      line
+    );
+    const r = s.jbm(['set-next', `--base=${v}`, `--session=${SA}`], `${line}\n`);
+    assert.strictEqual(r.status, 1, `${line}: ${r.stdout}${r.stderr}`);
+    assert.match(r.stderr, /does not accept \[done\] items/);
+    assert.strictEqual(q69Handoff(s), before);
+  }
+
+  // Non-[done] lines near the pattern are allowed by cleanNextLines.
+  const okLines = S.cleanNextLines('1. B active task\n2. Mention [done] in middle of text\n+ [user] tagged item\n1a. sub-numbered step\n');
+  assert.strictEqual(okLines.length, 4);
+}));
+
+test('add-decision: preserves top-level decision indent so a later mark-done --section=decisions selects the right item (P0-4)', () => {
+  for (const ind of [1, 2, 3]) {
+    const pad = ' '.repeat(ind);
+    const doc = [
+      '# Handoff: demo',
+      '',
+      '## Decisions',
+      `${pad}- [user 2026-12-01] first indented decision`,
+      `${pad}- [user 2026-12-02] second indented decision`,
+    ].join('\n') + '\n';
+    const afterAdd = S.applyAddDecision(doc, { by: 'proposed', decision: 'third indented decision' });
+    assert.ok(afterAdd.includes(`\n${pad}- [proposed] third indented decision\n`), afterAdd);
+    const afterMark1 = S.applyMarkDone(afterAdd, { section: 'decisions', item: 1 });
+    const sp = S.splitDone(afterMark1);
+    assert.strictEqual(sp.blocks.length, 1);
+    assert.match(sp.blocks[0][0], /first indented decision/);
+    assert.ok(sp.keep.includes(`${pad}- [user 2026-12-02] second indented decision`), sp.keep);
+    assert.ok(sp.keep.includes(`${pad}- [proposed] third indented decision`), sp.keep);
+  }
+
+  // Indented top-level decision appended after a column-0 [done] line gets a separating blank line so splitDone does not archive the new decision.
+  const trailingDoneDoc = '# H\n\n## Decisions\n  - [user 2026-12-01] live at 2\n- [done] closed at 0\n';
+  const afterTrailingAdd = S.applyAddDecision(trailingDoneDoc, { by: 'proposed', decision: 'kept new decision' });
+  const spTrailing = S.splitDone(afterTrailingAdd);
+  assert.strictEqual(spTrailing.blocks.length, 1);
+  assert.deepStrictEqual(spTrailing.blocks[0], ['- [done] closed at 0']);
+  assert.ok(spTrailing.keep.includes('  - [proposed] kept new decision'), spTrailing.keep);
+});
+
+test('handoffSections and mark-done: CommonMark 4+-space fences and closes inside list items vs top-level 4-space indented code (P0-4)', () => {
+  // (a) Blank line inside a 4-space list-item fence (and a 4-space fence in a second paragraph after a blank line) is refused cleanly rather than splitting or orphaning the fence.
+  const splitFenceDoc = [
+    '# H',
+    '',
+    '## Next actions',
+    '1. Run script:',
+    '    ```bash',
+    '    echo step 1',
+    '',
+    '    echo step 2',
+    '    ```',
+    '2. Ship PR',
+  ].join('\n') + '\n';
+  assert.throws(
+    () => S.applyMarkDone(splitFenceDoc, { item: 1 }),
+    (e) => e && e.code === 'JBMEM_PATCH' && /unindented code fence continuation/.test(e.message)
+  );
+
+  const looseListFenceDoc = [
+    '# H',
+    '',
+    '## Next actions',
+    '1. Document template:',
+    '',
+    '    ```markdown',
+    '   ## Decisions',
+    '   - [proposed] inside loose fence',
+    '    ```',
+    '2. Ship PR',
+  ].join('\n') + '\n';
+  assert.strictEqual(S.handoffSections(looseListFenceDoc).sections.filter(s => s.key === 'decisions').length, 0);
+  assert.throws(
+    () => S.applyMarkDone(looseListFenceDoc, { item: 1 }),
+    (e) => e && e.code === 'JBMEM_PATCH' && /unindented code fence continuation/.test(e.message)
+  );
+
+  // (b) 3..6-space fence inside `1. Document template:` (col 3) hides `   ## Decisions` across handoffSections, mark-done, add-decision, and set-next.
+  for (const fSpaces of [3, 4, 5, 6]) {
+    const fPad = ' '.repeat(fSpaces);
+    const fakeSecDoc = [
+      '# H',
+      '',
+      '## Next actions',
+      '1. Document template:',
+      `${fPad}\`\`\`markdown`,
+      '   ## Decisions',
+      '   - [proposed] fake decision',
+      `${fPad}\`\`\``,
+      '2. Real second item',
+    ].join('\n') + '\n';
+    const parsed = S.handoffSections(fakeSecDoc);
+    assert.strictEqual(parsed.unclosedFence, -1, `fSpaces=${fSpaces}`);
+    assert.deepStrictEqual(parsed.sections.map(s => s.key), ['next'], `fSpaces=${fSpaces}`);
+
+    const addedDec = S.applyAddDecision(fakeSecDoc, { by: 'proposed', decision: 'real decision' });
+    assert.strictEqual(S.handoffSections(addedDec).sections.filter(s => s.key === 'decisions').length, 1);
+    assert.ok(addedDec.includes('## Decisions\n- [proposed] real decision\n'), addedDec);
+
+    const replacedNext = S.applySetNext(fakeSecDoc, { nextText: '1. Clean replacement\n' });
+    assert.ok(!replacedNext.includes('fake decision'), replacedNext);
+
+    const marked1 = S.applyMarkDone(fakeSecDoc, { item: 1 });
+    const sp1 = S.splitDone(marked1);
+    assert.strictEqual(sp1.blocks.length, 1);
+    assert.strictEqual(sp1.blocks[0].length, 5);
+    assert.ok(sp1.keep.includes('2. Real second item') && !sp1.keep.includes('fake decision'), sp1.keep);
+  }
+
+  // 7 spaces (`col + 4`) inside `1. Item:` is an indented code block, NOT a fence; and 4 spaces at top level outside any list item is an indented code block, NOT a fence.
+  const colPlus4Doc = '# H\n\n## Next actions\n1. Seven-space code:\n       ```markdown\n## Decisions\n- [proposed] real\n';
+  assert.strictEqual(S.handoffSections(colPlus4Doc).unclosedFence, -1);
+  assert.deepStrictEqual(S.handoffSections(colPlus4Doc).sections.map(s => s.key), ['next', 'decisions']);
+
+  const topLevel4Space = '# H\n\n## Current state\n    ```markdown\n## Decisions\n- [proposed] real top-level\n';
+  assert.strictEqual(S.handoffSections(topLevel4Space).unclosedFence, -1);
+  assert.deepStrictEqual(S.handoffSections(topLevel4Space).sections.map(s => s.key), ['state', 'decisions']);
+
+  // Thematic breaks (`- - -` at top level or `  - - -` closing `1. Item:`), empty-first-line items followed by a blank line (`1.\n\n`), 5+ spaces after marker (`1.     \`\`\`markdown`), and a column-0 fence close ending a list item all keep subsequent 4-space code at top level; while `1.    \`\`\`markdown` (4 spaces after marker) and `1.\t\`\`\`markdown` open a list-item fence on the marker line.
+  for (const nonFenceDoc of [
+    '# H\n\n## Current state\n- - -\n    ```markdown\n## Decisions\n- [proposed] real\n',
+    '# H\n\n## Current state\n1. Outer:\n  - - -\n    ```markdown\n## Decisions\n- [proposed] real\n',
+    '# H\n\n## Current state\n1.\n\n    ```markdown\n## Decisions\n- [proposed] real\n',
+    '# H\n\n## Current state\n1.     ```markdown\n## Decisions\n- [proposed] real\n',
+    '# H\n\n## Current state\n1. Outer:\n   ```bash\n   echo hi\n```\n    ```markdown\n## Decisions\n- [proposed] real\n',
+  ]) {
+    const p = S.handoffSections(nonFenceDoc);
+    assert.strictEqual(p.unclosedFence, -1, nonFenceDoc);
+    assert.deepStrictEqual(p.sections.map(s => s.key), ['state', 'decisions'], nonFenceDoc);
+  }
+  for (const sameLineFenceDoc of [
+    '# H\n\n## Next actions\n1.    ```markdown\n   ## Decisions\n   ```\n',
+    '# H\n\n## Next actions\n1.\t```markdown\n   ## Decisions\n   ```\n',
+    '# H\n\n## Next actions\n1.\n    ```markdown\n   ## Decisions\n    ```\n',
+  ]) {
+    const p = S.handoffSections(sameLineFenceDoc);
+    assert.strictEqual(p.unclosedFence, -1, sameLineFenceDoc);
+    assert.deepStrictEqual(p.sections.map(s => s.key), ['next'], sameLineFenceDoc);
+  }
+
+  // Top-level fence opened at <= 3 spaces is NOT closed by a 4-space closing line (CommonMark Example 112).
+  assert.strictEqual(S.handoffSections('# H\n\n## Next actions\n```bash\n    ```\nstill open\n').unclosedFence, 3);
+
+  // (c) Fence opened at <= 3 spaces and closed at 4+ spaces inside a bullet or numbered list item closes cleanly and archives as one block.
+  for (const [itemHead, openSp, closeSp] of [
+    ['- Run bullet script:', 2, 4],
+    ['- Run bullet script:', 2, 5],
+    ['1. Run numbered script:', 2, 4],
+    ['1. Run numbered script:', 3, 6],
+  ]) {
+    const doc = `# H\n\n## Next actions\n${itemHead}\n${' '.repeat(openSp)}\`\`\`bash\n  echo ok\n${' '.repeat(closeSp)}\`\`\`\n`;
+    assert.strictEqual(S.handoffSections(doc).unclosedFence, -1, `${itemHead} ${openSp}->${closeSp}`);
+    const marked = S.applyMarkDone(doc, { item: 1 });
+    const sp = S.splitDone(marked);
+    assert.strictEqual(sp.blocks.length, 1);
+    assert.strictEqual(sp.blocks[0].length, 4);
+  }
+});
+
+test('mark-done: mixed bullet and numbered sections reject duplicate labels and ordinal/label mismatches (P0-4)', () => {
+  for (const [doc, item, errRe] of [
+    ['# H\n\n## Next actions\n- First bullet\n1. Numbered one\n', 1, /--item=1 is ambiguous in mixed section/],
+    ['# H\n\n## Next actions\n- First bullet\n1. Numbered one\n', 2, /--item=2 is ambiguous in mixed section/],
+    ['# H\n\n## Next actions\n1. First\n3. Gapped third\n- Bullet\n', 2, /--item=2 is ambiguous in mixed section/],
+    ['# H\n\n## Next actions\n1. First\n3. Gapped third\n- Bullet\n', 3, /--item=3 is ambiguous in mixed section/],
+    ['# H\n\n## Next actions\n1. First\n5. Fifth\n- Bullet\n', 5, /--item=5 is ambiguous in mixed section/],
+    ['# H\n\n## Next actions\n1. Dup a\n1. Dup b\n- Bullet three\n', 1, /ambiguous item numbering/],
+    ['# H\n\n## Next actions\n1. Dup a\n1. Dup b\n- Bullet three\n', 2, /ambiguous item numbering/],
+    ['# H\n\n## Next actions\n1. Dup a\n1. Dup b\n- Bullet three\n', 3, /ambiguous item numbering/],
+    ['# H\n\n## Next actions\n1. First\n2. Second\n- Bullet three\n', 4, /has 3 item\(s\); got --item=4/],
+  ]) {
+    assert.throws(
+      () => S.applyMarkDone(doc, { item }),
+      (e) => e && e.code === 'JBMEM_PATCH' && errRe.test(e.message),
+      `item=${item}\n${doc}`
+    );
+  }
+
+  // Unambiguous mixed section where every numbered item sits at its own ordinal works for each slot.
+  const cleanMixed = '# H\n\n## Next actions\n1. First\n2. Second\n- Third bullet\n';
+  assert.match(S.splitDone(S.applyMarkDone(cleanMixed, { item: 1 })).blocks[0][0], /^1\. \[done\] First$/);
+  assert.match(S.splitDone(S.applyMarkDone(cleanMixed, { item: 2 })).blocks[0][0], /^2\. \[done\] Second$/);
+  assert.match(S.splitDone(S.applyMarkDone(cleanMixed, { item: 3 })).blocks[0][0], /^- \[done\] Third bullet$/);
+});
+
+test('mark-done: removing an emptied section never fuses an indented [done] block into an adjacent [done] block (P0-4)', () => {
+  // Reviewer shapes + full parameter grid over titled/title-less, before/after [done] blocks (with and without continuations), and item/heading indents 0..3 (2 * 7 * 4 * 29 = 1624 cases).
+  let checked = 0;
+  for (const titled of [true, false]) {
+    for (const beforeDone of [-1, 0, 1, 2]) {
+      for (const beforeCont of (beforeDone >= 0 ? [false, true] : [false])) {
+        for (const targetIndent of [0, 1, 2, 3]) {
+          for (const afterHeadIndent of [-1, 0, 1, 2, 3]) {
+            for (const afterDone of (afterHeadIndent >= 0 ? [-1, 0, 1, 2] : [-1])) {
+              for (const afterCont of (afterDone >= 0 ? [false, true] : [false])) {
+                const lines = ['---', 'name: handoff', 'type: project', '---'];
+                if (titled) lines.push('# Handoff: demo', '');
+                if (beforeDone >= 0) {
+                  lines.push('## Current state', '- live state');
+                  lines.push(`${' '.repeat(beforeDone)}- [done] earlier before`);
+                  if (beforeCont) lines.push(`${' '.repeat(beforeDone + 2)}before continuation`);
+                  lines.push('');
+                }
+                lines.push('## Next actions', `${' '.repeat(targetIndent)}1. sole target item`);
+                if (afterHeadIndent >= 0) {
+                  lines.push('', `${' '.repeat(afterHeadIndent)}## Decisions`);
+                  if (afterDone >= 0) {
+                    lines.push(`${' '.repeat(afterDone)}- [done] earlier after`);
+                    if (afterCont) lines.push(`${' '.repeat(afterDone + 2)}after continuation`);
+                  } else {
+                    lines.push('- [proposed] live decision');
+                  }
+                }
+                const doc = lines.join('\n') + '\n';
+                const out = S.applyMarkDone(doc, { item: 1, evidence: 'sole proof' });
+                const sp = S.splitDone(out);
+                const expectedBlocks = 1 + (beforeDone >= 0 ? 1 : 0) + (afterDone >= 0 ? 1 : 0);
+                assert.strictEqual(sp.blocks.length, expectedBlocks, `expected ${expectedBlocks} blocks for:\n${doc}\nout:\n${out}`);
+                assert.ok(!sp.keep.includes('## Next actions'), sp.keep);
+                if (afterHeadIndent >= 0) assert.ok(sp.keep.includes(`${' '.repeat(afterHeadIndent)}## Decisions`), sp.keep);
+                assert.doesNotMatch(sp.keep, /\n\n\n/, `triple newline in keep:\n${JSON.stringify(sp.keep)}`);
+                checked++;
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  assert.strictEqual(checked, 1624);
+});
+
+test('add-decision: nested sub-bullets under [done], + bullets, or lead-in paragraphs never block or shift top-level decisions (P0-4)', () => {
+  for (const prefixLines of [
+    ['- [done] closed item', '  - keep small'],
+    ['- [done] closed loose item', '', '  - keep small'],
+    ['  - [done] indented closed item', '    - keep small'],
+    ['+ [user 2026-12-01] plus item', '  - keep small'],
+    ['+ [user 2026-12-01] plus loose item', '', '  - keep small'],
+    ['1a. alpha item', '  - keep small'],
+    ['Context lead-in:', '  - keep small'],
+  ]) {
+    const doc = ['# Handoff: demo', '', '## Decisions', ...prefixLines].join('\n') + '\n';
+    const res = S.applyAddDecision(doc, { by: 'proposed', decision: 'keep small' });
+    assert.strictEqual(typeof res, 'string', `must not return unchanged for:\n${doc}`);
+    assert.ok(res.includes('\n- [proposed] keep small\n'), res);
+  }
+});
