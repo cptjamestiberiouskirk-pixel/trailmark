@@ -525,6 +525,81 @@ test('tier: AGENTS.override.md and CLAUDE.override.md at any depth are high and 
   }
 });
 
+// Each path here is high, as a lone file and in a PR, and selects the security
+// lens alone; each neighbor is neither.
+const highWithLens = (paths, neighbors) => {
+  for (const f of paths) {
+    assert.equal(t.fileTier(f, rules), 'high', f);
+    assert.equal(t.classify([file(f, '', { status: 'added' })], rules).tier, 'high', f);
+    assert.equal(lensAlone(f), true, f);
+  }
+  for (const f of neighbors) {
+    assert.notEqual(t.fileTier(f, rules), 'high', f);
+    assert.equal(lensAlone(f), false, f);
+  }
+};
+
+test('tier: an .agents/, .agent/, _agents/ or _agent/ folder at any depth is high and selects the security lens (Q195, RS-G-agentsnested)', () => {
+  // Codex scans .agents/skills "in every directory from your current working
+  // directory up to the repository root" (learn.chatgpt.com/docs/build-skills.md).
+  // Antigravity reads .agents/ rules, skills, hooks.json and mcp_config.json in
+  // the workspace and each parent up to the repository root, and also the
+  // folder names .agent/, _agents/ and _agent/ (antigravity.google/docs/rules,
+  // /skills, /hooks, /mcp, /customization-discovery). At 1fbc551 the nested
+  // paths here were tier low or medium with no lens (but
+  // plugins/x/.agents/skills/y/SKILL.md, low with the lens through the plugin
+  // skills entry), and the root .agents/ ones high with no lens.
+  highWithLens(['dev/.agents/skills/x/SKILL.md', 'docs/.agents/skills/x/SKILL.md', '.agents/skills/x/SKILL.md',
+    'plugins/x/.agents/skills/y/SKILL.md', '.agents/rules/x.md', '.agents/hooks.json', 'docs/.agents/mcp_config.json',
+    '.agents/workflows/x.md', 'dev/.agent/rules/x.md', '_agents/skills/x/SKILL.md', 'dev/_agent/rules/x.md',
+    '.Agents/Skills/X/skill.MD',
+    // A folder checked in as a symlink or a submodule is listed by its bare
+    // name; git on Linux checks a link out that a host then reads through.
+    '.agents', 'dev/.agents', '_agents', 'docs/.agent'],
+  ['docs/.agentsx', 'docs/x.agents', 'docs/agents', 'docs/agents/x.md', 'docs/.agentsx/a.md', 'docs/x.agents/a.md', 'docs/my_agents/a.md', 'docs/__agents/a.md',
+    'docs/.agentss/a.md', 'docs/.agents.md', 'docs/-agents/a.md']);
+});
+
+test('tier: a .codex/ folder at any depth is high and selects the security lens (Q195, RS-G-otherhosts)', () => {
+  // Codex loads hooks from a trusted project's .codex/hooks.json or [hooks] in
+  // .codex/config.toml, and "checks .codex directories from the project root to
+  // the working directory"; hooks run commands (learn.chatgpt.com/docs/hooks.md).
+  // config.toml can also start MCP servers, and .codex/rules/ decides which
+  // commands run outside the sandbox. At 1fbc551 these were tier medium or
+  // low with no lens.
+  highWithLens(['.codex/hooks.json', '.codex/config.toml', '.codex/rules/default.rules', 'dev/.codex/hooks.json',
+    'docs/.codex/config.toml', '.Codex/Hooks.JSON', '.codex', 'docs/.codex'],
+  ['docs/.codexx', 'docs/codex', 'docs/codex/a.toml', 'docs/.codexx/a.toml', 'docs/x.codex/a.toml', 'docs/.codex.toml', 'docs/.codex-plugin/a.md']);
+});
+
+test('tier: a .gemini/ folder and GEMINI.md at any depth are high and select the security lens (Q195, RS-G-otherhosts)', () => {
+  // Gemini CLI: .gemini/settings.json holds hooks and mcpServers that run
+  // commands, .gemini/commands/ can run shell, and .gemini/skills/ and
+  // .gemini/agents/ load as instructions (geminicli.com/docs/hooks,
+  // /cli/custom-commands, /cli/skills, /core/subagents). GEMINI.md loads from a
+  // folder a tool touches and its parents (/cli/gemini-md); Antigravity reads it
+  // in the workspace and each parent (antigravity.google/docs/rules). At 1fbc551
+  // these were tier low or medium with no lens.
+  highWithLens(['.gemini/settings.json', '.gemini/commands/x.toml', '.gemini/skills/x/SKILL.md', '.gemini/agents/x.md',
+    'dev/.gemini/settings.json', 'GEMINI.md', 'docs/GEMINI.md', 'plugins/x/gemini.md', '.gemini', 'dev/.gemini'],
+  ['docs/.geminix', 'docs/gemini', 'docs/gemini/a.json', 'docs/.geminix/a.json', 'docs/x.gemini/a.json', 'docs/GEMINI.md.bak', 'docs/myGEMINI.md',
+    'docs/gemini.mdx', 'docs/geminiXmd', 'docs/GEMINIS.md']);
+});
+
+test('tier: a Windows short name (~N), and a name ending in a dot or a space or holding a colon, are high and select the security lens (Q195, RS-G-winaliases)', () => {
+  // git 2.56.1.windows.1 on a volume with 8.3 names checked a tree path
+  // CLAUDE~1/evil.json out into the existing .claude/ folder, and
+  // dev/CLAUDE~1/evil.md into dev/.claude/ (probe-winalias.sh in Q195's notes).
+  // With core.protectNTFS at its default it refused, at checkout, names that
+  // end in a dot or a space and a ::$INDEX_ALLOCATION stream (probe-trailing.sh);
+  // no real file needs such a name, so they are high too. At 1fbc551 each was
+  // tier low or medium with no lens.
+  highWithLens(['CLAUDE~1/settings.json', 'dev/CLAUDE~1/x.md', 'AGENTS~1.MD', 'GITHUB~1/workflows/x.yml', 'docs/x~9/y.md',
+    'dev/.claude./x.md', 'AGENTS.override.md.', 'AGENTS.override.md ', 'dev/.claude /y.md',
+    'dev/.claude::$INDEX_ALLOCATION/z.md', 'dev/.claude:$I30:$INDEX_ALLOCATION/z.md', 'docs/a:b.md'],
+  ['docs/x~/a.md', 'docs/a~b.md', 'docs/~/a.md', 'docs/a.b/c.md', 'docs/a b/c.md', 'docs/.hidden/a.md', 'docs/a..b/c.md']);
+});
+
 test('tier: the dev/ scripts the workflows run, and every dev/ path a workflow names, select the security lens (Q157)', () => {
   // review-evals.yml runs dev/review-evals/run.js with the review token, and
   // release-draft.yml runs dev/release-draft.sh with a contents: write token.
