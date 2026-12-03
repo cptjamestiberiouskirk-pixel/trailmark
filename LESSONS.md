@@ -35,6 +35,41 @@ Format:
 - Rule going forward: a script that rewrites the handoff drops only the `[trailmark] handoff version:` line (`tail -n +2`), trims trailing newlines to one, and checks that its text holds `name: handoff` exactly once before it writes. A possible fix for a later version: `write-handoff` trims trailing blank lines itself.
 - Status: open
 
+## 2026-12-02: A Node probe of Windows name aliases failed its own control
+
+- What went wrong: Q195's round 1 security reviewer first probed trailing-dot names with Node's `fs`, and even the control `.claude.` (which Win32 strips to `.claude`) read ENOENT.
+- Why: by the reviewer's reading, not re-run here, Node's `fs` on Windows passes namespaced `\\?\` paths, which skip Win32's trailing-dot and trailing-space stripping, so Node does not see the aliases that git and other programs see.
+- Rule going forward: a probe of what a Windows name resolves to goes through git itself or `cmd /c type`, and runs a control that must resolve (`.CLAUDE` or `.claude.` for `.claude`) before any result counts.
+- Status: open
+
+## 2026-12-02: A `String.replace` that inserted a notes section read `` $` `` in the section as a pattern
+
+- What went wrong: Q195's script that puts its section into `dev/release-state.md` called `s.replace(anchor, section + anchor)`. The section quotes the rule `` `(^|/)gemini\.md$` ``, and `` $` `` in a replacement string means "the text before the match", so the replace copied the file's head into the section. The script's next check found its header anchor 3 times instead of once and stopped before writing.
+- Why: a string passed as the second argument of `replace` is read for `$&`, `` $` ``, `$'`, `$1` and `$$`, and notes that quote regexes or shell text hold such pairs.
+- Rule going forward: a script that puts text it did not write itself into a file passes a function (`s.replace(a, () => text)`) or slices the string at `indexOf`. It also counts each anchor once more after every replace, and compares the inserted lines with the source text byte for byte (`cmp`) before the commit.
+- Status: open
+
+## 2026-12-02: A rules change's impact on the tracked files was written from a grep, not from `classify()`
+
+- What went wrong: Q195 told the Supervisor that of 207 tracked files only `.agents/plugins/marketplace.json` matched a new pattern, and that it was already high with the lens. The figure came from a hand-written `grep -iE` over `git ls-files`, while the script that runs `classify()` of `dev/tier.js` under both rules files sat unrun in the scratchpad. A Stop hook flagged the sentence. The run that followed (`compare-rules.js`, 22:25:47) read "207 paths read, 0 moved" with a control of 5 probe paths of which 4 moved, and a correction went to the Supervisor.
+- Why: the grep's patterns were a rough copy of the candidate regexes, not the regexes the gate runs, and a grep finds what matches, not what changes tier or lens.
+- Rule going forward: what a change to `dev/risk-tiers.json` does to the tracked files is written only from `classify()` of `dev/tier.js` over `git ls-files` under the old and the new rules file, beside a control path that must move, and the line names that run's output.
+- Status: open
+
+## 2026-12-02: Cursor's docs could not be read from cursor.com
+
+- What went wrong: for RS-G-otherhosts, ten `cursor.com/docs` URLs (the pages and their `.md` forms) each answered 308 to `docs.grok.com/build/agents-window/...`. The fetch agent did not follow a redirect to another host, so no Cursor page was read, and `.cursor/` stayed deferred.
+- Why: the redirect target is another host, and what it serves is not known to be Cursor's own docs.
+- Rule going forward: a host's loading rules come from a page on that host's own domain. When every page redirects off it, the host's paths stay deferred with the redirect named, and no tier rule is built on a page from the other host.
+- Status: open
+
+## 2026-12-02: An inline process check matched its own shells, and two inline `node -e` scripts ran
+
+- What went wrong: Q195 ran coordination rule 5's `Get-CimInstance Win32_Process | Where-Object CommandLine -match 'release-check|node --test|boost'` inline, and it listed 3 shells of that same command and its own `pwsh`. Twice the session also ran a one-line `node -e` check, though `PLAYBOOK.md` "Constraints" says every script goes in a file.
+- Why: the pattern sits in the command line of the process that runs it (`PLAYBOOK.md` "Constraints": "probes match themselves"), and the one-line checks looked too small for the rule.
+- Rule going forward: the rule 5 check runs from a script file that leaves out its own name (`heavy.ps1` in Q195's notes folder prints the time and a count), and no check is too small for a file.
+- Status: open
+
 ## 2026-12-02: Gating search admission on token or prefix match dropped CJK and camelCase substring hits
 
 - What went wrong: PR #180's review gate round 1 on `0cdc034` (`PRRT_kwDOVXIzds6-sw_N` at `plugins/trailmark/scripts/lib/store.js:2344`) caught that dropping lines with `matchedOnLine < 1 || matchedActive < minActive` whenever `activeTokens.length > 0` lost hits inside unspaced `/[\p{L}\p{N}]+/gu` runs (such as Chinese `U+7F13 U+5B58` inside `U+4FEE..U+9898` and `'token'` inside `'refreshToken'`) that `47c31f3`'s `l.toLowerCase().includes(q)` returned, and gate note 2 caught two single-quoted strings in `dev/release-state.md`'s `RS-S-markdoneowner` repro.
