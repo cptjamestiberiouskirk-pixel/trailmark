@@ -1235,11 +1235,16 @@ function recordOwners(state, rec, { keep, added, moved = new Map() }) {
 
 const PATCH_SECTIONS = new Set(['next', 'state', 'deliverables', 'decisions', 'risks']);
 const PATCH_BAD_SEPS = new RegExp('[' + String.fromCharCode(0x85, 0x2028, 0x2029) + ']');
+const PATCH_INVISIBLE = new RegExp('[\\p{Cf}\\p{Default_Ignorable_Code_Point}\\p{M}' + String.fromCharCode(0x2800) + ']', 'gu');
 
 function patchErr(msg) {
   const e = new Error(msg);
   e.code = 'JBMEM_PATCH';
   return e;
+}
+
+function patchVis(s) {
+  return escapeTags(s, { asIs: true }).replace(PATCH_INVISIBLE, '');
 }
 
 function leadingWsLen(s) {
@@ -1259,16 +1264,19 @@ function sectionMetaForHeading(title) {
   return { key: null, order: -1 };
 }
 
-// Parses a handoff into lines, closed YAML frontmatter end, fenced-line mask,
-// and level-2 ATX sections using linear character loops.
+// Parses a handoff into lines, closed YAML frontmatter end, per-fence ID mask,
+// unclosed fence line (-1 when all fences close), and level-2 ATX sections
+// using linear character loops.
 function handoffSections(text) {
   const norm = stripBom(String(text == null ? '' : text)).replace(/\r\n/g, '\n');
   const lines = (norm.endsWith('\n') ? norm.slice(0, -1) : norm).split('\n');
   const fmClose = lines[0] === '---' ? lines.indexOf('---', 1) : -1;
   const bodyStart = fmClose > 0 ? fmClose + 1 : 0;
-  const fenced = new Uint8Array(lines.length);
+  const fenced = new Int32Array(lines.length);
   const sections = [];
   let fence = null;
+  let fenceId = 0;
+  let fenceStart = -1;
   let openSec = null;
 
   for (let i = bodyStart; i < lines.length; i++) {
@@ -1281,9 +1289,10 @@ function handoffSections(text) {
       while (sp + fLen < l.length && l.charCodeAt(sp + fLen) === fc) fLen++;
     }
     if (fence) {
-      fenced[i] = 1;
+      fenced[i] = fenceId;
       if (fLen >= fence.length && fc === fence.charCodeAt(0) && l.slice(sp + fLen).trim() === '') {
         fence = null;
+        fenceStart = -1;
       }
       continue;
     }
@@ -1291,7 +1300,9 @@ function handoffSections(text) {
       const info = l.slice(sp + fLen);
       if (fc !== 0x60 || !info.includes('`')) {
         fence = l.slice(sp, sp + fLen);
-        fenced[i] = 1;
+        fenceId++;
+        fenceStart = i;
+        fenced[i] = fenceId;
         continue;
       }
     }
@@ -1317,7 +1328,7 @@ function handoffSections(text) {
     }
   }
   if (openSec) openSec.end = lines.length;
-  return { lines, bodyStart, fenced, sections };
+  return { lines, bodyStart, fenced, sections, unclosedFence: fenceStart };
 }
 
 function parseListItemHead(line) {
@@ -1370,10 +1381,15 @@ function cleanEvidenceLine(raw) {
   const body = withoutVer.replace(/\n$/, '');
   if (body.includes('\n')) throw patchErr('mark-done --evidence takes a single line');
   const trimmed = body.trim();
-  if (!trimmed) throw patchErr('empty evidence; nothing written');
-  if (trimmed.length > 1000) throw patchErr(`evidence exceeds 1000 characters (${trimmed.length})`);
   const shown = escapeTags(trimmed, { asIs: true }).trim();
-  if (/^#{1,6}(?:\s|$)/.test(trimmed) || /^#{1,6}(?:\s|$)/.test(shown) || startsWithFenceLine(trimmed) || /^Updated:/i.test(trimmed) || /^Updated:/i.test(shown)) {
+  const vis = patchVis(trimmed).trim();
+  if (!trimmed || !vis) throw patchErr('empty evidence; nothing written');
+  if (trimmed.length > 1000) throw patchErr(`evidence exceeds 1000 characters (${trimmed.length})`);
+  if (
+    /^#{1,6}(?:\s|$)/.test(trimmed) || /^#{1,6}(?:\s|$)/.test(shown) || /^#{1,6}(?:\s|$)/.test(vis)
+    || startsWithFenceLine(trimmed) || startsWithFenceLine(shown) || startsWithFenceLine(vis)
+    || /^Updated:/i.test(trimmed) || /^Updated:/i.test(shown) || /^Updated:/i.test(vis)
+  ) {
     throw patchErr('evidence cannot be a heading, code fence or Updated: line');
   }
   return trimmed;
@@ -1388,14 +1404,18 @@ function cleanDecisionText(raw) {
   const body = withoutVer.replace(/\n$/, '');
   if (body.includes('\n')) throw patchErr('add-decision takes a single line of text');
   const trimmed = body.trim();
-  if (!trimmed) throw patchErr('empty decision text; nothing written');
-  if (trimmed.length > 1000) throw patchErr(`decision text exceeds 1000 characters (${trimmed.length}); move detail to a topic file`);
-  const noUnseen = trimmed.replace(UNSEEN, '').trim();
   const shown = escapeTags(trimmed, { asIs: true }).trim();
-  if (/^\[[^\]]*\]/.test(trimmed) || /^\[[^\]]*\]/.test(noUnseen) || /^\[[^\]]*\]/.test(shown)) {
+  const vis = patchVis(trimmed).trim();
+  if (!trimmed || !vis) throw patchErr('empty decision text; nothing written');
+  if (trimmed.length > 1000) throw patchErr(`decision text exceeds 1000 characters (${trimmed.length}); move detail to a topic file`);
+  if (/^\[[^\]]*\]/.test(trimmed) || /^\[[^\]]*\]/.test(shown) || /^\[[^\]]*\]/.test(vis)) {
     throw patchErr('decision text must not start with a [...] tag; pass --by=user or --by=proposed instead');
   }
-  if (/^#{1,6}(?:\s|$)/.test(trimmed) || /^#{1,6}(?:\s|$)/.test(shown) || startsWithFenceLine(trimmed) || /^Updated:/i.test(trimmed) || /^Updated:/i.test(shown)) {
+  if (
+    /^#{1,6}(?:\s|$)/.test(trimmed) || /^#{1,6}(?:\s|$)/.test(shown) || /^#{1,6}(?:\s|$)/.test(vis)
+    || startsWithFenceLine(trimmed) || startsWithFenceLine(shown) || startsWithFenceLine(vis)
+    || /^Updated:/i.test(trimmed) || /^Updated:/i.test(shown) || /^Updated:/i.test(vis)
+  ) {
     throw patchErr('decision text cannot be a heading, code fence or Updated: line');
   }
   return trimmed;
@@ -1410,14 +1430,19 @@ function cleanNextLines(raw) {
   const arr = withoutVer.split('\n');
   while (arr.length > 0 && arr[0].trim() === '') arr.shift();
   while (arr.length > 0 && arr[arr.length - 1].trim() === '') arr.pop();
-  if (!arr.length) throw patchErr('empty next actions content; nothing written');
+  if (!arr.length || !arr.some(l => patchVis(l).trim() !== '')) throw patchErr('empty next actions content; nothing written');
   for (let i = 0; i < arr.length; i++) {
     const l = arr[i];
+    if (startsLikeEndMarker(l)) throw patchErr(`line ${i + 1} of the text starts with JBMEM_EOF; indent that line by two spaces`);
     const shown = escapeTags(l, { asIs: true });
-    if (/^\s*#/.test(l) || /^\s*#/.test(shown)) throw patchErr('set-next does not accept headings; pass only the items of Next actions');
-    if (/^\s*Updated:/i.test(l) || /^\s*Updated:/i.test(shown)) throw patchErr('set-next does not accept an Updated: line');
-    if (DONE_RE.test(l) || DONE_RE.test(shown)) throw patchErr('set-next does not accept [done] items; use mark-done to close finished items');
-    if (startsWithFenceLine(l) || startsWithFenceLine(shown) || /^\s*---\s*$/.test(l) || /^\s*---\s*$/.test(shown)) {
+    const vis = patchVis(l);
+    if (/^\s*#/.test(l) || /^\s*#/.test(shown) || /^\s*#/.test(vis)) throw patchErr('set-next does not accept headings; pass only the items of Next actions');
+    if (/^\s*Updated:/i.test(l) || /^\s*Updated:/i.test(shown) || /^\s*Updated:/i.test(vis)) throw patchErr('set-next does not accept an Updated: line');
+    if (DONE_RE.test(l) || DONE_RE.test(shown) || DONE_RE.test(vis)) throw patchErr('set-next does not accept [done] items; use mark-done to close finished items');
+    if (
+      startsWithFenceLine(l) || startsWithFenceLine(shown) || startsWithFenceLine(vis)
+      || /^\s*---\s*$/.test(l) || /^\s*---\s*$/.test(shown) || /^\s*---\s*$/.test(vis)
+    ) {
       throw patchErr('set-next does not accept code fences or --- rules');
     }
   }
@@ -1429,6 +1454,7 @@ function applyMarkDone(text, { item, section = 'next', evidence = null } = {}) {
   if (!Number.isInteger(item) || item < 1 || item > 999999) throw patchErr('mark-done needs --item=<positive whole number>');
   const evLine = evidence === null || evidence === undefined ? null : cleanEvidenceLine(evidence);
   const parsed = handoffSections(text);
+  if (parsed.unclosedFence >= 0) throw patchErr('handoff has an unclosed code fence; run a full checkpoint to close it');
   const matching = parsed.sections.filter(s => s.key === section);
   if (!matching.length) throw patchErr(`section "${section}" not found in handoff`);
   if (matching.length > 1) throw patchErr(`handoff has ${matching.length} "${section}" sections; run a full checkpoint to merge them`);
@@ -1470,8 +1496,11 @@ function applyMarkDone(text, { item, section = 'next', evidence = null } = {}) {
     if (!target) throw patchErr(`section "${section}" has ${items.length} item(s); got --item=${item}`);
   }
 
-  if (DONE_RE.test(lines[target.start])) {
+  if (DONE_RE.test(lines[target.start]) || DONE_RE.test(patchVis(lines[target.start]))) {
     throw patchErr(`item ${item} in section "${section}" is already marked [done]`);
+  }
+  if (target.end < lines.length && fenced[target.end - 1] !== 0 && fenced[target.end - 1] === fenced[target.end]) {
+    throw patchErr('item contains an unindented code fence continuation; run a full checkpoint');
   }
 
   let hasOtherContent = false;
@@ -1493,7 +1522,11 @@ function applyMarkDone(text, { item, section = 'next', evidence = null } = {}) {
       if (before.length > parsed.bodyStart) {
         return [...before, ...doneBlock, '', ...after].join('\n') + '\n';
       }
-      return [...before, ...after, ...doneBlock].join('\n') + '\n';
+      if (leadingWsLen(after[0]) === 0) {
+        return [...before, ...doneBlock, ...after].join('\n') + '\n';
+      }
+      const tailSep = DONE_RE.test(after[after.length - 1]) ? [''] : [];
+      return [...before, ...after, ...tailSep, ...doneBlock].join('\n') + '\n';
     }
     return [...before, ...doneBlock].join('\n') + '\n';
   }
@@ -1507,24 +1540,35 @@ function applyAddDecision(text, { by, decision, now = new Date() } = {}) {
   if (by !== 'user' && by !== 'proposed') throw patchErr('add-decision needs --by=user or --by=proposed');
   const trimmed = cleanDecisionText(decision);
   const parsed = handoffSections(text);
+  if (parsed.unclosedFence >= 0) throw patchErr('handoff has an unclosed code fence; run a full checkpoint to close it');
   const matching = parsed.sections.filter(s => s.key === 'decisions');
   if (matching.length > 1) throw patchErr(`handoff has ${matching.length} "decisions" sections; run a full checkpoint to merge them`);
+  const normDecision = (x) => escapeTags(String(x), { asIs: true }).replace(UNSEEN, '').replace(/\s+/g, ' ').trim();
   const wantKey = trimmed.replace(/\s+/g, ' ').trim();
+  const wantShown = normDecision(trimmed);
   const tag = by === 'user' ? `[user ${localDate(now)}]` : '[proposed]';
   const newLine = `- ${tag} ${trimmed}`;
 
   if (matching.length === 1) {
     const sec = matching[0];
+    const decHeads = [];
     for (let i = sec.start + 1; i < sec.end; i++) {
       if (parsed.fenced[i]) continue;
       const l = parsed.lines[i];
-      if (DONE_RE.test(l)) continue;
+      if (DONE_RE.test(l) || DONE_RE.test(patchVis(l))) continue;
       const head = parseListItemHead(l);
-      if (!head) continue;
+      if (head) decHeads.push(head);
+    }
+    const decTopIndent = decHeads.length ? Math.min(...decHeads.map(h => h.indent)) : 0;
+    for (const head of decHeads) {
+      if (head.indent !== decTopIndent) continue;
       const r = head.rest.trim();
       const tm = /^\[([^\]]+)\][ \t]+(.*)$/.exec(r);
-      const afterTag = (tm ? tm[2] : r).replace(/\s+/g, ' ').trim();
-      if (afterTag === wantKey) return { text: parsed.lines.join('\n') + '\n', unchanged: true };
+      const rawAfterTag = tm ? tm[2] : r;
+      const afterTag = rawAfterTag.replace(/\s+/g, ' ').trim();
+      if (afterTag === wantKey || normDecision(rawAfterTag) === wantShown) {
+        return { text: parsed.lines.join('\n') + '\n', unchanged: true };
+      }
     }
     let lastContent = sec.start;
     for (let k = sec.end - 1; k > sec.start; k--) {
@@ -1551,6 +1595,7 @@ function applyAddDecision(text, { by, decision, now = new Date() } = {}) {
 function applySetNext(text, { nextText } = {}) {
   const bodyLines = cleanNextLines(nextText);
   const parsed = handoffSections(text);
+  if (parsed.unclosedFence >= 0) throw patchErr('handoff has an unclosed code fence; run a full checkpoint to close it');
   const matching = parsed.sections.filter(s => s.key === 'next');
   if (matching.length > 1) throw patchErr(`handoff has ${matching.length} "next" sections; run a full checkpoint to merge them`);
   if (matching.length === 1) {

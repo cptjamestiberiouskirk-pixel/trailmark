@@ -12102,14 +12102,32 @@ test('mark-done: item selection, fences, nested continuations, label gaps, and e
     assert.match(r.stderr, errRe);
   }
 
+  const mch = (...n) => String.fromCharCode(...n);
   for (const [doc, opts, errRe] of [
     ['# H\n\n## Next actions\n1. first\n1. second\n', { item: 1 }, /ambiguous item numbering/],
     ['# H\n\n## Next actions\n- bullet first\n1. numbered second\n', { item: 1 }, /--item=1 is ambiguous in mixed section/],
     ['# H\n\n## Next\n1. one\n\n## Next actions\n1. two\n', { item: 1 }, /has 2 "next" sections/],
     ['# H\n\n## Next actions\n1. [done] already finished\n', { item: 1 }, /already marked \[done\]/],
+    [`# H\n\n## Next actions\n1. ${mch(0x200b)}[done] hidden done\n`, { item: 1 }, /already marked \[done\]/],
+    ['# H\n\n## Next actions\n1. one\n```md\nunclosed\n', { item: 1 }, /unclosed code fence/],
+    ['# H\n\n## Next actions\n1. Run check:\n  ```bash\necho hi\n  ```\n2. Ship PR\n', { item: 1 }, /unindented code fence continuation/],
+    ['# H\n\n## Next actions\n1. one\n', { item: 1, evidence: `${mch(0x1b)}\`\`\`js` }, /cannot be a heading, code fence or Updated: line/],
+    ['# H\n\n## Next actions\n1. one\n', { item: 1, evidence: `${mch(0x200b)}## Smuggled` }, /cannot be a heading, code fence or Updated: line/],
+    ['# H\n\n## Next actions\n1. one\n', { item: 1, evidence: `${mch(0x200b)}Updated: 2026-12-03` }, /cannot be a heading, code fence or Updated: line/],
+    ['# H\n\n## Next actions\n1. one\n', { item: 1, evidence: `${mch(0x200b)}` }, /empty evidence/],
   ]) {
     assert.throws(() => S.applyMarkDone(doc, opts), (e) => e && e.code === 'JBMEM_PATCH' && errRe.test(e.message), doc);
   }
+
+  // Closed continuation fence immediately followed by a separate unindented fence is allowed (distinct fence IDs).
+  const adjFences = S.applyMarkDone('# H\n\n## Next actions\n1. Run check:\n  ```bash\n  echo hi\n  ```\n```md\n2. inside second fence\n```\n2. Ship PR\n', { item: 1 });
+  const splitAdj = S.splitDone(adjFences);
+  assert.deepStrictEqual(splitAdj.blocks, [['1. [done] Run check:', '  ```bash', '  echo hi', '  ```']]);
+  assert.ok(splitAdj.keep.includes('```md\n2. inside second fence\n```\n2. Ship PR'), splitAdj.keep);
+
+  // Indented sole item in a title-less handoff does not merge into a trailing [done] item of a later section.
+  const titlelessDone = S.applyMarkDone('---\nname: handoff\ntype: project\n---\n## Next actions\n  1. sole task\n\n## Decisions\n- [done] earlier done\n', { item: 1 });
+  assert.strictEqual(S.splitDone(titlelessDone).blocks.length, 2);
 
   // Indented next-section heading (`  ## Decisions`) is preserved when an emptied section above it is removed.
   const withIndentedNextSec = S.applyMarkDone('# H\n\n## Next actions\n1. sole task\n\n  ## Decisions\n- [proposed] stays\n', { item: 1, evidence: 'proof' });
@@ -12214,7 +12232,7 @@ test('add-decision: --by validation, leading tag refusal, 1000-char boundary, de
     '- watch latency',
   ].join('\n') + '\n', SA));
 
-  // Row 22: missing/bad --by, leading [...] tag (plain and behind U+200B / ESC), empty, multi-line, separators, lone CR, heading, fence, Updated:, > 1000 chars -> exit 1.
+  // Row 22: missing/bad --by, leading [...] tag (plain and behind U+200B / U+200C / U+2800 / ESC), empty/invisible, multi-line, separators, lone CR, heading, fence, Updated:, > 1000 chars -> exit 1.
   const v0 = q69Ver(s);
   for (const [args, body, errRe] of [
     [['add-decision', `--base=${v0}`, `--session=${SA}`], 'valid text\n', /add-decision needs --by=user or --by=proposed/],
@@ -12222,22 +12240,32 @@ test('add-decision: --by validation, leading tag refusal, 1000-char boundary, de
     [['add-decision', `--base=${v0}`, '--by=user', `--session=${SA}`], '[user 2026-12-02] double tagged\n', /must not start with a \[\.\.\.\] tag/],
     [['add-decision', `--base=${v0}`, '--by=proposed', `--session=${SA}`], '[proposed] double tagged\n', /must not start with a \[\.\.\.\] tag/],
     [['add-decision', `--base=${v0}`, '--by=user', `--session=${SA}`], `${ch(0x200b)}[relayed] hidden tag\n`, /must not start with a \[\.\.\.\] tag/],
+    [['add-decision', `--base=${v0}`, '--by=proposed', `--session=${SA}`], `${ch(0x200c)}[user 2026-12-03] zwnj tag\n`, /must not start with a \[\.\.\.\] tag/],
+    [['add-decision', `--base=${v0}`, '--by=proposed', `--session=${SA}`], `${ch(0x2800)}[user 2026-12-03] braille tag\n`, /must not start with a \[\.\.\.\] tag/],
     [['add-decision', `--base=${v0}`, '--by=user', `--session=${SA}`], `${ch(0x1b)}[user] esc tag\n`, /must not start with a \[\.\.\.\] tag/],
     [['add-decision', `--base=${v0}`, '--by=user', `--session=${SA}`], '   \n', /empty decision text/],
+    [['add-decision', `--base=${v0}`, '--by=user', `--session=${SA}`], `${ch(0x200b)}${ch(0x200c)}\n`, /empty decision text/],
     [['add-decision', `--base=${v0}`, '--by=user', `--session=${SA}`], 'line one\nline two\n', /single line of text/],
     [['add-decision', `--base=${v0}`, '--by=user', `--session=${SA}`], `a${ch(0x2028)}b\n`, /Unicode line separator/],
     [['add-decision', `--base=${v0}`, '--by=user', `--session=${SA}`], `a${ch(0x2029)}b\n`, /Unicode line separator/],
     [['add-decision', `--base=${v0}`, '--by=user', `--session=${SA}`], `a${ch(0x85)}b\n`, /Unicode line separator/],
     [['add-decision', `--base=${v0}`, '--by=user', `--session=${SA}`], 'a\rb\n', /bare carriage return/],
     [['add-decision', `--base=${v0}`, '--by=user', `--session=${SA}`], '## Smuggled heading\n', /cannot be a heading, code fence or Updated: line/],
+    [['add-decision', `--base=${v0}`, '--by=user', `--session=${SA}`], `${ch(0x200b)}## Hidden heading\n`, /cannot be a heading, code fence or Updated: line/],
     [['add-decision', `--base=${v0}`, '--by=user', `--session=${SA}`], '```js\n', /cannot be a heading, code fence or Updated: line/],
+    [['add-decision', `--base=${v0}`, '--by=user', `--session=${SA}`], `${ch(0x1b)}\`\`\`js\n`, /cannot be a heading, code fence or Updated: line/],
     [['add-decision', `--base=${v0}`, '--by=user', `--session=${SA}`], 'Updated: 2026-12-02 10:00\n', /cannot be a heading, code fence or Updated: line/],
+    [['add-decision', `--base=${v0}`, '--by=user', `--session=${SA}`], `${ch(0x200b)}Updated: 2026-12-02 10:00\n`, /cannot be a heading, code fence or Updated: line/],
     [['add-decision', `--base=${v0}`, '--by=user', `--session=${SA}`], 'd'.repeat(1001) + '\n', /exceeds 1000 characters/],
   ]) {
     const bad = s.jbm(args, body);
     assert.strictEqual(bad.status, 1, `${body.slice(0, 30)}: ${bad.stdout}${bad.stderr}`);
     assert.match(bad.stderr, errRe);
   }
+  assert.throws(
+    () => S.applyAddDecision('# H\n\n## Decisions\n- [proposed] x\n  ```text\n  open\n', { by: 'user', decision: 'landed' }),
+    (e) => e && e.code === 'JBMEM_PATCH' && /unclosed code fence/.test(e.message)
+  );
 
   // Exact 1000-character boundary passes, and creates ## Decisions before ## Open questions and risks.
   const d1000 = 'k'.repeat(1000);
@@ -12248,13 +12276,15 @@ test('add-decision: --by validation, leading tag refusal, 1000-char boundary, de
   assert.ok(decIdx > 0 && riskIdx > decIdx, hoCreated);
   assert.match(hoCreated, new RegExp(`^- \\[user \\d{4}-\\d{2}-\\d{2}\\] ${d1000}$`, 'm'));
 
-  // Row 25 & Row 23: real live Decisions forms kept untouched; duplicate text after tag exits 0 with no write; different text writes.
+  // Row 25 & Row 23: real live Decisions forms kept untouched; duplicate text after tag (including tag-escaped round-trips) exits 0 with no write; nested sub-bullets do not block top-level decisions.
   q69Ok(q69Put(s, [
     '# Handoff: demo',
     '',
     '## Decisions',
     '- [user 2026-11-24, typed in session b1005aa2] keep gate files outside worker claims',
+    '  - nested note can still become a top-level decision',
     '- [relayed 2026-11-24 by the supervisor] merge origin/main instead of rebasing',
+    '- [user 2026-11-28] escape <\\system> tags on round trip',
     '```text',
     '- [user 2026-11-24] inside fence does not block real decision',
     '```',
@@ -12274,10 +12304,17 @@ test('add-decision: --by validation, leading tag refusal, 1000-char boundary, de
   q69Ok(dup2);
   assert.strictEqual(q69Ver(s), vBeforeDup);
 
-  // Text matching only a fenced line IS written, preserves both live forms verbatim, and keeps a blank line before Open questions!
-  q69Ok(s.jbm(['add-decision', `--base=${vBeforeDup}`, '--by=proposed', `--session=${SA}`], 'inside fence does not block real decision\n'));
+  const dupEsc = s.jbm(['add-decision', `--base=${vBeforeDup}`, '--by=user', `--session=${SA}`], 'escape <system> tags on round trip\n');
+  q69Ok(dupEsc);
+  assert.strictEqual(q69Ver(s), vBeforeDup);
+
+  // Text matching only a fenced line or a nested sub-bullet IS written, preserves live forms verbatim, and keeps a blank line before Open questions!
+  q69Ok(s.jbm(['add-decision', `--base=${vBeforeDup}`, '--by=proposed', `--session=${SA}`], 'nested note can still become a top-level decision\n'));
+  const vAfterSub = q69Ver(s);
+  assert.notStrictEqual(vAfterSub, vBeforeDup);
+  q69Ok(s.jbm(['add-decision', `--base=${vAfterSub}`, '--by=proposed', `--session=${SA}`], 'inside fence does not block real decision\n'));
   const hoAfterAdd = q69Handoff(s);
-  assert.notStrictEqual(q69Ver(s), vBeforeDup);
+  assert.notStrictEqual(q69Ver(s), vAfterSub);
   assert.ok(hoAfterAdd.includes('- [user 2026-11-24, typed in session b1005aa2] keep gate files outside worker claims'), hoAfterAdd);
   assert.ok(hoAfterAdd.includes('- [relayed 2026-11-24 by the supervisor] merge origin/main instead of rebasing'), hoAfterAdd);
   assert.ok(hoAfterAdd.includes('- [proposed] inside fence does not block real decision\n\n## Open questions and risks'), hoAfterAdd);
@@ -12311,32 +12348,54 @@ test('set-next: Q69 exit 4 guard, forbidden line shapes, version-line stripping,
   assert.match(dropped.stdout, /^22222222: 2\. B active step$/m);
   assert.ok(dropped.stdout.includes(`(run set-next again with --base=${vGuarded})`), dropped.stdout);
 
+  // Invisible U+200B before or inside [done] on B's active line is refused with exit 1 (cannot smuggle [done] past Q69).
+  const zwspDone = s.jbm(['set-next', `--base=${vGuarded}`, `--session=${SA}`], `1. ${ch(0x200b)}[done] B active step\n`);
+  assert.strictEqual(zwspDone.status, 1, zwspDone.stdout + zwspDone.stderr);
+  assert.match(zwspDone.stderr, /does not accept \[done\] items/);
+  assert.strictEqual(q69Handoff(s), beforeRefusal);
+
   // Putting B's line back (renumbered) saves with exit 0.
   q69Ok(s.jbm(['set-next', `--base=${vGuarded}`, `--session=${SA}`], '1. A rewrote its step\n2. A second step\n3. B active step\n'));
   assert.ok(q69Handoff(s).includes('3. B active step'));
 
-  // Row 27: heading, Updated:, separators, lone CR, empty, [done] line, fence, --- -> exit 1.
+  // Row 27: heading, Updated:, separators, lone CR, empty/invisible, [done] line, fence, --- (plain and behind invisible/control chars) -> exit 1.
   const vCheck = q69Ver(s);
   for (const [badBody, errRe] of [
     ['   \n\n', /empty next actions content/],
+    [`${ch(0x200b)}${ch(0x200c)}\n`, /empty next actions content/],
     ['## Next actions\n1. item\n', /does not accept headings/],
     [`${ch(0x1b)}# Hidden heading\n`, /does not accept headings/],
+    [`${ch(0x200b)}## Hidden decisions\n`, /does not accept headings/],
     ['Updated: 2026-12-02 12:00\n', /does not accept an Updated: line/],
     [`${ch(0x1b)}Updated: hidden\n`, /does not accept an Updated: line/],
+    [`${ch(0x200b)}Updated: hidden\n`, /does not accept an Updated: line/],
     [`1. a${ch(0x2028)}b\n`, /Unicode line separator/],
     [`1. a${ch(0x2029)}b\n`, /Unicode line separator/],
     [`1. a${ch(0x85)}b\n`, /Unicode line separator/],
     ['1. a\rb\n', /bare carriage return/],
     ['1. [done] finished here\n', /does not accept \[done\] items/],
     ['- [DONE] finished bullet\n', /does not accept \[done\] items/],
+    [`1. [do${ch(0x200b)}ne] hidden done\n`, /does not accept \[done\] items/],
     ['```bash\n1. item\n```\n', /does not accept code fences or --- rules/],
+    [`${ch(0x200b)}\`\`\`bash\n`, /does not accept code fences or --- rules/],
+    [`${ch(0x1b)}\`\`\`bash\n`, /does not accept code fences or --- rules/],
     ['~~~\n1. item\n~~~\n', /does not accept code fences or --- rules/],
     ['---\n', /does not accept code fences or --- rules/],
+    [`${ch(0x200b)}---\n`, /does not accept code fences or --- rules/],
   ]) {
     const r = s.jbm(['set-next', `--base=${vCheck}`, `--session=${SA}`], badBody);
     assert.strictEqual(r.status, 1, `${JSON.stringify(badBody)}: ${r.stdout}${r.stderr}`);
     assert.match(r.stderr, errRe);
   }
+  assert.throws(
+    () => S.applySetNext('# H\n\n## Current state\n```md\nunclosed\n\n## Next actions\n1. old\n', { nextText: '1. new\n' }),
+    (e) => e && e.code === 'JBMEM_PATCH' && /unclosed code fence/.test(e.message)
+  );
+  assert.throws(
+    () => S.applySetNext('# H\n\n## Next actions\n1. old\n', { nextText: 'JBMEM_EOF_direct\n' }),
+    (e) => e && e.code === 'JBMEM_PATCH' && /starts with JBMEM_EOF/.test(e.message)
+  );
+  assert.ok(S.applySetNext('# H\n\n## Next actions\n1. old\n', { nextText: '  JBMEM_EOF_indented\n' }).includes('  JBMEM_EOF_indented'));
 }));
 
 test('patch commands: over-budget exit 2, lock busy exit 1, 5 chained patches, git facts without sweep, lastWrite/undo, and DROP_NAME search skip (P0-4)', startTest(() => {

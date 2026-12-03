@@ -14,6 +14,13 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
+## 2026-12-03: Patch line validators checked `CONTROLS` and `UNSEEN` separately, `handoffSections` dropped unclosed-fence state, and `--only 'double-quoted'` missed `'in double quotes'`
+
+- What went wrong: Review of P0-4 (`6c6e66f`) found three gaps: (1) `cleanNextLines`, `cleanDecisionText` and `cleanEvidenceLine` checked raw and `escapeTags` (`CONTROLS`-dropped) text, and stripped `UNSEEN` only on `cleanDecisionText`'s `[...]` check, so `U+200C` / `U+2800` bypassed `[...]` refusal, `ESC` bypassed `startsWithFenceLine(trimmed)`, and `1. <U+200B>[done] <B's item>` in `set-next` bypassed `DONE_RE` while satisfying `lineCore` (Q69 exit 4) and staying unarchived; (2) `handoffSections` discarded unclosed-fence state at EOF and stored boolean `1` instead of per-fence block IDs, allowing patches on unclosed fences or unindented fence continuations to duplicate sections or archive half a fence; and (3) `--only '...double-quoted'` ran `12/12` without matching `hardening.test.js:286` (`never in double quotes`), caught only when `only.tap` was read (`20261203-110253-452`).
+- Why: Each validator stripped a partial character subset instead of stripping the full invisible/ignorable set (`\p{Cf}`, `\p{Default_Ignorable_Code_Point}`, `\p{M}`, `U+2800`) alongside `escapeTags` (`PLAYBOOK.md` Writing step 23), fence tracking omitted EOF and block-ID checks, and the `--only` regex was written from memory instead of `grep`ping the test title and reading `only.tap` (`PLAYBOOK.md` Testing step 1).
+- Rule going forward: Every Markdown structure refusal (headings, fences, `---`, `Updated:`, `[done]`, leading `[...]` tags, empty checks) must test raw text, `escapeTags` text, and `TAG_INV`-stripped text (`patchVis`); section parsers over fenced Markdown must track `unclosedFence` and distinct `fenceId` values so item/section edits refuse open or split fences; and every `--only` pattern must be verified against the test names printed in `only.tap`.
+- Status: open
+
 ## 2026-12-02: Same-second `sandbox()` `init` commit swept by setup `write-handoff` matched `/\(found later\)/` in a later non-sweep test
 
 - What went wrong: in `handoff-checks.test.js` (`patch commands: over-budget exit 2, lock busy exit 1, 5 chained patches, git facts without sweep...`), 1 of 3 copies failed during `dev/release-check.sh --sums --quick` (`20261202-234959-1954`) because `q69Log(s)` contained `- 23:49 COMMIT ade0a2c init (found later) session=11111111`, which tripped `assert.doesNotMatch(q69Log(s), /unlogged patch commit|\(found later\)/)` even though the post-checkpoint `unlogged patch commit` was never logged.
