@@ -13,6 +13,12 @@
   "high": [
     "^\\.github/",
     "(^|/)\\.claude/",
+    "(^|/)[._]agents?/",
+    "(^|/)\\.(codex|gemini)/",
+    "(^|/)gemini\\.md$",
+    "~[0-9]",
+    "[. ](/|$)",
+    ":",
     "^\\.(agents|claude-plugin)/",
     "(^|/)\\.mcp\\.json$",
     "(^|/)(claude|agents)(\\.(local|override))?\\.md$",
@@ -58,7 +64,13 @@
     "^review\\.md$",
     "^playbook\\.md$",
     "(^|/)(claude|agents)(\\.(local|override))?\\.md$",
-    "(^|/)\\.claude/"
+    "(^|/)\\.claude/",
+    "(^|/)[._]agents?/",
+    "(^|/)\\.(codex|gemini)/",
+    "(^|/)gemini\\.md$",
+    "~[0-9]",
+    "[. ](/|$)",
+    ":"
   ],
   "docsLens": "^(?!dev/|claude\\.md$).*\\.md$",
   "weakenedTests": "(^|/)tests/.+\\.[cm]?js$",

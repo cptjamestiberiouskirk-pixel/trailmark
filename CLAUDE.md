@@ -63,6 +63,8 @@ The security row: a change to any of these files.
 - The gate's own files `dev/tier.js`, `dev/review-gate*.js`, `dev/risk-tiers.json`, `dev/ship-signers` and `dev/sign-ship.sh`.
 - Every file under `.github/` (`auto-review.yml` runs on `pull_request_target` with the review token, and `tests.yml` holds the jobs `main` requires), and the `dev/` scripts its workflows run: `dev/review-evals/` with the review token, and `dev/release-draft.sh` and the `dev/release-check.sh` it runs, with a write token.
 - The rules reviewers and sessions follow: `REVIEW.md`, `PLAYBOOK.md`, every `CLAUDE.md` and `AGENTS.md` at any depth, with or without `.local` or `.override` before `.md` (this file included), and every file under a `.claude/` folder at any depth (the `verify` skill runs before each commit).
+- The files other hosts load from a repo, at any depth: every file under an `.agents/` folder (or `.agent/`, `_agents/`, `_agent/`), which Codex reads for skills and Antigravity for rules, skills, hooks and MCP servers; every file under a `.codex/` or `.gemini/` folder, whose hooks and settings run commands; and `GEMINI.md`.
+- A path with a Windows short name in it (`~` and a digit, as in `CLAUDE~1/`): git on Windows checked such a path out into the folder it stands for, on a drive with short names on.
 
 For every round:
 
