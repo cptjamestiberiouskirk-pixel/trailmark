@@ -14,6 +14,13 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
+## 2026-12-03: A Node probe of Windows name aliases failed its own control
+
+- What went wrong: Q195's round 1 security reviewer first probed trailing-dot names with Node's `fs`, and even the control `.claude.` (which Win32 strips to `.claude`) read ENOENT.
+- Why: by the reviewer's reading, not re-run here, Node's `fs` on Windows passes namespaced `\\?\` paths, which skip Win32's trailing-dot and trailing-space stripping, so Node does not see the aliases that git and other programs see.
+- Rule going forward: a probe of what a Windows name resolves to goes through git itself or `cmd /c type`, and runs a control that must resolve (`.CLAUDE` or `.claude.` for `.claude`) before any result counts.
+- Status: open
+
 ## 2026-12-02: A `String.replace` that inserted a notes section read `` $` `` in the section as a pattern
 
 - What went wrong: Q195's script that puts its section into `dev/release-state.md` called `s.replace(anchor, section + anchor)`. The section quotes the rule `` `(^|/)gemini\.md$` ``, and `` $` `` in a replacement string means "the text before the match", so the replace copied the file's head into the section. The script's next check found its header anchor 3 times instead of once and stopped before writing.

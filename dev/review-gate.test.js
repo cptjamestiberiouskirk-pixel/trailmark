@@ -546,13 +546,17 @@ test('tier: an .agents/, .agent/, _agents/ or _agent/ folder at any depth is hig
   // the workspace and each parent up to the repository root, and also the
   // folder names .agent/, _agents/ and _agent/ (antigravity.google/docs/rules,
   // /skills, /hooks, /mcp, /customization-discovery). At 1fbc551 the nested
-  // paths here were tier low or medium with no lens, and the root .agents/ ones
-  // high with no lens.
+  // paths here were tier low or medium with no lens (but
+  // plugins/x/.agents/skills/y/SKILL.md, low with the lens through the plugin
+  // skills entry), and the root .agents/ ones high with no lens.
   highWithLens(['dev/.agents/skills/x/SKILL.md', 'docs/.agents/skills/x/SKILL.md', '.agents/skills/x/SKILL.md',
     'plugins/x/.agents/skills/y/SKILL.md', '.agents/rules/x.md', '.agents/hooks.json', 'docs/.agents/mcp_config.json',
     '.agents/workflows/x.md', 'dev/.agent/rules/x.md', '_agents/skills/x/SKILL.md', 'dev/_agent/rules/x.md',
-    '.Agents/Skills/X/skill.MD'],
-  ['docs/agents/x.md', 'docs/.agentsx/a.md', 'docs/x.agents/a.md', 'docs/my_agents/a.md', 'docs/__agents/a.md',
+    '.Agents/Skills/X/skill.MD',
+    // A folder checked in as a symlink or a submodule is listed by its bare
+    // name; git on Linux checks a link out that a host then reads through.
+    '.agents', 'dev/.agents', '_agents', 'docs/.agent'],
+  ['docs/.agentsx', 'docs/x.agents', 'docs/agents', 'docs/agents/x.md', 'docs/.agentsx/a.md', 'docs/x.agents/a.md', 'docs/my_agents/a.md', 'docs/__agents/a.md',
     'docs/.agentss/a.md', 'docs/.agents.md', 'docs/-agents/a.md']);
 });
 
@@ -564,8 +568,8 @@ test('tier: a .codex/ folder at any depth is high and selects the security lens 
   // commands run outside the sandbox. At 1fbc551 these were tier medium or
   // low with no lens.
   highWithLens(['.codex/hooks.json', '.codex/config.toml', '.codex/rules/default.rules', 'dev/.codex/hooks.json',
-    'docs/.codex/config.toml', '.Codex/Hooks.JSON'],
-  ['docs/codex/a.toml', 'docs/.codexx/a.toml', 'docs/x.codex/a.toml', 'docs/.codex.toml', 'docs/.codex-plugin/a.md']);
+    'docs/.codex/config.toml', '.Codex/Hooks.JSON', '.codex', 'docs/.codex'],
+  ['docs/.codexx', 'docs/codex', 'docs/codex/a.toml', 'docs/.codexx/a.toml', 'docs/x.codex/a.toml', 'docs/.codex.toml', 'docs/.codex-plugin/a.md']);
 });
 
 test('tier: a .gemini/ folder and GEMINI.md at any depth are high and select the security lens (Q195, RS-G-otherhosts)', () => {
@@ -577,8 +581,8 @@ test('tier: a .gemini/ folder and GEMINI.md at any depth are high and select the
   // in the workspace and each parent (antigravity.google/docs/rules). At 1fbc551
   // these were tier low or medium with no lens.
   highWithLens(['.gemini/settings.json', '.gemini/commands/x.toml', '.gemini/skills/x/SKILL.md', '.gemini/agents/x.md',
-    'dev/.gemini/settings.json', 'GEMINI.md', 'docs/GEMINI.md', 'plugins/x/gemini.md'],
-  ['docs/gemini/a.json', 'docs/.geminix/a.json', 'docs/x.gemini/a.json', 'docs/GEMINI.md.bak', 'docs/myGEMINI.md',
+    'dev/.gemini/settings.json', 'GEMINI.md', 'docs/GEMINI.md', 'plugins/x/gemini.md', '.gemini', 'dev/.gemini'],
+  ['docs/.geminix', 'docs/gemini', 'docs/gemini/a.json', 'docs/.geminix/a.json', 'docs/x.gemini/a.json', 'docs/GEMINI.md.bak', 'docs/myGEMINI.md',
     'docs/gemini.mdx', 'docs/geminiXmd', 'docs/GEMINIS.md']);
 });
 
@@ -592,7 +596,7 @@ test('tier: a Windows short name (~N), and a name ending in a dot or a space or 
   // tier low or medium with no lens.
   highWithLens(['CLAUDE~1/settings.json', 'dev/CLAUDE~1/x.md', 'AGENTS~1.MD', 'GITHUB~1/workflows/x.yml', 'docs/x~9/y.md',
     'dev/.claude./x.md', 'AGENTS.override.md.', 'AGENTS.override.md ', 'dev/.claude /y.md',
-    'dev/.claude::$INDEX_ALLOCATION/z.md'],
+    'dev/.claude::$INDEX_ALLOCATION/z.md', 'dev/.claude:$I30:$INDEX_ALLOCATION/z.md', 'docs/a:b.md'],
   ['docs/x~/a.md', 'docs/a~b.md', 'docs/~/a.md', 'docs/a.b/c.md', 'docs/a b/c.md', 'docs/.hidden/a.md', 'docs/a..b/c.md']);
 });
 
