@@ -12969,3 +12969,114 @@ test('add-decision: nested sub-bullets under [done], + bullets, or lead-in parag
     assert.ok(res.includes('\n- [proposed] keep small\n'), res);
   }
 });
+
+test('handoffSections, mark-done, and add-decision: CommonMark tab stops, same-line marker fences, block interrupters, and [done] blank-line invariants (P0-4)', () => {
+  // 1 & 2: Tab-indented fences and tab-indented fence closes inside list items vs top-level tab-indented code.
+  const tabFenceInList = [
+    '# H',
+    '',
+    '## Next actions',
+    '1. Document template:',
+    '\t```markdown',
+    '   ## Decisions',
+    '   - [proposed] fake tab decision',
+    '\t```',
+    '2. Real second item',
+  ].join('\n') + '\n';
+  const parsedTab = S.handoffSections(tabFenceInList);
+  assert.strictEqual(parsedTab.unclosedFence, -1);
+  assert.deepStrictEqual(parsedTab.sections.map(s => s.key), ['next']);
+  const addedOnTabFence = S.applyAddDecision(tabFenceInList, { by: 'proposed', decision: 'real decision' });
+  assert.strictEqual(S.handoffSections(addedOnTabFence).sections.filter(s => s.key === 'decisions').length, 1);
+
+  const spaceOpenTabClose = '# H\n\n## Next actions\n1. Run script:\n    ```bash\n    echo hi\n\t```\n2. Real item\n';
+  assert.strictEqual(S.handoffSections(spaceOpenTabClose).unclosedFence, -1);
+  assert.strictEqual(S.splitDone(S.applyMarkDone(spaceOpenTabClose, { item: 1 })).blocks[0].length, 4);
+
+  // Top-level tab (`col = 4`), double-tab inside `1. Item:` (`col = 8 > 6`), and 7-space line after `1.     code` (`spacesAfter = 5 > 4 -> lm.col = 3`, so `7 > 6`) are indented code blocks, NOT fences; `\t``` ` does NOT close a top-level fence; and bare `\r` in evidence is refused.
+  assert.deepStrictEqual(S.handoffSections('# H\n\n## Current state\n\t```markdown\n## Decisions\n- [proposed] real\n').sections.map(s => s.key), ['state', 'decisions']);
+  assert.deepStrictEqual(S.handoffSections('# H\n\n## Next actions\n1. Item:\n\t\t```markdown\n## Decisions\n- [proposed] real\n').sections.map(s => s.key), ['next', 'decisions']);
+  assert.deepStrictEqual(S.handoffSections('# H\n\n## Next actions\n1.     code first line\n       ```markdown\n## Decisions\n- [proposed] real\n').sections.map(s => s.key), ['next', 'decisions']);
+  assert.strictEqual(S.handoffSections('# H\n\n## Next actions\n```bash\n\t```\nstill open\n').unclosedFence, 3);
+  assert.throws(() => S.cleanEvidenceLine('ok\r## Bootstrap'), (e) => e && e.code === 'JBMEM_PATCH' && /bare carriage return/.test(e.message));
+
+  // 3: Same-line code fence on a list marker (`- ```bash`) refuses `--item=1` instead of shifting ordinals and archiving `--item=2` (`- Second bullet`).
+  const sameLineBullet = [
+    '# H',
+    '',
+    '## Next actions',
+    '- ```bash',
+    '  - fake bullet inside fence',
+    '',
+    '- unindented bullet inside fence',
+    '  ```',
+    '- Second bullet',
+  ].join('\n') + '\n';
+  assert.throws(
+    () => S.applyMarkDone(sameLineBullet, { item: 1 }),
+    (e) => e && e.code === 'JBMEM_PATCH' && /item starts a code fence on its marker line/.test(e.message)
+  );
+  const markedSecond = S.splitDone(S.applyMarkDone(sameLineBullet, { item: 2 }));
+  assert.deepStrictEqual(markedSecond.blocks, [['- [done] Second bullet']]);
+  assert.ok(markedSecond.keep.includes('- ```bash\n  - fake bullet inside fence\n\n- unindented bullet inside fence\n  ```'), markedSecond.keep);
+
+  // 4 & 5: Subheadings (`###`..`######`), blockquotes (`>`), and sibling list items at `col < item.col` close the outer list item cleanly.
+  for (const interrupter of ['  ### Subheading', '  ###### Level 6', '  > Blockquote']) {
+    const doc = `# H\n\n## Current state\n1. Outer item\n${interrupter}\n    \`\`\`markdown\n## Decisions\n- [proposed] real\n`;
+    const p = S.handoffSections(doc);
+    assert.strictEqual(p.unclosedFence, -1, interrupter);
+    assert.deepStrictEqual(p.sections.map(s => s.key), ['state', 'decisions'], interrupter);
+  }
+  for (const nestedInside of ['   ### Nested subheading', '   > Nested quote']) {
+    const doc = `# H\n\n## Next actions\n1. Outer item\n${nestedInside}\n    \`\`\`markdown\n   ## Decisions\n    \`\`\`\n`;
+    const p = S.handoffSections(doc);
+    assert.strictEqual(p.unclosedFence, -1, nestedInside);
+    assert.deepStrictEqual(p.sections.map(s => s.key), ['next'], nestedInside);
+  }
+  const tightIndent1 = '# H\n\n## Next actions\n1. First item\n 2. Second item at indent 1:\n\n    ```bash\n    echo inside item 2\n    ```\n';
+  assert.throws(
+    () => S.applyMarkDone(tightIndent1, { item: 1 }),
+    (e) => e && e.code === 'JBMEM_PATCH' && /unindented code fence continuation/.test(e.message)
+  );
+  const separatedIndent1 = '# H\n\n## Next actions\n1. First item\n\n 2. Second item at indent 1:\n\n    ```bash\n    echo inside item 2\n    ```\n';
+  assert.deepStrictEqual(S.splitDone(S.applyMarkDone(separatedIndent1, { item: 1 })).blocks, [['1. [done] First item']]);
+
+  // 6, 7, 8: No triple newlines (`\n\n\n`) when blank lines precede adjacent `[done]` blocks, and no `[done]` fusion behind tab-indented `\t- [done]`.
+  const blankBeforeDoneEmptied = [
+    '# Handoff: demo',
+    '',
+    '## Current state',
+    '- live state',
+    '',
+    '- [done] earlier before',
+    '## Next actions',
+    '  1. sole target item',
+    '',
+    '## Decisions',
+    '- [proposed] live decision',
+  ].join('\n') + '\n';
+  const spBlankEmptied = S.splitDone(S.applyMarkDone(blankBeforeDoneEmptied, { item: 1, evidence: 'proof' }));
+  assert.strictEqual(spBlankEmptied.blocks.length, 2);
+  assert.doesNotMatch(spBlankEmptied.keep, /\n\n\n/, JSON.stringify(spBlankEmptied.keep));
+
+  const blankBeforeDoneAddDec = [
+    '# Handoff: demo',
+    '',
+    '## Decisions',
+    '  - [user 2026-12-01] open decision at indent 2',
+    '',
+    '- [done] closed decision at indent 0',
+    '  ## Open questions and risks',
+    '- watch drift',
+  ].join('\n') + '\n';
+  const spAddDec = S.splitDone(S.applyAddDecision(blankBeforeDoneAddDec, { by: 'proposed', decision: 'new decision' }));
+  assert.strictEqual(spAddDec.blocks.length, 1);
+  assert.doesNotMatch(spAddDec.keep, /\n\n\n/, JSON.stringify(spAddDec.keep));
+  assert.ok(spAddDec.keep.includes('  - [user 2026-12-01] open decision at indent 2\n  - [proposed] new decision\n\n  ## Open questions and risks'), spAddDec.keep);
+
+  const tabDoneHasOther = '# Handoff: demo\n\n## Next actions\n\t- [done] tab done\n  1. two-space target\n  2. second two-space live\n';
+  const spTabDone = S.splitDone(S.applyMarkDone(tabDoneHasOther, { item: 1 }));
+  assert.strictEqual(spTabDone.blocks.length, 2);
+  assert.ok(spTabDone.keep.includes('  2. second two-space live'), spTabDone.keep);
+  assert.doesNotMatch(spTabDone.keep, /\n\n\n/, JSON.stringify(spTabDone.keep));
+});

@@ -1234,12 +1234,12 @@ function sectionMetaForHeading(title) {
   return { key: null, order: -1 };
 }
 
-function isThematicBreakAt(l, sp, maxIndent) {
-  if (sp > maxIndent || sp >= l.length) return false;
-  const tc = l.charCodeAt(sp);
+function isThematicBreakAt(l, pos, col, maxIndent) {
+  if (col > maxIndent || pos >= l.length) return false;
+  const tc = l.charCodeAt(pos);
   if (tc !== 0x2d && tc !== 0x2a && tc !== 0x5f) return false;
   let count = 0;
-  for (let k = sp; k < l.length; k++) {
+  for (let k = pos; k < l.length; k++) {
     const c = l.charCodeAt(k);
     if (c === tc) count++;
     else if (c !== 0x20 && c !== 0x09) return false;
@@ -1247,38 +1247,39 @@ function isThematicBreakAt(l, sp, maxIndent) {
   return count >= 3;
 }
 
-function parseListMarkerAt(l, sp) {
-  if (sp >= l.length) return null;
-  const ch = l.charCodeAt(sp);
+function parseListMarkerAt(l, pos, col) {
+  if (pos >= l.length) return null;
+  const ch = l.charCodeAt(pos);
   let mEnd = -1;
   if (ch === 0x2d || ch === 0x2a || ch === 0x2b) {
-    mEnd = sp + 1;
+    mEnd = pos + 1;
   } else if (ch >= 0x30 && ch <= 0x39) {
-    let d = sp;
-    while (d < l.length && d - sp < 9 && l.charCodeAt(d) >= 0x30 && l.charCodeAt(d) <= 0x39) d++;
-    if (d > sp && d < l.length && (l.charCodeAt(d) === 0x2e || l.charCodeAt(d) === 0x29)) {
+    let d = pos;
+    while (d < l.length && d - pos < 9 && l.charCodeAt(d) >= 0x30 && l.charCodeAt(d) <= 0x39) d++;
+    if (d > pos && d < l.length && (l.charCodeAt(d) === 0x2e || l.charCodeAt(d) === 0x29)) {
       mEnd = d + 1;
     }
   }
   if (mEnd < 0) return null;
-  if (mEnd === l.length) return { indent: sp, col: mEnd + 1, emptyFirst: true, contentPos: mEnd, extraSpaces: 0 };
+  const mCol = col + (mEnd - pos);
+  if (mEnd === l.length) return { indent: col, col: mCol + 1, emptyFirst: true, contentPos: mEnd, extraSpaces: 0 };
   const nextCh = l.charCodeAt(mEnd);
   if (nextCh !== 0x20 && nextCh !== 0x09) return null;
-  let pos = mEnd;
-  let col = mEnd;
-  while (pos < l.length) {
-    const c = l.charCodeAt(pos);
-    if (c === 0x20) { col++; pos++; }
-    else if (c === 0x09) { col += 4 - (col % 4); pos++; }
+  let cPos = mEnd;
+  let cCol = mCol;
+  while (cPos < l.length) {
+    const c = l.charCodeAt(cPos);
+    if (c === 0x20) { cCol++; cPos++; }
+    else if (c === 0x09) { cCol += 4 - (cCol % 4); cPos++; }
     else break;
   }
-  if (pos === l.length) return { indent: sp, col: mEnd + 1, emptyFirst: true, contentPos: pos, extraSpaces: 0 };
-  const spacesAfter = col - mEnd;
+  if (cPos === l.length) return { indent: col, col: mCol + 1, emptyFirst: true, contentPos: cPos, extraSpaces: 0 };
+  const spacesAfter = cCol - mCol;
   return {
-    indent: sp,
-    col: spacesAfter > 4 ? mEnd + 1 : col,
+    indent: col,
+    col: spacesAfter > 4 ? mCol + 1 : cCol,
     emptyFirst: false,
-    contentPos: pos,
+    contentPos: cPos,
     extraSpaces: spacesAfter > 4 ? spacesAfter - 1 : 0,
   };
 }
@@ -1304,51 +1305,57 @@ function handoffSections(text) {
 
   for (let i = bodyStart; i < lines.length; i++) {
     const l = lines[i];
-    let sp = 0;
-    while (sp < l.length && l.charCodeAt(sp) === 0x20) sp++;
+    let pos = 0;
+    let col = 0;
+    while (pos < l.length) {
+      const c = l.charCodeAt(pos);
+      if (c === 0x20) { col++; pos++; }
+      else if (c === 0x09) { col += 4 - (col % 4); pos++; }
+      else break;
+    }
 
     if (fence) {
       fenced[i] = fenceId;
       if (listStack.length > 0) itemRoot[i] = listStack[0].line;
-      if (sp <= fenceMaxClose) {
-        const fc = l.charCodeAt(sp);
+      if (col <= fenceMaxClose && pos < l.length) {
+        const fc = l.charCodeAt(pos);
         if (fc === fence.charCodeAt(0)) {
           let fLen = 0;
-          while (sp + fLen < l.length && l.charCodeAt(sp + fLen) === fc) fLen++;
-          if (fLen >= fence.length && l.slice(sp + fLen).trim() === '') {
+          while (pos + fLen < l.length && l.charCodeAt(pos + fLen) === fc) fLen++;
+          if (fLen >= fence.length && l.slice(pos + fLen).trim() === '') {
             fence = null;
             fenceStart = -1;
-            while (listStack.length > 0 && sp <= listStack[listStack.length - 1].indent) listStack.pop();
+            while (listStack.length > 0 && col <= listStack[listStack.length - 1].indent) listStack.pop();
           }
         }
       }
       continue;
     }
 
-    if (l.trim() === '') {
+    if (pos === l.length || l.trim() === '') {
       while (listStack.length > 0 && listStack[listStack.length - 1].emptyFirst) listStack.pop();
       afterBlank = true;
       continue;
     }
 
     if (afterBlank) {
-      while (listStack.length > 0 && sp < listStack[listStack.length - 1].col) listStack.pop();
+      while (listStack.length > 0 && col < listStack[listStack.length - 1].col) listStack.pop();
     } else {
-      while (listStack.length > 0 && sp <= listStack[listStack.length - 1].indent) listStack.pop();
+      while (listStack.length > 0 && col <= listStack[listStack.length - 1].indent) listStack.pop();
     }
     if (listStack.length > 0) listStack[listStack.length - 1].emptyFirst = false;
     afterBlank = false;
 
     const maxFenceIndent = (listStack.length > 0 ? listStack[listStack.length - 1].col : 0) + 3;
-    if (sp <= maxFenceIndent) {
-      const fc = l.charCodeAt(sp);
+    if (col <= maxFenceIndent) {
+      const fc = l.charCodeAt(pos);
       if (fc === 0x60 || fc === 0x7e) {
         let fLen = 0;
-        while (sp + fLen < l.length && l.charCodeAt(sp + fLen) === fc) fLen++;
+        while (pos + fLen < l.length && l.charCodeAt(pos + fLen) === fc) fLen++;
         if (fLen >= 3) {
-          const info = l.slice(sp + fLen);
+          const info = l.slice(pos + fLen);
           if (fc !== 0x60 || !info.includes('`')) {
-            fence = l.slice(sp, sp + fLen);
+            fence = l.slice(pos, pos + fLen);
             fenceMaxClose = maxFenceIndent;
             fenceId++;
             fenceStart = i;
@@ -1360,38 +1367,48 @@ function handoffSections(text) {
       }
     }
 
-    if (sp <= 3) {
+    if (col <= maxFenceIndent) {
       let hLen = 0;
-      while (hLen < 7 && sp + hLen < l.length && l.charCodeAt(sp + hLen) === 0x23) hLen++;
-      if (hLen === 1 || hLen === 2) {
-        const afterH = l.charCodeAt(sp + hLen);
-        if (sp + hLen === l.length || afterH === 0x20 || afterH === 0x09) {
-          listStack.length = 0;
-          if (openSec) { openSec.end = i; openSec = null; }
-          if (hLen === 2) {
-            let hText = l.slice(sp + hLen + 1).trim();
-            let endH = hText.length;
-            while (endH > 0 && hText.charCodeAt(endH - 1) === 0x23) endH--;
-            if (endH === 0) hText = '';
-            else if (endH < hText.length && (hText.charCodeAt(endH - 1) === 0x20 || hText.charCodeAt(endH - 1) === 0x09)) {
-              hText = hText.slice(0, endH).trimEnd();
+      while (hLen < 7 && pos + hLen < l.length && l.charCodeAt(pos + hLen) === 0x23) hLen++;
+      if (hLen >= 1 && hLen <= 6) {
+        const afterH = l.charCodeAt(pos + hLen);
+        if (pos + hLen === l.length || afterH === 0x20 || afterH === 0x09) {
+          if (col <= 3 && (hLen === 1 || hLen === 2)) {
+            listStack.length = 0;
+            if (openSec) { openSec.end = i; openSec = null; }
+            if (hLen === 2) {
+              let hText = l.slice(pos + hLen + 1).trim();
+              let endH = hText.length;
+              while (endH > 0 && hText.charCodeAt(endH - 1) === 0x23) endH--;
+              if (endH === 0) hText = '';
+              else if (endH < hText.length && (hText.charCodeAt(endH - 1) === 0x20 || hText.charCodeAt(endH - 1) === 0x09)) {
+                hText = hText.slice(0, endH).trimEnd();
+              }
+              const meta = sectionMetaForHeading(hText);
+              openSec = { key: meta.key, order: meta.order, title: hText, raw: l, start: i, end: lines.length };
+              sections.push(openSec);
             }
-            const meta = sectionMetaForHeading(hText);
-            openSec = { key: meta.key, order: meta.order, title: hText, raw: l, start: i, end: lines.length };
-            sections.push(openSec);
+            continue;
           }
+          while (listStack.length > 0 && col < listStack[listStack.length - 1].col) listStack.pop();
+          if (listStack.length > 0) itemRoot[i] = listStack[0].line;
           continue;
         }
       }
+      if (l.charCodeAt(pos) === 0x3e) {
+        while (listStack.length > 0 && col < listStack[listStack.length - 1].col) listStack.pop();
+        if (listStack.length > 0) itemRoot[i] = listStack[0].line;
+        continue;
+      }
     }
 
-    if (isThematicBreakAt(l, sp, maxFenceIndent)) {
-      while (listStack.length > 0 && sp < listStack[listStack.length - 1].col) listStack.pop();
+    if (isThematicBreakAt(l, pos, col, maxFenceIndent)) {
+      while (listStack.length > 0 && col < listStack[listStack.length - 1].col) listStack.pop();
       continue;
     }
 
-    if (sp <= maxFenceIndent) {
-      const lm = parseListMarkerAt(l, sp);
+    if (col <= maxFenceIndent) {
+      const lm = parseListMarkerAt(l, pos, col);
       if (lm) {
         listStack.push({ indent: lm.indent, col: lm.col, line: i, emptyFirst: lm.emptyFirst });
         itemRoot[i] = listStack[0].line;
@@ -1541,21 +1558,53 @@ function cleanNextLines(raw) {
   return arr;
 }
 
-function trailingDoneIndent(arr, startIdx = 0) {
+function partitionDoneUnits(lines, startIdx = 0) {
   const itemRe = /^(\s*)(?:[-*]|\d+[.)])\s+/;
-  for (let i = startIdx; i < arr.length; i++) {
-    const m = arr[i].match(itemRe);
-    if (m && DONE_RE.test(arr[i])) {
+  const units = [];
+  for (let i = startIdx; i < lines.length; i++) {
+    const m = itemRe.exec(lines[i]);
+    if (m && DONE_RE.test(lines[i])) {
       const indent = m[1].length;
-      while (i + 1 < arr.length) {
-        const next = arr[i + 1];
+      const start = i;
+      while (i + 1 < lines.length) {
+        const next = lines[i + 1];
         if (next.trim() !== '' && leadingWsLen(next) > indent) i++;
         else break;
       }
-      if (i === arr.length - 1) return indent;
+      units.push({ done: true, indent, start, end: i + 1 });
+    } else {
+      units.push({ done: false, start: i, end: i + 1, line: lines[i] });
     }
   }
-  return -1;
+  return units;
+}
+
+function trailingDoneIndent(arr, startIdx = 0) {
+  const units = partitionDoneUnits(arr, startIdx);
+  const last = units.length > 0 ? units[units.length - 1] : null;
+  return last && last.done ? last.indent : -1;
+}
+
+function insertDoneBlockClean(combined, bodyStart, preferredPos, minPos, doneBlock, targetIndent) {
+  const units = partitionDoneUnits(combined, bodyStart);
+  const canPlaceAt = (uIdx) => {
+    const lineIdx = uIdx < units.length ? units[uIdx].start : combined.length;
+    if (lineIdx < minPos) return -1;
+    if (uIdx > 0 && units[uIdx - 1].done && units[uIdx - 1].indent < targetIndent) return -1;
+    if (lineIdx < combined.length && combined[lineIdx].trim() !== '' && leadingWsLen(combined[lineIdx]) > targetIndent) return -1;
+    return lineIdx;
+  };
+  let prefU = units.findIndex(u => u.start === preferredPos);
+  if (prefU < 0 && preferredPos === combined.length) prefU = units.length;
+  if (prefU >= 0) {
+    const direct = canPlaceAt(prefU);
+    if (direct >= 0) return [...combined.slice(0, direct), ...doneBlock, ...combined.slice(direct)];
+  }
+  let endU = units.length;
+  while (endU > 0 && units[endU - 1].done && units[endU - 1].indent < targetIndent) endU--;
+  const endIdx = canPlaceAt(endU);
+  if (endIdx >= 0) return [...combined.slice(0, endIdx), ...doneBlock, ...combined.slice(endIdx)];
+  return [...combined, '', ...doneBlock];
 }
 
 function applyMarkDone(text, { item, section = 'next', evidence = null } = {}) {
@@ -1572,7 +1621,7 @@ function applyMarkDone(text, { item, section = 'next', evidence = null } = {}) {
 
   const cands = [];
   for (let i = sec.start + 1; i < sec.end; i++) {
-    if (fenced[i]) continue;
+    if (fenced[i] && parsed.itemRoot[i] !== i) continue;
     const head = parseListItemHead(lines[i]);
     if (!head) continue;
     let end = i + 1;
@@ -1610,6 +1659,9 @@ function applyMarkDone(text, { item, section = 'next', evidence = null } = {}) {
     if (!target) throw patchErr(`section "${section}" has ${items.length} item(s); got --item=${item}`);
   }
 
+  if (fenced[target.start] !== 0) {
+    throw patchErr('item starts a code fence on its marker line; run a full checkpoint');
+  }
   if (DONE_RE.test(lines[target.start]) || DONE_RE.test(patchVis(lines[target.start]))) {
     throw patchErr(`item ${item} in section "${section}" is already marked [done]`);
   }
@@ -1634,30 +1686,26 @@ function applyMarkDone(text, { item, section = 'next', evidence = null } = {}) {
     const after = lines.slice(sec.end);
     while (before.length > parsed.bodyStart && before[before.length - 1].trim() === '') before.pop();
     while (after.length > 0 && after[0].trim() === '') after.shift();
-    const bDone = trailingDoneIndent(before, parsed.bodyStart);
-    const beforeSep = bDone >= 0 && target.indent > bDone ? [''] : [];
-    if (after.length > 0) {
-      if (before.length > parsed.bodyStart) {
-        if (beforeSep.length > 0 && leadingWsLen(after[0]) > target.indent) {
-          const aDone = trailingDoneIndent(after, 0);
-          const tailSep = aDone >= 0 && target.indent > aDone ? [''] : [];
-          return [...before, '', ...after, ...tailSep, ...doneBlock].join('\n') + '\n';
-        }
-        const afterSep = beforeSep.length === 0 ? [''] : [];
-        return [...before, ...beforeSep, ...doneBlock, ...afterSep, ...after].join('\n') + '\n';
-      }
-      if (leadingWsLen(after[0]) <= target.indent) {
-        return [...before, ...doneBlock, ...after].join('\n') + '\n';
-      }
-      const aDone = trailingDoneIndent(after, 0);
-      const tailSep = aDone >= 0 && target.indent > aDone ? [''] : [];
-      return [...before, ...after, ...tailSep, ...doneBlock].join('\n') + '\n';
-    }
-    return [...before, ...beforeSep, ...doneBlock].join('\n') + '\n';
+    const bAll = partitionDoneUnits(before, parsed.bodyStart);
+    const bKeep = bAll.filter(u => !u.done);
+    const aKeep = partitionDoneUnits(after, 0).filter(u => !u.done);
+    const bDone = bAll.length > 0 && bAll[bAll.length - 1].done ? bAll[bAll.length - 1].indent : -1;
+    const bHasKeep = bKeep.some(u => u.line.trim() !== '');
+    const bEndsBlank = bKeep.length > 0 && bKeep[bKeep.length - 1].line.trim() === '';
+    const aHasKeep = aKeep.some(u => u.line.trim() !== '');
+    const aStartsBlank = aKeep.length > 0 && aKeep[0].line.trim() === '';
+    const bAbsorbsAfter = bDone >= 0 && after.length > 0 && leadingWsLen(after[0]) > bDone;
+    const needSep = (bHasKeep && aHasKeep && !bEndsBlank && !aStartsBlank) || bAbsorbsAfter;
+    const combined = [...before, ...(needSep ? [''] : []), ...after];
+    const preferredPos = before.length + (needSep ? 1 : 0);
+    return insertDoneBlockClean(combined, parsed.bodyStart, preferredPos, before.length, doneBlock, target.indent).join('\n') + '\n';
   }
 
+  const pre = lines.slice(0, target.start);
+  const preDone = trailingDoneIndent(pre, sec.start + 1);
+  const preSep = preDone >= 0 && target.indent > preDone ? [''] : [];
   const sep = target.end === sec.end && sec.end < lines.length && lines[sec.end].trim() !== '' ? [''] : [];
-  const out = [...lines.slice(0, target.start), ...doneBlock, ...sep, ...lines.slice(target.end)];
+  const out = [...pre, ...preSep, ...doneBlock, ...sep, ...lines.slice(target.end)];
   return out.join('\n') + '\n';
 }
 
@@ -1703,16 +1751,22 @@ function applyAddDecision(text, { by, decision, now = new Date() } = {}) {
       }
     }
     const indentedLine = `${' '.repeat(decTopIndent)}${newLine}`;
-    let lastContent = sec.start;
-    for (let k = sec.end - 1; k > sec.start; k--) {
-      if (parsed.lines[k].trim() !== '') { lastContent = k; break; }
+    const secUnits = partitionDoneUnits(parsed.lines.slice(0, sec.end), sec.start + 1);
+    let uEnd = secUnits.length;
+    while (uEnd > 0 && !secUnits[uEnd - 1].done && secUnits[uEnd - 1].line.trim() === '') uEnd--;
+    while (uEnd > 0 && secUnits[uEnd - 1].done && secUnits[uEnd - 1].indent < decTopIndent) {
+      uEnd--;
+      while (uEnd > 0 && !secUnits[uEnd - 1].done && secUnits[uEnd - 1].line.trim() === '') uEnd--;
     }
-    const before = parsed.lines.slice(0, lastContent + 1);
-    const dTail = trailingDoneIndent(before, sec.start + 1);
-    if (dTail >= 0 && decTopIndent > dTail) before.push('');
-    const after = parsed.lines.slice(lastContent + 1);
-    if (sec.end < parsed.lines.length && lastContent + 1 === sec.end) after.unshift('');
-    return [...before, indentedLine, ...after].join('\n') + '\n';
+    const insertAt = uEnd > 0 ? secUnits[uEnd - 1].end : sec.start + 1;
+    const before = parsed.lines.slice(0, insertAt);
+    const tail = parsed.lines.slice(insertAt, sec.end);
+    while (tail.length > 0 && tail[0].trim() === '') tail.shift();
+    const afterSecLines = parsed.lines.slice(sec.end);
+    if (afterSecLines.length > 0 && (tail.length === 0 || tail[tail.length - 1].trim() !== '')) {
+      tail.push('');
+    }
+    return [...before, indentedLine, ...tail, ...afterSecLines].join('\n') + '\n';
   }
 
   const afterSec = parsed.sections.find(s => s.order > 4);
