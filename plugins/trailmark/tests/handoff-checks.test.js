@@ -13394,3 +13394,334 @@ test('patch commands and handoffSections: marker-prefixed fence refusal, CommonM
     if (idx >= 9) assert.ok(sp.keep.includes('- live\n\n## '), `case ${idx} missing blank line before created section:\n${sp.keep}`);
   }
 });
+
+test('handoffSections and mark-done: Setext -/-- resets, post-blockquote ordered lists, listOpenedOnLine invariants, pre-existing [done] section cleanup, and linear Phase 1 equivalence (P0-4)', () => {
+  // 1. 4-space ATX `#` and `##` headings inside active list items (`nx.nCol = 4 > 3`, `rel = 1 <= 3`) stay inside the item without splitting top-level sections or dropping openBlocks, while top-level `0..3`-space `#` closes an open section (matching `ownableLines` and `search`).
+  for (const nestedHeading of ['    # H1 note', '    ## Note', '    ## Decisions']) {
+    const doc = [
+      '# H',
+      '',
+      '## Next actions',
+      '1. First item:',
+      nestedHeading,
+      '      ```markdown',
+      '   ## Decisions',
+      '   ```',
+      '2. Second item',
+      '',
+      '## Decisions',
+      '- [proposed] real decision',
+    ].join('\n') + '\n';
+    const p = S.handoffSections(doc);
+    assert.strictEqual(p.unclosedFence, -1, nestedHeading);
+    assert.deepStrictEqual(p.sections.map(sec => ({ key: sec.key, start: sec.start })), [
+      { key: 'next', start: 2 },
+      { key: 'decisions', start: 10 },
+    ], nestedHeading);
+  }
+  const topH1ClosesSec = S.handoffSections('# H\n\n## Next actions\n1. in next\n# Top H1\n2. outside next\n');
+  assert.deepStrictEqual(topH1ClosesSec.sections.map(sec => [sec.key, sec.start, sec.end]), [['next', 2, 4]]);
+
+  // 2. Single/double-dash Setext underlines (`-`, `--`, `-- \t`) end an open paragraph so a following `2.` item or 4-space indented block parses as non-paragraph, whereas `--x` stays a lazy paragraph line.
+  for (const underline of ['-', '--', '-- \t']) {
+    const setextThenList = `# H\n\n## Next actions\nSome text\n${underline}\n2.   Second:\n     \`\`\`markdown\n`;
+    assert.strictEqual(S.handoffSections(setextThenList).unclosedFence, 6, underline);
+    const setextThenCode = `# H\n\n## Next actions\nSome text\n${underline}\n    \`\`\`markdown\n## Decisions\n- [proposed] real\n`;
+    const pc = S.handoffSections(setextThenCode);
+    assert.strictEqual(pc.unclosedFence, -1, underline);
+    assert.strictEqual(pc.fenced[5], 0, underline);
+    assert.deepStrictEqual(pc.sections.map(sec => sec.key), ['next', 'decisions'], underline);
+  }
+  assert.strictEqual(S.handoffSections('# H\n\n## Next actions\nSome text\n--x\n2.   Second:\n     ```markdown\n').unclosedFence, -1);
+
+  // 3. Unmatched blockquote followed by `2.  Item:` (`> Quote\n2.  Item:`) closes the blockquote and starts an ordered list item (and `Paragraph\n> 2.  Quoted:` starts an inner ordered list after `>`), refusing `mark-done` when its fence is unclosed.
+  const bqThenOrdered = '# H\n\n## Next actions\n> Quoted note\n2.  Item two:\n    ```markdown\n';
+  assert.strictEqual(S.handoffSections(bqThenOrdered).unclosedFence, 5);
+  assert.throws(
+    () => S.applyMarkDone(bqThenOrdered, { item: 2 }),
+    (e) => e && e.code === 'JBMEM_PATCH' && /unclosed code fence/.test(e.message)
+  );
+  const paraThenBqOrdered = '# H\n\n## Next actions\nLead paragraph\n> 2.  Quoted two:\n>     ```markdown\n';
+  assert.strictEqual(S.handoffSections(paraThenBqOrdered).unclosedFence, 5);
+
+  // 4. `listOpenedOnLine` skips wrapped numerals in paragraphs (`2. parts today.`) during `mark-done` and refuses patches that would flip kept list items into paragraph text or indented code.
+  const paraNumeralDoc = '# H\n\n## Current state\nWe shipped the fix in\n2. parts today.\n- Real bullet one\n- Real bullet two\n';
+  const spNumeral = S.splitDone(S.applyMarkDone(paraNumeralDoc, { section: 'state', item: 1 }));
+  assert.deepStrictEqual(spNumeral.blocks, [['- [done] Real bullet one']]);
+  assert.ok(spNumeral.keep.includes('We shipped the fix in\n2. parts today.\n- Real bullet two\n'), spNumeral.keep);
+
+  for (const flipListDoc of [
+    '# H\n\n## Next actions\nContext paragraph without blank line\n1. First item\n2. Second item\n',
+    '# H\n\n## Next actions\n1. First item\n\n    - Loose child at indent 4\n',
+  ]) {
+    assert.throws(
+      () => S.applyMarkDone(flipListDoc, { item: 1 }),
+      (e) => e && e.code === 'JBMEM_PATCH' && /alter list item structure/.test(e.message),
+      flipListDoc
+    );
+  }
+
+  // 3-level nested loose grandchild fence under `+ Outer:` -> `  - Target:` -> `    - Grandchild:` refuses `mark-done --item=1` via parent-chain `fencedOwners`.
+  const threeLevelFence = [
+    '# H',
+    '',
+    '## Next actions',
+    '+ Outer umbrella:',
+    '  - Target bullet:',
+    '',
+    '    - Grandchild bullet:',
+    '      ```bash',
+    '      echo grandchild',
+    '      ```',
+    '  - Second sibling bullet',
+  ].join('\n') + '\n';
+  assert.throws(
+    () => S.applyMarkDone(threeLevelFence, { item: 1 }),
+    (e) => e && e.code === 'JBMEM_PATCH' && /unindented code fence continuation/.test(e.message)
+  );
+  assert.deepStrictEqual(S.splitDone(S.applyMarkDone(threeLevelFence, { item: 2 })).blocks, [['  - [done] Second sibling bullet']]);
+
+  // 5. Closing the last open item in a section that also holds pre-existing `[done]` items removes the emptied section heading while archiving every `[done]` block; 3+ mixed-indent `[done]` blocks adjacent to tight indented continuations never fuse or leave `\n\n\n`.
+  const preDoneAndLast = [
+    '# H',
+    '',
+    '## Current state',
+    '- live state',
+    '',
+    '## Next actions',
+    '1. [done] already done',
+    '2. last open item',
+    '',
+    '## Decisions',
+    '- [proposed] keep safe',
+  ].join('\n') + '\n';
+  const spPreDone = S.splitDone(S.applyMarkDone(preDoneAndLast, { item: 2, evidence: 'done2' }));
+  assert.strictEqual(spPreDone.blocks.length, 2);
+  assert.strictEqual(spPreDone.blocks[0][0], '1. [done] already done');
+  assert.strictEqual(spPreDone.blocks[1][0], '2. [done] last open item');
+  assert.ok(!spPreDone.keep.includes('## Next actions'), spPreDone.keep);
+  assert.doesNotMatch(spPreDone.keep, /\n\n\n/);
+
+  const multiDoneTight = [
+    '# H',
+    '',
+    '## Next actions',
+    '    - [done] d4',
+    '   - [done] d3',
+    '\t- [done] dTab',
+    '  1. Target item at 2',
+    '  2. Tight live item at 2',
+    '    tight continuation at 4',
+    '',
+    '## Decisions',
+    '- [proposed] dec',
+    '   - [done] eofDone3',
+    '- [done] eofDone0',
+  ].join('\n') + '\n';
+  const spMultiTight = S.splitDone(S.applyMarkDone(multiDoneTight, { item: 1, evidence: 'proof' }));
+  assert.strictEqual(spMultiTight.blocks.length, 6);
+  assert.doesNotMatch(spMultiTight.keep, /\n\n\n/);
+  assert.doesNotMatch(spMultiTight.keep, /\n\n$/);
+  assert.ok(spMultiTight.keep.includes('## Next actions\n  2. Tight live item at 2\n    tight continuation at 4\n\n## Decisions\n- [proposed] dec\n'), spMultiTight.keep);
+
+  // 6. Multi-level mixed blockquote/list transitions, `bqStack` blank-line binary search, empty-list-inside-blockquote blank closure, partial tab-stop blockquote/fence boundaries, `verifyPatchedHandoff` per-line `fenced` flip refusal, inner `store.js` layer guards, deep container linear scaling, and 1,000-doc reference equivalence (`seed = 0x12345678`, 3..12 lines over `prefixes x prefixes x bodies`).
+  assert.deepStrictEqual(S.handoffSections('# H\n\n## Next actions\n> 1. > - ```markdown\n>   ## Decisions\n- [proposed] real\n').sections.map(sec => sec.key), ['next']);
+  assert.deepStrictEqual(S.handoffSections('# H\n\n## Next actions\n> Quote line 1\n> ## Decisions\n- [proposed] real\n').sections.map(sec => sec.key), ['next']);
+  assert.strictEqual(S.handoffSections('# H\n\n## Next actions\n> ```markdown\n\n> ```\n').unclosedFence, 5);
+  assert.strictEqual(S.handoffSections('# H\n\n## Next actions\n> > - > text\n> \n> >     ```markdown\n').unclosedFence, -1);
+  assert.strictEqual(S.handoffSections('# H\n\n## Next actions\n>\t  ```markdown\n').unclosedFence, -1);
+  assert.strictEqual(S.handoffSections('# H\n\n## Next actions\n> Quote\n    > ```markdown\n').unclosedFence, -1);
+  assert.strictEqual(S.handoffSections('# H\n\n## Next actions\n````markdown\n```\n').unclosedFence, 3);
+  assert.strictEqual(S.handoffSections('# H\n\n## Current state\n1. Outer item\n  ### Subheading\n    ```markdown\n').unclosedFence, -1);
+  assert.strictEqual(S.handoffSections('# H\n\n## Next actions\n> 1.\n>\n>     ```markdown\n').unclosedFence, -1);
+  assert.strictEqual(S.handoffSections('# H\n\n## Next actions\n> 1. text\n>\n>     ```markdown\n').unclosedFence, 5);
+  assert.deepStrictEqual(S.handoffSections('# H\n\n## Next actions\n> quote\n\n1. item:\n\n    ```markdown\n   ## Decisions\n    ```\n').sections.map(sec => sec.key), ['next']);
+  assert.strictEqual(S.handoffSections('# H\n\n## Next actions\n> - > - > text\n> \n>     ```markdown\n').unclosedFence, 5);
+
+  const implicitFenceSwallow = [
+    '# H',
+    '',
+    '## Next actions',
+    '1. First item:',
+    '   ```bash',
+    '2. Second item',
+    '',
+    '   kept line at col 3',
+    '  ```',
+    '  echo top fence',
+    '  ```',
+  ].join('\n') + '\n';
+  assert.throws(
+    () => S.applyMarkDone(implicitFenceSwallow, { item: 2 }),
+    (e) => e && e.code === 'JBMEM_PATCH' && /unindented code fence continuation/.test(e.message)
+  );
+  assert.throws(() => S.cleanNextLines('JBMEM_EOF\n'), /starts with JBMEM_EOF/);
+  assert.throws(() => S.writeHandoff(null, '', 'x', null, { base: '000000000000', force: true, patch: 'mark-done', edit: () => '' }), /does not accept --force or --drop-others/);
+
+  const deepDepth = 1500;
+  const deepDoc = '# H\n\n## Next actions\n> ' + '- '.repeat(deepDepth) + '```bash\n' + ('>\n').repeat(300) + '## Decisions\n- [proposed] ok\n';
+  const pDeep = S.handoffSections(deepDoc);
+  assert.strictEqual(pDeep.unclosedFence, -1);
+  assert.deepStrictEqual(pDeep.sections.map(sec => sec.key), ['next', 'decisions']);
+
+  const refSections = (text) => {
+    const lines = text.slice(0, -1).split('\n');
+    const fenced = new Int32Array(lines.length);
+    const fenceOpened = new Uint8Array(lines.length);
+    const listOpened = new Uint8Array(lines.length);
+    const itemRoot = new Int32Array(lines.length).fill(-1);
+    const secs = [];
+    const open = [];
+    let leaf = 'none', fence = null, openSec = null;
+    const adv = (l, cur, tgt) => {
+      while (cur.col < tgt) {
+        if (cur.tabRem > 0) { const t = Math.min(cur.tabRem, tgt - cur.col); cur.col += t; cur.tabRem -= t; }
+        else if (cur.pos < l.length && l.charCodeAt(cur.pos) === 0x20) { cur.col++; cur.pos++; }
+        else if (cur.pos < l.length && l.charCodeAt(cur.pos) === 0x09) { const w = 4 - (cur.col % 4); cur.pos++; const t = Math.min(w, tgt - cur.col); cur.col += t; cur.tabRem = w - t; }
+        else break;
+      }
+    };
+    const scn = (l, cur) => {
+      let nPos = cur.pos, nCol = cur.col + cur.tabRem;
+      while (nPos < l.length) {
+        const c = l.charCodeAt(nPos);
+        if (c === 0x20) { nCol++; nPos++; } else if (c === 0x09) { nCol += 4 - (nCol % 4); nPos++; } else break;
+      }
+      return { nPos, nCol, blank: nPos === l.length };
+    };
+    const isHr = (l, pos) => {
+      if (pos >= l.length) return false;
+      const tc = l.charCodeAt(pos);
+      if (tc !== 0x2d && tc !== 0x2a && tc !== 0x5f) return false;
+      let cnt = 0;
+      for (let k = pos; k < l.length; k++) { const c = l.charCodeAt(k); if (c === tc) cnt++; else if (c !== 0x20 && c !== 0x09) return false; }
+      return cnt >= 3;
+    };
+    const parseLm = (l, pos, col) => {
+      if (pos >= l.length || isHr(l, pos)) return null;
+      const ch = l.charCodeAt(pos);
+      let mEnd = -1, num = null;
+      if (ch === 0x2d || ch === 0x2a || ch === 0x2b) mEnd = pos + 1;
+      else if (ch >= 0x30 && ch <= 0x39) {
+        let d = pos;
+        while (d < l.length && d - pos < 9 && l.charCodeAt(d) >= 0x30 && l.charCodeAt(d) <= 0x39) d++;
+        if (d > pos && d < l.length && (l.charCodeAt(d) === 0x2e || l.charCodeAt(d) === 0x29)) { num = Number(l.slice(pos, d)); mEnd = d + 1; }
+      }
+      if (mEnd < 0) return null;
+      const mCol = col + (mEnd - pos);
+      if (mEnd === l.length) return { indent: col, col: mCol + 1, mEnd, num, empty: true };
+      const nc = l.charCodeAt(mEnd);
+      if (nc !== 0x20 && nc !== 0x09) return null;
+      let cPos = mEnd, cCol = mCol;
+      while (cPos < l.length) { const c = l.charCodeAt(cPos); if (c === 0x20) { cCol++; cPos++; } else if (c === 0x09) { cCol += 4 - (cCol % 4); cPos++; } else break; }
+      if (cPos === l.length) return { indent: col, col: mCol + 1, mEnd, num, empty: true };
+      return { indent: col, col: (cCol - mCol) > 4 ? mCol + 1 : cCol, mEnd, num, empty: false };
+    };
+    const rootOf = () => { for (let k = 0; k < open.length; k++) if (open[k].type === 'list') return open[k].startLine; return -1; };
+    for (let i = 0; i < lines.length; i++) {
+      const l = lines[i], cur = { pos: 0, col: 0, tabRem: 0 };
+      let unm = open.length;
+      let matchedBq = false;
+      for (let k = 0; k < open.length; k++) {
+        const b = open[k], nx = scn(l, cur);
+        if (b.type === 'list') {
+          if (nx.blank) { if (b.empty && i === b.startLine + 1) { unm = k; break; } cur.pos = l.length; cur.tabRem = 0; }
+          else if (nx.nCol >= b.col) { b.empty = false; adv(l, cur, b.col); }
+          else { unm = k; break; }
+        } else if (!nx.blank && nx.nCol - cur.col <= 3 && l.charCodeAt(nx.nPos) === 0x3e) {
+          adv(l, cur, nx.nCol); cur.pos++; cur.col++;
+          if (cur.pos < l.length && (l.charCodeAt(cur.pos) === 0x20 || l.charCodeAt(cur.pos) === 0x09)) adv(l, cur, cur.col + 1);
+          matchedBq = true;
+        } else { unm = k; break; }
+      }
+      if (leaf === 'fence') {
+        if (unm === open.length) {
+          fenced[i] = 1; itemRoot[i] = rootOf();
+          const nx = scn(l, cur);
+          if (!nx.blank && nx.nCol - cur.col <= 3 && l.charCodeAt(nx.nPos) === fence.ch) {
+            let fLen = 0; while (nx.nPos + fLen < l.length && l.charCodeAt(nx.nPos + fLen) === fence.ch) fLen++;
+            if (fLen >= fence.len && /^[ \t]*$/.test(l.slice(nx.nPos + fLen))) { fence = null; leaf = 'none'; }
+          }
+          continue;
+        }
+        fence = null; leaf = 'none'; open.length = unm;
+      }
+      if (scn(l, cur).blank) { open.length = unm; leaf = 'none'; itemRoot[i] = rootOf(); continue; }
+      const wasPara = leaf === 'para';
+      let trunc = unm === open.length;
+      const doTrunc = () => { if (!trunc) { open.length = unm; trunc = true; } };
+      let opened = false, emptyOp = false;
+      for (;;) {
+        const nx = scn(l, cur);
+        if (nx.blank) { emptyOp = true; break; }
+        if (nx.nCol - cur.col > 3) break;
+        if (l.charCodeAt(nx.nPos) === 0x3e) {
+          doTrunc(); adv(l, cur, nx.nCol); cur.pos++; cur.col++;
+          if (cur.pos < l.length && (l.charCodeAt(cur.pos) === 0x20 || l.charCodeAt(cur.pos) === 0x09)) adv(l, cur, cur.col + 1);
+          open.push({ type: 'bq' }); opened = true; continue;
+        }
+        const lm = parseLm(l, nx.nPos, nx.nCol);
+        if (lm) {
+          if (wasPara && !opened && trunc && (lm.empty || (lm.num !== null && lm.num !== 1))) break;
+          doTrunc(); adv(l, cur, nx.nCol); cur.pos = lm.mEnd; cur.col = nx.nCol + (lm.mEnd - nx.nPos); cur.tabRem = 0;
+          if (lm.empty && cur.pos === l.length) cur.col = lm.col; else adv(l, cur, lm.col);
+          open.push({ type: 'list', col: lm.col, startLine: i, empty: lm.empty });
+          listOpened[i] = 1; opened = true;
+          if (lm.empty) { emptyOp = true; break; }
+          continue;
+        }
+        break;
+      }
+      if (emptyOp) { leaf = 'none'; itemRoot[i] = rootOf(); continue; }
+      const nx = scn(l, cur);
+      if (nx.nCol - cur.col <= 3) {
+        const fc = l.charCodeAt(nx.nPos);
+        if (fc === 0x60 || fc === 0x7e) {
+          let fLen = 0; while (nx.nPos + fLen < l.length && l.charCodeAt(nx.nPos + fLen) === fc) fLen++;
+          if (fLen >= 3 && (fc !== 0x60 || !l.slice(nx.nPos + fLen).includes('`'))) {
+            doTrunc(); fence = { ch: fc, len: fLen, startLine: i }; leaf = 'fence'; fenced[i] = 1; fenceOpened[i] = 1; itemRoot[i] = rootOf(); continue;
+          }
+        }
+        let hLen = 0; while (hLen < 7 && nx.nPos + hLen < l.length && l.charCodeAt(nx.nPos + hLen) === 0x23) hLen++;
+        if (hLen >= 1 && hLen <= 6) {
+          const ah = l.charCodeAt(nx.nPos + hLen);
+          if (nx.nPos + hLen === l.length || ah === 0x20 || ah === 0x09) {
+            doTrunc(); leaf = 'none';
+            if (!matchedBq && !opened && nx.nCol <= 3 && (hLen === 1 || hLen === 2)) {
+              open.length = 0;
+              if (openSec) { openSec.end = i; openSec = null; }
+              if (hLen === 2) { openSec = { start: i, end: lines.length }; secs.push(openSec); }
+              continue;
+            }
+            itemRoot[i] = rootOf(); continue;
+          }
+        }
+        if (wasPara && !opened && trunc && /^(?:=+|-+)[ \t]*$/.test(l.slice(nx.nPos))) { leaf = 'none'; itemRoot[i] = rootOf(); continue; }
+        if (isHr(l, nx.nPos)) { doTrunc(); leaf = 'none'; itemRoot[i] = rootOf(); continue; }
+      }
+      if (!opened && wasPara) { leaf = 'para'; itemRoot[i] = rootOf(); continue; }
+      doTrunc(); leaf = scn(l, cur).nCol - cur.col >= 4 ? 'indented' : 'para'; itemRoot[i] = rootOf();
+    }
+    if (openSec) openSec.end = lines.length;
+    return { fenced, fenceOpened, listOpened, itemRoot, secs, unclosedFence: fence ? fence.startLine : -1 };
+  };
+
+  let seed = 0x12345678;
+  const rng = (n) => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed % n; };
+  const prefixes = ['', ' ', '  ', '   ', '    ', '\t', ' \t', '> ', '>\t', '- ', '1. ', '2. ', '1. - ', '> 1. > - ', '+ ', '-'];
+  const bodies = ['', 'text', '```markdown', '```', '~~~', '## Decisions', '### Sub', '--', '-', '===', '- - -', '2. num'];
+  for (let t = 0; t < 1000; t++) {
+    const nLines = 3 + rng(10);
+    const docLines = ['# H', ''];
+    for (let k = 0; k < nLines; k++) docLines.push(prefixes[rng(prefixes.length)] + prefixes[rng(prefixes.length)] + bodies[rng(bodies.length)]);
+    const doc = docLines.join('\n') + '\n';
+    const fast = S.handoffSections(doc);
+    const slow = refSections(doc);
+    assert.strictEqual(fast.unclosedFence, slow.unclosedFence, doc);
+    assert.deepStrictEqual(Array.from(fast.fenced, x => (x > 0 ? 1 : 0)), Array.from(slow.fenced), doc);
+    assert.deepStrictEqual(Array.from(fast.fenceOpenedOnLine), Array.from(slow.fenceOpened), doc);
+    assert.deepStrictEqual(Array.from(fast.listOpenedOnLine), Array.from(slow.listOpened), doc);
+    assert.deepStrictEqual(Array.from(fast.itemRoot), Array.from(slow.itemRoot), doc);
+    assert.deepStrictEqual(fast.sections.map(sec => [sec.start, sec.end]), slow.secs.map(sec => [sec.start, sec.end]), doc);
+  }
+});
