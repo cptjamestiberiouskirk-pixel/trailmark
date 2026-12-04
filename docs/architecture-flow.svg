@@ -1,0 +1,345 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 560" width="920" height="560" role="img" aria-labelledby="archTitle archDesc">
+  <title id="archTitle">Trailmark Session Lifecycle and Sandboxed Architecture Data Flow</title>
+  <desc id="archDesc">Animated architecture diagram of a Trailmark session across Claude Code, Codex, and Antigravity: SessionStart hook injects framed handoff.md, commits since HEAD, 3-hour peer sessions, and PreCompact snapshot; agent work triggers commit, merge, pause, context, and PreCompact hooks; checkpoint and session-end skills invoke node --permission scripts/memory.js under .jbmem.lock, checking --base version (Exit 3 merge loop) and other sessions' lines (Exit 4 keep or done loop) before saving handoff.md and archiving done items in ~/.claude/projects/.../memory/, feeding the next session.</desc>
+  <defs>
+    <linearGradient id="afBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#080F1D"/>
+      <stop offset="55%" stop-color="#0C172B"/>
+      <stop offset="100%" stop-color="#101E38"/>
+    </linearGradient>
+    <linearGradient id="afCard" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#13213A"/>
+      <stop offset="100%" stop-color="#0A1323"/>
+    </linearGradient>
+    <linearGradient id="afVault" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#0B192E"/>
+      <stop offset="50%" stop-color="#0F233D"/>
+      <stop offset="100%" stop-color="#0B192E"/>
+    </linearGradient>
+    <linearGradient id="afRet" x1="100%" y1="0%" x2="0%" y2="0%">
+      <stop offset="0%" stop-color="#2DD4BF"/>
+      <stop offset="50%" stop-color="#60A5FA"/>
+      <stop offset="100%" stop-color="#38BDF8"/>
+    </linearGradient>
+    <pattern id="afGrid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#182844" stroke-width="0.7" opacity="0.52"/>
+    </pattern>
+  </defs>
+
+  <style>
+    .ui { font-family: Segoe UI, -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, Liberation Mono, monospace; font-variant-ligatures: none; }
+
+    @keyframes dashFlow {
+      from { stroke-dashoffset: 36; }
+      to { stroke-dashoffset: 0; }
+    }
+    @keyframes hopX {
+      0%, 10% { transform: translateX(0px); opacity: 0; }
+      18% { opacity: 1; }
+      72% { transform: translateX(16px); opacity: 1; }
+      82%, 100% { transform: translateX(16px); opacity: 0; }
+    }
+    @keyframes dropY {
+      0%, 15% { transform: translateY(0px); opacity: 0; }
+      25% { opacity: 1; }
+      80% { transform: translateY(84px); opacity: 1; }
+      92%, 100% { transform: translateY(84px); opacity: 0; }
+    }
+    @keyframes retSweep {
+      0%, 70% { transform: translateX(0px); opacity: 0; }
+      75% { opacity: 1; }
+      96% { transform: translateX(-520px); opacity: 1; }
+      100% { transform: translateX(-520px); opacity: 0; }
+    }
+    @keyframes sbGlow {
+      0%, 100% { stroke-opacity: 0.55; }
+      50% { stroke-opacity: 1; }
+    }
+    @keyframes loop3Pulse {
+      0%, 30% { opacity: 0.78; }
+      38%, 54% { opacity: 1; }
+      62%, 100% { opacity: 0.78; }
+    }
+    @keyframes loop4Pulse {
+      0%, 60% { opacity: 0.78; }
+      68%, 84% { opacity: 1; }
+      92%, 100% { opacity: 0.78; }
+    }
+    @keyframes liveDot {
+      0%, 100% { opacity: 0.5; }
+      50% { opacity: 1; }
+    }
+
+    .flow-dash { stroke-dasharray: 6 9; animation: dashFlow 2.4s linear infinite; }
+    .ret-dash { stroke-dasharray: 8 10; animation: dashFlow 2.8s linear infinite; }
+    .pkt-1 { animation: hopX 3.6s ease-in-out infinite; }
+    .pkt-2 { animation: hopX 3.6s ease-in-out 0.7s infinite; }
+    .pkt-3 { animation: hopX 3.6s ease-in-out 1.4s infinite; }
+    .pkt-4 { animation: hopX 3.6s ease-in-out 2.1s infinite; }
+    .pkt-save { animation: dropY 3.6s ease-in-out 2.6s infinite; }
+    .pkt-ret { animation: retSweep 9s ease-in-out infinite; }
+    .sb-box { animation: sbGlow 4s ease-in-out infinite; }
+    .exit3-grp { animation: loop3Pulse 9s ease-in-out infinite; }
+    .exit4-grp { animation: loop4Pulse 9s ease-in-out infinite; }
+    .live-dot { animation: liveDot 2.4s ease-in-out infinite; }
+
+    @media (prefers-reduced-motion: reduce) {
+      .flow-dash, .ret-dash, .pkt-1, .pkt-2, .pkt-3, .pkt-4,
+      .pkt-save, .pkt-ret, .sb-box, .exit3-grp, .exit4-grp, .live-dot {
+        animation: none !important;
+      }
+      .pkt-1, .pkt-2, .pkt-3, .pkt-4, .pkt-save, .pkt-ret { opacity: 0 !important; }
+      .exit3-grp, .exit4-grp, .live-dot { opacity: 1 !important; }
+      .sb-box { stroke-opacity: 0.85 !important; }
+    }
+  </style>
+
+  <!-- Outer Blueprint Frame -->
+  <rect x="2" y="2" width="916" height="556" rx="14" fill="url(#afBg)" stroke="#24385B" stroke-width="2"/>
+  <rect x="4" y="44" width="912" height="512" rx="12" fill="url(#afGrid)"/>
+
+  <!-- Top Telemetry Header -->
+  <path d="M 3 43 L 3 14 Q 3 3 14 3 L 906 3 Q 917 3 917 14 L 917 43 Z" fill="#060C18"/>
+  <line x1="3" y1="43" x2="917" y2="43" stroke="#1E2F4D" stroke-width="1.4"/>
+  <circle class="live-dot" cx="22" cy="23" r="4.2" fill="#34D399"/>
+  <circle cx="37" cy="23" r="4.2" fill="#38BDF8"/>
+  <circle cx="52" cy="23" r="4.2" fill="#F59E0B"/>
+  <text class="mono" x="68" y="27" fill="#E2E8F0" font-size="11.2" font-weight="700" letter-spacing="0.9">TRAILMARK ARCHITECTURE // SESSION LIFECYCLE, LOCKED MERGE GUARDS &amp; NODE --PERMISSION</text>
+  <rect x="720" y="12" width="184" height="22" rx="11" fill="#0F223D" stroke="#0284C7" stroke-width="1"/>
+  <text class="mono" x="812" y="26.5" text-anchor="middle" fill="#7DD3FC" font-size="9.6" font-weight="700">CLAUDE | CODEX | ANTIGRAVITY</text>
+
+  <!-- ==================== ROW 1: SESSION START -> INJECT -> WORK -> HOOKS ==================== -->
+
+  <!-- Node 1: SessionStart -->
+  <g transform="translate(28, 58)">
+    <rect width="176" height="112" rx="10" fill="url(#afCard)" stroke="#0284C7" stroke-width="1.4"/>
+    <rect width="176" height="4" rx="2" fill="#38BDF8"/>
+    <rect x="10" y="12" width="76" height="17" rx="4" fill="#0C2A44" stroke="#0369A1" stroke-width="0.9"/>
+    <text class="mono" x="48" y="23.5" text-anchor="middle" fill="#7DD3FC" font-size="8.6" font-weight="700">SESSION START</text>
+    <text class="ui" x="10" y="45" fill="#F8FAFC" font-size="12.2" font-weight="700">SessionStart Hook</text>
+    <text class="mono" x="10" y="62" fill="#93C5FD" font-size="8.5">scripts/trailmark.js</text>
+    <text class="ui" x="10" y="79" fill="#94A3B8" font-size="9.4">Hardened git lookup</text>
+    <text class="mono" x="10" y="95" fill="#64748B" font-size="8.2">--no-optional-locks</text>
+  </g>
+
+  <!-- Arrow 1 -> 2 -->
+  <line x1="204" y1="114" x2="226" y2="114" stroke="#0284C7" stroke-width="2"/>
+  <polygon points="222,109.5 230,114 222,118.5" fill="#38BDF8"/>
+  <circle class="pkt-1" cx="206" cy="114" r="3.4" fill="#7DD3FC"/>
+
+  <!-- Node 2: Session-Start Note -->
+  <g transform="translate(230, 58)">
+    <rect width="224" height="112" rx="10" fill="url(#afCard)" stroke="#0EA5E9" stroke-width="1.4"/>
+    <rect width="224" height="4" rx="2" fill="#38BDF8"/>
+    <rect x="10" y="12" width="108" height="17" rx="4" fill="#0C2A44" stroke="#0369A1" stroke-width="0.9"/>
+    <text class="mono" x="64" y="23.5" text-anchor="middle" fill="#BAE6FD" font-size="8.6" font-weight="700">INJECT (&lt; 8.5K CHARS)</text>
+    <text class="ui" x="10" y="45" fill="#F8FAFC" font-size="12.2" font-weight="700">Session-Start Note</text>
+    <text class="mono" x="10" y="62" fill="#7DD3FC" font-size="8.4">- handoff.md (8-hex nonce frame)</text>
+    <text class="mono" x="10" y="76" fill="#CBD5E1" font-size="8.4">- 10 commits since handoff HEAD</text>
+    <text class="mono" x="10" y="90" fill="#CBD5E1" font-size="8.4">- peers active in last 3 hours</text>
+    <text class="mono" x="10" y="104" fill="#6EE7B7" font-size="8.4">- PreCompact snapshot (CC)</text>
+  </g>
+
+  <!-- Arrow 2 -> 3 -->
+  <line x1="454" y1="114" x2="476" y2="114" stroke="#0EA5E9" stroke-width="2"/>
+  <polygon points="472,109.5 480,114 472,118.5" fill="#38BDF8"/>
+  <circle class="pkt-2" cx="456" cy="114" r="3.4" fill="#BAE6FD"/>
+
+  <!-- Node 3: Agent Works -->
+  <g transform="translate(480, 58)">
+    <rect width="182" height="112" rx="10" fill="url(#afCard)" stroke="#6366F1" stroke-width="1.4"/>
+    <rect width="182" height="4" rx="2" fill="#818CF8"/>
+    <rect x="10" y="12" width="76" height="17" rx="4" fill="#1E1B4B" stroke="#4338CA" stroke-width="0.9"/>
+    <text class="mono" x="48" y="23.5" text-anchor="middle" fill="#C7D2FE" font-size="8.6" font-weight="700">ACTIVE WORK</text>
+    <text class="ui" x="10" y="45" fill="#F8FAFC" font-size="12.2" font-weight="700">Agent Works in Repo</text>
+    <text class="ui" x="10" y="63" fill="#CBD5E1" font-size="9.4">Main checkout &amp; linked</text>
+    <text class="ui" x="10" y="77" fill="#CBD5E1" font-size="9.4">git worktrees share one</text>
+    <text class="mono" x="10" y="95" fill="#A5B4FC" font-size="8.4">git-common-dir memory</text>
+  </g>
+
+  <!-- Arrow 3 -> 4 -->
+  <line x1="662" y1="114" x2="684" y2="114" stroke="#6366F1" stroke-width="2"/>
+  <polygon points="680,109.5 688,114 680,118.5" fill="#818CF8"/>
+  <circle class="pkt-3" cx="664" cy="114" r="3.4" fill="#C7D2FE"/>
+
+  <!-- Node 4: Hooks -->
+  <g transform="translate(688, 58)">
+    <rect width="212" height="112" rx="10" fill="url(#afCard)" stroke="#D97706" stroke-width="1.4"/>
+    <rect width="212" height="4" rx="2" fill="#F59E0B"/>
+    <rect x="10" y="12" width="90" height="17" rx="4" fill="#3B2106" stroke="#B45309" stroke-width="0.9"/>
+    <text class="mono" x="55" y="23.5" text-anchor="middle" fill="#FDE68A" font-size="8.6" font-weight="700">LIVE WATCHES</text>
+    <text class="ui" x="10" y="45" fill="#F8FAFC" font-size="12.2" font-weight="700">Hooks &amp; Reminders</text>
+    <text class="mono" x="10" y="62" fill="#FDE68A" font-size="8.3">- commit &amp; gh pr merge parser</text>
+    <text class="mono" x="10" y="76" fill="#CBD5E1" font-size="8.3">- pause / reboot prompt watch</text>
+    <text class="mono" x="10" y="90" fill="#CBD5E1" font-size="8.3">- 85/90/95% ctx watch (CC, AGY)</text>
+    <text class="mono" x="10" y="104" fill="#CBD5E1" font-size="8.3">- PreCompact snapshot (CC, Cdx)</text>
+  </g>
+
+  <!-- ==================== ROUTING CORRIDOR (ROW 1 -> SKILL & VAULT) ==================== -->
+
+  <!-- Work -> Skill (direct call) -->
+  <path d="M 556 170 L 556 190 L 82 190 L 82 232" fill="none" stroke="#6366F1" stroke-width="1.6"/>
+  <polygon points="78,228 82,236 86,228" fill="#818CF8"/>
+  <rect x="278" y="181" width="136" height="16" rx="8" fill="#0B1324" stroke="#4338CA" stroke-width="0.9"/>
+  <text class="mono" x="346" y="191.8" text-anchor="middle" fill="#C7D2FE" font-size="8.0">skill call at milestone</text>
+
+  <!-- Hooks -> Skill (checkpoint reminder) -->
+  <path class="flow-dash" d="M 756 170 L 756 208 L 146 208 L 146 232" fill="none" stroke="#F59E0B" stroke-width="1.6"/>
+  <polygon points="142,228 146,236 150,228" fill="#FBBF24"/>
+  <rect x="448" y="199" width="152" height="16" rx="8" fill="#0B1324" stroke="#B45309" stroke-width="0.9"/>
+  <text class="mono" x="524" y="209.8" text-anchor="middle" fill="#FDE68A" font-size="8.0">checkpoint reminder</text>
+
+  <!-- Hooks -> Memory Vault (logs and snapshots down right channel x=884) -->
+  <path class="flow-dash" d="M 884 170 L 884 426" fill="none" stroke="#F59E0B" stroke-width="1.6"/>
+  <polygon points="880,422 884,430 888,422" fill="#FBBF24"/>
+  <g transform="translate(874, 316) rotate(-90)">
+    <rect x="-56" y="-8" width="112" height="16" rx="8" fill="#0B1324" stroke="#B45309" stroke-width="0.9"/>
+    <text class="mono" x="0" y="3" text-anchor="middle" fill="#FDE68A" font-size="7.8">logs &amp; snapshots</text>
+  </g>
+
+  <!-- ==================== ROW 2: SKILL + NODE PERMISSION SANDBOX ==================== -->
+
+  <!-- Node 5: Skill -->
+  <g transform="translate(28, 236)">
+    <rect width="176" height="122" rx="10" fill="url(#afCard)" stroke="#8B5CF6" stroke-width="1.5"/>
+    <rect width="176" height="4" rx="2" fill="#A78BFA"/>
+    <rect x="10" y="12" width="66" height="17" rx="4" fill="#2E1065" stroke="#6D28D9" stroke-width="0.9"/>
+    <text class="mono" x="43" y="23.5" text-anchor="middle" fill="#DDD6FE" font-size="8.6" font-weight="700">SKILL</text>
+    <text class="ui" x="10" y="45" fill="#F8FAFC" font-size="11.8" font-weight="700">checkpoint / session-end</text>
+    <text class="mono" x="10" y="63" fill="#DDD6FE" font-size="8.3">1. Read version (12-hex)</text>
+    <text class="mono" x="10" y="77" fill="#CBD5E1" font-size="8.3">2. Draft updated handoff</text>
+    <text class="mono" x="10" y="91" fill="#CBD5E1" font-size="8.3">3. Pass --base=&lt;version&gt;</text>
+    <text class="mono" x="10" y="108" fill="#A78BFA" font-size="8.1">   to sandboxed writer</text>
+  </g>
+
+  <!-- Arrow Skill -> Writer -->
+  <line x1="204" y1="282" x2="240" y2="282" stroke="#10B981" stroke-width="2"/>
+  <polygon points="236,277.5 244,282 236,286.5" fill="#34D399"/>
+  <circle class="pkt-4" cx="208" cy="282" r="3.4" fill="#6EE7B7"/>
+
+  <!-- NODE PERMISSION SANDBOX BOUNDARY -->
+  <rect class="sb-box" x="226" y="224" width="636" height="190" rx="12" fill="#06121C" fill-opacity="0.72" stroke="#10B981" stroke-width="1.6" stroke-dasharray="6 4"/>
+  <rect x="240" y="215" width="446" height="18" rx="9" fill="#052E24" stroke="#10B981" stroke-width="1"/>
+  <text class="mono" x="463" y="227" text-anchor="middle" fill="#6EE7B7" font-size="8.4" font-weight="700">SANDBOX BOUNDARY: node --permission (memory/ write-only | 0 child procs | 0 network)</text>
+
+  <!-- Node 6: Writer + Lock -->
+  <g transform="translate(244, 244)">
+    <rect width="144" height="76" rx="9" fill="url(#afCard)" stroke="#0D9488" stroke-width="1.3"/>
+    <text class="ui" x="10" y="21" fill="#F8FAFC" font-size="11.2" font-weight="700">Sandboxed Writer</text>
+    <text class="mono" x="10" y="37" fill="#5EEAD4" font-size="8.3">scripts/memory.js</text>
+    <rect x="10" y="46" width="124" height="20" rx="5" fill="#062825" stroke="#0F766E" stroke-width="0.9"/>
+    <text class="mono" x="72" y="59" text-anchor="middle" fill="#99F6E4" font-size="8.2" font-weight="700">Take .jbmem.lock</text>
+  </g>
+
+  <!-- Arrow Writer -> Base -->
+  <line x1="388" y1="282" x2="412" y2="282" stroke="#0D9488" stroke-width="1.8"/>
+  <polygon points="408,278 416,282 408,286" fill="#2DD4BF"/>
+
+  <!-- Gate 1: Base check -->
+  <g transform="translate(416, 246)">
+    <rect width="132" height="72" rx="9" fill="#0E1B31" stroke="#38BDF8" stroke-width="1.3"/>
+    <text class="mono" x="66" y="21" text-anchor="middle" fill="#7DD3FC" font-size="8.2" font-weight="700">GUARD 1</text>
+    <text class="ui" x="66" y="39" text-anchor="middle" fill="#F8FAFC" font-size="10.6" font-weight="700">Is --base current</text>
+    <text class="ui" x="66" y="53" text-anchor="middle" fill="#F8FAFC" font-size="10.6" font-weight="700">12-hex version?</text>
+  </g>
+
+  <!-- Base YES -> Lines -->
+  <line x1="548" y1="282" x2="584" y2="282" stroke="#10B981" stroke-width="1.8"/>
+  <polygon points="580,278 588,282 580,286" fill="#34D399"/>
+  <text class="mono" x="566" y="276" text-anchor="middle" fill="#6EE7B7" font-size="8.2" font-weight="700">yes</text>
+
+  <!-- Gate 2: Lines check -->
+  <g transform="translate(588, 246)">
+    <rect width="134" height="72" rx="9" fill="#0E1B31" stroke="#38BDF8" stroke-width="1.3"/>
+    <text class="mono" x="67" y="21" text-anchor="middle" fill="#7DD3FC" font-size="8.2" font-weight="700">GUARD 2</text>
+    <text class="ui" x="67" y="39" text-anchor="middle" fill="#F8FAFC" font-size="10.6" font-weight="700">Are other sessions'</text>
+    <text class="ui" x="67" y="53" text-anchor="middle" fill="#F8FAFC" font-size="10.6" font-weight="700">lines all kept?</text>
+  </g>
+
+  <!-- Lines YES -> Save -->
+  <line x1="722" y1="282" x2="754" y2="282" stroke="#10B981" stroke-width="1.8"/>
+  <polygon points="750,278 758,282 750,286" fill="#34D399"/>
+  <text class="mono" x="738" y="276" text-anchor="middle" fill="#6EE7B7" font-size="8.2" font-weight="700">yes</text>
+
+  <!-- Node 7: Save -->
+  <g transform="translate(758, 244)">
+    <rect width="92" height="76" rx="9" fill="#062E22" stroke="#10B981" stroke-width="1.5"/>
+    <text class="ui" x="46" y="21" text-anchor="middle" fill="#ECFDF5" font-size="11.0" font-weight="700">Save</text>
+    <text class="mono" x="46" y="37" text-anchor="middle" fill="#6EE7B7" font-size="8.0">handoff.md</text>
+    <text class="mono" x="46" y="50" text-anchor="middle" fill="#A7F3D0" font-size="7.8">[done]-&gt;arch</text>
+    <text class="mono" x="46" y="63" text-anchor="middle" fill="#94A3B8" font-size="7.8">reflog sweep</text>
+  </g>
+
+  <!-- Guard 1 NO -> Exit 3 -> Skill -->
+  <g class="exit3-grp">
+    <line x1="482" y1="318" x2="482" y2="342" stroke="#F87171" stroke-width="1.6"/>
+    <polygon points="478.5,338 482,345 485.5,338" fill="#F87171"/>
+    <text class="mono" x="494" y="333" fill="#FCA5A5" font-size="8.0" font-weight="700">no</text>
+    <rect x="394" y="345" width="174" height="46" rx="7" fill="#2D1018" stroke="#F87171" stroke-width="1.2"/>
+    <text class="mono" x="403" y="362" fill="#FECACA" font-size="8.6" font-weight="700">Exit 3: Stale Base</text>
+    <text class="mono" x="403" y="377" fill="#CBD5E1" font-size="7.9">Print + / - diff &amp; current text</text>
+    <path class="flow-dash" d="M 394 368 L 76 368 L 76 358" fill="none" stroke="#F87171" stroke-width="1.4"/>
+    <polygon points="72.5,362 76,355 79.5,362" fill="#F87171"/>
+    <rect x="242" y="359" width="96" height="15" rx="7.5" fill="#1F0D14" stroke="#EF4444" stroke-width="0.8"/>
+    <text class="mono" x="290" y="369.5" text-anchor="middle" fill="#FECACA" font-size="7.8">merge &amp; retry</text>
+  </g>
+
+  <!-- Guard 2 NO -> Exit 4 -> Skill -->
+  <g class="exit4-grp">
+    <line x1="655" y1="318" x2="655" y2="342" stroke="#FBBF24" stroke-width="1.6"/>
+    <polygon points="651.5,338 655,345 658.5,338" fill="#FBBF24"/>
+    <text class="mono" x="667" y="333" fill="#FDE68A" font-size="8.0" font-weight="700">no</text>
+    <rect x="578" y="345" width="174" height="46" rx="7" fill="#2E1E08" stroke="#FBBF24" stroke-width="1.2"/>
+    <text class="mono" x="587" y="362" fill="#FDE68A" font-size="8.6" font-weight="700">Exit 4: Missing Lines</text>
+    <text class="mono" x="587" y="377" fill="#CBD5E1" font-size="7.9">List each line &amp; writer session</text>
+    <path class="flow-dash" d="M 665 391 L 665 404 L 146 404 L 146 358" fill="none" stroke="#FBBF24" stroke-width="1.4"/>
+    <polygon points="142.5,362 146,355 149.5,362" fill="#FBBF24"/>
+    <rect x="336" y="396" width="136" height="15" rx="7.5" fill="#221706" stroke="#F59E0B" stroke-width="0.8"/>
+    <text class="mono" x="404" y="406.5" text-anchor="middle" fill="#FDE68A" font-size="7.8">keep or mark [done]</text>
+  </g>
+
+  <!-- ==================== ROW 3: MEMORY VAULT & FEEDBACK BUS ==================== -->
+
+  <!-- Save -> Memory Vault -->
+  <line x1="804" y1="320" x2="804" y2="430" stroke="#10B981" stroke-width="2.2"/>
+  <polygon points="799.5,425 804,433 808.5,425" fill="#34D399"/>
+  <circle class="pkt-save" cx="804" cy="330" r="3.6" fill="#6EE7B7"/>
+
+  <!-- Memory Folder Vault -->
+  <g transform="translate(226, 432)">
+    <rect width="674" height="74" rx="11" fill="url(#afVault)" stroke="#0EA5E9" stroke-width="1.5"/>
+    <rect x="14" y="11" width="96" height="17" rx="4" fill="#082F49" stroke="#0284C7" stroke-width="0.9"/>
+    <text class="mono" x="62" y="22.5" text-anchor="middle" fill="#7DD3FC" font-size="8.4" font-weight="700">MEMORY VAULT</text>
+    <text class="mono" x="120" y="23" fill="#F8FAFC" font-size="10.4" font-weight="700">~/.claude/projects/&lt;project&gt;/memory/</text>
+    <text class="ui" x="660" y="23" text-anchor="end" fill="#94A3B8" font-size="9.2">Shared across agents &amp; worktrees</text>
+
+    <!-- File Pills inside Vault -->
+    <g transform="translate(14, 38)">
+      <rect x="0" y="0" width="152" height="24" rx="5" fill="#071222" stroke="#1E3A5F" stroke-width="1"/>
+      <text class="mono" x="76" y="15.2" text-anchor="middle" fill="#6EE7B7" font-size="8.3" font-weight="600">handoff.md + prev (20)</text>
+
+      <rect x="160" y="0" width="144" height="24" rx="5" fill="#071222" stroke="#1E3A5F" stroke-width="1"/>
+      <text class="mono" x="232" y="15.2" text-anchor="middle" fill="#BAE6FD" font-size="8.3">archive/YYYY-MM-DD.md</text>
+
+      <rect x="312" y="0" width="102" height="24" rx="5" fill="#071222" stroke="#1E3A5F" stroke-width="1"/>
+      <text class="mono" x="363" y="15.2" text-anchor="middle" fill="#CBD5E1" font-size="8.3">parked/*.md</text>
+
+      <rect x="422" y="0" width="128" height="24" rx="5" fill="#071222" stroke="#1E3A5F" stroke-width="1"/>
+      <text class="mono" x="486" y="15.2" text-anchor="middle" fill="#FDE68A" font-size="8.3">snapshots/*.md (7d)</text>
+
+      <rect x="558" y="0" width="102" height="24" rx="5" fill="#071222" stroke="#1E3A5F" stroke-width="1"/>
+      <text class="mono" x="609" y="15.2" text-anchor="middle" fill="#94A3B8" font-size="8.3">notes/ (90d)</text>
+    </g>
+  </g>
+
+  <!-- Feedback Return Bus (Memory Vault -> SessionStart) -->
+  <path d="M 563 506 L 563 534 Q 563 542 555 542 L 22 542 Q 14 542 14 534 L 14 122 Q 14 114 22 114 L 26 114" fill="none" stroke="#162B49" stroke-width="3"/>
+  <path class="ret-dash" d="M 563 506 L 563 534 Q 563 542 555 542 L 22 542 Q 14 542 14 534 L 14 122 Q 14 114 22 114 L 26 114" fill="none" stroke="url(#afRet)" stroke-width="2"/>
+  <polygon points="22,109.5 30,114 22,118.5" fill="#38BDF8"/>
+  <circle class="pkt-ret" cx="545" cy="542" r="4.2" fill="#2DD4BF"/>
+
+  <!-- Return Bus Label Pill -->
+  <rect x="132" y="530" width="388" height="22" rx="11" fill="#081222" stroke="#1E3A5F" stroke-width="1.1"/>
+  <text class="mono" x="326" y="544.5" text-anchor="middle" fill="#BAE6FD" font-size="9.0" font-weight="600">NEXT SESSION, /CLEAR, RESUME OR COMPACTION -&gt; SESSION START</text>
+</svg>
