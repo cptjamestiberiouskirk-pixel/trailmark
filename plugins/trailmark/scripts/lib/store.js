@@ -1948,7 +1948,12 @@ function verifyPatchedHandoff(built, expectedSecs, opts = {}) {
   if (post.unclosedFence >= 0) {
     throw patchErr('patch would leave an unclosed code fence in handoff; run a full checkpoint');
   }
-  if (opts.parsed && (post.bodyStart > 0) !== (opts.parsed.bodyStart > 0)) {
+  if (
+    opts.parsed && (
+      post.bodyStart !== opts.parsed.bodyStart
+      || splitFrontmatter(sp.keep + '\n').raw !== splitFrontmatter(opts.parsed.lines.join('\n') + '\n').raw
+    )
+  ) {
     throw patchErr('patch would alter handoff frontmatter boundary; run a full checkpoint');
   }
   if (post.sections.length !== expectedSecs.length) {
@@ -2010,22 +2015,56 @@ function verifyPatchedHandoff(built, expectedSecs, opts = {}) {
     }
   }
   if (opts.parsed) {
+    const makeFirstMarker = (p) => {
+      const lead = Math.min(3, p - 2);
+      const rem = p - lead;
+      const dLen = Math.min(9, rem - 2);
+      return rem === 2
+        ? `${' '.repeat(lead)}- `
+        : `${' '.repeat(lead)}${'1'.repeat(dLen)}.${' '.repeat(rem - dLen - 1)}`;
+    };
+    const appendRestMarkers = (base, rem0) => {
+      let out = base;
+      let rem = rem0;
+      while (rem > 14) {
+        out += '11111.    ';
+        rem -= 10;
+      }
+      const dLen = Math.min(9, rem - 2);
+      return out + (rem === 2 ? '- ' : `${'1'.repeat(dLen)}.${' '.repeat(rem - dLen - 1)}`);
+    };
+    const makeMaxChunkPfx = (total) => (
+      total <= 17 ? makeFirstMarker(total) : appendRestMarkers('   11111111.    ', total - 16)
+    );
+    let maxPredCol = 0;
     for (let b = 0; b < sp.blocks.length; b++) {
-      const bText = sp.blocks[b].join('\n') + '\n';
+      const bLines = sp.blocks[b];
+      const bText = bLines.join('\n') + '\n';
       const bParsed = handoffSections(bText);
       if (bParsed.unclosedFence >= 0) {
         throw patchErr('item contains an unindented code fence continuation; run a full checkpoint');
       }
       if (b > 0 && /```|~~~/.test(bText)) {
+        const pads = new Set();
+        for (let pad = 2; pad <= 17; pad++) pads.add(pad);
+        if (maxPredCol >= 18) {
+          for (let m = 0; m < bLines.length; m++) {
+            const nCol = scanNextNonWs(bLines[m], { pos: 0, col: 0, tabRem: 0 }).nCol;
+            const hi = Math.min(maxPredCol, nCol);
+            for (let pad = Math.max(18, nCol - 3); pad <= hi; pad++) pads.add(pad);
+          }
+          if (pads.size > 80) {
+            throw patchErr('item contains an unindented code fence continuation; run a full checkpoint');
+          }
+        }
+        const c0 = scanNextNonWs(bLines[0], { pos: 0, col: 0, tabRem: 0 }).nCol;
         const ctxs = ['p\n'];
-        for (let pad = 2; pad <= 16; pad++) {
-          const lead = Math.min(3, pad - 2);
-          const rem = pad - lead;
-          const dLen = Math.min(9, rem - 2);
-          const pfx = rem === 2
-            ? `${' '.repeat(lead)}- `
-            : `${' '.repeat(lead)}${'1'.repeat(dLen)}.${' '.repeat(rem - dLen - 1)}`;
+        for (const pad of pads) {
+          const pfx = makeMaxChunkPfx(pad);
           ctxs.push(`${pfx}p\n`, `${pfx}### h\n`);
+          if (pad > 17 && c0 >= 16 && pad > c0) {
+            ctxs.push(`${appendRestMarkers(makeMaxChunkPfx(c0 - 4), pad - c0 + 4)}p\n`);
+          }
         }
         for (let c = 0; c < ctxs.length; c++) {
           const cp = handoffSections(ctxs[c] + bText);
@@ -2042,9 +2081,17 @@ function verifyPatchedHandoff(built, expectedSecs, opts = {}) {
           }
         }
       }
-    }
-    if (sp.blocks.length > 1 && handoffSections(sp.blocks.map(x => x.join('\n')).join('\n') + '\n').unclosedFence >= 0) {
-      throw patchErr('item contains an unindented code fence continuation; run a full checkpoint');
+      for (let m = 0; m < bLines.length; m++) {
+        const bl = bLines[m];
+        let colEnd = 0;
+        for (let k = 0; k < bl.length; k++) {
+          const ch = bl.charCodeAt(k);
+          if (ch === 0x09) colEnd += 4 - (colEnd % 4);
+          else if (ch === 0x20 || ch === 0x2d || ch === 0x2a || ch === 0x2b || ch === 0x3e || ch === 0x2e || ch === 0x29 || (ch >= 0x30 && ch <= 0x39)) colEnd++;
+          else break;
+        }
+        if (colEnd + 1 > maxPredCol) maxPredCol = colEnd + 1;
+      }
     }
     const seenKeptOwners = new Set();
     for (let j = post.bodyStart; j < post.lines.length && j < keptTagged.length; j++) {

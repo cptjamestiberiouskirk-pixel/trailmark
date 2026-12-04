@@ -11820,9 +11820,10 @@ test('patch commands: --base validation, missing handoff.md (exit 1 before exit 
   assert.match(s.jbm(['mark-done', `--base=${q69Ver(s)}`, '--item=01']).stderr, /mark-done needs --item=<positive whole number>/);
   assert.match(s.jbm(['add-decision', `--base=${q69Ver(s)}`, '--by=relayed'], '   \n').stderr, /add-decision needs --by=user or --by=proposed/);
 
-  // Row 4: handoff.md missing with a real 12-hex --base -> exit 1 JBMEM_PATCH, NOT exit 3.
+  // Row 4: handoff.md missing with a real 12-hex --base -> exit 1 JBMEM_PATCH, NOT exit 3 (and --section validation runs before missing-handoff check).
   const realBase = q69Ver(s);
   fs.unlinkSync(path.join(s.memdir, 'handoff.md'));
+  assert.match(s.jbm(['mark-done', `--base=${realBase}`, '--item=1', '--section=bad']).stderr, /--section takes next/);
   for (const [cmd, extra, input] of [
     ['mark-done', ['--item=1'], undefined],
     ['add-decision', ['--by=proposed'], 'proposed item\n'],
@@ -12443,11 +12444,13 @@ test('patch commands: over-budget exit 2, lock busy exit 1, 5 chained patches, g
   q69Ok(s.jbm(['add-decision', `--base=${q69Ver(s)}`, '--by=user', `--session=${SA}`], 'keep patches lock-atomic\n'));
   q69Ok(s.jbm(['mark-done', `--base=${q69Ver(s)}`, '--item=2', '--evidence', `--session=${SA}`], 'beta verified\n'));
   q69Ok(s.jbm(['add-decision', `--base=${q69Ver(s)}`, '--by=proposed', `--session=${SA}`], 'defer skill slimming to P0-4c\n'));
+  s.g('commit', '--allow-empty', '-q', '-m', 'second unlogged patch commit');
+  const head8 = s.g('rev-parse', 'HEAD').trim();
   const preLastPatch = q69Handoff(s);
   q69Ok(s.jbm(['set-next', `--base=${q69Ver(s)}`, `--session=${SA}`], '1. step alpha\n2. step delta\n'));
 
   const chained = q69Handoff(s);
-  assert.match(chained, new RegExp(`^Updated: .*\\| branch feat/patch-branch \\| HEAD ${head7.slice(0, 7)}`, 'm'), chained);
+  assert.match(chained, new RegExp(`^Updated: .*\\| branch feat/patch-branch \\| HEAD ${head8.slice(0, 7)}`, 'm'), chained);
   assert.strictEqual(q69Log(s), logBeforePatches, 'patches must not run reflog sweep');
   assert.doesNotMatch(q69Log(s), /unlogged patch commit/);
   assert.doesNotMatch(chained, /\n\n\n/, 'no triple newlines after 5 chained patches');
@@ -13930,6 +13933,9 @@ test('patch commands and handoffSections: parent-relative list padding, 2..3-spa
     [() => S.applyAddDecision('# H\n\n## Decisions\n- [user 2026-12-01] ZeroDec\n + PlusAtOne:\n   ## Open questions and risks\n   ```js\n  ```python\n  const x = 1;\n  ```\n', { by: 'proposed', decision: 'new' }), /unindented code fence continuation/],
     [() => S.verifyPatchedHandoff({ text: '- NewOuter:\n\t```bash\n\t```\n - [done] line0:\n', taggedOut: [{ line: '- NewOuter:', origIdx: -1 }, { line: '\t```bash', origIdx: 1 }, { line: '\t```', origIdx: 2 }, { line: ' - [done] line0:', origIdx: 0 }] }, [], { parsed: pOrig0 }), /unindented code fence continuation/],
     [() => S.applySetNext('- [done] top\n---\nSession B line\n---\n## Next actions\n1. step\n', { nextText: '1. updated\n' }), /alter handoff frontmatter boundary/],
+    [() => S.applySetNext('- [done] top\n---\nSession B secret line\n---   \n# Handoff: x\nUpdated: 2026-12-04 09:00 | by Antigravity\n\n## Next actions\n1. step\n', { nextText: '1. updated\n' }), /alter handoff frontmatter boundary/],
+    [() => S.applySetNext('---\n# Handoff: x\nUpdated: 2026-12-04 09:00 | by Antigravity\n\n## Current state\n- Session B critical state\n\n## Next actions\n1. step\n', { nextText: '1. updated\n----\n' }), /alter handoff frontmatter boundary/],
+    [() => S.applySetNext('---\nfoo: bar\n---   \n- [done] middle\n---\n\n## Next actions\n1. step\n', { nextText: '1. updated\n' }), /alter handoff frontmatter boundary/],
     [() => S.applySetNext('    - [done] code at line 0\n\n## Next actions\n1. step\n', { nextText: '1. updated\n' }), /alter list item structure/],
     [() => S.applySetNext('# H\n\n## Current state\n    - [done] code in sec\n      Session B code\n\n## Next actions\n1. step\n', { nextText: '1. updated\n' }), /alter list item structure/],
     [() => S.applySetNext('# H\n\n## Current state\n\t- [done] tab code\n\n## Next actions\n1. step\n', { nextText: '1. updated\n' }), /alter list item structure/],
@@ -13947,6 +13953,19 @@ test('patch commands and handoffSections: parent-relative list padding, 2..3-spa
     [() => S.applySetNext('# H\n\n## Current state\n- [done] state\n- [done] already:\n ### h\n- Outer:\n   - [done] x:\n    ### h\n     ```js\n    ```\n\n## Next actions\n1. step\n', { nextText: '1. updated\n' }), /unindented code fence continuation/],
     [() => S.applySetNext('# H\n\n## Current state\n- [done] state\n- [done] already:\n ### h\n- Outer:\n\t- [done] x:\n   ```\n    ```\n  ```js\n  ```\n\n## Next actions\n1. step\n', { nextText: '1. updated\n' }), /unindented code fence continuation/],
     [() => S.applySetNext('# H\n\n## Current state\n- [done] deepState:\n  ' + '- '.repeat(10) + 'p\n' + '- '.repeat(10) + '### Sub\n' + ' '.repeat(22) + '2.\t[done] deepTask:\n' + ' '.repeat(25) + '```python\n\n## Next actions\n1. step\n', { nextText: '1. updated\n' }), /unindented code fence continuation/],
+    [() => S.applySetNext('# H\n\n## Current state\n1. [done] b0:\n   ' + '- '.repeat(9) + 'para\n- [done] already\n1. ' + '- '.repeat(9) + '### Sub\n' + ' '.repeat(21) + '2. [done] b2:\n' + ' '.repeat(24) + '```bash\n' + ' '.repeat(24) + 'echo hi\n' + ' '.repeat(27) + '```\n\n## Next actions\n1. step\n', { nextText: '1. updated\n' }), /unindented code fence continuation/],
+    [() => S.applySetNext('# H\n\n## Current state\n1. [done] b0:\n   ' + '- '.repeat(9) + 'para\n1. ' + '- '.repeat(9) + '### Sub\n' + ' '.repeat(21) + '2. [done] b1:\n' + ' '.repeat(24) + '```bash\n' + ' '.repeat(24) + 'echo hi\n' + ' '.repeat(27) + '```\n- [done] already\n\n## Next actions\n1. step\n', { nextText: '1. updated\n' }), /unindented code fence continuation/],
+    [() => S.applySetNext('# H\n\n## Current state\n  1. [done] b0:\n     ' + '- '.repeat(8) + 'para\n- [done] already\n- Outer:\n    - [done] fourSp:\n' + ' '.repeat(21) + '```python\n\n## Next actions\n1. step\n', { nextText: '1. updated\n' }), /unindented code fence continuation/],
+    [() => S.applySetNext('# H\n\n## Current state\n- [done] state\n- [done] already\n- Outer:\n    - [done] fourSp:\n' + ' '.repeat(20) + '```python\n\n## Next actions\n1. step\n', { nextText: '1. updated\n' }), /unindented code fence continuation/],
+    [() => S.applySetNext('# H\n\n## Current state\n   11111.   [done] b0:\n' + ' '.repeat(12) + '1.    1.  para\n- [done] already\n' + '- '.repeat(8) + '### Sub\n' + ' '.repeat(16) + '- [done] b2:\n' + ' '.repeat(22) + '```python\n\n## Next actions\n1. step\n', { nextText: '1. updated\n' }), /unindented code fence continuation/],
+    [() => S.applySetNext('# H\n\n## Current state\n   1111111.   [done] b0:\n' + ' '.repeat(14) + '1.    1.  para\n- [done] already\n' + '- '.repeat(9) + '### Sub\n' + ' '.repeat(18) + '- [done] b2:\n' + ' '.repeat(24) + '```python\n\n## Next actions\n1. step\n', { nextText: '1. updated\n' }), /unindented code fence continuation/],
+    [() => S.applySetNext('# H\n\n## Current state\n- [done]\n  ' + '+ '.repeat(8) + '+\n- [done] already\n' + '+ '.repeat(10) + '### Sub\n' + ' '.repeat(23) + '- [done] b2:\n' + ' '.repeat(25) + '```python\n' + ' '.repeat(25) + '```\n\n## Next actions\n1. step\n', { nextText: '1. updated\n' }), /unindented code fence continuation/],
+    [() => S.applySetNext('# H\n\n## Current state\n- [done]\n\t\t\t\t\t+\n- [done] already\n' + '+ '.repeat(11) + '### Sub\n' + ' '.repeat(25) + '- [done] tabPred:\n' + ' '.repeat(27) + '```python\n' + ' '.repeat(27) + '```\n\n## Next actions\n1. step\n', { nextText: '1. updated\n' }), /unindented code fence continuation/],
+    [() => S.applySetNext('# H\n\n## Current state\n- [done] b0:\n  ' + '> '.repeat(16) + '- para\n- [done] already\n' + '- '.repeat(18) + '### Sub\n' + ' '.repeat(36) + '2. [done] remLoop:\n' + ' '.repeat(39) + '```bash\n' + ' '.repeat(39) + 'echo hi\n' + ' '.repeat(42) + '```\n\n## Next actions\n1. step\n', { nextText: '1. updated\n' }), /unindented code fence continuation/],
+    [() => S.applySetNext('# H\n\n## Current state\n- [done] b0:\n  ' + '- '.repeat(15) + 'para\n- [done] already\n- Outer:\n    - [done] fourSp35:\n' + ' '.repeat(35) + '```python\n\n## Next actions\n1. step\n', { nextText: '1. updated\n' }), /unindented code fence continuation/],
+    [() => S.applySetNext('# H\n\n## Current state\n- [done] b0:\n  ' + '- '.repeat(55) + 'p\n- Outer:\n  - [done] manyPads:\n' + Array.from({ length: 22 }, (_, i) => ' '.repeat(4 + i * 4) + 'x').join('\n') + '\n' + ' '.repeat(120) + '```python\n\n## Next actions\n1. step\n', { nextText: '1. updated\n' }), /unindented code fence continuation/],
+    [() => S.applyMarkDone('# H\n\n## Next actions\n1. a\n', { item: 1000000 }), /--item=<positive whole number>/],
+    [() => S.verifyPatchedHandoff({ text: '## Decisions\n- a\n', taggedOut: [{ line: '## Decisions', origIdx: -1 }, { line: '- a', origIdx: -1 }] }, [{ key: 'next', title: 'Next actions' }]), /alter handoff section boundaries/],
     [() => S.applyAddDecision('# H\n\n## Decisions\n- [proposed] old\n\n        - [done] peeledLeftCode\n', { by: 'proposed', decision: 'new' }), /alter list item structure/],
     [() => S.applyMarkDone('# H\n\n## Next actions\n1. target\n\n        - [done] peeledRightCode\n2. live\n', { item: 1 }), /alter list item structure/],
     [() => S.applyMarkDone('# H\n\n## Next actions\n    - [done] secDoneCode\n1. sole target\n', { item: 1 }), /alter list item structure/],
