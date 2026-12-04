@@ -13859,4 +13859,65 @@ test('patch commands and handoffSections: parent-relative list padding, 2..3-spa
     assert.doesNotMatch(S.splitDone(first).keep, /\n\n\n/);
     assert.strictEqual(S.applyAddDecision(first, { by: 'proposed', decision: 'kept top-level after block' }).unchanged, true, first);
   }
+
+  // 5. Round 4 postcondition & archive fence invariants: `fenceOpenedOnLine` flips (`D4`), `[done]` lines inside code fences (`FencedDone`, including at line 1), implicitly closed `[done]` fences (`D5`), orphaned tab-indented child fences (`D6`, linear via `seenKeptOwners`), cross-section `fencedOwners` past `sec.end`, and `2..4`-column `postSep` preservation.
+  const d4FenceOpenFlip = '# H\n\n## Current state\n- Outer:\n  - [done] a:\n\t```js\n  ```python\n  const x = 1;\n  ```\n\n## Next actions\n1. step\n';
+  const fencedDoneLine1 = '```markdown\n- [done] example inside fence\n  Session B code line\n```\n\n## Next actions\n1. step\n';
+  const d5ArchivedUnclosed = '# H\n\n## Current state\n- [done] a:\n  ```js\n```python\nconst x = 1;\n```\n\n## Next actions\n1. step\n';
+  const d6OrphanChildFence = '- Outer:\n  - [done] a:\n\t```bash\n\techo hi\n\t```\n\n## Next actions\n1. step\n';
+  for (const badDoc of [d4FenceOpenFlip, fencedDoneLine1, d5ArchivedUnclosed, d6OrphanChildFence]) {
+    for (const fn of [
+      () => S.applyMarkDone(badDoc, { item: 1 }),
+      () => S.applyAddDecision(badDoc, { by: 'proposed', decision: 'fresh' }),
+      () => S.applySetNext(badDoc, { nextText: '1. updated\n' }),
+    ]) {
+      assert.throws(
+        fn,
+        (e) => e && e.code === 'JBMEM_PATCH' && /unindented code fence continuation/.test(e.message),
+        badDoc
+      );
+    }
+  }
+
+  const b2CrossSecFence = '# H\n\n## Next actions\n1. First task:\n2. Second task:\n   ## Decisions\n      ```bash\n      echo owned by 2\n      ```\n';
+  assert.throws(
+    () => S.applyMarkDone(b2CrossSecFence, { item: 2 }),
+    (e) => e && e.code === 'JBMEM_PATCH' && /unindented code fence continuation/.test(e.message)
+  );
+
+  const q3Doc = '# H\n\n## Current state\n- Outer:\n  ' + '+ '.repeat(35000) + '```bash\n' + '\n'.repeat(35000) + '  ```\n\n## Next actions\n1. step\n';
+  const t3 = performance.now();
+  const outQ3 = S.applySetNext(q3Doc, { nextText: '1. fast\n' });
+  const q3Ms = performance.now() - t3;
+  assert.ok(outQ3.includes('1. fast'));
+  assert.ok(q3Ms < 600, `Quad3 took ${q3Ms.toFixed(1)} ms (expected < 600 ms)`);
+
+  const spMultiSpace = S.splitDone(S.applyMarkDone('# H\n\n## Next actions\n1.   Task three spaces:\n      ```bash\n      echo hi\n        ```\n', { item: 1 }));
+  assert.strictEqual(spMultiSpace.blocks[0][0], '1.   [done] Task three spaces:');
+  assert.strictEqual(S.handoffSections(spMultiSpace.blocks[0].join('\n') + '\n').unclosedFence, -1);
+
+  const spFourSpace = S.splitDone(S.applyMarkDone('# H\n\n## Next actions\n1.    Task four spaces:\n      ```bash\n      echo hi\n         ```\n', { item: 1 }));
+  assert.strictEqual(spFourSpace.blocks[0][0], '1.    [done] Task four spaces:');
+  assert.strictEqual(S.handoffSections(spFourSpace.blocks[0].join('\n') + '\n').unclosedFence, -1);
+
+  const spTabAfter = S.splitDone(S.applyMarkDone('# H\n\n## Next actions\n-\tTab after bullet:\n    ```bash\n    echo hi\n      ```\n', { item: 1 }));
+  assert.strictEqual(spTabAfter.blocks[0][0], '-\t[done] Tab after bullet:');
+  assert.strictEqual(S.handoffSections(spTabAfter.blocks[0].join('\n') + '\n').unclosedFence, -1);
+
+  const spFiveSpace = S.splitDone(S.applyMarkDone('# H\n\n## Next actions\n1.     Five spaces code\n', { item: 1 }));
+  assert.strictEqual(spFiveSpace.blocks[0][0], '1. [done] Five spaces code');
+
+  const spTwoTabs = S.splitDone(S.applyMarkDone('# H\n\n## Next actions\n1.\t\tTwo tabs code\n', { item: 1 }));
+  assert.strictEqual(spTwoTabs.blocks[0][0], '1. [done] Two tabs code');
+
+  // Direct store.js layer checks (C-M15, C-M32, C-M36, C-M37, C-M42, C-M44, C-M47, C-M51, C-M59).
+  assert.strictEqual(typeof S.applyAddDecision('# H\n\n## Current state\n- Outer:\n  ## Decisions\n    - [user 2026-12-01] four spaces\n', { by: 'proposed', decision: 'four spaces' }), 'string');
+  assert.throws(() => S.applyMarkDone('# H\n\n## Next actions\n1. First:\n   - Sub:\n     ```js\n   after sub\n2. Second\n', { item: 1 }), /unindented code fence continuation/);
+  assert.throws(() => S.applyMarkDone('# H\n\n## Next actions\n1. a\n', { section: 'bad', item: 1 }), /--section takes next/);
+  assert.throws(() => S.applyMarkDone('# H\n\n## Next actions\n1. a\n', { item: 0 }), /--item=<positive whole number>/);
+  assert.throws(() => S.applyAddDecision('# H\n\n## Decisions\n- [proposed] x\n', { by: 'relayed', decision: 'y' }), /--by=user or --by=proposed/);
+  assert.throws(() => S.applyAddDecision('# H\n\n## Decisions\n- [proposed] a\n\n## Decisions\n- [proposed] b\n', { by: 'proposed', decision: 'c' }), /2 "decisions" sections/);
+  assert.throws(() => S.applySetNext('# H\n\n## Next actions\n1. a\n\n## Next actions\n1. b\n', { nextText: '1. c\n' }), /2 "next" sections/);
+  assert.throws(() => S.cleanEvidenceLine('line1\nline2'), /single line/);
+  assert.ok(S.splitDone(S.applyMarkDone('# H\n\n## Next actions\n- live\n- target\n## Decisions\n- [proposed] x\n', { item: 2 })).keep.includes('- live\n\n## Decisions'));
 });

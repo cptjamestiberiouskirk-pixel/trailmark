@@ -1687,12 +1687,18 @@ function parseListItemHead(line) {
   } else {
     return null;
   }
+  const markerEnd = pos;
   const sep = line.charCodeAt(pos);
   if (sep !== 0x20 && sep !== 0x09) return null;
-  while (pos < line.length && (line.charCodeAt(pos) === 0x20 || line.charCodeAt(pos) === 0x09)) pos++;
+  let cCol = sp + marker.length;
+  while (pos < line.length && (line.charCodeAt(pos) === 0x20 || line.charCodeAt(pos) === 0x09)) {
+    cCol += line.charCodeAt(pos) === 0x20 ? 1 : 4 - (cCol % 4);
+    pos++;
+  }
   const rest = line.slice(pos);
   if (rest.trim() === '') return null;
-  return { indent: sp, lead: line.slice(0, sp), marker, num, rest };
+  const postSep = cCol - (sp + marker.length) > 4 ? ' ' : line.slice(markerEnd, pos);
+  return { indent: sp, lead: line.slice(0, sp), marker, postSep, num, rest };
 }
 
 function startsWithFenceLine(s) {
@@ -1839,6 +1845,7 @@ function partitionDoneUnits(lines, startIdx = 0) {
 // (sorted descending by head indent with any adjacent [done] blocks so splitDone
 // never fuses them), and places at most one kept blank line across the boundary.
 function applyBoundaryEdit(lines, bodyStart, cutStart, cutEnd, insertedKeep, newDoneBlocks, opts = {}) {
+  const allTagged = lines.map((line, origIdx) => ({ line, origIdx }));
   const minLeft = opts.minLeft !== undefined ? opts.minLeft : bodyStart;
   const leftUnits = partitionDoneUnits(lines.slice(0, cutStart), minLeft);
   let lKeepCount = leftUnits.length;
@@ -1847,7 +1854,7 @@ function applyBoundaryEdit(lines, bodyStart, cutStart, cutEnd, insertedKeep, new
   while (lKeepCount > 0) {
     const u = leftUnits[lKeepCount - 1];
     if (u.done) {
-      peeledDones.unshift({ indent: u.indent, lines: lines.slice(u.start, u.end) });
+      peeledDones.unshift({ indent: u.indent, entries: allTagged.slice(u.start, u.end) });
       lKeepCount--;
     } else if (u.line.trim() === '') {
       hadLeftBlank = true;
@@ -1857,8 +1864,7 @@ function applyBoundaryEdit(lines, bodyStart, cutStart, cutEnd, insertedKeep, new
     }
   }
   const leftEndIdx = lKeepCount > 0 ? leftUnits[lKeepCount - 1].end : minLeft;
-  const taggedLeft = [];
-  for (let k = 0; k < leftEndIdx; k++) taggedLeft.push({ line: lines[k], origIdx: k });
+  const taggedLeft = allTagged.slice(0, leftEndIdx);
 
   const rightUnits = partitionDoneUnits(lines.slice(cutEnd), 0);
   let rStartUnit = 0;
@@ -1866,7 +1872,7 @@ function applyBoundaryEdit(lines, bodyStart, cutStart, cutEnd, insertedKeep, new
   while (rStartUnit < rightUnits.length) {
     const u = rightUnits[rStartUnit];
     if (u.done) {
-      peeledDones.push({ indent: u.indent, lines: lines.slice(cutEnd + u.start, cutEnd + u.end) });
+      peeledDones.push({ indent: u.indent, entries: allTagged.slice(cutEnd + u.start, cutEnd + u.end) });
       rStartUnit++;
     } else if (u.line.trim() === '') {
       hadRightBlank = true;
@@ -1876,11 +1882,10 @@ function applyBoundaryEdit(lines, bodyStart, cutStart, cutEnd, insertedKeep, new
     }
   }
   const rightStartIdx = rStartUnit < rightUnits.length ? cutEnd + rightUnits[rStartUnit].start : lines.length;
-  const taggedRight = [];
-  for (let k = rightStartIdx; k < lines.length; k++) taggedRight.push({ line: lines[k], origIdx: k });
+  const taggedRight = allTagged.slice(rightStartIdx);
 
   const allDones = [...peeledDones, ...newDoneBlocks].sort((a, b) => b.indent - a.indent);
-  const taggedDones = allDones.flatMap(d => d.lines.map(l => ({ line: l, origIdx: -2 })));
+  const taggedDones = allDones.flatMap(d => d.entries);
   const minDoneIndent = allDones.length > 0 ? allDones[allDones.length - 1].indent : Infinity;
   const taggedInserted = insertedKeep.map(l => ({ line: l, origIdx: -1 }));
   const blankEntry = { line: '', origIdx: -1 };
@@ -1894,7 +1899,7 @@ function applyBoundaryEdit(lines, bodyStart, cutStart, cutEnd, insertedKeep, new
     while (tKeep > 0) {
       const u = tailUnits[tKeep - 1];
       if (u.done) {
-        eofDones.unshift({ indent: u.indent, lines: plain.slice(u.start, u.end) });
+        eofDones.unshift({ indent: u.indent, entries: taggedArr.slice(u.start, u.end) });
         tKeep--;
       } else if (u.line.trim() === '') {
         tKeep--;
@@ -1906,7 +1911,7 @@ function applyBoundaryEdit(lines, bodyStart, cutStart, cutEnd, insertedKeep, new
     const mergedDones = [...allDones, ...eofDones].sort((a, b) => b.indent - a.indent);
     return [
       ...taggedArr.slice(0, baseEnd),
-      ...mergedDones.flatMap(d => d.lines.map(l => ({ line: l, origIdx: -2 }))),
+      ...mergedDones.flatMap(d => d.entries),
     ];
   };
 
@@ -1968,8 +1973,20 @@ function verifyPatchedHandoff(built, expectedSecs, opts = {}) {
   const plainOut = built.taggedOut.map(x => x.line);
   const outUnits = partitionDoneUnits(plainOut, 0);
   const keptTagged = [];
+  const archivedOrig = new Set();
   for (let u = 0; u < outUnits.length; u++) {
-    if (!outUnits[u].done) keptTagged.push(built.taggedOut[outUnits[u].start]);
+    if (!outUnits[u].done) {
+      keptTagged.push(built.taggedOut[outUnits[u].start]);
+    } else if (opts.parsed) {
+      const headOrig = built.taggedOut[outUnits[u].start].origIdx;
+      if (headOrig > 0 && opts.parsed.fenced[headOrig] !== 0) {
+        throw patchErr('item contains an unindented code fence continuation; run a full checkpoint');
+      }
+      for (let m = outUnits[u].start; m < outUnits[u].end; m++) {
+        const orig = built.taggedOut[m].origIdx;
+        if (orig > 0) archivedOrig.add(orig);
+      }
+    }
   }
   if (opts.mustKeepLine !== undefined) {
     const postDecSec = post.sections.find(s => s.key === 'decisions');
@@ -1994,11 +2011,23 @@ function verifyPatchedHandoff(built, expectedSecs, opts = {}) {
     }
   }
   if (opts.parsed) {
+    for (let b = 0; b < sp.blocks.length; b++) {
+      if (handoffSections(sp.blocks[b].join('\n') + '\n').unclosedFence > 0) {
+        throw patchErr('item contains an unindented code fence continuation; run a full checkpoint');
+      }
+    }
+    const seenKeptOwners = new Set();
     for (let j = post.bodyStart; j < post.lines.length && j < keptTagged.length; j++) {
       const orig = keptTagged[j].origIdx;
       if (orig >= 0) {
         if (Boolean(post.fenced[j]) !== Boolean(opts.parsed.fenced[orig])) {
           throw patchErr('item contains an unindented code fence continuation; run a full checkpoint');
+        }
+        for (let own = opts.parsed.fencedOwners[orig]; own && !seenKeptOwners.has(own); own = own.parent) {
+          seenKeptOwners.add(own);
+          if (archivedOrig.has(own.startLine)) {
+            throw patchErr('item contains an unindented code fence continuation; run a full checkpoint');
+          }
         }
         if (Boolean(post.listOpenedOnLine[j]) !== Boolean(opts.parsed.listOpenedOnLine[orig])) {
           throw patchErr('patch would alter list item structure; run a full checkpoint');
@@ -2076,7 +2105,7 @@ function applyMarkDone(text, { item, section = 'next', evidence = null } = {}) {
     }
   }
   const seenOwners = new Set();
-  for (let k = target.end; k < sec.end; k++) {
+  for (let k = target.end; k < lines.length; k++) {
     if (fenced[k] === 0) continue;
     for (let own = parsed.fencedOwners[k]; own && !seenOwners.has(own); own = own.parent) {
       seenOwners.add(own);
@@ -2087,27 +2116,28 @@ function applyMarkDone(text, { item, section = 'next', evidence = null } = {}) {
     }
   }
 
+  const allTagged = lines.map((line, origIdx) => ({ line, origIdx }));
   const secDones = [];
   let hasOtherContent = false;
-  for (const [sliceLines, startAt] of [
-    [lines.slice(0, target.start), sec.start + 1],
-    [lines.slice(target.end, sec.end), 0],
+  for (const [sliceLines, startAt, baseOff] of [
+    [lines.slice(0, target.start), sec.start + 1, 0],
+    [lines.slice(target.end, sec.end), 0, target.end],
   ]) {
     const sideUnits = partitionDoneUnits(sliceLines, startAt);
     for (let u = 0; u < sideUnits.length; u++) {
       const unit = sideUnits[u];
       if (unit.done) {
-        secDones.push({ indent: unit.indent, lines: sliceLines.slice(unit.start, unit.end) });
+        secDones.push({ indent: unit.indent, entries: allTagged.slice(baseOff + unit.start, baseOff + unit.end) });
       } else if (unit.line.trim() !== '') {
         hasOtherContent = true;
       }
     }
   }
 
-  const markedLine = `${target.lead}${target.marker} [done] ${target.rest}`;
+  const markedLine = `${target.lead}${target.marker}${target.postSep}[done] ${target.rest}`;
   const doneBlock = [markedLine, ...lines.slice(target.start + 1, target.end)];
   if (evLine !== null) doneBlock.push(' '.repeat(target.indent + 2) + evLine);
-  const newDone = [{ indent: target.indent, lines: doneBlock }];
+  const newDone = [{ indent: target.indent, entries: doneBlock.map(line => ({ line, origIdx: -2 })) }];
   const expectedSecs = hasOtherContent ? parsed.sections : parsed.sections.filter(s => s !== sec);
 
   if (!hasOtherContent) {
