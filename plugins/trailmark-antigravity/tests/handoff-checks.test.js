@@ -11816,6 +11816,9 @@ test('patch commands: --base validation, missing handoff.md (exit 1 before exit 
       (e) => e && e.code === 'JBMEM_NO_BASE' && /needs --base=<12-character hex version>/.test(e.message)
     );
   }
+  assert.match(s.jbm(['add-decision', '--base=bad', '--by=user'], '   \n').stderr, /needs --base=<12-character hex version>/);
+  assert.match(s.jbm(['mark-done', `--base=${q69Ver(s)}`, '--item=01']).stderr, /mark-done needs --item=<positive whole number>/);
+  assert.match(s.jbm(['add-decision', `--base=${q69Ver(s)}`, '--by=relayed'], '   \n').stderr, /add-decision needs --by=user or --by=proposed/);
 
   // Row 4: handoff.md missing with a real 12-hex --base -> exit 1 JBMEM_PATCH, NOT exit 3.
   const realBase = q69Ver(s);
@@ -13396,7 +13399,7 @@ test('patch commands and handoffSections: marker-prefixed fence refusal, CommonM
 });
 
 test('handoffSections and mark-done: Setext -/-- resets, post-blockquote ordered lists, listOpenedOnLine invariants, pre-existing [done] section cleanup, and linear Phase 1 equivalence (P0-4)', () => {
-  // 1. 4-space ATX `#` and `##` headings inside active list items (`nx.nCol = 4 > 3`, `rel = 1 <= 3`) stay inside the item without splitting top-level sections or dropping openBlocks, while top-level `0..3`-space `#` closes an open section (matching `ownableLines` and `search`).
+  // 1. 4-space ATX `#` and `##` headings inside active list items (`nx.nCol = 4 > 3`, `rel = 1 <= 3`) stay inside the item without splitting sections or dropping openBlocks, while non-blockquoted `0..3`-column `#` closes an open section (`handoffSections`, `ownableLines`, and `search` all read closed `---` frontmatter, recognize ATX `#` headings rather than Setext `===`/`---` underlines, and skip `4`-space indented `#` lines; `handoffSections` splits sections on `#`/`##` outside CommonMark fences and blockquotes, `search` updates `hit.section` on `#`..`######` outside `0..3`-space fences, and `ownableLines` skips `#`..`######` line-by-line with no fence or section state).
   for (const nestedHeading of ['    # H1 note', '    ## Note', '    ## Decisions']) {
     const doc = [
       '# H',
@@ -13626,7 +13629,7 @@ test('handoffSections and mark-done: Setext -/-- resets, post-blockquote ordered
         const b = open[k], nx = scn(l, cur);
         if (b.type === 'list') {
           if (nx.blank) { if (b.empty && i === b.startLine + 1) { unm = k; break; } cur.pos = l.length; cur.tabRem = 0; }
-          else if (nx.nCol >= b.col) { b.empty = false; adv(l, cur, b.col); }
+          else if (nx.nCol - cur.col >= b.padding) { b.empty = false; adv(l, cur, cur.col + b.padding); }
           else { unm = k; break; }
         } else if (!nx.blank && nx.nCol - cur.col <= 3 && l.charCodeAt(nx.nPos) === 0x3e) {
           adv(l, cur, nx.nCol); cur.pos++; cur.col++;
@@ -13663,9 +13666,9 @@ test('handoffSections and mark-done: Setext -/-- resets, post-blockquote ordered
         const lm = parseLm(l, nx.nPos, nx.nCol);
         if (lm) {
           if (wasPara && !opened && trunc && (lm.empty || (lm.num !== null && lm.num !== 1))) break;
-          doTrunc(); adv(l, cur, nx.nCol); cur.pos = lm.mEnd; cur.col = nx.nCol + (lm.mEnd - nx.nPos); cur.tabRem = 0;
+          doTrunc(); const baseCol = cur.col; adv(l, cur, nx.nCol); cur.pos = lm.mEnd; cur.col = nx.nCol + (lm.mEnd - nx.nPos); cur.tabRem = 0;
           if (lm.empty && cur.pos === l.length) cur.col = lm.col; else adv(l, cur, lm.col);
-          open.push({ type: 'list', col: lm.col, startLine: i, empty: lm.empty });
+          open.push({ type: 'list', padding: lm.col - baseCol, startLine: i, empty: lm.empty });
           listOpened[i] = 1; opened = true;
           if (lm.empty) { emptyOp = true; break; }
           continue;
@@ -13688,10 +13691,8 @@ test('handoffSections and mark-done: Setext -/-- resets, post-blockquote ordered
           if (nx.nPos + hLen === l.length || ah === 0x20 || ah === 0x09) {
             doTrunc(); leaf = 'none';
             if (!matchedBq && !opened && nx.nCol <= 3 && (hLen === 1 || hLen === 2)) {
-              open.length = 0;
               if (openSec) { openSec.end = i; openSec = null; }
               if (hLen === 2) { openSec = { start: i, end: lines.length }; secs.push(openSec); }
-              continue;
             }
             itemRoot[i] = rootOf(); continue;
           }
@@ -13708,8 +13709,8 @@ test('handoffSections and mark-done: Setext -/-- resets, post-blockquote ordered
 
   let seed = 0x12345678;
   const rng = (n) => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed % n; };
-  const prefixes = ['', ' ', '  ', '   ', '    ', '\t', ' \t', '> ', '>\t', '- ', '1. ', '2. ', '1. - ', '> 1. > - ', '+ ', '-'];
-  const bodies = ['', 'text', '```markdown', '```', '~~~', '## Decisions', '### Sub', '--', '-', '===', '- - -', '2. num'];
+  const prefixes = ['', ' ', '  ', '   ', '    ', '\t', ' \t', '>', '> ', ' > ', '  > ', '   > ', '>\t', '   >\t', '- ', '1. ', '2. ', '1. - ', '> 1. > - ', '   > - ', '>   - ', '+ ', '-'];
+  const bodies = ['', 'text', '```markdown', '```', '~~~', '# Sub H1', '## Decisions', '  ## Next actions', '### Sub', '--', '-', '===', '- - -', '2. num'];
   for (let t = 0; t < 1000; t++) {
     const nLines = 3 + rng(10);
     const docLines = ['# H', ''];
@@ -13723,5 +13724,139 @@ test('handoffSections and mark-done: Setext -/-- resets, post-blockquote ordered
     assert.deepStrictEqual(Array.from(fast.listOpenedOnLine), Array.from(slow.listOpened), doc);
     assert.deepStrictEqual(Array.from(fast.itemRoot), Array.from(slow.itemRoot), doc);
     assert.deepStrictEqual(fast.sections.map(sec => [sec.start, sec.end]), slow.secs.map(sec => [sec.start, sec.end]), doc);
+  }
+});
+
+test('patch commands and handoffSections: parent-relative list padding, 2..3-space headings in lists, linear thematic/owner checks, and all-helper postconditions (P0-4)', () => {
+  const { performance } = require('node:perf_hooks');
+
+  // 1. B1 (Security F1 & Regression F2): parent-relative `padding` on list items inside varying `0..3`-space and tab blockquotes.
+  const bq3ListFence = '# H\n\n## Next actions\n   > - Item inside 3-space quote:\n>     ```markdown\n> ## Decisions\n- [proposed] x\n';
+  const pBq3 = S.handoffSections(bq3ListFence);
+  assert.strictEqual(pBq3.unclosedFence, -1);
+  assert.deepStrictEqual(pBq3.sections.map(sec => sec.key), ['next']);
+  assert.strictEqual(S.handoffSections('# H\n\n## Next actions\n   > - Item:\n>     ```markdown\n').unclosedFence, 4);
+  assert.strictEqual(S.handoffSections('# H\n\n## Next actions\n   > - # Head\n>  ```markdown\n').itemRoot[4], -1);
+  assert.strictEqual(S.handoffSections('# H\n\n## Next actions\n>   - Item padding 4:\n   >      ```markdown\n').unclosedFence, 4);
+  assert.strictEqual(S.handoffSections('# H\n\n## Next actions\n>   - Item padding 4:\n   >         ```markdown\n').unclosedFence, -1);
+  assert.strictEqual(S.handoffSections('# H\n\n## Next actions\n> - # Head\n   > text\n').itemRoot[4], -1);
+  assert.strictEqual(S.handoffSections('# H\n\n## Next actions\n>\t- Tab item padding 4:\n>     ```markdown\n').unclosedFence, 4);
+  assert.strictEqual(S.handoffSections('# H\n\n## Next actions\n>\t- # Head\n>    text\n').itemRoot[4], -1);
+
+  // 2. B2 (Security F2): `2..3`-space ATX `#` / `##` headings split sections while keeping enclosing CommonMark list items open; `add-decision` handles outer `itemRoot < sec.start`.
+  for (const [doc, expSecs, expUnclosed] of [
+    ['# H\n\n## Current state\n- Bullet:\n  # Sub H1\n     ```markdown\n', [['state', 2, 4]], 5],
+    ['# H\n\n## Current state\n- Bullet:\n  ## Next actions\n     ```markdown\n', [['state', 2, 4], ['next', 4, 6]], 5],
+    ['# H\n\n## Current state\n1. Numbered:\n   ## Next actions\n      ```markdown\n', [['state', 2, 4], ['next', 4, 6]], 5],
+  ]) {
+    const p = S.handoffSections(doc);
+    assert.strictEqual(p.unclosedFence, expUnclosed, doc);
+    assert.deepStrictEqual(p.sections.map(sec => [sec.key, sec.start, sec.end]), expSecs, doc);
+    assert.throws(() => S.applySetNext(doc, { nextText: '1. ok\n' }), /unclosed code fence/, doc);
+  }
+  const outerBulletDecisions = [
+    '# H',
+    '',
+    '## Current state',
+    '- Outer state bullet:',
+    '  ## Decisions',
+    '  - [user 2026-12-01] Keep outer decision',
+    '    - nested note under Keep outer decision',
+    '',
+    '  We agreed on',
+    '  2. [user 2026-12-01] wrapped numeral',
+  ].join('\n') + '\n';
+  assert.strictEqual(S.applyAddDecision(outerBulletDecisions, { by: 'proposed', decision: 'Keep outer decision' }).unchanged, true);
+  const addedNested = S.applyAddDecision(outerBulletDecisions, { by: 'proposed', decision: 'nested note under Keep outer decision' });
+  assert.strictEqual(typeof addedNested, 'string');
+  assert.ok(addedNested.includes('\n  - [proposed] nested note under Keep outer decision\n'), addedNested);
+  assert.strictEqual(S.applyAddDecision(addedNested, { by: 'proposed', decision: 'nested note under Keep outer decision' }).unchanged, true);
+  assert.strictEqual(typeof S.applyAddDecision(outerBulletDecisions, { by: 'user', decision: 'wrapped numeral' }), 'string');
+
+  // 3. B3 (Security F3): linear-time single-line thematic-break precomputation (`Quad1`) and visited-Set `fencedOwners` walk (`Quad2`), plus thematic-break edge boundaries.
+  for (const [hrLine, expListOpened] of [
+    ['---   \t', 0],
+    ['* * *', 0],
+    ['___', 0],
+    ['--   \t', 0],
+    ['* - - -', 1],
+    ['1. - - - -', 1],
+    ['- -', 1],
+  ]) {
+    assert.strictEqual(S.handoffSections(`# H\n\n## Next actions\n${hrLine}\n`).listOpenedOnLine[3], expListOpened, hrLine);
+  }
+  assert.strictEqual(S.handoffSections('# H\n\n## Next actions\nLead\n***\n2.   Item:\n     ```markdown\n').unclosedFence, 6);
+  assert.strictEqual(S.handoffSections('# H\n\n## Next actions\nLead\n___\n2.   Item:\n     ```markdown\n').unclosedFence, 6);
+  assert.strictEqual(S.handoffSections('# H\n\n## Next actions\nLead\n* - - -\n2.   Item:\n     ```markdown\n').unclosedFence, 6);
+  assert.strictEqual(S.handoffSections('# H\n\n## Next actions\nLead\n1. - - - -\n2.   Item:\n     ```markdown\n').unclosedFence, 6);
+
+  const q1Doc = '# H\n\n## Next actions\n' + '- '.repeat(40000) + 'task\n';
+  const t1 = performance.now();
+  const pQ1 = S.handoffSections(q1Doc);
+  const q1Ms = performance.now() - t1;
+  assert.strictEqual(pQ1.listOpenedOnLine[3], 1);
+  assert.ok(q1Ms < 900, `Quad1 took ${q1Ms.toFixed(1)} ms (expected < 900 ms)`);
+
+  const q2Doc = '# H\n\n## Next actions\n1. First\n2. ' + '+ '.repeat(30000) + '```bash\n' + '\n'.repeat(30000) + 'done\n';
+  const t2 = performance.now();
+  const outQ2 = S.applyMarkDone(q2Doc, { item: 1 });
+  const q2Ms = performance.now() - t2;
+  assert.ok(outQ2.includes('1. [done] First'));
+  assert.ok(q2Ms < 600, `Quad2 took ${q2Ms.toFixed(1)} ms (expected < 600 ms)`);
+
+  // 4. B4 (Regression F1, Docs F1 & Note 3): `{ parsed }` postconditions across all 4 `applyAddDecision` and `applySetNext` branches, `mustKeepLine` enclosure checks, and `blankBefore` separation after `< decTopIndent` blocks.
+  const splitListFlip = '# H\n\n## Current state\nLead paragraph\n1. [done] first\n2. second\n\n## Next actions\n1. step\n\n## Decisions\n- [proposed] old\n';
+  const splitListFlipMissing = '# H\n\n## Current state\nLead paragraph\n1. [done] first\n2. second\n';
+  const splitFenceFlip = '# H\n\n## Current state\n- [done] a:\n  ```\n\n  ```\n- live line between\n- [done] b:\n  ```\n\n  ```\n\n## Next actions\n1. step\n\n## Decisions\n- [proposed] old\n';
+  for (const fn of [
+    () => S.applyAddDecision(splitListFlip, { by: 'proposed', decision: 'fresh' }),
+    () => S.applyAddDecision(splitListFlipMissing, { by: 'proposed', decision: 'fresh' }),
+    () => S.applySetNext(splitListFlip, { nextText: '1. updated\n' }),
+    () => S.applySetNext(splitListFlipMissing, { nextText: '1. created\n' }),
+    () => S.applyAddDecision(splitFenceFlip, { by: 'proposed', decision: 'fresh' }),
+    () => S.applySetNext(splitFenceFlip, { nextText: '1. updated\n' }),
+  ]) {
+    assert.throws(fn, (e) => e && e.code === 'JBMEM_PATCH' && /alter list item structure|unindented code fence continuation/.test(e.message));
+  }
+
+  const plusEnclosingNewDec = '# H\n\n## Decisions\n  - [user 2026-12-01] first at indent 2\n\n+ Loose plus item at indent 0\n';
+  assert.throws(
+    () => S.applyAddDecision(plusEnclosingNewDec, { by: 'proposed', decision: 'would be enclosed' }),
+    (e) => e && e.code === 'JBMEM_PATCH' && /alter list item structure/.test(e.message)
+  );
+  assert.throws(
+    () => S.verifyPatchedHandoff({ text: '# H\n\n## Decisions\n- [proposed] old\n', taggedOut: ['# H', '', '## Decisions', '- [proposed] old'].map((line, origIdx) => ({ line, origIdx })) }, [{ key: 'decisions', title: 'Decisions' }], { mustKeepLine: '- [proposed] missing' }),
+    /patch lost the added line/
+  );
+  assert.throws(
+    () => S.verifyPatchedHandoff({ text: '# H\n\n## Decisions\n- ```\n  ```\n', taggedOut: [{ line: '# H', origIdx: 0 }, { line: '', origIdx: 1 }, { line: '## Decisions', origIdx: 2 }, { line: '- ```', origIdx: -1 }, { line: '  ```', origIdx: 3 }] }, [{ key: 'decisions', title: 'Decisions' }], { mustKeepLine: '- ```' }),
+    /alter list item structure/
+  );
+  assert.throws(
+    () => S.verifyPatchedHandoff({ text: '# H\n\n## Decisions\nLead\n2. wrapped\n', taggedOut: [{ line: '# H', origIdx: 0 }, { line: '', origIdx: 1 }, { line: '## Decisions', origIdx: 2 }, { line: 'Lead', origIdx: 3 }, { line: '2. wrapped', origIdx: -1 }] }, [{ key: 'decisions', title: 'Decisions' }], { mustKeepLine: '2. wrapped' }),
+    /alter list item structure/
+  );
+  assert.throws(
+    () => S.applyAddDecision('# H\n\n## Current state\n- [done] closed:\n  ```bash\n  in done\n\n  ```\n\n## Decisions\n- [proposed] old\n', { by: 'proposed', decision: 'fresh' }),
+    /leave an unclosed code fence/
+  );
+  assert.throws(
+    () => S.applyAddDecision('# H\n\n## Current state\n- [done] closed:\n  ```bash\n  in done\n\n  ```\n\n## Next actions\n1. step\n\n## Decisions\n  ```\n- [proposed] inside\n  ```\n', { by: 'proposed', decision: 'fresh' }),
+    /alter handoff section boundaries/
+  );
+  assert.strictEqual(S.cleanEvidenceLine('e'.repeat(1000)).length, 1000);
+  assert.throws(() => S.cleanEvidenceLine('e'.repeat(1001)), /evidence exceeds 1000 characters/);
+  assert.ok(S.splitDone(S.applyMarkDone('# H\n\n## Next actions\n- live\n- target\n\n## Decisions\n- [proposed] x\n', { item: 2 })).keep.includes('- live\n\n## Decisions'));
+
+  for (const tailLines of [
+    ['> quoted note at indent 0'],
+    ['> quoted head at indent 0', '    quoted continuation at indent 4'],
+    ['Context paragraph at indent 0'],
+  ]) {
+    const doc = ['# H', '', '## Decisions', '  - [user 2026-12-01] first at indent 2', ...tailLines].join('\n') + '\n';
+    const first = S.applyAddDecision(doc, { by: 'proposed', decision: 'kept top-level after block' });
+    assert.strictEqual(typeof first, 'string');
+    assert.doesNotMatch(S.splitDone(first).keep, /\n\n\n/);
+    assert.strictEqual(S.applyAddDecision(first, { by: 'proposed', decision: 'kept top-level after block' }).unchanged, true, first);
   }
 });

@@ -1251,17 +1251,23 @@ function sectionMetaForHeading(title) {
   return { key: null, order: -1 };
 }
 
-function isThematicBreakAt(l, pos, col, maxIndent) {
-  if (col > maxIndent || pos >= l.length) return false;
-  const tc = l.charCodeAt(pos);
-  if (tc !== 0x2d && tc !== 0x2a && tc !== 0x5f) return false;
+function thematicBreakMinPos(l) {
+  let k = l.length - 1;
+  while (k >= 0 && (l.charCodeAt(k) === 0x20 || l.charCodeAt(k) === 0x09)) k--;
+  if (k < 2) return -1;
+  const tc = l.charCodeAt(k);
+  if (tc !== 0x2d && tc !== 0x2a && tc !== 0x5f) return -1;
   let count = 0;
-  for (let k = pos; k < l.length; k++) {
+  for (; k >= 0; k--) {
     const c = l.charCodeAt(k);
     if (c === tc) count++;
-    else if (c !== 0x20 && c !== 0x09) return false;
+    else if (c !== 0x20 && c !== 0x09) break;
   }
-  return count >= 3;
+  return count >= 3 ? k + 1 : -1;
+}
+
+function isHrMin(hrMin, pos, col, maxIndent) {
+  return hrMin >= 0 && col <= maxIndent && pos >= hrMin;
 }
 
 function advanceToCol(l, cur, targetCol) {
@@ -1301,8 +1307,8 @@ function scanNextNonWs(l, cur) {
   return { nPos, nCol, blank: nPos === l.length };
 }
 
-function parseListMarkerAt(l, pos, col) {
-  if (pos >= l.length || isThematicBreakAt(l, pos, 0, 3)) return null;
+function parseListMarkerAt(l, pos, col, hrMin = thematicBreakMinPos(l)) {
+  if (pos >= l.length || isHrMin(hrMin, pos, 0, 3)) return null;
   const ch = l.charCodeAt(pos);
   let mEnd = -1;
   let num = null;
@@ -1342,8 +1348,8 @@ function parseListMarkerAt(l, pos, col) {
 
 // Parses a handoff into lines, closed YAML frontmatter end, CommonMark 0.31.2
 // Phase 1 container/leaf state (fenced, fenceOpenedOnLine, listOpenedOnLine,
-// itemRoot, fencedOwners, fenceClosedExplicit, unclosedFence), and top-level
-// level-2 ATX sections, in linear time over input size.
+// itemRoot, lineOwners, fencedOwners, fenceClosedExplicit, unclosedFence), and
+// 0..3-column ATX #/## sections, in linear time over input size.
 function handoffSections(text) {
   const norm = stripBom(String(text == null ? '' : text)).replace(/\r\n/g, '\n');
   const lines = (norm.endsWith('\n') ? norm.slice(0, -1) : norm).split('\n');
@@ -1353,6 +1359,7 @@ function handoffSections(text) {
   const fenceOpenedOnLine = new Uint8Array(lines.length);
   const listOpenedOnLine = new Uint8Array(lines.length);
   const itemRoot = new Int32Array(lines.length).fill(-1);
+  const lineOwners = new Array(lines.length);
   const fencedOwners = new Array(lines.length);
   const fenceClosedExplicit = [true];
   const sections = [];
@@ -1367,9 +1374,18 @@ function handoffSections(text) {
     while (bqStack.length > 0 && bqStack[bqStack.length - 1] >= len) bqStack.pop();
   };
   const topOwner = () => (openBlocks.length > 0 ? openBlocks[openBlocks.length - 1].owner : null);
+  const recordOwner = (idx, isFenced = false) => {
+    const own = topOwner();
+    if (own) {
+      itemRoot[idx] = own.rootLine;
+      lineOwners[idx] = own;
+      if (isFenced) fencedOwners[idx] = own;
+    }
+  };
 
   for (let i = bodyStart; i < lines.length; i++) {
     const l = lines[i];
+    const hrMin = thematicBreakMinPos(l);
     const cur = { pos: 0, col: 0, tabRem: 0 };
     let nx = scanNextNonWs(l, cur);
 
@@ -1402,9 +1418,9 @@ function handoffSections(text) {
       }
       const b = openBlocks[k];
       if (b.type === 'list') {
-        if (nx.nCol >= b.col) {
+        if (nx.nCol - cur.col >= b.padding) {
           b.emptyJustOpened = false;
-          advanceToCol(l, cur, b.col);
+          advanceToCol(l, cur, cur.col + b.padding);
         } else {
           unmatchedIdx = k;
           break;
@@ -1431,11 +1447,7 @@ function handoffSections(text) {
       if (unmatchedIdx === openBlocks.length) {
         const fid = fence.id;
         fenced[i] = fid;
-        const own = topOwner();
-        if (own) {
-          itemRoot[i] = own.rootLine;
-          fencedOwners[i] = own;
-        }
+        recordOwner(i, true);
         const rel = nx.nCol - cur.col;
         if (!nx.blank && rel <= 3 && l.charCodeAt(nx.nPos) === fence.ch) {
           let fLen = 0;
@@ -1457,8 +1469,7 @@ function handoffSections(text) {
     if (nx.blank) {
       truncateBlocks(unmatchedIdx);
       leaf = 'none';
-      const own = topOwner();
-      if (own) itemRoot[i] = own.rootLine;
+      recordOwner(i);
       continue;
     }
 
@@ -1496,13 +1507,14 @@ function handoffSections(text) {
         nx = scanNextNonWs(l, cur);
         continue;
       }
-      const lm = parseListMarkerAt(l, nx.nPos, nx.nCol);
+      const lm = parseListMarkerAt(l, nx.nPos, nx.nCol, hrMin);
       if (lm) {
         const interruptsPara = wasPara && !openedContainerOnLine && truncatedUnmatched;
         if (interruptsPara && (lm.empty || (lm.num !== null && lm.num !== 1))) {
           break;
         }
         ensureTruncated();
+        const baseCol = cur.col;
         advanceToCol(l, cur, nx.nCol);
         cur.pos = lm.mEnd;
         cur.col = nx.nCol + (lm.mEnd - nx.nPos);
@@ -1516,8 +1528,7 @@ function handoffSections(text) {
         const nextOwn = { startLine: i, rootLine: prevOwn ? prevOwn.rootLine : i, parent: prevOwn };
         openBlocks.push({
           type: 'list',
-          indent: lm.indent,
-          col: lm.col,
+          padding: lm.col - baseCol,
           startLine: i,
           emptyJustOpened: lm.empty,
           owner: nextOwn,
@@ -1536,8 +1547,7 @@ function handoffSections(text) {
 
     if (emptyMarkerOpenedOnLine) {
       leaf = 'none';
-      const own = topOwner();
-      if (own) itemRoot[i] = own.rootLine;
+      recordOwner(i);
       continue;
     }
 
@@ -1558,11 +1568,7 @@ function handoffSections(text) {
             leaf = 'fence';
             fenced[i] = fid;
             fenceOpenedOnLine[i] = 1;
-            const own = topOwner();
-            if (own) {
-              itemRoot[i] = own.rootLine;
-              fencedOwners[i] = own;
-            }
+            recordOwner(i, true);
             continue;
           }
         }
@@ -1576,7 +1582,6 @@ function handoffSections(text) {
           ensureTruncated();
           leaf = 'none';
           if (!matchedBqOnLine && !openedContainerOnLine && nx.nCol <= 3 && (hLen === 1 || hLen === 2)) {
-            truncateBlocks(0);
             if (openSec) { openSec.end = i; openSec = null; }
             if (hLen === 2) {
               let hText = l.slice(nx.nPos + hLen + 1).trim();
@@ -1590,26 +1595,22 @@ function handoffSections(text) {
               openSec = { key: meta.key, order: meta.order, title: hText, raw: l, start: i, end: lines.length };
               sections.push(openSec);
             }
-            continue;
           }
-          const own = topOwner();
-          if (own) itemRoot[i] = own.rootLine;
+          recordOwner(i);
           continue;
         }
       }
 
       if (wasPara && !openedContainerOnLine && truncatedUnmatched && /^(?:=+|-+)[ \t]*$/.test(l.slice(nx.nPos))) {
         leaf = 'none';
-        const own = topOwner();
-        if (own) itemRoot[i] = own.rootLine;
+        recordOwner(i);
         continue;
       }
 
-      if (isThematicBreakAt(l, nx.nPos, 0, 3)) {
+      if (isHrMin(hrMin, nx.nPos, 0, 3)) {
         ensureTruncated();
         leaf = 'none';
-        const own = topOwner();
-        if (own) itemRoot[i] = own.rootLine;
+        recordOwner(i);
         continue;
       }
     }
@@ -1617,16 +1618,14 @@ function handoffSections(text) {
     // Step 3: Lazy paragraph continuation vs indented code / fresh paragraph.
     if (!openedContainerOnLine && wasPara) {
       leaf = 'para';
-      const own = topOwner();
-      if (own) itemRoot[i] = own.rootLine;
+      recordOwner(i);
       continue;
     }
 
     ensureTruncated();
     const finalRel = nx.nCol - cur.col;
     leaf = finalRel >= 4 ? 'indented' : 'para';
-    const own = topOwner();
-    if (own) itemRoot[i] = own.rootLine;
+    recordOwner(i);
   }
   if (openSec) openSec.end = lines.length;
   return {
@@ -1636,6 +1635,7 @@ function handoffSections(text) {
     fenceOpenedOnLine,
     listOpenedOnLine,
     itemRoot,
+    lineOwners,
     fencedOwners,
     fenceClosedExplicit,
     sections,
@@ -1643,11 +1643,17 @@ function handoffSections(text) {
   };
 }
 
+function hasEnclosingItemAfter(own, idx, secStart) {
+  for (let p = own; p && p.startLine > secStart; p = p.parent) {
+    if (p.startLine < idx) return true;
+  }
+  return false;
+}
+
 function parseListItemHead(line) {
   let sp = 0;
   while (sp < line.length && line.charCodeAt(sp) === 0x20) sp++;
   if (sp > 3 || sp !== leadingWsLen(line) || sp >= line.length) return null;
-  if (isThematicBreakAt(line, sp, sp, 3)) return null;
   const ch = line.charCodeAt(sp);
   let marker = '';
   let num = null;
@@ -1945,16 +1951,35 @@ function verifyPatchedHandoff(built, expectedSecs, opts = {}) {
       throw patchErr('patch would alter handoff section boundaries; run a full checkpoint');
     }
   }
-  if (opts.mustKeepLine !== undefined && !post.lines.includes(opts.mustKeepLine)) {
-    throw patchErr('patch lost the added line; run a full checkpoint');
+  const plainOut = built.taggedOut.map(x => x.line);
+  const outUnits = partitionDoneUnits(plainOut, 0);
+  const keptTagged = [];
+  for (let u = 0; u < outUnits.length; u++) {
+    if (!outUnits[u].done) keptTagged.push(built.taggedOut[outUnits[u].start]);
+  }
+  if (opts.mustKeepLine !== undefined) {
+    const postDecSec = post.sections.find(s => s.key === 'decisions');
+    const minJ = postDecSec ? postDecSec.start + 1 : post.bodyStart;
+    const maxJ = postDecSec ? postDecSec.end : post.lines.length;
+    let foundIdx = -1;
+    for (let j = minJ; j < maxJ && j < keptTagged.length; j++) {
+      if (keptTagged[j].origIdx === -1 && post.lines[j] === opts.mustKeepLine) {
+        foundIdx = j;
+        break;
+      }
+    }
+    if (foundIdx < 0) {
+      throw patchErr('patch lost the added line; run a full checkpoint');
+    }
+    if (
+      post.fenced[foundIdx] !== 0
+      || post.listOpenedOnLine[foundIdx] !== 1
+      || (postDecSec && hasEnclosingItemAfter(post.lineOwners[foundIdx], foundIdx, postDecSec.start))
+    ) {
+      throw patchErr('patch would alter list item structure; run a full checkpoint');
+    }
   }
   if (opts.parsed) {
-    const plainOut = built.taggedOut.map(x => x.line);
-    const outUnits = partitionDoneUnits(plainOut, 0);
-    const keptTagged = [];
-    for (let u = 0; u < outUnits.length; u++) {
-      if (!outUnits[u].done) keptTagged.push(built.taggedOut[outUnits[u].start]);
-    }
     for (let j = post.bodyStart; j < post.lines.length && j < keptTagged.length; j++) {
       const orig = keptTagged[j].origIdx;
       if (orig >= 0) {
@@ -2036,9 +2061,11 @@ function applyMarkDone(text, { item, section = 'next', evidence = null } = {}) {
       throw patchErr('item contains an unindented code fence continuation; run a full checkpoint');
     }
   }
+  const seenOwners = new Set();
   for (let k = target.end; k < sec.end; k++) {
     if (fenced[k] === 0) continue;
-    for (let own = parsed.fencedOwners[k]; own; own = own.parent) {
+    for (let own = parsed.fencedOwners[k]; own && !seenOwners.has(own); own = own.parent) {
+      seenOwners.add(own);
       if (own.startLine >= target.start && own.startLine < target.end) {
         throw patchErr('item contains an unindented code fence continuation; run a full checkpoint');
       }
@@ -2108,7 +2135,13 @@ function applyAddDecision(text, { by, decision, now = new Date() } = {}) {
       const baseIndent = leadingWsLen(l);
       const head = parseListItemHead(l);
       const isDone = DONE_RE.test(l) || DONE_RE.test(patchVis(l));
-      if (head && !isDone && parsed.itemRoot[i] === i) decHeads.push(head);
+      if (
+        head && !isDone
+        && parsed.listOpenedOnLine[i] === 1
+        && !hasEnclosingItemAfter(parsed.lineOwners[i], i, sec.start)
+      ) {
+        decHeads.push(head);
+      }
       let end = i + 1;
       while (end < sec.end && parsed.lines[end].trim() !== '' && leadingWsLen(parsed.lines[end]) > baseIndent) {
         end++;
@@ -2126,13 +2159,40 @@ function applyAddDecision(text, { by, decision, now = new Date() } = {}) {
         return { text: parsed.lines.join('\n') + '\n', unchanged: true };
       }
     }
+    let lastLiveBlockIndent = Infinity;
+    if (decTopIndent > 0) {
+      const secUnits = partitionDoneUnits(parsed.lines.slice(0, sec.end), sec.start + 1);
+      const keptIdxs = [];
+      for (let u = 0; u < secUnits.length; u++) {
+        if (!secUnits[u].done) keptIdxs.push(secUnits[u].start);
+      }
+      for (let p = 0; p < keptIdxs.length; p++) {
+        const idx = keptIdxs[p];
+        if (parsed.fenced[idx]) {
+          lastLiveBlockIndent = Infinity;
+          continue;
+        }
+        const l = parsed.lines[idx];
+        if (l.trim() === '') continue;
+        const bIndent = leadingWsLen(l);
+        lastLiveBlockIndent = bIndent;
+        while (
+          p + 1 < keptIdxs.length
+          && !parsed.fenced[keptIdxs[p + 1]]
+          && parsed.lines[keptIdxs[p + 1]].trim() !== ''
+          && leadingWsLen(parsed.lines[keptIdxs[p + 1]]) > bIndent
+        ) {
+          p++;
+        }
+      }
+    }
     const indentedLine = `${' '.repeat(decTopIndent)}${newLine}`;
     const built = applyBoundaryEdit(parsed.lines, parsed.bodyStart, sec.end, sec.end, [indentedLine], [], {
       minLeft: sec.start + 1,
-      blankBefore: false,
+      blankBefore: lastLiveBlockIndent < decTopIndent,
       blankAfter: true,
     });
-    return verifyPatchedHandoff(built, parsed.sections, { mustKeepLine: indentedLine });
+    return verifyPatchedHandoff(built, parsed.sections, { parsed, mustKeepLine: indentedLine });
   }
 
   const insIdx = parsed.sections.findIndex(s => s.order > 4);
@@ -2145,7 +2205,7 @@ function applyAddDecision(text, { by, decision, now = new Date() } = {}) {
     blankBefore: true,
     blankAfter: true,
   });
-  return verifyPatchedHandoff(built, expectedSecs, { mustKeepLine: newLine });
+  return verifyPatchedHandoff(built, expectedSecs, { parsed, mustKeepLine: newLine });
 }
 
 function applySetNext(text, { nextText } = {}) {
@@ -2161,7 +2221,7 @@ function applySetNext(text, { nextText } = {}) {
       blankBefore: false,
       blankAfter: true,
     });
-    return verifyPatchedHandoff(built, parsed.sections);
+    return verifyPatchedHandoff(built, parsed.sections, { parsed });
   }
   const insIdx = parsed.sections.findIndex(s => s.order > 3);
   const pos = insIdx >= 0 ? parsed.sections[insIdx].start : parsed.lines.length;
@@ -2173,7 +2233,7 @@ function applySetNext(text, { nextText } = {}) {
     blankBefore: true,
     blankAfter: true,
   });
-  return verifyPatchedHandoff(built, expectedSecs);
+  return verifyPatchedHandoff(built, expectedSecs, { parsed });
 }
 
 // Writes the handoff only if it is still the version the caller read (base).
@@ -4132,7 +4192,7 @@ module.exports = { addCommitDirs, MAX_COMMIT_DIRS, MAX_SWEPT, addMemoryRoot, pla
   CC_MEMORY_MD_LINES, CC_MEMORY_MD_BYTES, CC_CONTEXT_CHARS,
   localDate, localTime, estTokens, oneLine, inside, displayPath, fieldText, usablePath, visibleName, splitFrontmatter, atomicWrite, readText,
   isEnabled, loadConfig, readState, writeState, init,
-  writeHandoff, PATCH_CMDS, PATCH_SECTIONS, handoffSections, cleanEvidenceLine, cleanDecisionText, cleanNextLines, applyMarkDone, applyAddDecision, applySetNext, stampUpdated, undoHandoff, measureHandoff, rotate,
+  writeHandoff, PATCH_CMDS, PATCH_SECTIONS, handoffSections, verifyPatchedHandoff, cleanEvidenceLine, cleanDecisionText, cleanNextLines, applyMarkDone, applyAddDecision, applySetNext, stampUpdated, undoHandoff, measureHandoff, rotate,
   note, lastNote, loggedCommitShas, recordCommitStart, readCommitStart, cleanAgent, markCommitDone, openCommitStart, concurrentCommitStarts, park, listDir, search, SEARCH_SCOPES, parseSearchSince, stemSearchToken, topicFiles,
   checkCommitFacts, commitLine, knownCommits, rememberCommits, logFoundCommits, KEEP_SHAS,
   measure, pruneReport, archiveFile, buildInjection, shortNote,
