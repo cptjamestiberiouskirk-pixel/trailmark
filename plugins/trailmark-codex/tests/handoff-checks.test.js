@@ -13082,7 +13082,7 @@ test('handoffSections, mark-done, and add-decision: CommonMark tab stops, same-l
   assert.doesNotMatch(spAddDec.keep, /\n\n\n/, JSON.stringify(spAddDec.keep));
   assert.ok(spAddDec.keep.includes('  - [user 2026-12-01] open decision at indent 2\n  - [proposed] new decision\n\n  ## Open questions and risks'), spAddDec.keep);
 
-  const tabDoneHasOther = '# Handoff: demo\n\n## Next actions\n\t- [done] tab done\n  1. two-space target\n  2. second two-space live\n';
+  const tabDoneHasOther = '# Handoff: demo\n\n## Current state\n- Outer:\n  ## Next actions\n\t- [done] tab done\n  1. two-space target\n  2. second two-space live\n';
   const spTabDone = S.splitDone(S.applyMarkDone(tabDoneHasOther, { item: 1 }));
   assert.strictEqual(spTabDone.blocks.length, 2);
   assert.ok(spTabDone.keep.includes('  2. second two-space live'), spTabDone.keep);
@@ -13508,7 +13508,9 @@ test('handoffSections and mark-done: Setext -/-- resets, post-blockquote ordered
   const multiDoneTight = [
     '# H',
     '',
-    '## Next actions',
+    '## Current state',
+    '- Outer:',
+    '  ## Next actions',
     '    - [done] d4',
     '   - [done] d3',
     '\t- [done] dTab',
@@ -13920,4 +13922,46 @@ test('patch commands and handoffSections: parent-relative list padding, 2..3-spa
   assert.throws(() => S.applySetNext('# H\n\n## Next actions\n1. a\n\n## Next actions\n1. b\n', { nextText: '1. c\n' }), /2 "next" sections/);
   assert.throws(() => S.cleanEvidenceLine('line1\nline2'), /single line/);
   assert.ok(S.splitDone(S.applyMarkDone('# H\n\n## Next actions\n- live\n- target\n## Decisions\n- [proposed] x\n', { item: 2 })).keep.includes('- live\n\n## Decisions'));
+
+  // 6. Round 4 verify: zero-[done] cross-heading fence merges (`fenceOpenedOnLine`), `orig === 0` archived owners & `bodyStart` shift, non-list `[done]` heads (`4`-space/`\t` indented code & wrapped `2.`), nested `4`-space implicit fences, multi-block `sp.blocks` archive fence checks, and `applyAddDecision` `lastLiveBlockIndent` across indented fenced lines.
+  const pOrig0 = S.handoffSections(' - [done] line0:\n\t```bash\n\t```\n');
+  for (const [fn, re] of [
+    [() => S.applySetNext('# H\n\n## Next actions\n1. Numbered:\n   ## Decisions\n   ```js\n  ```python\n  const x = 1;\n  ```\n', { nextText: '- Bullet\n' }), /unindented code fence continuation/],
+    [() => S.applyAddDecision('# H\n\n## Decisions\n- [user 2026-12-01] ZeroDec\n + PlusAtOne:\n   ## Open questions and risks\n   ```js\n  ```python\n  const x = 1;\n  ```\n', { by: 'proposed', decision: 'new' }), /unindented code fence continuation/],
+    [() => S.verifyPatchedHandoff({ text: '- NewOuter:\n\t```bash\n\t```\n - [done] line0:\n', taggedOut: [{ line: '- NewOuter:', origIdx: -1 }, { line: '\t```bash', origIdx: 1 }, { line: '\t```', origIdx: 2 }, { line: ' - [done] line0:', origIdx: 0 }] }, [], { parsed: pOrig0 }), /unindented code fence continuation/],
+    [() => S.applySetNext('- [done] top\n---\nSession B line\n---\n## Next actions\n1. step\n', { nextText: '1. updated\n' }), /alter handoff frontmatter boundary/],
+    [() => S.applySetNext('    - [done] code at line 0\n\n## Next actions\n1. step\n', { nextText: '1. updated\n' }), /alter list item structure/],
+    [() => S.applySetNext('# H\n\n## Current state\n    - [done] code in sec\n      Session B code\n\n## Next actions\n1. step\n', { nextText: '1. updated\n' }), /alter list item structure/],
+    [() => S.applySetNext('# H\n\n## Current state\n\t- [done] tab code\n\n## Next actions\n1. step\n', { nextText: '1. updated\n' }), /alter list item structure/],
+    [() => S.applySetNext('# H\n\n## Current state\nWe shipped in\n2. [done] parts\n\n## Next actions\n1. step\n', { nextText: '1. updated\n' }), /alter list item structure/],
+    [() => S.applySetNext('# H\n\n## Current state\n- Outer:\n    - [done] 4-space:\n      ```js\n- Another live\n\n## Next actions\n1. step\n', { nextText: '1. updated\n' }), /unindented code fence continuation/],
+    [() => S.applySetNext('# H\n\n## Current state\n- Outer:\n\t- [done] tab nested:\n   ```python\n   echo hi\n     ```\n\n## Next actions\n1. step\n', { nextText: '1. updated\n' }), /unindented code fence continuation/],
+    [() => S.applyMarkDone('# H\n\n## Current state\n- [done] state item\n- live state\n\n## Next actions\n  2. target step:\n     ```bash\n     echo hi\n        ```\n', { item: 2 }), /unindented code fence continuation/],
+    [() => S.applyMarkDone('# H\n\n## Current state\n- [done] state item\n- [done] already:\n ### h\n- live state\n\n## Next actions\n  2.\tTask:\n     ```python\n', { item: 2 }), /unindented code fence continuation/],
+    [() => S.applyMarkDone('# H\n\n## Current state\n- [done] top:\n ### h\n p\n- [done] already:\n ### h\n- live state\n\n## Next actions\n2. target:\n   ```bash\n   echo hi\n     ```\n', { item: 2 }), /unindented code fence continuation/],
+    [() => S.applyMarkDone('# H\n\n## Current state\n - [done] pad3\n- [done] already:\n ### h\n- live state\n\n## Next actions\n   2.\tTask:\n      ```python\n', { item: 2 }), /unindented code fence continuation/],
+    [() => S.applySetNext('# H\n\n## Current state\n- Outer:\n  - [done] pad4\n- [done] already:\n ### h\n- Outer2:\n  ### Sub\n    2.\t[done] Task:\n       ```python\n\n## Next actions\n1. step\n', { nextText: '1. updated\n' }), /unindented code fence continuation/],
+    [() => S.applySetNext('# H\n\n## Current state\n   1. [done] pad6\n- [done] already:\n ### h\n- - - ### Sub\n      2.\t[done] Task6:\n         ```python\n\n## Next actions\n1. step\n', { nextText: '1. updated\n' }), /unindented code fence continuation/],
+    [() => S.applySetNext('# H\n\n## Current state\n- [done] state\n- [done] already:\n ### h\n1. ' + '- '.repeat(8) + '### Sub\n' + ' '.repeat(19) + '2. [done] deep19:\n' + ' '.repeat(23) + '```python\n' + ' '.repeat(23) + '```\n\n## Next actions\n1. step\n', { nextText: '1. updated\n' }), /unindented code fence continuation/],
+    [() => S.applySetNext('# H\n\n## Current state\n- [done] state\n- [done] already:\n ### h\n- Outer:\n    - [done] fourSp:\n          ```python\n\n## Next actions\n1. step\n', { nextText: '1. updated\n' }), /unindented code fence continuation/],
+    [() => S.applySetNext('# H\n\n## Current state\n- [done] state\n- [done] already:\n ### h\n- Outer:\n   - [done] x:\n    ### h\n     ```js\n    ```\n\n## Next actions\n1. step\n', { nextText: '1. updated\n' }), /unindented code fence continuation/],
+    [() => S.applySetNext('# H\n\n## Current state\n- [done] state\n- [done] already:\n ### h\n- Outer:\n\t- [done] x:\n   ```\n    ```\n  ```js\n  ```\n\n## Next actions\n1. step\n', { nextText: '1. updated\n' }), /unindented code fence continuation/],
+    [() => S.applySetNext('# H\n\n## Current state\n- [done] deepState:\n  ' + '- '.repeat(10) + 'p\n' + '- '.repeat(10) + '### Sub\n' + ' '.repeat(22) + '2.\t[done] deepTask:\n' + ' '.repeat(25) + '```python\n\n## Next actions\n1. step\n', { nextText: '1. updated\n' }), /unindented code fence continuation/],
+    [() => S.applyAddDecision('# H\n\n## Decisions\n- [proposed] old\n\n        - [done] peeledLeftCode\n', { by: 'proposed', decision: 'new' }), /alter list item structure/],
+    [() => S.applyMarkDone('# H\n\n## Next actions\n1. target\n\n        - [done] peeledRightCode\n2. live\n', { item: 1 }), /alter list item structure/],
+    [() => S.applyMarkDone('# H\n\n## Next actions\n    - [done] secDoneCode\n1. sole target\n', { item: 1 }), /alter list item structure/],
+  ]) {
+    assert.throws(fn, (e) => e && e.code === 'JBMEM_PATCH' && re.test(e.message));
+  }
+  const pDigits = S.handoffSections('# H\n\n## Next actions\n123456789. nine\n1234567890. ten\n');
+  assert.deepStrictEqual([pDigits.listOpenedOnLine[3], pDigits.listOpenedOnLine[4]], [1, 0]);
+  assert.deepStrictEqual(S.cleanNextLines('1. a\n\n\n2. b\n'), ['1. a', '', '2. b']);
+  const spSingleNum2 = S.splitDone(S.applyMarkDone('# H\n\n## Next actions\n  2. target:\n     ```bash\n     echo hi\n        ```\n', { item: 2 }));
+  assert.strictEqual(spSingleNum2.blocks.length, 1);
+  assert.strictEqual(S.handoffSections(spSingleNum2.blocks[0].join('\n') + '\n').unclosedFence, -1);
+
+  const decFencedTail = '# H\n\n## Decisions\n  - [user 2026-12-01] first\nContext at 0:\n  ```bash\n  echo hi\n  ```\n';
+  const decAfterFence = S.applyAddDecision(decFencedTail, { by: 'proposed', decision: 'second' });
+  assert.ok(decAfterFence.includes('  ```\n\n  - [proposed] second\n'), decAfterFence);
+  assert.strictEqual(S.applyAddDecision(decAfterFence, { by: 'proposed', decision: 'second' }).unchanged, true);
 });

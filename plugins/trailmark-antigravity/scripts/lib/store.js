@@ -1962,6 +1962,9 @@ function verifyPatchedHandoff(built, expectedSecs, opts = {}) {
   if (post.unclosedFence >= 0) {
     throw patchErr('patch would leave an unclosed code fence in handoff; run a full checkpoint');
   }
+  if (opts.parsed && (post.bodyStart > 0) !== (opts.parsed.bodyStart > 0)) {
+    throw patchErr('patch would alter handoff frontmatter boundary; run a full checkpoint');
+  }
   if (post.sections.length !== expectedSecs.length) {
     throw patchErr('patch would alter handoff section boundaries; run a full checkpoint');
   }
@@ -1979,12 +1982,22 @@ function verifyPatchedHandoff(built, expectedSecs, opts = {}) {
       keptTagged.push(built.taggedOut[outUnits[u].start]);
     } else if (opts.parsed) {
       const headOrig = built.taggedOut[outUnits[u].start].origIdx;
-      if (headOrig > 0 && opts.parsed.fenced[headOrig] !== 0) {
-        throw patchErr('item contains an unindented code fence continuation; run a full checkpoint');
+      if (headOrig >= 0) {
+        if (opts.parsed.fenced[headOrig] !== 0) {
+          throw patchErr('item contains an unindented code fence continuation; run a full checkpoint');
+        }
+        if (!opts.parsed.listOpenedOnLine[headOrig]) {
+          throw patchErr('patch would alter list item structure; run a full checkpoint');
+        }
       }
       for (let m = outUnits[u].start; m < outUnits[u].end; m++) {
         const orig = built.taggedOut[m].origIdx;
-        if (orig > 0) archivedOrig.add(orig);
+        if (orig >= 0) {
+          if (opts.parsed.fenced[orig] !== 0 && !opts.parsed.fenceClosedExplicit[opts.parsed.fenced[orig]]) {
+            throw patchErr('item contains an unindented code fence continuation; run a full checkpoint');
+          }
+          archivedOrig.add(orig);
+        }
       }
     }
   }
@@ -2012,15 +2025,49 @@ function verifyPatchedHandoff(built, expectedSecs, opts = {}) {
   }
   if (opts.parsed) {
     for (let b = 0; b < sp.blocks.length; b++) {
-      if (handoffSections(sp.blocks[b].join('\n') + '\n').unclosedFence > 0) {
+      const bText = sp.blocks[b].join('\n') + '\n';
+      const bParsed = handoffSections(bText);
+      if (bParsed.unclosedFence >= 0) {
         throw patchErr('item contains an unindented code fence continuation; run a full checkpoint');
       }
+      if (b > 0 && /```|~~~/.test(bText)) {
+        const ctxs = ['p\n'];
+        for (let pad = 2; pad <= 16; pad++) {
+          const lead = Math.min(3, pad - 2);
+          const rem = pad - lead;
+          const dLen = Math.min(9, rem - 2);
+          const pfx = rem === 2
+            ? `${' '.repeat(lead)}- `
+            : `${' '.repeat(lead)}${'1'.repeat(dLen)}.${' '.repeat(rem - dLen - 1)}`;
+          ctxs.push(`${pfx}p\n`, `${pfx}### h\n`);
+        }
+        for (let c = 0; c < ctxs.length; c++) {
+          const cp = handoffSections(ctxs[c] + bText);
+          if (cp.unclosedFence >= 0) {
+            throw patchErr('item contains an unindented code fence continuation; run a full checkpoint');
+          }
+          for (let m = 0; m < bParsed.lines.length; m++) {
+            if (
+              Boolean(cp.fenced[m + 1]) !== Boolean(bParsed.fenced[m])
+              || Boolean(cp.fenceOpenedOnLine[m + 1]) !== Boolean(bParsed.fenceOpenedOnLine[m])
+            ) {
+              throw patchErr('item contains an unindented code fence continuation; run a full checkpoint');
+            }
+          }
+        }
+      }
+    }
+    if (sp.blocks.length > 1 && handoffSections(sp.blocks.map(x => x.join('\n')).join('\n') + '\n').unclosedFence >= 0) {
+      throw patchErr('item contains an unindented code fence continuation; run a full checkpoint');
     }
     const seenKeptOwners = new Set();
     for (let j = post.bodyStart; j < post.lines.length && j < keptTagged.length; j++) {
       const orig = keptTagged[j].origIdx;
       if (orig >= 0) {
-        if (Boolean(post.fenced[j]) !== Boolean(opts.parsed.fenced[orig])) {
+        if (
+          Boolean(post.fenced[j]) !== Boolean(opts.parsed.fenced[orig])
+          || Boolean(post.fenceOpenedOnLine[j]) !== Boolean(opts.parsed.fenceOpenedOnLine[orig])
+        ) {
           throw patchErr('item contains an unindented code fence continuation; run a full checkpoint');
         }
         for (let own = opts.parsed.fencedOwners[orig]; own && !seenKeptOwners.has(own); own = own.parent) {
@@ -2222,7 +2269,6 @@ function applyAddDecision(text, { by, decision, now = new Date() } = {}) {
         lastLiveBlockIndent = bIndent;
         while (
           p + 1 < keptIdxs.length
-          && !parsed.fenced[keptIdxs[p + 1]]
           && parsed.lines[keptIdxs[p + 1]].trim() !== ''
           && leadingWsLen(parsed.lines[keptIdxs[p + 1]]) > bIndent
         ) {
