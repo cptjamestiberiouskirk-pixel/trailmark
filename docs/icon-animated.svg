@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96" role="img" aria-labelledby="icoTitle icoDesc">
+  <title id="icoTitle">Trailmark emblem</title>
+  <desc id="icoDesc">Animated Trailmark waypoint constellation emblem: six session memory nodes linked along a golden trail ring to an active glowing checkpoint node and central memory core.</desc>
+  <defs>
+    <linearGradient id="icoBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#19284C"/>
+      <stop offset="55%" stop-color="#111C38"/>
+      <stop offset="100%" stop-color="#091022"/>
+    </linearGradient>
+    <radialGradient id="goldHalo" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#FBBF24" stop-opacity="0.62"/>
+      <stop offset="55%" stop-color="#F59E0B" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#F59E0B" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="ringGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FCD34D"/>
+      <stop offset="50%" stop-color="#E59A3C"/>
+      <stop offset="100%" stop-color="#B97329"/>
+    </linearGradient>
+  </defs>
+  <style>
+    @keyframes haloPulse {
+      0%, 100% { opacity: 0.72; transform: scale(0.95); }
+      50% { opacity: 1; transform: scale(1.08); }
+    }
+    @keyframes orbitSweep {
+      0% { stroke-dashoffset: 168; opacity: 0.95; }
+      85% { stroke-dashoffset: 0; opacity: 0.95; }
+      100% { stroke-dashoffset: 0; opacity: 0.25; }
+    }
+    @keyframes wpGlow {
+      0%, 70%, 100% { opacity: 0; }
+      35% { opacity: 0.65; }
+    }
+    .top-halo { transform-origin: 48px 22px; animation: haloPulse 3.6s ease-in-out infinite; }
+    .core-halo { transform-origin: 48px 50px; animation: haloPulse 3.6s ease-in-out 1.8s infinite; }
+    .orbit-trace { stroke-dasharray: 34 140; animation: orbitSweep 5.4s ease-in-out infinite; }
+    .wp-1 { animation: wpGlow 5.4s ease-in-out 0.4s infinite; }
+    .wp-2 { animation: wpGlow 5.4s ease-in-out 1.1s infinite; }
+    .wp-3 { animation: wpGlow 5.4s ease-in-out 1.8s infinite; }
+    .wp-4 { animation: wpGlow 5.4s ease-in-out 2.5s infinite; }
+    .wp-5 { animation: wpGlow 5.4s ease-in-out 3.2s infinite; }
+    .wp-6 { animation: wpGlow 5.4s ease-in-out 3.9s infinite; }
+    @media (prefers-reduced-motion: reduce) {
+      .top-halo, .core-halo, .orbit-trace, .wp { animation: none !important; }
+      .orbit-trace, .wp { opacity: 0 !important; }
+    }
+  </style>
+
+  <!-- Rounded App Icon Tile -->
+  <rect x="2" y="2" width="92" height="92" rx="21" fill="url(#icoBg)" stroke="#2A3F6E" stroke-width="1.5"/>
+
+  <!-- Trail Ring & Animated Orbit Trace -->
+  <path d="M 57.12 23.53 A 28 28 0 1 1 48 22" fill="none" stroke="url(#ringGrad)" stroke-width="3.2" stroke-linecap="round"/>
+  <path class="orbit-trace" d="M 57.12 23.53 A 28 28 0 1 1 48 22" fill="none" stroke="#FEF08A" stroke-width="3.4" stroke-linecap="round"/>
+
+  <!-- Inner Constellation Arches -->
+  <path d="M 48 22 Q 53.4 39.85 71.21 34.34" fill="none" stroke="#5B78C7" stroke-width="2.2" stroke-linecap="round" opacity="0.82"/>
+  <path d="M 71.21 34.34 Q 59.39 48.4 74.63 58.65" fill="none" stroke="#5B78C7" stroke-width="2.2" stroke-linecap="round" opacity="0.82"/>
+  <path d="M 74.63 58.65 Q 56.41 57.84 58.49 75.96" fill="none" stroke="#5B78C7" stroke-width="2.2" stroke-linecap="round" opacity="0.82"/>
+  <path d="M 58.49 75.96 Q 48 61.5 37.51 75.96" fill="none" stroke="#5B78C7" stroke-width="2.2" stroke-linecap="round" opacity="0.82"/>
+  <path d="M 37.51 75.96 Q 39.59 57.84 21.37 58.65" fill="none" stroke="#5B78C7" stroke-width="2.2" stroke-linecap="round" opacity="0.82"/>
+  <path d="M 21.37 58.65 Q 36.61 48.4 24.79 34.34" fill="none" stroke="#5B78C7" stroke-width="2.2" stroke-linecap="round" opacity="0.82"/>
+  <path d="M 24.79 34.34 Q 42.6 39.85 48 22" fill="none" stroke="#5B78C7" stroke-width="2.2" stroke-linecap="round" opacity="0.82"/>
+
+  <!-- Central Memory Core -->
+  <circle class="core-halo" cx="48" cy="50" r="15" fill="url(#goldHalo)"/>
+  <circle cx="48" cy="50" r="6.8" fill="#FBBF24"/>
+  <circle cx="48" cy="50" r="3.6" fill="#FFFBEB"/>
+
+  <!-- Six Session Waypoint Nodes -->
+  <g>
+    <circle class="wp wp-1" cx="71.21" cy="34.34" r="9.4" fill="none" stroke="#93C5FD" stroke-width="1.3"/>
+    <circle cx="71.21" cy="34.34" r="7.2" fill="#7698F5" stroke="#4D6EC9" stroke-width="1"/>
+    <circle cx="71.21" cy="34.34" r="4.1" fill="#DCE7FF"/>
+  </g>
+  <g>
+    <circle class="wp wp-2" cx="74.63" cy="58.65" r="9.4" fill="none" stroke="#93C5FD" stroke-width="1.3"/>
+    <circle cx="74.63" cy="58.65" r="7.2" fill="#7698F5" stroke="#4D6EC9" stroke-width="1"/>
+    <circle cx="74.63" cy="58.65" r="4.1" fill="#DCE7FF"/>
+  </g>
+  <g>
+    <circle class="wp wp-3" cx="58.49" cy="75.96" r="9.4" fill="none" stroke="#93C5FD" stroke-width="1.3"/>
+    <circle cx="58.49" cy="75.96" r="7.2" fill="#7698F5" stroke="#4D6EC9" stroke-width="1"/>
+    <circle cx="58.49" cy="75.96" r="4.1" fill="#DCE7FF"/>
+  </g>
+  <g>
+    <circle class="wp wp-4" cx="37.51" cy="75.96" r="9.4" fill="none" stroke="#93C5FD" stroke-width="1.3"/>
+    <circle cx="37.51" cy="75.96" r="7.2" fill="#7698F5" stroke="#4D6EC9" stroke-width="1"/>
+    <circle cx="37.51" cy="75.96" r="4.1" fill="#DCE7FF"/>
+  </g>
+  <g>
+    <circle class="wp wp-5" cx="21.37" cy="58.65" r="9.4" fill="none" stroke="#93C5FD" stroke-width="1.3"/>
+    <circle cx="21.37" cy="58.65" r="7.2" fill="#7698F5" stroke="#4D6EC9" stroke-width="1"/>
+    <circle cx="21.37" cy="58.65" r="4.1" fill="#DCE7FF"/>
+  </g>
+  <g>
+    <circle class="wp wp-6" cx="24.79" cy="34.34" r="9.4" fill="none" stroke="#93C5FD" stroke-width="1.3"/>
+    <circle cx="24.79" cy="34.34" r="7.2" fill="#7698F5" stroke="#4D6EC9" stroke-width="1"/>
+    <circle cx="24.79" cy="34.34" r="4.1" fill="#DCE7FF"/>
+  </g>
+
+  <!-- Active Top Checkpoint Node -->
+  <circle class="top-halo" cx="48" cy="22" r="16.5" fill="url(#goldHalo)"/>
+  <circle cx="48" cy="22" r="8.2" fill="#FBBF24" stroke="#FDE68A" stroke-width="1"/>
+  <circle cx="48" cy="22" r="4.3" fill="#FFFBEB"/>
+</svg>
