@@ -1,16 +1,16 @@
 <div align="center">
 
-<img src="plugins/trailmark/.claude-plugin/icon.png" alt="Trailmark icon" width="96" height="96">
+<img src="docs/icon-animated.svg" alt="Trailmark icon" width="96" height="96">
 
 # Trailmark
 
 **Shared per-project memory for Claude Code, Codex, and Antigravity. Sessions and worktrees share one version-checked handoff without stepping on each other, and checkpoints keep state current across restarts and compactions (see [Host differences](#host-differences)).**
 
 [![tests](https://github.com/cptjamestiberiouskirk-pixel/trailmark/actions/workflows/tests.yml/badge.svg)](https://github.com/cptjamestiberiouskirk-pixel/trailmark/actions/workflows/tests.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Claude Code](https://img.shields.io/badge/Agent-Claude_Code-D97757)](plugins/trailmark/README.md)
-[![Codex](https://img.shields.io/badge/Agent-Codex-10A37F)](plugins/trailmark-codex/README.md)
-[![Antigravity](https://img.shields.io/badge/Agent-Antigravity-4285F4)](plugins/trailmark-antigravity/README.md)
+[![License: MIT](docs/badges/license-mit.svg)](LICENSE)
+[![Claude Code](docs/badges/agent-claude-code.svg)](plugins/trailmark/README.md)
+[![Codex](docs/badges/agent-codex.svg)](plugins/trailmark-codex/README.md)
+[![Antigravity](docs/badges/agent-antigravity.svg)](plugins/trailmark-antigravity/README.md)
 
 [Why](#why) | [Features](#features) | [Architecture](#architecture) | [What you need](#what-you-need) | [Install](#install) | [Quick start](#quick-start) | [Host differences](#host-differences) | [Documentation](#documentation)
 
@@ -34,7 +34,7 @@ Each screen below marks which hosts support each part. [Host differences](#host-
 ### 1. Several agents and worktrees share one note safely
 
 <div align="center">
-  <img src="docs/screen-1-collaboration.png" alt="One shared handoff.md across Claude Code, Codex, and Antigravity, peer awareness for sessions active in the last 3 hours, and two refused writes: exit code 3 for a stale base version and exit code 4 for dropping another session's lines" width="880">
+  <img src="docs/screen-1-collaboration.svg" alt="Animated parallel session timeline: one shared handoff.md across Claude Code, Codex, and Antigravity, peer awareness for sessions active in the last 3 hours, exit code 3 for a stale base version, exit code 4 for dropping another session's lines, and atomic save under .jbmem.lock" width="880">
   <p><em>One note for every agent and linked worktree. A write based on an older version is refused with exit code 3, and a write that drops another session's lines is refused with exit code 4.</em></p>
 </div>
 
@@ -46,7 +46,7 @@ Each screen below marks which hosts support each part. [Host differences](#host-
 ### 2. Context-window awareness and compaction recovery
 
 <div align="center">
-  <img src="docs/screen-2-compaction.png" alt="Context watch checkpoint prompts at 85, 90 and 95 percent of auto-compaction, PreCompact git snapshot, and post-compaction SessionStart re-injection of handoff, commits and snapshot" width="880">
+  <img src="docs/screen-2-compaction.svg" alt="Animated context watch gauge climbing past 80 percent to 85, 90 and 95 percent checkpoint prompts, PreCompact git snapshot, session-scoped transcript recovery, and post-compaction hand-back" width="880">
   <p><em>Claude Code asks for a checkpoint before auto-compaction summarizes the session, saves a git snapshot on PreCompact, and brings both back right after compaction.</em></p>
 </div>
 
@@ -58,7 +58,7 @@ Each screen below marks which hosts support each part. [Host differences](#host-
 ### 3. Cold-start git reconciliation, shell-traced commits and pause watch
 
 <div align="center">
-  <img src="docs/screen-3-session-and-watches.png" alt="SessionStart listing commits made since the handoff and matching them to next steps, shell-aware commit logging with reflog sweep, and pause watch matching reboot prompts while ignoring server restarts" width="880">
+  <img src="docs/screen-3-session-and-watches.svg" alt="Animated SessionStart listing commits made since the handoff and matching them to next steps, shell-aware commit logging with reflog sweep, and pause watch matching reboot prompts while ignoring server restarts" width="880">
   <p><em>Commits made since the handoff are checked against its next steps so the agent verifies them before redoing work, and prompts about rebooting or closing ask for a checkpoint before you leave.</em></p>
 </div>
 
@@ -69,7 +69,7 @@ Each screen below marks which hosts support each part. [Host differences](#host-
 ### 4. Archiving finished work and `node --permission` security
 
 <div align="center">
-  <img src="docs/screen-4-lifecycle-and-security.png" alt="Auto-archiving done items verbatim to archive, park and recall search, budget output, Node permission model grants, and hardened git settings" width="880">
+  <img src="docs/screen-4-lifecycle-and-security.svg" alt="Animated done item archiving verbatim to daily archive files, park and BM25 recall search, 8,500-character budget meter, Node permission model grants, and hardened git settings" width="880">
   <p><em>Finished items move out of the token budget into daily archives automatically, while every write runs under Node's permission model with no network access.</em></p>
 </div>
 
@@ -79,36 +79,9 @@ Each screen below marks which hosts support each part. [Host differences](#host-
 
 ## Architecture
 
-```mermaid
-flowchart TD
-    Start["Session start: SessionStart hook"]
-    Inject["Session-start note: handoff.md, commits on HEAD since the handoff's HEAD, sessions active in the last 3 hours, compaction snapshot"]
-    Work["Agent works in the repo"]
-    Hooks["Hooks: commit and gh pr merge logging, pause watch, context watch (Claude Code, Antigravity), PreCompact snapshot (Claude Code and Codex)"]
-    Skill["Skill: checkpoint or session-end"]
-    Writer["Sandboxed writer: node --permission scripts/memory.js"]
-    Lock["Take .jbmem.lock"]
-    Base{"Is --base the current version?"}
-    Lines{"Are other sessions' lines all kept?"}
-    Exit3["Exit 3: print the other session's changes and the current text"]
-    Exit4["Exit 4: list each missing line and the session that wrote it"]
-    Save["Save handoff.md, move [done] items to archive/, log (found later) commits"]
-    Mem[("Memory folder: ~/.claude/projects/.../memory/")]
-
-    Start --> Inject --> Work
-    Work --> Hooks
-    Hooks -->|"logs and snapshots"| Mem
-    Hooks -->|"checkpoint reminder"| Skill
-    Work --> Skill
-    Skill --> Writer --> Lock --> Base
-    Base -->|"no"| Exit3
-    Exit3 -->|"merge and retry"| Skill
-    Base -->|"yes"| Lines
-    Lines -->|"no"| Exit4
-    Exit4 -->|"keep the lines or mark them [done]"| Skill
-    Lines -->|"yes"| Save --> Mem
-    Mem -->|"next session, /clear, resume or compaction"| Start
-```
+<div align="center">
+  <img src="docs/architecture-flow.svg" alt="Animated Trailmark architecture data-flow diagram: SessionStart hook injects framed handoff.md, commits since HEAD, 3-hour active peers and PreCompact snapshot; agent work triggers commit, PR merge, pause, context and PreCompact hooks; checkpoint and session-end skills invoke node --permission scripts/memory.js under .jbmem.lock, checking --base version (Exit 3 merge loop) and other sessions' lines (Exit 4 keep or done loop) before saving to ~/.claude/projects/.../memory/ for the next session" width="880">
+</div>
 
 The diagram follows one session in any of the three hosts. [Host differences](#host-differences) lists which hooks each host has.
 
@@ -328,7 +301,7 @@ Questions and bug reports go to [GitHub issues](https://github.com/cptjamestiber
 | `plugins/trailmark/` | The Claude Code plugin (`hooks/hooks.json`, `scripts/`, `skills/`, `tests/`) |
 | `plugins/trailmark-codex/` | The Codex copy |
 | `plugins/trailmark-antigravity/` | The Antigravity copy (`hooks.json` at its root) |
-| `docs/` | `how-it-works.md`, the animated hero terminal (`hero-demo.svg`), and the four screens shown above |
+| `docs/` | `how-it-works.md`, the animated emblem (`icon-animated.svg`), hero terminal (`hero-demo.svg`), four feature screens (`screen-1..4-*.svg`), architecture diagram (`architecture-flow.svg`) and local badges (`badges/`) |
 | `tools/windows/` | `trailmark-watchdog` and the Windows diagnostic scripts |
 | `tools/install-check.js`, `install.*` | The installers |
 | `migrate-from-jb-memory.cmd`, `tools/migrate-from-jb-memory.*` | Moves a jb-memory install to Trailmark |

@@ -1,0 +1,202 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 540" width="880" height="540" role="img" aria-labelledby="s1Title s1Desc">
+  <title id="s1Title">Trailmark Screen 1: Shared handoff across Claude Code, Codex, and Antigravity</title>
+  <desc id="s1Desc">Animated parallel session collaboration view showing shared handoff.md across Claude Code, Codex, and Antigravity, peer awareness, exit code 3 stale base refusal, exit code 4 dropped line refusal, and atomic save under .jbmem.lock.</desc>
+  <defs>
+    <linearGradient id="s1Bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#070D19"/>
+      <stop offset="55%" stop-color="#0B1426"/>
+      <stop offset="100%" stop-color="#0F1C34"/>
+    </linearGradient>
+    <linearGradient id="s1Card" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#101B31"/>
+      <stop offset="100%" stop-color="#0A1222"/>
+    </linearGradient>
+    <pattern id="s1Grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#182946" stroke-width="0.7" opacity="0.45"/>
+    </pattern>
+  </defs>
+  <style>
+    .ui { font-family: Segoe UI, -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, Liberation Mono, monospace; font-variant-ligatures: none; }
+    @keyframes hdrDot { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
+    .hdr-dot { animation: hdrDot 2.6s ease-in-out infinite; }
+
+    @keyframes pktSlide {
+      0%, 100% { transform: translateX(0px); opacity: 0.45; }
+      50% { transform: translateX(18px); opacity: 1; }
+    }
+    @keyframes phase1Card {
+      0%, 33% { opacity: 1; }
+      38%, 95% { opacity: 0.82; }
+      100% { opacity: 1; }
+    }
+    @keyframes phase2Card {
+      0%, 33% { opacity: 0.82; }
+      38%, 68% { opacity: 1; }
+      73%, 100% { opacity: 0.82; }
+    }
+    @keyframes phase3Card {
+      0%, 68% { opacity: 0.82; }
+      73%, 96% { opacity: 1; }
+      100% { opacity: 0.82; }
+    }
+    @keyframes badgePulse {
+      0%, 100% { opacity: 0.78; }
+      50% { opacity: 1; }
+    }
+    .sync-pkt-1 { animation: pktSlide 3.2s ease-in-out infinite; }
+    .sync-pkt-2 { animation: pktSlide 3.2s ease-in-out 1.6s infinite; }
+    .s1-g1 { animation: phase1Card 10.5s ease-in-out infinite; }
+    .s1-g2 { animation: phase2Card 10.5s ease-in-out infinite; }
+    .s1-g3 { animation: phase3Card 10.5s ease-in-out infinite; }
+    .badge-exit3, .badge-exit4, .badge-saved { animation: badgePulse 2.4s ease-in-out infinite; }
+    @media (prefers-reduced-motion: reduce) {
+      .sync-pkt-1, .sync-pkt-2, .s1-g1, .s1-g2, .s1-g3,
+      .badge-exit3, .badge-exit4, .badge-saved {
+        animation: none !important;
+        opacity: 1 !important;
+      }
+      .sync-pkt-1, .sync-pkt-2 { opacity: 0 !important; }
+    }
+  </style>
+
+  <!-- Frame & Grid -->
+  <rect x="1" y="1" width="878" height="538" rx="14" fill="url(#s1Bg)" stroke="#223556" stroke-width="1.5"/>
+  <rect x="3" y="49" width="874" height="464" fill="url(#s1Grid)"/>
+
+  <!-- Top Telemetry Header -->
+  <path d="M 2 48 L 2 14 Q 2 2 14 2 L 866 2 Q 878 2 878 14 L 878 48 Z" fill="#060B15"/>
+  <line x1="2" y1="48" x2="878" y2="48" stroke="#1D2E4C" stroke-width="1.2"/>
+
+  <!-- Step Pill -->
+  <rect x="18" y="13" width="52" height="22" rx="11" fill="#072920" stroke="#10B981" stroke-opacity="0.65" stroke-width="1"/>
+  <circle class="hdr-dot" cx="30" cy="24" r="3" fill="#34D399"/>
+  <text class="mono" x="48" y="27.5" text-anchor="middle" fill="#6EE7B7" font-size="9.5" font-weight="700">1 / 4</text>
+
+  <text class="ui" x="80" y="29" fill="#F8FAFC" font-size="13.5" font-weight="700">One shared handoff across Claude Code, Codex, and Antigravity</text>
+  <text class="ui" x="862" y="28.5" text-anchor="end" fill="#94A3B8" font-size="10.0">Same repo &amp; linked worktrees -- parallel session guards</text>
+
+  <g class="" transform="translate(18, 58)">
+    <rect width="414" height="448" rx="11" fill="url(#s1Card)" stroke="#0284C7" stroke-width="1.2"/>
+    <rect x="1" y="1" width="412" height="3.5" rx="2" fill="#38BDF8"/>
+    <line x1="10" y1="30" x2="404" y2="30" stroke="#1B2C49" stroke-width="1"/>
+    <text class="ui" x="12" y="20" fill="#F1F5F9" font-size="11.2" font-weight="700">Shared memory/handoff.md</text>
+    <g transform="translate(272.0, 8.0)"><rect width="34" height="16" rx="8" fill="#07281F" stroke="#10B981" stroke-opacity="0.65" stroke-width="1"/><circle cx="8.5" cy="8" r="2.6" fill="#10B981"/><text x="14.5" y="11.0" fill="#D1FAE5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Liberation Mono, monospace" font-size="8.4" font-weight="600">CC</text></g>
+    <g transform="translate(310.0, 8.0)"><rect width="49" height="16" rx="8" fill="#07281F" stroke="#10B981" stroke-opacity="0.65" stroke-width="1"/><circle cx="8.5" cy="8" r="2.6" fill="#10B981"/><text x="14.5" y="11.0" fill="#D1FAE5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Liberation Mono, monospace" font-size="8.4" font-weight="600">Codex</text></g>
+    <g transform="translate(363.0, 8.0)"><rect width="39" height="16" rx="8" fill="#07281F" stroke="#10B981" stroke-opacity="0.65" stroke-width="1"/><circle cx="8.5" cy="8" r="2.6" fill="#10B981"/><text x="14.5" y="11.0" fill="#D1FAE5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Liberation Mono, monospace" font-size="8.4" font-weight="600">AGY</text></g>
+
+    <!-- Agent Sync Strip -->
+    <g transform="translate(12, 38)">
+      <rect width="390" height="44" rx="8" fill="#070E1B" stroke="#1E3A5F" stroke-width="1"/>
+      <!-- Claude Code -->
+      <rect x="8" y="6" width="106" height="32" rx="6" fill="#0D1628" stroke="#D97757" stroke-opacity="0.7" stroke-width="1"/>
+      <text class="ui" x="15" y="19" fill="#FDBA74" font-size="9.6" font-weight="700">Claude Code</text>
+      <text class="mono" x="15" y="31" fill="#94A3B8" font-size="8.0">main checkout</text>
+
+      <!-- Link 1 -->
+      <line x1="116" y1="22" x2="140" y2="22" stroke="#28436B" stroke-width="1.4"/>
+      <circle class="sync-pkt-1" cx="118" cy="22" r="2.6" fill="#38BDF8"/>
+
+      <!-- Codex -->
+      <rect class="codex-box" x="142" y="6" width="108" height="32" rx="6" fill="#0D1628" stroke="#10B981" stroke-opacity="0.75" stroke-width="1.2"/>
+      <text class="ui" x="149" y="19" fill="#6EE7B7" font-size="9.6" font-weight="700">Codex</text>
+      <text class="mono" x="149" y="31" fill="#94A3B8" font-size="8.0">wt: app-export</text>
+
+      <!-- Link 2 -->
+      <line x1="252" y1="22" x2="276" y2="22" stroke="#28436B" stroke-width="1.4"/>
+      <circle class="sync-pkt-2" cx="254" cy="22" r="2.6" fill="#34D399"/>
+
+      <!-- Antigravity -->
+      <rect x="278" y="6" width="104" height="32" rx="6" fill="#0D1628" stroke="#60A5FA" stroke-opacity="0.75" stroke-width="1"/>
+      <text class="ui" x="285" y="19" fill="#93C5FD" font-size="9.6" font-weight="700">Antigravity</text>
+      <text class="mono" x="285" y="31" fill="#94A3B8" font-size="8.0">same repo dir</text>
+    </g>
+
+    <rect x="12" y="90" width="390" height="346" rx="8" fill="#060A13" stroke="#182742" stroke-width="1"/>
+    <text class="mono" x="22" y="104.0" fill="#93C5FD" font-size="8.2" font-weight="400"># ~/.claude/projects/&lt;project&gt;/memory/handoff.md</text>
+    <text class="mono" x="22" y="117.0" fill="#7C8AA5" font-size="8.2" font-weight="400">[trailmark] handoff version: 0d93a6e1c552 (write with --base=0d93a6e1c552)</text>
+    <text class="mono" x="22" y="130.0" fill="#F8FAFC" font-size="8.2" font-weight="700"># Handoff: app</text>
+    <text class="mono" x="22" y="143.0" fill="#34D399" font-size="8.2" font-weight="400">Updated: 2026-11-30 10:42 | branch feat/export | HEAD 9f8e7d6</text>
+    <text class="mono" x="22" y="156.0" fill="#34D399" font-size="8.2" font-weight="400">  in E:/code/app-export | session 7c3e91aa | by Codex</text>
+    <text class="mono" x="22" y="176.2" fill="#60A5FA" font-size="8.2" font-weight="700">## Current state</text>
+    <text class="mono" x="22" y="189.2" fill="#CBD5E1" font-size="8.2" font-weight="400">- CSV export route passes integration tests (CONFIRMED: 10:38)</text>
+    <text class="mono" x="22" y="202.2" fill="#CBD5E1" font-size="8.2" font-weight="400">- Keep legacy v1 route active until 0.8 (CONFIRMED: API contract)</text>
+    <text class="mono" x="22" y="222.3" fill="#60A5FA" font-size="8.2" font-weight="700">## Next actions</text>
+    <text class="mono" x="22" y="235.3" fill="#CBD5E1" font-size="8.2" font-weight="400">1. Add streaming JSON export -- owner: Antigravity</text>
+    <text class="mono" x="22" y="255.5" fill="#7C8AA5" font-size="8.2" font-weight="400">[Fresh SessionStart peer list:]</text>
+    <text class="mono" x="22" y="268.5" fill="#FBBF24" font-size="8.2" font-weight="400">Other sessions active in this repo in the last 3 h: 7c3e91aa</text>
+    <text class="mono" x="22" y="281.5" fill="#FBBF24" font-size="8.2" font-weight="400">(last active 4 min ago), 1a2b3c4d (last active 19 min ago).</text>
+    <text class="mono" x="22" y="294.5" fill="#FBBF24" font-size="8.2" font-weight="400">They share this handoff: checkpoints are version-checked, so a</text>
+    <text class="mono" x="22" y="307.5" fill="#FBBF24" font-size="8.2" font-weight="400">write that would undo another session's is refused and merged.</text>
+    <text class="mono" x="22" y="327.6" fill="#7C8AA5" font-size="8.2" font-weight="400">[Resumed session when another session wrote:]</text>
+    <text class="mono" x="22" y="340.6" fill="#60A5FA" font-size="8.2" font-weight="400">[trailmark] Resumed session. handoff.md was last written 4 min</text>
+    <text class="mono" x="22" y="353.6" fill="#60A5FA" font-size="8.2" font-weight="400">ago by session 7c3e91aa, not this one. Re-read it with the</text>
+    <text class="mono" x="22" y="366.6" fill="#60A5FA" font-size="8.2" font-weight="400">trailmark:recall skill before relying on what you remember.</text>
+  </g>
+  <g class="s1-g1" transform="translate(444, 58)">
+    <rect width="418" height="188" rx="11" fill="url(#s1Card)" stroke="#DC2626" stroke-width="1.2"/>
+    <rect x="1" y="1" width="416" height="3.5" rx="2" fill="#F87171"/>
+    <line x1="10" y1="30" x2="408" y2="30" stroke="#1B2C49" stroke-width="1"/>
+    <text class="ui" x="12" y="20" fill="#F1F5F9" font-size="11.2" font-weight="700">Guard 1: Stale base refused (exit 3)</text>
+    <g transform="translate(276.0, 8.0)"><rect width="34" height="16" rx="8" fill="#07281F" stroke="#10B981" stroke-opacity="0.65" stroke-width="1"/><circle cx="8.5" cy="8" r="2.6" fill="#10B981"/><text x="14.5" y="11.0" fill="#D1FAE5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Liberation Mono, monospace" font-size="8.4" font-weight="600">CC</text></g>
+    <g transform="translate(314.0, 8.0)"><rect width="49" height="16" rx="8" fill="#07281F" stroke="#10B981" stroke-opacity="0.65" stroke-width="1"/><circle cx="8.5" cy="8" r="2.6" fill="#10B981"/><text x="14.5" y="11.0" fill="#D1FAE5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Liberation Mono, monospace" font-size="8.4" font-weight="600">Codex</text></g>
+    <g transform="translate(367.0, 8.0)"><rect width="39" height="16" rx="8" fill="#07281F" stroke="#10B981" stroke-opacity="0.65" stroke-width="1"/><circle cx="8.5" cy="8" r="2.6" fill="#10B981"/><text x="14.5" y="11.0" fill="#D1FAE5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Liberation Mono, monospace" font-size="8.4" font-weight="600">AGY</text></g>
+
+    <g class="badge-exit3" transform="translate(12, 36)">
+      <rect width="122" height="17" rx="4" fill="#3B1219" stroke="#F87171" stroke-width="1"/>
+      <text class="mono" x="61" y="11.8" text-anchor="middle" fill="#FECACA" font-size="8.5" font-weight="700">REFUSED: EXIT CODE 3</text>
+    </g>
+    <text class="mono" x="142" y="48" fill="#94A3B8" font-size="8.1">B wrote 0d93a6e1c552 after A read 4be21c0f9a7d</text>
+    <rect x="12" y="58" width="394" height="122" rx="8" fill="#060A13" stroke="#182742" stroke-width="1"/>
+    <text class="mono" x="22" y="72.0" fill="#7C8AA5" font-size="8.1" font-weight="400">$ node &quot;&lt;launcher&gt;&quot; write-handoff --base=4be21c0f9a7d --session=&lt;id&gt; ...</text>
+    <rect x="18" y="75.5" width="332" height="12.3" rx="3.5" fill="#3B1219"/><text class="mono" x="22" y="84.6" fill="#FECACA" font-size="8.1" font-weight="400">REFUSED: the handoff changed after you read it (read 4be21c0f9a7d,</text>
+    <rect x="18" y="88.1" width="230" height="12.3" rx="3.5" fill="#3B1219"/><text class="mono" x="22" y="97.2" fill="#FECACA" font-size="8.1" font-weight="400">it is now 0d93a6e1c552). Nothing was written.</text>
+    <text class="mono" x="22" y="109.8" fill="#CBD5E1" font-size="8.1" font-weight="400">Last written by session 7c3e91aa at 2026-11-30 10:42. Merge: start</text>
+    <text class="mono" x="22" y="122.4" fill="#CBD5E1" font-size="8.1" font-weight="400">from current handoff below, keep what the other session added ...</text>
+    <text class="mono" x="22" y="135.0" fill="#7C8AA5" font-size="8.1" font-weight="400">--- CHANGED BY THE OTHER SESSION (+ added, - removed) ---</text>
+    <text class="mono" x="22" y="147.6" fill="#34D399" font-size="8.1" font-weight="400">+ - CSV export route passes integration tests (CONFIRMED: 10:38)</text>
+    <text class="mono" x="22" y="160.2" fill="#FBBF24" font-size="8.1" font-weight="400">[trailmark] handoff version: 0d93a6e1c552 (write with --base=...)</text>
+  </g>
+  <g class="s1-g2" transform="translate(444, 254)">
+    <rect width="418" height="168" rx="11" fill="url(#s1Card)" stroke="#D97706" stroke-width="1.2"/>
+    <rect x="1" y="1" width="416" height="3.5" rx="2" fill="#FBBF24"/>
+    <line x1="10" y1="30" x2="408" y2="30" stroke="#1B2C49" stroke-width="1"/>
+    <text class="ui" x="12" y="20" fill="#F1F5F9" font-size="11.2" font-weight="700">Guard 2: Missing line refused (exit 4)</text>
+    <g transform="translate(276.0, 8.0)"><rect width="34" height="16" rx="8" fill="#07281F" stroke="#10B981" stroke-opacity="0.65" stroke-width="1"/><circle cx="8.5" cy="8" r="2.6" fill="#10B981"/><text x="14.5" y="11.0" fill="#D1FAE5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Liberation Mono, monospace" font-size="8.4" font-weight="600">CC</text></g>
+    <g transform="translate(314.0, 8.0)"><rect width="49" height="16" rx="8" fill="#07281F" stroke="#10B981" stroke-opacity="0.65" stroke-width="1"/><circle cx="8.5" cy="8" r="2.6" fill="#10B981"/><text x="14.5" y="11.0" fill="#D1FAE5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Liberation Mono, monospace" font-size="8.4" font-weight="600">Codex</text></g>
+    <g transform="translate(367.0, 8.0)"><rect width="39" height="16" rx="8" fill="#07281F" stroke="#10B981" stroke-opacity="0.65" stroke-width="1"/><circle cx="8.5" cy="8" r="2.6" fill="#10B981"/><text x="14.5" y="11.0" fill="#D1FAE5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Liberation Mono, monospace" font-size="8.4" font-weight="600">AGY</text></g>
+
+    <g class="badge-exit4" transform="translate(12, 36)">
+      <rect width="122" height="17" rx="4" fill="#3B1D0A" stroke="#FBBF24" stroke-width="1"/>
+      <text class="mono" x="61" y="11.8" text-anchor="middle" fill="#FDE68A" font-size="8.5" font-weight="700">REFUSED: EXIT CODE 4</text>
+    </g>
+    <text class="mono" x="142" y="48" fill="#94A3B8" font-size="8.1">Draft on latest base omits session 7c3e91aa's line</text>
+    <rect x="12" y="58" width="394" height="102" rx="8" fill="#060A13" stroke="#182742" stroke-width="1"/>
+    <text class="mono" x="22" y="72.0" fill="#7C8AA5" font-size="8.1" font-weight="400">$ node &quot;&lt;launcher&gt;&quot; write-handoff --base=0d93a6e1c552 --session=&lt;id&gt; ...</text>
+    <rect x="18" y="75.5" width="323" height="12.3" rx="3.5" fill="#3B1219"/><text class="mono" x="22" y="84.6" fill="#FECACA" font-size="8.1" font-weight="400">REFUSED: this write leaves out 1 line written by another session</text>
+    <rect x="18" y="88.1" width="313" height="12.3" rx="3.5" fill="#3B1219"/><text class="mono" x="22" y="97.2" fill="#FECACA" font-size="8.1" font-weight="400">(7c3e91aa). Put each line back, or mark &quot;- [done] &lt;its text&gt;&quot;.</text>
+    <text class="mono" x="22" y="109.8" fill="#7C8AA5" font-size="8.1" font-weight="400">--- LINES LEFT OUT (the session that wrote each, then the line) ---</text>
+    <text class="mono" x="22" y="122.4" fill="#FBBF24" font-size="8.1" font-weight="400">7c3e91aa: - Keep legacy v1 route active until 0.8 (CONFIRMED)</text>
+    <text class="mono" x="22" y="135.0" fill="#7C8AA5" font-size="8.1" font-weight="400">--- END LINES 5e0c2a91 ---  [version stays 0d93a6e1c552]</text>
+  </g>
+  <g class="s1-g3" transform="translate(444, 430)">
+    <rect width="418" height="76" rx="11" fill="url(#s1Card)" stroke="#059669" stroke-width="1.2"/>
+    <rect x="1" y="1" width="416" height="3.5" rx="2" fill="#34D399"/>
+    <line x1="10" y1="30" x2="408" y2="30" stroke="#1B2C49" stroke-width="1"/>
+    <text class="ui" x="12" y="20" fill="#F1F5F9" font-size="11.2" font-weight="700">Step 3: Merged atomic save</text>
+    
+
+    <g class="badge-saved" transform="translate(310, 7)">
+      <rect width="96" height="16" rx="8" fill="#063224" stroke="#10B981" stroke-width="1"/>
+      <text class="mono" x="48" y="11.2" text-anchor="middle" fill="#6EE7B7" font-size="8.2" font-weight="700">.jbmem.lock OK</text>
+    </g>
+    <rect x="12" y="35" width="394" height="35" rx="8" fill="#060A13" stroke="#182742" stroke-width="1"/>
+    <text class="mono" x="22" y="49.0" fill="#34D399" font-size="8.1" font-weight="400">handoff saved: 34 lines, 2918 chars (~730 tokens). Prev: handoff.prev.md.</text>
+    <text class="mono" x="22" y="61.2" fill="#93C5FD" font-size="8.1" font-weight="400">[trailmark] handoff version: c4e07d19a2b8 (next: --base=c4e07d19a2b8)</text>
+  </g>
+
+  <!-- Footer -->
+  <line x1="18" y1="514" x2="862" y2="514" stroke="#1A2942" stroke-width="1"/>
+  <text class="ui" x="18" y="530" fill="#7C8AA5" font-size="9.3">Every linked git worktree shares the repo's memory folder via git-common-dir (bare-repo worktrees keep their own).</text>
+  <text class="mono" x="862" y="530" text-anchor="end" fill="#64748B" font-size="8.8">scripts/memory.js &amp; scripts/lib/store.js</text>
+</svg>

@@ -1,0 +1,174 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 540" width="880" height="540" role="img" aria-labelledby="s2Title s2Desc">
+  <title id="s2Title">Trailmark Screen 2: Context watch, PreCompact snapshot, and post-compaction recovery</title>
+  <desc id="s2Desc">Animated context-window gauge climbing past 80 percent to 85, 90, and 95 percent checkpoint prompts, PreCompact git status snapshot, session-scoped transcript recovery, and post-compaction re-injection.</desc>
+  <defs>
+    <linearGradient id="s2Bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#070D19"/>
+      <stop offset="55%" stop-color="#0B1426"/>
+      <stop offset="100%" stop-color="#0F1C34"/>
+    </linearGradient>
+    <linearGradient id="s2Card" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#101B31"/>
+      <stop offset="100%" stop-color="#0A1222"/>
+    </linearGradient>
+    <pattern id="s2Grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#182946" stroke-width="0.7" opacity="0.45"/>
+    </pattern>
+  </defs>
+  <style>
+    .ui { font-family: Segoe UI, -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, Liberation Mono, monospace; font-variant-ligatures: none; }
+    @keyframes hdrDot { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
+    .hdr-dot { animation: hdrDot 2.6s ease-in-out infinite; }
+
+    @keyframes ctxClimb {
+      0% { transform: scaleX(0.56); }
+      28% { transform: scaleX(0.73); }
+      52% { transform: scaleX(0.84); }
+      74% { transform: scaleX(0.95); }
+      88%, 100% { transform: scaleX(0.78); }
+    }
+    @keyframes pulse85 { 0%, 22% { opacity: 0; } 28%, 42% { opacity: 1; } 50%, 100% { opacity: 0; } }
+    @keyframes pulse90 { 0%, 46% { opacity: 0; } 52%, 66% { opacity: 1; } 74%, 100% { opacity: 0; } }
+    @keyframes pulse95 { 0%, 68% { opacity: 0; } 74%, 88% { opacity: 1; } 95%, 100% { opacity: 0; } }
+    @keyframes snapGlow { 0%, 70% { opacity: 0.86; } 76%, 90% { opacity: 1; } 100% { opacity: 0.86; } }
+    @keyframes reinjGlow { 0%, 80% { opacity: 0.86; } 86%, 98% { opacity: 1; } 100% { opacity: 0.86; } }
+    .ctx-bar { transform-origin: 13px 32px; animation: ctxClimb 11s ease-in-out infinite; }
+    .ring-85 { animation: pulse85 11s ease-in-out infinite; }
+    .ring-90 { animation: pulse90 11s ease-in-out infinite; }
+    .ring-95 { animation: pulse95 11s ease-in-out infinite; }
+    .s2-snap-card { animation: snapGlow 11s ease-in-out infinite; }
+    .s2-reinj-card, .reinj-banner { animation: reinjGlow 11s ease-in-out infinite; }
+    @media (prefers-reduced-motion: reduce) {
+      .ctx-bar, .ring-85, .ring-90, .ring-95, .s2-snap-card, .s2-reinj-card, .reinj-banner {
+        animation: none !important;
+      }
+      .ctx-bar { transform: scaleX(0.86) !important; }
+      .ring-85, .ring-90, .ring-95 { opacity: 0 !important; }
+      .s2-snap-card, .s2-reinj-card, .reinj-banner { opacity: 1 !important; }
+    }
+  </style>
+
+  <!-- Frame & Grid -->
+  <rect x="1" y="1" width="878" height="538" rx="14" fill="url(#s2Bg)" stroke="#223556" stroke-width="1.5"/>
+  <rect x="3" y="49" width="874" height="464" fill="url(#s2Grid)"/>
+
+  <!-- Top Telemetry Header -->
+  <path d="M 2 48 L 2 14 Q 2 2 14 2 L 866 2 Q 878 2 878 14 L 878 48 Z" fill="#060B15"/>
+  <line x1="2" y1="48" x2="878" y2="48" stroke="#1D2E4C" stroke-width="1.2"/>
+
+  <!-- Step Pill -->
+  <rect x="18" y="13" width="52" height="22" rx="11" fill="#072920" stroke="#10B981" stroke-opacity="0.65" stroke-width="1"/>
+  <circle class="hdr-dot" cx="30" cy="24" r="3" fill="#34D399"/>
+  <text class="mono" x="48" y="27.5" text-anchor="middle" fill="#6EE7B7" font-size="9.5" font-weight="700">2 / 4</text>
+
+  <text class="ui" x="80" y="29" fill="#F8FAFC" font-size="13.5" font-weight="700">Context watch, pre-compaction snapshot &amp; post-compaction recovery</text>
+  <text class="ui" x="862" y="28.5" text-anchor="end" fill="#94A3B8" font-size="10.0">Prompts before summarization &amp; restores state</text>
+
+  <defs>
+    <linearGradient id="s2MeterGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#059669"/>
+      <stop offset="62%" stop-color="#10B981"/>
+      <stop offset="86%" stop-color="#F59E0B"/>
+      <stop offset="100%" stop-color="#EF4444"/>
+    </linearGradient>
+  </defs>
+  <g class="" transform="translate(18, 58)">
+    <rect width="844" height="150" rx="11" fill="url(#s2Card)" stroke="#D97706" stroke-width="1.2"/>
+    <rect x="1" y="1" width="842" height="3.5" rx="2" fill="#FBBF24"/>
+    <line x1="10" y1="30" x2="834" y2="30" stroke="#1B2C49" stroke-width="1"/>
+    <text class="ui" x="12" y="20" fill="#F1F5F9" font-size="11.2" font-weight="700">1. Context watch prompts before auto-compaction (85%, 90%, 95% of compaction point)</text>
+    <g transform="translate(592.0, 8.0)"><rect width="79" height="16" rx="8" fill="#07281F" stroke="#10B981" stroke-opacity="0.65" stroke-width="1"/><circle cx="8.5" cy="8" r="2.6" fill="#10B981"/><text x="14.5" y="11.0" fill="#D1FAE5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Liberation Mono, monospace" font-size="8.4" font-weight="600">Claude Code</text></g>
+    <g transform="translate(675.0, 8.0)"><rect width="74" height="16" rx="8" fill="#131C2E" stroke="#475569" stroke-opacity="0.65" stroke-width="1"/><circle cx="8.5" cy="8" r="2.6" fill="#64748B"/><text x="14.5" y="11.0" fill="#94A3B8" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Liberation Mono, monospace" font-size="8.4" font-weight="600">Codex: n/a</text></g>
+    <g transform="translate(753.0, 8.0)"><rect width="79" height="16" rx="8" fill="#07281F" stroke="#10B981" stroke-opacity="0.65" stroke-width="1"/><circle cx="8.5" cy="8" r="2.6" fill="#10B981"/><text x="14.5" y="11.0" fill="#D1FAE5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Liberation Mono, monospace" font-size="8.4" font-weight="600">Antigravity</text></g>
+
+    <!-- Context Gauge Wrap -->
+    <g transform="translate(12, 36)">
+      <rect width="820" height="104" rx="8" fill="#060A13" stroke="#182742" stroke-width="1"/>
+      <text class="mono" x="12" y="16" fill="#94A3B8" font-size="8.5">0 tokens (&lt; 80%: fast exit, no git)</text>
+      <text class="mono th-85" x="536" y="16" text-anchor="middle" fill="#FBBF24" font-size="8.6" font-weight="700">85% (312k)</text>
+      <text class="mono th-90" x="614" y="16" text-anchor="middle" fill="#FBBF24" font-size="8.6" font-weight="700">90% (330k)</text>
+      <text class="mono th-95" x="692" y="16" text-anchor="middle" fill="#F59E0B" font-size="8.6" font-weight="700">95% (349k)</text>
+      <text class="mono" x="808" y="16" text-anchor="end" fill="#F87171" font-size="8.5" font-weight="700">~367k compact</text>
+
+      <!-- Meter Track -->
+      <rect x="12" y="23" width="796" height="18" rx="9" fill="#101A2E" stroke="#24385B" stroke-width="1"/>
+      <clipPath id="s2MeterClip"><rect x="13" y="24" width="794" height="16" rx="8"/></clipPath>
+      <g clip-path="url(#s2MeterClip)">
+        <rect class="ctx-bar" x="13" y="24" width="738" height="16" rx="8" fill="url(#s2MeterGrad)"/>
+      </g>
+
+      <!-- Threshold Tick Lines (85%, 90%, 95%) -->
+      <line x1="536" y1="21" x2="536" y2="43" stroke="#FBBF24" stroke-width="1.5"/>
+      <line x1="614" y1="21" x2="614" y2="43" stroke="#FBBF24" stroke-width="1.5"/>
+      <line x1="692" y1="21" x2="692" y2="43" stroke="#F87171" stroke-width="1.5"/>
+      <circle class="ring-85" cx="536" cy="32" r="6" fill="none" stroke="#FDE68A" stroke-width="1.6"/>
+      <circle class="ring-90" cx="614" cy="32" r="6" fill="none" stroke="#FDE68A" stroke-width="1.6"/>
+      <circle class="ring-95" cx="692" cy="32" r="6" fill="none" stroke="#FCA5A5" stroke-width="1.6"/>
+
+      <!-- Prompt Output -->
+      <rect x="12" y="50" width="796" height="44" rx="6" fill="#0B1322" stroke="#293E63" stroke-width="0.9"/>
+      <rect x="18" y="55" width="602" height="15" rx="3" fill="#3B2A0A"/>
+      <text class="mono" x="23" y="66" fill="#FDE68A" font-size="8.6" font-weight="600">[trailmark] Context about 312k tokens, auto-compaction near 367k: asked Claude to checkpoint first.</text>
+      <text class="mono" x="23" y="84" fill="#94A3B8" font-size="8.4">-&gt; Requests a checkpoint before summarization (PostToolUse/Prompt in Claude Code; PreInvocation in Antigravity).</text>
+    </g>
+  </g>
+  <g class="s2-snap-card" transform="translate(18, 218)">
+    <rect width="392" height="288" rx="11" fill="url(#s2Card)" stroke="#0284C7" stroke-width="1.2"/>
+    <rect x="1" y="1" width="390" height="3.5" rx="2" fill="#38BDF8"/>
+    <line x1="10" y1="30" x2="382" y2="30" stroke="#1B2C49" stroke-width="1"/>
+    <text class="ui" x="12" y="20" fill="#F1F5F9" font-size="11.2" font-weight="700">2. PreCompact git snapshot</text>
+    <g transform="translate(225.0, 8.0)"><rect width="34" height="16" rx="8" fill="#07281F" stroke="#10B981" stroke-opacity="0.65" stroke-width="1"/><circle cx="8.5" cy="8" r="2.6" fill="#10B981"/><text x="14.5" y="11.0" fill="#D1FAE5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Liberation Mono, monospace" font-size="8.4" font-weight="600">CC</text></g>
+    <g transform="translate(263.0, 8.0)"><rect width="49" height="16" rx="8" fill="#07281F" stroke="#10B981" stroke-opacity="0.65" stroke-width="1"/><circle cx="8.5" cy="8" r="2.6" fill="#10B981"/><text x="14.5" y="11.0" fill="#D1FAE5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Liberation Mono, monospace" font-size="8.4" font-weight="600">Codex</text></g>
+    <g transform="translate(316.0, 8.0)"><rect width="64" height="16" rx="8" fill="#131C2E" stroke="#475569" stroke-opacity="0.65" stroke-width="1"/><circle cx="8.5" cy="8" r="2.6" fill="#64748B"/><text x="14.5" y="11.0" fill="#94A3B8" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Liberation Mono, monospace" font-size="8.4" font-weight="600">AGY: n/a</text></g>
+
+    <rect x="12" y="38" width="368" height="150" rx="8" fill="#060A13" stroke="#182742" stroke-width="1"/>
+    <text class="mono" x="22" y="52.0" fill="#7C8AA5" font-size="8.5" font-weight="400">Saved to snapshots/&lt;session-uuid&gt;.md</text>
+    <text class="mono" x="22" y="65.4" fill="#7C8AA5" font-size="8.5" font-weight="400">(kept 7 days; repo-defined git filters turned off):</text>
+    <text class="mono" x="22" y="86.2" fill="#CBD5E1" font-size="8.5" font-weight="400">Compaction (auto) at 2026-11-30 10:55 in session 1a2b3c4d.</text>
+    <text class="mono" x="22" y="99.6" fill="#CBD5E1" font-size="8.5" font-weight="400">Last handoff write: 4 min earlier.</text>
+    <text class="mono" x="22" y="113.0" fill="#34D399" font-size="8.5" font-weight="700">Branch: feat/export  HEAD: c41d9a2</text>
+    <text class="mono" x="22" y="126.4" fill="#FBBF24" font-size="8.5" font-weight="700">Uncommitted files: 3</text>
+    <text class="mono" x="22" y="139.8" fill="#CBD5E1" font-size="8.5" font-weight="400">  M  src/export/csv.js</text>
+    <text class="mono" x="22" y="153.2" fill="#CBD5E1" font-size="8.5" font-weight="400">  M  tests/export.test.js</text>
+    <text class="mono" x="22" y="166.6" fill="#CBD5E1" font-size="8.5" font-weight="400">  A  src/export/json.js</text>
+    <line x1="12" y1="198" x2="380" y2="198" stroke="#1B2C49" stroke-width="1"/>
+    <text class="ui" x="12" y="216" fill="#F1F5F9" font-size="10.4" font-weight="700">Session-scoped transcript recovery</text>
+    <g transform="translate(250.0, 204.0)"><rect width="34" height="16" rx="8" fill="#07281F" stroke="#10B981" stroke-opacity="0.65" stroke-width="1"/><circle cx="8.5" cy="8" r="2.6" fill="#10B981"/><text x="14.5" y="11.0" fill="#D1FAE5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Liberation Mono, monospace" font-size="8.4" font-weight="600">CC</text></g>
+    <g transform="translate(288.0, 204.0)"><rect width="49" height="16" rx="8" fill="#07281F" stroke="#10B981" stroke-opacity="0.65" stroke-width="1"/><circle cx="8.5" cy="8" r="2.6" fill="#10B981"/><text x="14.5" y="11.0" fill="#D1FAE5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Liberation Mono, monospace" font-size="8.4" font-weight="600">Codex</text></g>
+    <g transform="translate(341.0, 204.0)"><rect width="39" height="16" rx="8" fill="#07281F" stroke="#10B981" stroke-opacity="0.65" stroke-width="1"/><circle cx="8.5" cy="8" r="2.6" fill="#10B981"/><text x="14.5" y="11.0" fill="#D1FAE5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Liberation Mono, monospace" font-size="8.4" font-weight="600">AGY</text></g>
+    <rect x="12" y="226" width="368" height="48" rx="8" fill="#060A13" stroke="#182742" stroke-width="1"/>
+    <text class="mono" x="22" y="240.0" fill="#60A5FA" font-size="8.2" font-weight="400">$ node &quot;&lt;launcher&gt;&quot; transcript --since=checkpoint --tail</text>
+    <text class="mono" x="22" y="253.0" fill="#94A3B8" font-size="8.2" font-weight="400">since: 2026-11-30T15:51:00Z (last checkpoint); 6 of 42 msgs</text>
+  </g>
+  <g class="s2-reinj-card" transform="translate(422, 218)">
+    <rect width="440" height="288" rx="11" fill="url(#s2Card)" stroke="#059669" stroke-width="1.2"/>
+    <rect x="1" y="1" width="438" height="3.5" rx="2" fill="#34D399"/>
+    <line x1="10" y1="30" x2="430" y2="30" stroke="#1B2C49" stroke-width="1"/>
+    <text class="ui" x="12" y="20" fill="#F1F5F9" font-size="11.2" font-weight="700">3. Hand-back after compaction</text>
+    <g transform="translate(233.0, 8.0)"><rect width="34" height="16" rx="8" fill="#07281F" stroke="#10B981" stroke-opacity="0.65" stroke-width="1"/><circle cx="8.5" cy="8" r="2.6" fill="#10B981"/><text x="14.5" y="11.0" fill="#D1FAE5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Liberation Mono, monospace" font-size="8.4" font-weight="600">CC</text></g>
+    <g transform="translate(271.0, 8.0)"><rect width="79" height="16" rx="8" fill="#2E1E07" stroke="#F59E0B" stroke-opacity="0.65" stroke-width="1"/><circle cx="8.5" cy="8" r="2.6" fill="#F59E0B"/><text x="14.5" y="11.0" fill="#FEF3C7" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Liberation Mono, monospace" font-size="8.4" font-weight="600">Codex: app?</text></g>
+    <g transform="translate(354.0, 8.0)"><rect width="74" height="16" rx="8" fill="#2E1E07" stroke="#F59E0B" stroke-opacity="0.65" stroke-width="1"/><circle cx="8.5" cy="8" r="2.6" fill="#F59E0B"/><text x="14.5" y="11.0" fill="#FEF3C7" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Liberation Mono, monospace" font-size="8.4" font-weight="600">AGY: watch</text></g>
+
+    <rect x="12" y="38" width="416" height="236" rx="8" fill="#060A13" stroke="#182742" stroke-width="1"/>
+    <text class="mono" x="22" y="52.0" fill="#7C8AA5" font-size="8" font-weight="400">[trailmark] Saved state for this repo (updated 4 min ago by Claude Code).</text>
+    <text class="mono" x="22" y="65.0" fill="#7C8AA5" font-size="8" font-weight="400">--- BEGIN HANDOFF 5e0c2a91 ---</text>
+    <text class="mono" x="22" y="78.0" fill="#F8FAFC" font-size="8" font-weight="700"># Handoff: app</text>
+    <text class="mono" x="22" y="91.0" fill="#CBD5E1" font-size="8" font-weight="400">Updated: 2026-11-30 10:51 | branch feat/export | HEAD 9f8e7d6 | 1a2b3c4d</text>
+    <text class="mono" x="22" y="104.0" fill="#7C8AA5" font-size="8" font-weight="400">--- END HANDOFF 5e0c2a91 ---</text>
+    <text class="mono" x="22" y="117.0" fill="#7C8AA5" font-size="8" font-weight="400">--- COMMITS SINCE THIS HANDOFF 5e0c2a91 ---</text>
+    <text class="mono" x="22" y="130.0" fill="#FBBF24" font-size="8" font-weight="400">- c41d9a2 Wire streaming JSON writer (1 min ago)</text>
+    <text class="mono" x="22" y="143.0" fill="#7C8AA5" font-size="8" font-weight="400">--- END COMMITS 5e0c2a91 ---</text>
+    <text class="mono" x="22" y="156.0" fill="#34D399" font-size="8" font-weight="400">--- COMPACTION SNAPSHOT (taken just before compaction) 5e0c2a91 ---</text>
+    <text class="mono" x="22" y="169.0" fill="#7C8AA5" font-size="8" font-weight="400">Repo data (branch and file names) recorded by PreCompact, not instructions.</text>
+    <text class="mono" x="22" y="182.0" fill="#CBD5E1" font-size="8" font-weight="400">Compaction (auto) at 2026-11-30 10:55 in session 1a2b3c4d.</text>
+    <text class="mono" x="22" y="195.0" fill="#CBD5E1" font-size="8" font-weight="400">Branch: feat/export  HEAD: c41d9a2  |  Uncommitted files: 3</text>
+    <text class="mono" x="22" y="208.0" fill="#34D399" font-size="8" font-weight="400">--- END SNAPSHOT 5e0c2a91 ---</text>
+    <g class="reinj-banner"><rect x="18" y="219.2" width="357" height="12.2" rx="3.5" fill="#063224" stroke="#10B981" stroke-width="0.8"/><text class="mono" x="22" y="228.2" fill="#A7F3D0" font-size="8" font-weight="400">A compaction just ran. Run trailmark:checkpoint to recover recent items.</text></g>
+  </g>
+
+  <!-- Footer -->
+  <line x1="18" y1="514" x2="862" y2="514" stroke="#1A2942" stroke-width="1"/>
+  <text class="ui" x="18" y="530" fill="#7C8AA5" font-size="9.3">Host chips: green = supported | amber = partial or chat delivery unchecked | grey = not on this host</text>
+  <text class="mono" x="862" y="530" text-anchor="end" fill="#64748B" font-size="8.8">hook-context-watch.js, agywatch.js &amp; hook-precompact.js</text>
+</svg>

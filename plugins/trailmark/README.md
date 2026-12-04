@@ -2,7 +2,7 @@
 
 Trailmark gives Claude Code a memory for each project. A short handoff note says where the work stands, what to do next, which decisions were made and which questions are still open. Claude updates it at milestones, and every new session starts from it, so you don't have to explain the project again after a `/clear`, a restart or a compaction. The Codex and Antigravity copies of Trailmark read and write the same note, so you can switch agents in one repo.
 
-![A new session's view: the handoff from the last session, then the commits made since it was written, with the next step one of them may already cover](docs/session-start.png)
+![A new session's view: the handoff from the last session, then the commits made since it was written, with the next step one of them may already cover](docs/session-start.svg)
 
 That's what a fresh session receives: the handoff, then the commits made since it was written, with the next step one of them may already cover. The [project page](https://github.com/cptjamestiberiouskirk-pixel/trailmark#features) shows four more screens: parallel sessions across agents, compaction recovery, commit tracking and the security model.
 
