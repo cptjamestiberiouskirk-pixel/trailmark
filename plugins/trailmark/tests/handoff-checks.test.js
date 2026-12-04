@@ -12839,39 +12839,43 @@ test('handoffSections and mark-done: CommonMark 4+-space fences and closes insid
   assert.strictEqual(S.handoffSections(topLevel4Space).unclosedFence, -1);
   assert.deepStrictEqual(S.handoffSections(topLevel4Space).sections.map(s => s.key), ['state', 'decisions']);
 
-  // Thematic breaks (`- - -` at top level or `  - - -` closing `1. Item:`), empty-first-line items followed by a blank line (`1.\n\n`), 5+ spaces after marker (`1.     \`\`\`markdown`), and a column-0 fence close ending a list item all keep subsequent 4-space code at top level; while `1.    \`\`\`markdown` (4 spaces after marker) and `1.\t\`\`\`markdown` open a list-item fence on the marker line.
+  // Thematic breaks (`- - -` at top level or `  - - -` closing `1. Item:`), empty-first-line items followed by a blank line (`1.\n\n`), 5+ spaces after marker (`1.     \`\`\`markdown`), and plain text at `col < item.col` after a closed fence all keep subsequent 4-space code at top level; while `1.    \`\`\`markdown` (`col = 6`) and `1.\t\`\`\`markdown` (`col = 4`) open a list-item fence on the marker line.
   for (const nonFenceDoc of [
     '# H\n\n## Current state\n- - -\n    ```markdown\n## Decisions\n- [proposed] real\n',
     '# H\n\n## Current state\n1. Outer:\n  - - -\n    ```markdown\n## Decisions\n- [proposed] real\n',
     '# H\n\n## Current state\n1.\n\n    ```markdown\n## Decisions\n- [proposed] real\n',
     '# H\n\n## Current state\n1.     ```markdown\n## Decisions\n- [proposed] real\n',
-    '# H\n\n## Current state\n1. Outer:\n   ```bash\n   echo hi\n```\n    ```markdown\n## Decisions\n- [proposed] real\n',
+    '# H\n\n## Current state\n1. Outer:\n   ```bash\n   echo hi\n   ```\n  plain\n\n    ```markdown\n## Decisions\n- [proposed] real\n',
   ]) {
     const p = S.handoffSections(nonFenceDoc);
     assert.strictEqual(p.unclosedFence, -1, nonFenceDoc);
     assert.deepStrictEqual(p.sections.map(s => s.key), ['state', 'decisions'], nonFenceDoc);
   }
+  assert.ok(S.handoffSections('# H\n\n## Current state\n1. Outer:\n   ```bash\n   echo hi\n```\n').unclosedFence >= 0);
   for (const sameLineFenceDoc of [
-    '# H\n\n## Next actions\n1.    ```markdown\n   ## Decisions\n   ```\n',
-    '# H\n\n## Next actions\n1.\t```markdown\n   ## Decisions\n   ```\n',
+    '# H\n\n## Next actions\n1.    ```markdown\n      ## Decisions\n      ```\n',
+    '# H\n\n## Next actions\n1.\t```markdown\n    ## Decisions\n    ```\n',
     '# H\n\n## Next actions\n1.\n    ```markdown\n   ## Decisions\n    ```\n',
   ]) {
     const p = S.handoffSections(sameLineFenceDoc);
     assert.strictEqual(p.unclosedFence, -1, sameLineFenceDoc);
     assert.deepStrictEqual(p.sections.map(s => s.key), ['next'], sameLineFenceDoc);
   }
+  assert.ok(S.handoffSections('# H\n\n## Next actions\n1.    ```markdown\n   ## Decisions\n   ```\n').unclosedFence >= 0);
+  assert.ok(S.handoffSections('# H\n\n## Next actions\n1.\t```markdown\n   ## Decisions\n   ```\n').unclosedFence >= 0);
 
-  // Top-level fence opened at <= 3 spaces is NOT closed by a 4-space closing line (CommonMark Example 112).
+  // Top-level fence opened at <= 3 spaces is NOT closed by a 4-space closing line (CommonMark Example 112), and `1. Item:` (`col = 3`) followed by `  \`\`\`bash` (`col = 2 < 3`) closes the item and opens a top-level fence NOT closed by `    \`\`\`` (CommonMark Example 134).
   assert.strictEqual(S.handoffSections('# H\n\n## Next actions\n```bash\n    ```\nstill open\n').unclosedFence, 3);
+  assert.ok(S.handoffSections('# H\n\n## Next actions\n1. Run numbered script:\n  ```bash\n  echo ok\n    ```\n').unclosedFence >= 0);
 
-  // (c) Fence opened at <= 3 spaces and closed at 4+ spaces inside a bullet or numbered list item closes cleanly and archives as one block.
+  // (c) Fence opened at `col..col+3` and closed at `4+` spaces (`<= col + 3`) inside a bullet or numbered list item closes cleanly and archives as one block.
   for (const [itemHead, openSp, closeSp] of [
     ['- Run bullet script:', 2, 4],
     ['- Run bullet script:', 2, 5],
-    ['1. Run numbered script:', 2, 4],
+    ['1. Run numbered script:', 3, 5],
     ['1. Run numbered script:', 3, 6],
   ]) {
-    const doc = `# H\n\n## Next actions\n${itemHead}\n${' '.repeat(openSp)}\`\`\`bash\n  echo ok\n${' '.repeat(closeSp)}\`\`\`\n`;
+    const doc = `# H\n\n## Next actions\n${itemHead}\n${' '.repeat(openSp)}\`\`\`bash\n${' '.repeat(openSp)}echo ok\n${' '.repeat(closeSp)}\`\`\`\n`;
     assert.strictEqual(S.handoffSections(doc).unclosedFence, -1, `${itemHead} ${openSp}->${closeSp}`);
     const marked = S.applyMarkDone(doc, { item: 1 });
     const sp = S.splitDone(marked);
@@ -13000,7 +13004,8 @@ test('handoffSections, mark-done, and add-decision: CommonMark tab stops, same-l
   assert.strictEqual(S.handoffSections('# H\n\n## Next actions\n```bash\n\t```\nstill open\n').unclosedFence, 3);
   assert.throws(() => S.cleanEvidenceLine('ok\r## Bootstrap'), (e) => e && e.code === 'JBMEM_PATCH' && /bare carriage return/.test(e.message));
 
-  // 3: Same-line code fence on a list marker (`- ```bash`) refuses `--item=1` instead of shifting ordinals and archiving `--item=2` (`- Second bullet`).
+  // 3: Same-line code fence on a list marker (`- ```bash`) refuses `--item=1` instead of shifting ordinals and archiving `--item=2` (`- Second bullet`), while a col-0 line inside that fence implicitly closes it in CommonMark so a following `  ``` ` opens an unclosed fence.
+  assert.ok(S.handoffSections('# H\n\n## Next actions\n- ```bash\n  - fake bullet inside fence\n\n- unindented bullet inside fence\n  ```\n').unclosedFence >= 0);
   const sameLineBullet = [
     '# H',
     '',
@@ -13008,7 +13013,7 @@ test('handoffSections, mark-done, and add-decision: CommonMark tab stops, same-l
     '- ```bash',
     '  - fake bullet inside fence',
     '',
-    '- unindented bullet inside fence',
+    '  - indented bullet2 inside fence',
     '  ```',
     '- Second bullet',
   ].join('\n') + '\n';
@@ -13018,7 +13023,7 @@ test('handoffSections, mark-done, and add-decision: CommonMark tab stops, same-l
   );
   const markedSecond = S.splitDone(S.applyMarkDone(sameLineBullet, { item: 2 }));
   assert.deepStrictEqual(markedSecond.blocks, [['- [done] Second bullet']]);
-  assert.ok(markedSecond.keep.includes('- ```bash\n  - fake bullet inside fence\n\n- unindented bullet inside fence\n  ```'), markedSecond.keep);
+  assert.ok(markedSecond.keep.includes('- ```bash\n  - fake bullet inside fence\n\n  - indented bullet2 inside fence\n  ```'), markedSecond.keep);
 
   // 4 & 5: Subheadings (`###`..`######`), blockquotes (`>`), and sibling list items at `col < item.col` close the outer list item cleanly.
   for (const interrupter of ['  ### Subheading', '  ###### Level 6', '  > Blockquote']) {
@@ -13079,4 +13084,313 @@ test('handoffSections, mark-done, and add-decision: CommonMark tab stops, same-l
   assert.strictEqual(spTabDone.blocks.length, 2);
   assert.ok(spTabDone.keep.includes('  2. second two-space live'), spTabDone.keep);
   assert.doesNotMatch(spTabDone.keep, /\n\n\n/, JSON.stringify(spTabDone.keep));
+});
+
+test('patch commands and handoffSections: marker-prefixed fence refusal, CommonMark Phase 1 containers/leaves, postconditions, and [done] spacing normalizer (P0-4)', () => {
+  const ch = (...n) => String.fromCharCode(...n);
+  const gv = ch(0x1fef);
+
+  // 1. Security F1 & Regression F3: fences after blockquote/list prefixes (single, chained, tab, ESC, ZWSP, U+1FEF NFC) are refused across set-next, mark-done --evidence, and add-decision.
+  const markerFences = [
+    '1. ```markdown',
+    '- ```bash',
+    '* ~~~',
+    '+ ```',
+    '1a. ```js',
+    '2) ~~~text',
+    '1. - ```markdown',
+    '> ```bash',
+    '>```bash',
+    '   > - 3. ~~~sh',
+    `1. ${gv}${gv}${gv}markdown`,
+    `- ${ch(0x200b)}\`\`\`bash`,
+    `> ${ch(0x1b)}~~~`,
+    '-\t```bash',
+  ];
+  for (const mf of markerFences) {
+    assert.throws(
+      () => S.cleanNextLines(`${mf}\n`),
+      (e) => e && e.code === 'JBMEM_PATCH' && /does not accept code fences or --- rules/.test(e.message),
+      `cleanNextLines: ${mf}`
+    );
+    assert.throws(
+      () => S.cleanEvidenceLine(mf),
+      (e) => e && e.code === 'JBMEM_PATCH' && /cannot be a heading, code fence or Updated: line/.test(e.message),
+      `cleanEvidenceLine: ${mf}`
+    );
+    assert.throws(
+      () => S.cleanDecisionText(mf),
+      (e) => e && e.code === 'JBMEM_PATCH' && /cannot be a heading, code fence or Updated: line/.test(e.message),
+      `cleanDecisionText: ${mf}`
+    );
+  }
+  // Inline code spans (1, 2, or 3 backticks closed on the same line) remain accepted.
+  const inlineNext = S.cleanNextLines('1. ```inline``` is a code span, not a fence\n- ``two ` ticks`` and `one` work\n');
+  assert.strictEqual(inlineNext.length, 2);
+
+  // CLI check: set-next and mark-done --evidence refuse marker fences without writing to handoff.md or archive/.
+  const s = sandbox();
+  delete s.env.CLAUDE_SESSION_ID; delete s.env.CODEX_THREAD_ID;
+  q69Ok(q69Put(s, '# Handoff: demo\n\n## Next actions\n1. Open task\n\n## Decisions\n- [proposed] keep safe\n\n## Open questions and risks\n- open risk\n', SA));
+  const v0 = q69Ver(s);
+  const ho0 = q69Handoff(s);
+  for (const [args, stdin] of [
+    [['set-next', `--base=${v0}`, `--session=${SA}`], '1. ```markdown\n'],
+    [['set-next', `--base=${v0}`, `--session=${SA}`], `1. ${gv}${gv}${gv}markdown\n`],
+    [['mark-done', `--base=${v0}`, '--item=1', '--evidence', `--session=${SA}`], '- ```bash\n'],
+    [['add-decision', `--base=${v0}`, '--by=proposed', `--session=${SA}`], '> ~~~\n'],
+  ]) {
+    const bad = s.jbm(args, stdin);
+    assert.strictEqual(bad.status, 1, `${args[0]}: ${bad.stdout}${bad.stderr}`);
+    assert.strictEqual(q69Handoff(s), ho0);
+  }
+  assert.strictEqual(q69Archive(s), '');
+
+  // 2. Regression N1: spaced thematic breaks (`- - -`, `* * *`, `  - - -  `) are never counted as bullet items by mark-done.
+  assert.throws(
+    () => S.applyMarkDone('# H\n\n## Current state\n- - -\n  * * *\n', { section: 'state', item: 1 }),
+    (e) => e && e.code === 'JBMEM_PATCH' && /has no list items/.test(e.message)
+  );
+  const hrAndBullets = '# H\n\n## Current state\n- - -\n- Real first bullet\n\n  * * *\n- Real second bullet\n';
+  assert.deepStrictEqual(S.splitDone(S.applyMarkDone(hrAndBullets, { section: 'state', item: 1 })).blocks, [['- [done] Real first bullet']]);
+  assert.deepStrictEqual(S.splitDone(S.applyMarkDone(hrAndBullets, { section: 'state', item: 2 })).blocks, [['- [done] Real second bullet']]);
+
+  // 3. Security F2.1 & Regression F1: implicit fence closure when enclosing list item or blockquote fails to match (`col < item.col` or missing `>`).
+  const implicitCloseDoc = [
+    '# H',
+    '',
+    '## Next actions',
+    '1. Run script:',
+    '   ```markdown',
+    '2. Second item',
+    '',
+    '## Decisions',
+    '- [proposed] preserve decisions',
+    '',
+    '## Open questions and risks',
+    '- Check:',
+    '  ```bash',
+    '  echo ok',
+    '  ```',
+  ].join('\n') + '\n';
+  const pImplicit = S.handoffSections(implicitCloseDoc);
+  assert.strictEqual(pImplicit.unclosedFence, -1);
+  assert.deepStrictEqual(pImplicit.sections.map(sec => sec.key), ['next', 'decisions', 'risks']);
+  const afterImplicitSetNext = S.applySetNext(implicitCloseDoc, { nextText: '1. Clean replacement\n' });
+  assert.ok(afterImplicitSetNext.includes('## Decisions\n- [proposed] preserve decisions'), afterImplicitSetNext);
+  assert.ok(afterImplicitSetNext.includes('## Open questions and risks\n- Check:'), afterImplicitSetNext);
+  assert.deepStrictEqual(S.splitDone(S.applyMarkDone(implicitCloseDoc, { item: 2 })).blocks, [['2. [done] Second item']]);
+  assert.throws(
+    () => S.applyMarkDone(implicitCloseDoc, { item: 1 }),
+    (e) => e && e.code === 'JBMEM_PATCH' && /unindented code fence continuation/.test(e.message)
+  );
+
+  // Blockquote fences: missing `>` implicitly closes fence; `>` + `<= 3` relative spaces/tab closes fence; `>` + `5` spaces (`rel = 4`) stays open.
+  const bqImplicit = S.handoffSections('# H\n\n## Current state\n> ```markdown\n## Decisions\n- [proposed] real\n');
+  assert.strictEqual(bqImplicit.unclosedFence, -1);
+  assert.deepStrictEqual(bqImplicit.sections.map(sec => sec.key), ['state', 'decisions']);
+  const bqClosed = S.handoffSections('# H\n\n## Current state\n> ```markdown\n> ## Decisions\n>    ```\n');
+  assert.strictEqual(bqClosed.unclosedFence, -1);
+  assert.deepStrictEqual(bqClosed.sections.map(sec => sec.key), ['state']);
+  const bqTabClosed = S.handoffSections('# H\n\n## Current state\n>\t```markdown\n> ## Decisions\n>\t```\n');
+  assert.strictEqual(bqTabClosed.unclosedFence, -1);
+  assert.deepStrictEqual(bqTabClosed.sections.map(sec => sec.key), ['state']);
+  assert.ok(S.handoffSections('# H\n\n## Current state\n> ```markdown\n>     ```\n').unclosedFence >= 0);
+  assert.ok(S.handoffSections('# H\n\n## Current state\n```markdown\n``` trailing-word\n').unclosedFence >= 0);
+
+  // Partial tab consumption across list-item content column (`\t` = 4 cols + 3 spaces = 7 cols -> `rel = 4` indented code with `fenced === 0`, whereas `1` space + `\t` + 2 spaces = 6 cols -> `rel = 3` fence).
+  const tabPlus3AfterBlank = S.handoffSections('# H\n\n## Next actions\n1. Item:\n\n\t   ```markdown\n   ## Decisions\n');
+  assert.strictEqual(tabPlus3AfterBlank.unclosedFence, -1);
+  assert.strictEqual(tabPlus3AfterBlank.fenced[5], 0);
+  assert.deepStrictEqual(tabPlus3AfterBlank.sections.map(sec => sec.key), ['next', 'decisions']);
+  assert.strictEqual(S.handoffSections('# H\n\n##Current\n- - -\n    ```markdown\n').unclosedFence, -1);
+  assert.strictEqual(S.handoffSections('# H\n\n## Current state\n1.     ```markdown\n').unclosedFence, -1);
+  assert.strictEqual(S.handoffSections('# H\n\n## Current state\n1.\n\n    ```markdown\n').unclosedFence, -1);
+  assert.strictEqual(S.handoffSections('# H\n\n## Next actions\n+ Plus item:\n     ```markdown\n').unclosedFence, 4);
+  assert.strictEqual(S.handoffSections('# H\n\n## Next actions\n1. ```inline``` not a fence\n').unclosedFence, -1);
+  const spTabPlus2Fence = S.handoffSections('# H\n\n## Next actions\n1. Item:\n\n \t  ```markdown\n   ## Decisions\n \t  ```\n');
+  assert.strictEqual(spTabPlus2Fence.unclosedFence, -1);
+  assert.deepStrictEqual(spTabPlus2Fence.sections.map(sec => sec.key), ['next']);
+
+  // 4. Security F2.2 & Regression F1.2: lazy paragraph continuation inside list items and blockquotes keeps openBlocks intact!
+  for (const lazyLine of ['unindented lazy continuation', '  two-space lazy continuation', '       seven-space lazy continuation']) {
+    const lazyListDoc = [
+      '# H',
+      '',
+      '## Next actions',
+      '1. First line of item paragraph',
+      lazyLine,
+      '    ```markdown',
+      '   ## Decisions',
+      '    ```',
+    ].join('\n') + '\n';
+    const pl = S.handoffSections(lazyListDoc);
+    assert.strictEqual(pl.unclosedFence, -1, lazyLine);
+    assert.deepStrictEqual(pl.sections.map(sec => sec.key), ['next'], lazyLine);
+  }
+  const lazyBqDoc = '# H\n\n## Next actions\n> Quote start\nlazy quote line\n>    ```markdown\n> ## Decisions\n>    ```\n';
+  assert.strictEqual(S.handoffSections(lazyBqDoc).unclosedFence, -1);
+  assert.deepStrictEqual(S.handoffSections(lazyBqDoc).sections.map(sec => sec.key), ['next']);
+
+  // 5. Regression F1.1a/1b: all 7 non-paragraph leaf shapes inside `1. Outer` (`col = 3`) are NOT lazy-continued by a `col = 2` line.
+  for (const nonParaBody of [
+    ['1. Outer', ''],
+    ['1. Outer:', '   ```bash', '   echo ok', '   ```'],
+    ['1. Outer:', '   ### Subheading'],
+    ['1. Outer:', '   ---'],
+    ['1. Outer', '   ==='],
+    ['1. Outer:', '', '       indented code line'],
+    ['1.'],
+  ]) {
+    const docPlain = ['# H', '', '## Current state', ...nonParaBody, '  plain at col 2', '', '    ```markdown', '   ## Decisions', '- [proposed] real'].join('\n') + '\n';
+    const pp = S.handoffSections(docPlain);
+    assert.strictEqual(pp.unclosedFence, -1, docPlain);
+    assert.deepStrictEqual(pp.sections.map(sec => sec.key), ['state', 'decisions'], docPlain);
+
+    const docEx134 = ['# H', '', '## Current state', ...nonParaBody, '  ```bash', '  echo top', '    ```'].join('\n') + '\n';
+    assert.ok(S.handoffSections(docEx134).unclosedFence >= 0, docEx134);
+  }
+
+  // 6. Security F2.3 & Regression F1.3: chained same-line markers (`1. -`, `> -`, `- - ``` `, `1. -` empty inner followed by blank line).
+  assert.strictEqual(S.handoffSections('# H\n\n## Next actions\n1. - Nested item:\n       ```markdown\n       still open\n').unclosedFence, 4);
+  assert.throws(
+    () => S.applyMarkDone('# H\n\n## Next actions\n1. - Nested item:\n       ```bash\n       echo a\n\n       echo b\n       ```\n2. Sibling\n', { item: 1 }),
+    (e) => e && e.code === 'JBMEM_PATCH' && /unindented code fence continuation/.test(e.message)
+  );
+  const chainedNestedFence = '# H\n\n## Next actions\n1. - Nested item:\n       ```markdown\n      ## Decisions\n       ```\n';
+  assert.strictEqual(S.handoffSections(chainedNestedFence).unclosedFence, -1);
+  assert.deepStrictEqual(S.handoffSections(chainedNestedFence).sections.map(sec => sec.key), ['next']);
+
+  assert.strictEqual(S.handoffSections('# H\n\n## Next actions\n> - Nested in quote:\n>     ```markdown\n>     still open\n').unclosedFence, 4);
+  // Without `>` on the next line, `> - Nested in quote:` closes and 6-space `      ```markdown` is top-level indented code (`unclosedFence === -1`).
+  assert.strictEqual(S.handoffSections('# H\n\n## Next actions\n> - Nested in quote:\n      ```markdown\n      not a fence\n').unclosedFence, -1);
+  const bqListFence = '# H\n\n## Next actions\n> - Nested in quote:\n>     ```markdown\n>    ## Decisions\n>     ```\n';
+  assert.strictEqual(S.handoffSections(bqListFence).unclosedFence, -1);
+  assert.deepStrictEqual(S.handoffSections(bqListFence).sections.map(sec => sec.key), ['next']);
+
+  const chainedEmptyInner = '# H\n\n## Next actions\n1. -\n\n    ```markdown\n   ## Decisions\n    ```\n';
+  assert.strictEqual(S.handoffSections(chainedEmptyInner).unclosedFence, -1);
+  assert.deepStrictEqual(S.handoffSections(chainedEmptyInner).sections.map(sec => sec.key), ['next']);
+
+  const chainedSameLineFence = '# H\n\n## Next actions\n- - ```markdown\n    ## Decisions\n    ```\n- Second bullet\n';
+  assert.strictEqual(S.handoffSections(chainedSameLineFence).unclosedFence, -1);
+  assert.deepStrictEqual(S.handoffSections(chainedSameLineFence).sections.map(sec => sec.key), ['next']);
+  assert.throws(
+    () => S.applyMarkDone(chainedSameLineFence, { item: 1 }),
+    (e) => e && e.code === 'JBMEM_PATCH' && /item starts a code fence on its marker line/.test(e.message)
+  );
+  assert.deepStrictEqual(S.splitDone(S.applyMarkDone(chainedSameLineFence, { item: 2 })).blocks, [['- [done] Second bullet']]);
+
+  // 7. Security F2.5 & Regression F1.4: CommonMark paragraph-interruption rules (`num === 1` and non-empty required to interrupt a paragraph, while sibling items at unmatched list level allow `2.`).
+  assert.strictEqual(S.handoffSections('# H\n\n## Next actions\n1. Outer paragraph\n   2. Not a nested list\n\n       ```markdown\n').unclosedFence, -1);
+  assert.strictEqual(S.handoffSections('# H\n\n## Next actions\n1. Outer paragraph\n   -\n\n       ```markdown\n').unclosedFence, -1);
+  const nonInterruptNum2 = '# H\n\n## Next actions\n1. Outer paragraph\n   2. Not a nested list\n\n       ```markdown\n   ## Decisions\n- [proposed] real\n';
+  assert.strictEqual(S.handoffSections(nonInterruptNum2).unclosedFence, -1);
+  assert.deepStrictEqual(S.handoffSections(nonInterruptNum2).sections.map(sec => sec.key), ['next', 'decisions']);
+
+  const nonInterruptEmpty = '# H\n\n## Next actions\n1. Outer paragraph\n   -\n\n       ```markdown\n   ## Decisions\n- [proposed] real\n';
+  assert.strictEqual(S.handoffSections(nonInterruptEmpty).unclosedFence, -1);
+  assert.deepStrictEqual(S.handoffSections(nonInterruptEmpty).sections.map(sec => sec.key), ['next', 'decisions']);
+
+  const interruptNum1 = '# H\n\n## Next actions\n1. Outer paragraph\n   1. Real nested list:\n       ```markdown\n      ## Decisions\n       ```\n';
+  assert.strictEqual(S.handoffSections(interruptNum1).unclosedFence, -1);
+  assert.deepStrictEqual(S.handoffSections(interruptNum1).sections.map(sec => sec.key), ['next']);
+
+  // Sibling `  2. Second:` at indent 2 (< 3) closes `1. First` (`col = 3`) and starts an item at `col = 5` (so `7` spaces opens a fence, whereas `9` spaces is indented code).
+  assert.strictEqual(S.handoffSections('# H\n\n## Next actions\n1. First\n  2. Second:\n       ```markdown\n').unclosedFence, 5);
+  const siblingAt1 = '# H\n\n## Next actions\n1. First\n 2. Second\n\n        ```markdown\n   ## Decisions\n- [proposed] real\n';
+  assert.deepStrictEqual(S.handoffSections(siblingAt1).sections.map(sec => sec.key), ['next', 'decisions']);
+
+  // 8. Regression F2.1 & F2.2: nested target items under `+` or empty `1.` (and 2-space top-level fence under `1.`) refuse split/loose fences and keep same-line marker fences in item ordinals.
+  assert.throws(
+    () => S.applyMarkDone('# H\n\n## Next actions\n1. First item:\n  ```bash\n  echo a\n\n  echo b\n  ```\n2. Second item\n', { item: 1 }),
+    (e) => e && e.code === 'JBMEM_PATCH' && /unindented code fence continuation/.test(e.message)
+  );
+  const nestedSplitFence = [
+    '# H',
+    '',
+    '## Next actions',
+    '+ Outer umbrella:',
+    '  1. Target item:',
+    '     ```bash',
+    '     echo part 1',
+    '',
+    '     echo part 2',
+    '     ```',
+    '  2. Sibling item',
+  ].join('\n') + '\n';
+  assert.throws(
+    () => S.applyMarkDone(nestedSplitFence, { item: 1 }),
+    (e) => e && e.code === 'JBMEM_PATCH' && /unindented code fence continuation/.test(e.message)
+  );
+
+  const nestedLooseFence = [
+    '# H',
+    '',
+    '## Next actions',
+    '+ Outer umbrella:',
+    '  1. Target item:',
+    '',
+    '      ```bash',
+    '      echo loose',
+    '      ```',
+    '  2. Sibling item',
+  ].join('\n') + '\n';
+  assert.throws(
+    () => S.applyMarkDone(nestedLooseFence, { item: 1 }),
+    (e) => e && e.code === 'JBMEM_PATCH' && /unindented code fence continuation/.test(e.message)
+  );
+
+  for (const outerPrefix of ['+ Outer umbrella:', '1.']) {
+    const nestedSameLine = [
+      '# H',
+      '',
+      '## Next actions',
+      outerPrefix,
+      '  - ```bash',
+      '    - fake bullet inside fence',
+      '    ```',
+      '  - Second real bullet',
+    ].join('\n') + '\n';
+    assert.throws(
+      () => S.applyMarkDone(nestedSameLine, { item: 1 }),
+      (e) => e && e.code === 'JBMEM_PATCH' && /item starts a code fence on its marker line/.test(e.message),
+      outerPrefix
+    );
+    const spSecond = S.splitDone(S.applyMarkDone(nestedSameLine, { item: 2 }));
+    assert.deepStrictEqual(spSecond.blocks, [['  - [done] Second real bullet']], outerPrefix);
+  }
+
+  // 9. Regression F4 (3a--3h) & Security N1: zero `\n\n\n` and zero trailing `\n\n$` across all loose-list, multi-[done], emptied-section, and missing-section creation shapes!
+  const spacingCases = [
+    // 3a: mark-done (hasOtherContent) loose item at EOF
+    () => S.applyMarkDone('# H\n\n## Next actions\n1. First\n\n2. Second\n', { item: 2 }),
+    // 3b: mark-done (hasOtherContent) loose item between two live items
+    () => S.applyMarkDone('# H\n\n## Next actions\n1. First\n\n2. Second\n\n3. Third\n', { item: 2 }),
+    // 3c: mark-done (hasOtherContent) loose first item after blank line under heading
+    () => S.applyMarkDone('# H\n\n## Next actions\n\n1. First\n\n2. Second\n', { item: 1 }),
+    // 3d: mark-done (hasOtherContent) loose last item before next section (with and without preceding [done])
+    () => S.applyMarkDone('# H\n\n## Next actions\n1. First\n\n2. Second\n\n## Decisions\n- [proposed] x\n', { item: 2 }),
+    () => S.applyMarkDone('# H\n\n## Next actions\n- live\n\n- [done] d0\n  1. target\n## Decisions\n- [proposed] x\n', { item: 1 }),
+    // 3e: mark-done (!hasOtherContent) before ends with `\n\n- [done] d0` AND after starts with indented `  ## Decisions`
+    () => S.applyMarkDone('# H\n\n## Current state\n- live\n\n- [done] d0\n\n## Next actions\n  1. sole target\n\n  ## Decisions\n- [proposed] x\n', { item: 1, evidence: 'ok' }),
+    // 3f: mark-done (!hasOtherContent) at EOF when before ends with `\n\n- [done] d0` and targetIndent = 2
+    () => S.applyMarkDone('# H\n\n## Current state\n- live\n\n- [done] d0\n\n## Next actions\n  1. sole target\n', { item: 1 }),
+    // 3g: add-decision (matching === 1) with multiple blank-separated trailing [done] blocks before next section
+    () => S.applyAddDecision('# H\n\n## Decisions\n  - [user 2026-12-01] live at 2\n\n- [done] d0a\n\n  - [done] d2\n\n- [done] d0b\n## Open questions and risks\n- risk\n', { by: 'proposed', decision: 'fresh' }),
+    // 3h: add-decision (matching === 1) at EOF after `\n\n- [done]`
+    () => S.applyAddDecision('# H\n\n## Decisions\n\n- [done] closed only\n', { by: 'proposed', decision: 'fresh at eof' }),
+    // Security N1 (a & b): add-decision and set-next creating missing section after `\n\n- [done]`, both before a later section and at EOF
+    () => S.applyAddDecision('# H\n\n## Current state\n- live\n\n- [done] earlier\n\n## Open questions and risks\n- risk\n', { by: 'user', decision: 'created mid' }),
+    () => S.applyAddDecision('# H\n\n## Current state\n- live\n\n- [done] earlier\n', { by: 'user', decision: 'created eof' }),
+    () => S.applySetNext('# H\n\n## Current state\n- live\n\n- [done] earlier\n\n## Decisions\n- [proposed] x\n', { nextText: '1. fresh step\n' }),
+    () => S.applySetNext('# H\n\n## Current state\n- live\n\n- [done] earlier\n', { nextText: '1. fresh step eof\n' }),
+  ];
+  for (let idx = 0; idx < spacingCases.length; idx++) {
+    const out = spacingCases[idx]();
+    const sp = S.splitDone(out);
+    assert.doesNotMatch(sp.keep, /\n\n\n/, `case ${idx} triple newline:\n${JSON.stringify(sp.keep)}`);
+    assert.doesNotMatch(sp.keep, /\n\n$/, `case ${idx} trailing blank line at EOF:\n${JSON.stringify(sp.keep)}`);
+    if (idx >= 9) assert.ok(sp.keep.includes('- live\n\n## '), `case ${idx} missing blank line before created section:\n${sp.keep}`);
+  }
 });
