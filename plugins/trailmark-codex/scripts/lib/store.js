@@ -1333,10 +1333,11 @@ function parseListMarkerAt(l, pos, col, hrMin = thematicBreakMinPos(l)) {
 // Phase 1 container/leaf state (fenced, fenceOpenedOnLine, listOpenedOnLine,
 // itemRoot, lineOwners, fencedOwners, fenceClosedExplicit, unclosedFence), and
 // 0..3-column ATX #/## sections, in linear time over input size.
-function handoffSections(text) {
-  const norm = stripBom(String(text == null ? '' : text)).replace(/\r\n/g, '\n');
+function handoffSections(text, initState = null) {
+  const rawStr = String(text == null ? '' : text);
+  const norm = (initState ? rawStr : stripBom(rawStr)).replace(/\r\n/g, '\n');
   const lines = (norm.endsWith('\n') ? norm.slice(0, -1) : norm).split('\n');
-  const fmClose = lines[0] === '---' ? lines.indexOf('---', 1) : -1;
+  const fmClose = !initState && lines[0] === '---' ? lines.indexOf('---', 1) : -1;
   const bodyStart = fmClose > 0 ? fmClose + 1 : 0;
   const fenced = new Int32Array(lines.length);
   const fenceOpenedOnLine = new Uint8Array(lines.length);
@@ -1348,7 +1349,24 @@ function handoffSections(text) {
   const sections = [];
   const openBlocks = [];
   const bqStack = [];
-  let leaf = 'none';
+  let leaf = initState && initState.leaf === 'para' ? 'para' : 'none';
+  if (initState && Array.isArray(initState.openBlocks)) {
+    for (let k = 0; k < initState.openBlocks.length; k++) {
+      const b = initState.openBlocks[k];
+      if (b.type === 'bq') {
+        bqStack.push(openBlocks.length);
+        openBlocks.push({ type: 'bq', owner: null });
+      } else {
+        openBlocks.push({
+          type: 'list',
+          padding: b.padding,
+          startLine: -1,
+          emptyJustOpened: Boolean(b.emptyJustOpened),
+          owner: null,
+        });
+      }
+    }
+  }
   let fence = null;
   let openSec = null;
 
@@ -1623,6 +1641,10 @@ function handoffSections(text) {
     fenceClosedExplicit,
     sections,
     unclosedFence: fence ? fence.startLine : -1,
+    exitState: {
+      openBlocks: openBlocks.map(b => (b.type === 'bq' ? { type: 'bq' } : { type: 'list', padding: b.padding, emptyJustOpened: Boolean(b.emptyJustOpened) })),
+      leaf: leaf === 'para' ? 'para' : 'none',
+    },
   };
 }
 
@@ -1925,18 +1947,48 @@ function applyBoundaryEdit(lines, bodyStart, cutStart, cutEnd, insertedKeep, new
   return finish([...taggedLeft, ...preSep, ...taggedInserted, ...taggedDones, ...taggedRight]);
 }
 
+function exactFmOf(p) {
+  return p.bodyStart > 0 ? p.lines.slice(0, p.bodyStart).join('\n') + '\n' : '';
+}
+
+function assertPatchableHandoff(rawText, parsed) {
+  const rawStr = String(rawText == null ? '' : rawText);
+  const lfRaw = rawStr.replace(/\r\n/g, '\n');
+  if (lfRaw.includes('\r')) {
+    throw patchErr('handoff contains a bare carriage return; run a full checkpoint');
+  }
+  const noBom = stripBom(lfRaw);
+  if (/^\[trailmark\] handoff version: /m.test(noBom)) {
+    throw patchErr('handoff contains a copied version header; run a full checkpoint');
+  }
+  const exactFm = exactFmOf(parsed);
+  const lfNl = lfRaw.endsWith('\n') ? lfRaw : lfRaw + '\n';
+  const noBomNl = noBom.endsWith('\n') ? noBom : noBom + '\n';
+  if (
+    noBom.charCodeAt(0) === 0xfeff
+    || splitFrontmatter(lfNl).raw !== exactFm
+    || splitFrontmatter(noBomNl).raw !== exactFm
+  ) {
+    throw patchErr('patch would alter handoff frontmatter boundary; run a full checkpoint');
+  }
+}
+
 function verifyPatchedHandoff(built, expectedSecs, opts = {}) {
-  const sp = splitDone(built.text);
+  const lfBuilt = stripBom(built.text).replace(/\r\n/g, '\n');
+  if (lfBuilt.includes('\r')) {
+    throw patchErr('handoff contains a bare carriage return; run a full checkpoint');
+  }
+  if (/^\[trailmark\] handoff version: /m.test(lfBuilt)) {
+    throw patchErr('handoff contains a copied version header; run a full checkpoint');
+  }
+  const sp = splitDone(lfBuilt);
   const post = handoffSections(sp.keep);
   if (post.unclosedFence >= 0) {
     throw patchErr('patch would leave an unclosed code fence in handoff; run a full checkpoint');
   }
-  if (
-    opts.parsed && (
-      post.bodyStart !== opts.parsed.bodyStart
-      || splitFrontmatter(sp.keep + '\n').raw !== splitFrontmatter(opts.parsed.lines.join('\n') + '\n').raw
-    )
-  ) {
+  const keepNl = sp.keep.endsWith('\n') ? sp.keep : sp.keep + '\n';
+  const postFm = exactFmOf(post);
+  if (splitFrontmatter(keepNl).raw !== postFm || (opts.parsed && postFm !== exactFmOf(opts.parsed))) {
     throw patchErr('patch would alter handoff frontmatter boundary; run a full checkpoint');
   }
   if (post.sections.length !== expectedSecs.length) {
@@ -1947,10 +1999,32 @@ function verifyPatchedHandoff(built, expectedSecs, opts = {}) {
       throw patchErr('patch would alter handoff section boundaries; run a full checkpoint');
     }
   }
+  const keepLines = sp.keep.split('\n');
+  const stampedSim = stampUpdated(sp.keep, null, new Date(0), '');
+  const stampedLines = stampedSim.split('\n');
+  const diskSim = ensureFrontmatter(stampedSim, 'repo');
+  const diskText = diskSim.endsWith('\n') ? diskSim : diskSim + '\n';
+  const diskParsed = handoffSections(diskText);
+  if (stampedLines.length > keepLines.length) {
+    let splicedAt = post.bodyStart;
+    while (splicedAt < keepLines.length && stampedLines[splicedAt] === keepLines[splicedAt]) splicedAt++;
+    const fmAdd = post.bodyStart === 0 ? diskParsed.bodyStart : 0;
+    if (diskParsed.fenced[fmAdd + splicedAt] !== 0) {
+      throw patchErr('item contains an unindented code fence continuation; run a full checkpoint');
+    }
+    for (let k = post.bodyStart; k < post.lines.length; k++) {
+      const diskIdx = fmAdd + (k < splicedAt ? k : k + 1);
+      if (Boolean(diskParsed.listOpenedOnLine[diskIdx]) !== Boolean(post.listOpenedOnLine[k])) {
+        throw patchErr('patch would alter list item structure; run a full checkpoint');
+      }
+    }
+  }
   const plainOut = built.taggedOut.map(x => x.line);
   const outUnits = partitionDoneUnits(plainOut, 0);
   const keptTagged = [];
   const archivedOrig = new Set();
+  const initArchiveState = { openBlocks: [], leaf: 'none' };
+  const doneUnitsParsed = [];
   for (let u = 0; u < outUnits.length; u++) {
     if (!outUnits[u].done) {
       keptTagged.push(built.taggedOut[outUnits[u].start]);
@@ -1964,15 +2038,28 @@ function verifyPatchedHandoff(built, expectedSecs, opts = {}) {
           throw patchErr('patch would alter list item structure; run a full checkpoint');
         }
       }
+      const uText = plainOut.slice(outUnits[u].start, outUnits[u].end).join('\n') + '\n';
+      const uParsed = handoffSections(uText, initArchiveState);
+      if (uParsed.unclosedFence >= 0) {
+        throw patchErr('item contains an unindented code fence continuation; run a full checkpoint');
+      }
       for (let m = outUnits[u].start; m < outUnits[u].end; m++) {
+        const relM = m - outUnits[u].start;
         const orig = built.taggedOut[m].origIdx;
         if (orig >= 0) {
-          if (opts.parsed.fenced[orig] !== 0 && !opts.parsed.fenceClosedExplicit[opts.parsed.fenced[orig]]) {
+          if (
+            Boolean(uParsed.fenced[relM]) !== Boolean(opts.parsed.fenced[orig])
+            || Boolean(uParsed.fenceOpenedOnLine[relM]) !== Boolean(opts.parsed.fenceOpenedOnLine[orig])
+            || (opts.parsed.fenced[orig] !== 0 && !opts.parsed.fenceClosedExplicit[opts.parsed.fenced[orig]])
+          ) {
             throw patchErr('item contains an unindented code fence continuation; run a full checkpoint');
           }
           archivedOrig.add(orig);
+        } else if (uParsed.fenced[relM] !== 0) {
+          throw patchErr('item contains an unindented code fence continuation; run a full checkpoint');
         }
       }
+      doneUnitsParsed.push({ text: uText, parsed: uParsed });
     }
   }
   if (opts.mustKeepLine !== undefined) {
@@ -1998,82 +2085,31 @@ function verifyPatchedHandoff(built, expectedSecs, opts = {}) {
     }
   }
   if (opts.parsed) {
-    const makeFirstMarker = (p) => {
-      const lead = Math.min(3, p - 2);
-      const rem = p - lead;
-      const dLen = Math.min(9, rem - 2);
-      return rem === 2
-        ? `${' '.repeat(lead)}- `
-        : `${' '.repeat(lead)}${'1'.repeat(dLen)}.${' '.repeat(rem - dLen - 1)}`;
-    };
-    const appendRestMarkers = (base, rem0) => {
-      let out = base;
-      let rem = rem0;
-      while (rem > 14) {
-        out += '11111.    ';
-        rem -= 10;
+    const stateKeyOf = (st) => st.openBlocks.map(x => (x.type === 'bq' ? '>' : String(x.padding))).join(',') + (st.leaf === 'para' ? ':p' : ':n');
+    const reachable = new Map();
+    for (let b = 0; b < doneUnitsParsed.length; b++) {
+      const { text: bText, parsed: bParsed } = doneUnitsParsed[b];
+      const nextEntries = [[stateKeyOf(bParsed.exitState), bParsed.exitState]];
+      for (const st of reachable.values()) {
+        const cp = handoffSections(bText, st);
+        if (cp.unclosedFence >= 0) {
+          throw patchErr('item contains an unindented code fence continuation; run a full checkpoint');
+        }
+        for (let m = 0; m < bParsed.lines.length; m++) {
+          if (
+            Boolean(cp.fenced[m]) !== Boolean(bParsed.fenced[m])
+            || Boolean(cp.fenceOpenedOnLine[m]) !== Boolean(bParsed.fenceOpenedOnLine[m])
+          ) {
+            throw patchErr('item contains an unindented code fence continuation; run a full checkpoint');
+          }
+        }
+        nextEntries.push([stateKeyOf(cp.exitState), cp.exitState]);
       }
-      const dLen = Math.min(9, rem - 2);
-      return out + (rem === 2 ? '- ' : `${'1'.repeat(dLen)}.${' '.repeat(rem - dLen - 1)}`);
-    };
-    const makeMaxChunkPfx = (total) => (
-      total <= 17 ? makeFirstMarker(total) : appendRestMarkers('   11111111.    ', total - 16)
-    );
-    let maxPredCol = 0;
-    for (let b = 0; b < sp.blocks.length; b++) {
-      const bLines = sp.blocks[b];
-      const bText = bLines.join('\n') + '\n';
-      const bParsed = handoffSections(bText);
-      if (bParsed.unclosedFence >= 0) {
+      for (let e = 0; e < nextEntries.length; e++) {
+        reachable.set(nextEntries[e][0], nextEntries[e][1]);
+      }
+      if (reachable.size > 64) {
         throw patchErr('item contains an unindented code fence continuation; run a full checkpoint');
-      }
-      if (b > 0 && /```|~~~/.test(bText)) {
-        const pads = new Set();
-        for (let pad = 2; pad <= 17; pad++) pads.add(pad);
-        if (maxPredCol >= 18) {
-          for (let m = 0; m < bLines.length; m++) {
-            const nCol = scanNextNonWs(bLines[m], { pos: 0, col: 0, tabRem: 0 }).nCol;
-            const hi = Math.min(maxPredCol, nCol);
-            for (let pad = Math.max(18, nCol - 3); pad <= hi; pad++) pads.add(pad);
-          }
-          if (pads.size > 80) {
-            throw patchErr('item contains an unindented code fence continuation; run a full checkpoint');
-          }
-        }
-        const c0 = scanNextNonWs(bLines[0], { pos: 0, col: 0, tabRem: 0 }).nCol;
-        const ctxs = ['p\n'];
-        for (const pad of pads) {
-          const pfx = makeMaxChunkPfx(pad);
-          ctxs.push(`${pfx}p\n`, `${pfx}### h\n`);
-          if (pad > 17 && c0 >= 16 && pad > c0) {
-            ctxs.push(`${appendRestMarkers(makeMaxChunkPfx(c0 - 4), pad - c0 + 4)}p\n`);
-          }
-        }
-        for (let c = 0; c < ctxs.length; c++) {
-          const cp = handoffSections(ctxs[c] + bText);
-          if (cp.unclosedFence >= 0) {
-            throw patchErr('item contains an unindented code fence continuation; run a full checkpoint');
-          }
-          for (let m = 0; m < bParsed.lines.length; m++) {
-            if (
-              Boolean(cp.fenced[m + 1]) !== Boolean(bParsed.fenced[m])
-              || Boolean(cp.fenceOpenedOnLine[m + 1]) !== Boolean(bParsed.fenceOpenedOnLine[m])
-            ) {
-              throw patchErr('item contains an unindented code fence continuation; run a full checkpoint');
-            }
-          }
-        }
-      }
-      for (let m = 0; m < bLines.length; m++) {
-        const bl = bLines[m];
-        let colEnd = 0;
-        for (let k = 0; k < bl.length; k++) {
-          const ch = bl.charCodeAt(k);
-          if (ch === 0x09) colEnd += 4 - (colEnd % 4);
-          else if (ch === 0x20 || ch === 0x2d || ch === 0x2a || ch === 0x2b || ch === 0x3e || ch === 0x2e || ch === 0x29 || (ch >= 0x30 && ch <= 0x39)) colEnd++;
-          else break;
-        }
-        if (colEnd + 1 > maxPredCol) maxPredCol = colEnd + 1;
       }
     }
     const seenKeptOwners = new Set();
@@ -2083,6 +2119,7 @@ function verifyPatchedHandoff(built, expectedSecs, opts = {}) {
         if (
           Boolean(post.fenced[j]) !== Boolean(opts.parsed.fenced[orig])
           || Boolean(post.fenceOpenedOnLine[j]) !== Boolean(opts.parsed.fenceOpenedOnLine[orig])
+          || (post.fenced[j] !== 0 && Boolean(post.fenceClosedExplicit[post.fenced[j]]) !== Boolean(opts.parsed.fenceClosedExplicit[opts.parsed.fenced[orig]]))
         ) {
           throw patchErr('item contains an unindented code fence continuation; run a full checkpoint');
         }
@@ -2107,6 +2144,7 @@ function applyMarkDone(text, { item, section = 'next', evidence = null } = {}) {
   const evLine = evidence === null || evidence === undefined ? null : cleanEvidenceLine(evidence);
   const parsed = handoffSections(text);
   if (parsed.unclosedFence >= 0) throw patchErr('handoff has an unclosed code fence; run a full checkpoint to close it');
+  assertPatchableHandoff(text, parsed);
   const matching = parsed.sections.filter(s => s.key === section);
   if (!matching.length) throw patchErr(`section "${section}" not found in handoff`);
   if (matching.length > 1) throw patchErr(`handoff has ${matching.length} "${section}" sections; run a full checkpoint to merge them`);
@@ -2162,11 +2200,6 @@ function applyMarkDone(text, { item, section = 'next', evidence = null } = {}) {
   if (target.end < lines.length && fenced[target.end - 1] !== 0 && fenced[target.end - 1] === fenced[target.end]) {
     throw patchErr('item contains an unindented code fence continuation; run a full checkpoint');
   }
-  for (let k = target.start + 1; k < target.end; k++) {
-    if (fenced[k] !== 0 && !parsed.fenceClosedExplicit[fenced[k]]) {
-      throw patchErr('item contains an unindented code fence continuation; run a full checkpoint');
-    }
-  }
   const seenOwners = new Set();
   for (let k = target.end; k < lines.length; k++) {
     if (fenced[k] === 0) continue;
@@ -2198,9 +2231,12 @@ function applyMarkDone(text, { item, section = 'next', evidence = null } = {}) {
   }
 
   const markedLine = `${target.lead}${target.marker}${target.postSep}[done] ${target.rest}`;
-  const doneBlock = [markedLine, ...lines.slice(target.start + 1, target.end)];
-  if (evLine !== null) doneBlock.push(' '.repeat(target.indent + 2) + evLine);
-  const newDone = [{ indent: target.indent, entries: doneBlock.map(line => ({ line, origIdx: -2 })) }];
+  const newDoneEntries = [
+    { line: markedLine, origIdx: target.start },
+    ...allTagged.slice(target.start + 1, target.end),
+  ];
+  if (evLine !== null) newDoneEntries.push({ line: ' '.repeat(target.indent + 2) + evLine, origIdx: -2 });
+  const newDone = [{ indent: target.indent, entries: newDoneEntries }];
   const expectedSecs = hasOtherContent ? parsed.sections : parsed.sections.filter(s => s !== sec);
 
   if (!hasOtherContent) {
@@ -2224,6 +2260,7 @@ function applyAddDecision(text, { by, decision, now = new Date() } = {}) {
   const trimmed = cleanDecisionText(decision);
   const parsed = handoffSections(text);
   if (parsed.unclosedFence >= 0) throw patchErr('handoff has an unclosed code fence; run a full checkpoint to close it');
+  assertPatchableHandoff(text, parsed);
   const matching = parsed.sections.filter(s => s.key === 'decisions');
   if (matching.length > 1) throw patchErr(`handoff has ${matching.length} "decisions" sections; run a full checkpoint to merge them`);
   const normDecision = (x) => escapeTags(String(x), { asIs: true }).replace(UNSEEN, '').replace(/\s+/g, ' ').trim();
@@ -2275,8 +2312,7 @@ function applyAddDecision(text, { by, decision, now = new Date() } = {}) {
       }
       for (let p = 0; p < keptIdxs.length; p++) {
         const idx = keptIdxs[p];
-        if (parsed.fenced[idx]) {
-          lastLiveBlockIndent = Infinity;
+        if (parsed.fenced[idx] && !parsed.fenceOpenedOnLine[idx]) {
           continue;
         }
         const l = parsed.lines[idx];
@@ -2318,6 +2354,7 @@ function applySetNext(text, { nextText } = {}) {
   const bodyLines = cleanNextLines(nextText);
   const parsed = handoffSections(text);
   if (parsed.unclosedFence >= 0) throw patchErr('handoff has an unclosed code fence; run a full checkpoint to close it');
+  assertPatchableHandoff(text, parsed);
   const matching = parsed.sections.filter(s => s.key === 'next');
   if (matching.length > 1) throw patchErr(`handoff has ${matching.length} "next" sections; run a full checkpoint to merge them`);
   if (matching.length === 1) {
