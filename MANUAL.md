@@ -203,7 +203,7 @@ You call the skills by their full names:
 
 | Skill | When to use it |
 |---|---|
-| `/trailmark:checkpoint` | Any time you want the handoff brought up to date. Done items are archived word for word |
+| `/trailmark:checkpoint` | Any time you want the handoff brought up to date (a full rewrite, or a quick `mark-done`, `add-decision` or `set-next` patch when only one item, decision or next-action list changed). Done items are archived word for word |
 | `/trailmark:session-end` | Before you stop for the day. It recovers anything the checkpoints missed from the transcript and asks you to approve the final handoff |
 | `/trailmark:park` | Save one idea for later without cluttering the handoff |
 | `/trailmark:recall` | Search memory (BM25 + recency, with `--scope`, `--since`, `--limit` and `--json`), read archived items, measure the budget, undo the last checkpoint |
@@ -221,7 +221,7 @@ This section describes Claude Code. In Codex the same things happen at a new cha
 
 The Codex copy's README has the full list under "How it differs from the Claude Code plugin".
 
-Several sessions can work in one repo at once. Every handoff write names the version it started from, and a write based on an older version is refused. The skill then merges the other session's changes and writes again, so neither session can silently undo the other's checkpoint. A write that leaves out lines another session added is refused too, unless you tell Claude they can go; they are then copied to the archive.
+Several sessions can work in one repo at once. Every handoff write or quick patch (`mark-done`, `add-decision`, `set-next`) names the version it started from, and a write based on an older version is refused. The skill then merges the other session's changes and runs again, so neither session can silently undo the other's checkpoint. A `write-handoff` or `set-next` that leaves out lines another session added is refused too (`write-handoff --drop-others` copies them to the archive when you tell the agent they can go, and `mark-done` closes a finished item directly into the archive).
 
 ## 6. The handoff
 
@@ -257,7 +257,7 @@ Every state claim carries an evidence label. CONFIRMED means it was seen in code
 
 Decisions carry provenance. Only what you decided or explicitly confirmed is written as `[user ...]`. Claude's own suggestions stay `[proposed]` even when you reacted well, because a wrong attribution would be repeated by every later session as your decision.
 
-Test and build results are written only from output seen in that session, with the time. The handoff stays under 120 lines and 7,000 characters by default, and points at files for detail.
+Test and build results are written only from output seen in that session, with the time. The handoff stays under 120 lines and 7,000 characters by default, and points at files for detail. When only one item closed, one decision landed or Next actions changed, the checkpoint skill can run `mark-done`, `add-decision` or `set-next` against the current `--base=<version>` instead of rewriting the whole file (`transcript --since=checkpoint` and checkpoint reminders still measure from the session's last full `write-handoff`).
 
 ### Changing the conventions
 
@@ -310,7 +310,7 @@ The Codex copy keeps the same handoff in the same folder as the Claude Code plug
 1. Add the marketplace from the release folder (section 3 says where to keep it). `./install.sh --codex` or `install.ps1 -Codex` adds it, with or without Claude Code. By hand: `codex plugin marketplace add <release folder>`.
 2. Restart the ChatGPT desktop app, open Plugins, choose the `trailmark-codex` marketplace and install `trailmark-codex`. Newer Codex CLIs can install it instead with `codex plugin add trailmark-codex@trailmark-codex`. With Codex 0.169 on Windows, the app (after a restart) and `codex exec` ran the hooks of the Codex copy installed that way.
 3. Review and trust the hooks when the app asks. Each should read `node -e "...PLUGIN_ROOT..." trailmark --hook <name>`. Codex asks again after any change to them. If the app doesn't ask, open its Settings, then Hooks configuration, and trust each hook there.
-4. Checkpoints write outside the workspace, so Codex's sandbox refuses the first try and the skill asks you to approve the write. Parking an idea, a note and a search do the same: each first saves its text in a file in the memory folder. That is the safer default. `plugins/trailmark-codex/README.md`, step 3, explains how to skip the prompts with a writable root and what that costs.
+4. Checkpoints and handoff patches write outside the workspace, so Codex's sandbox refuses the first try and the skill asks you to approve the write. Parking an idea, a note and a search do the same: each command that takes text first saves it in a drop file in the memory folder. That is the safer default. `plugins/trailmark-codex/README.md`, step 3, explains how to skip the prompts with a writable root and what that costs.
 5. On Windows, set `NoDefaultCurrentDirectoryInExePath` (section 9), then restart the app once more so Codex's commands get it.
 6. Set the repo up, if Claude Code hasn't. For a repo used only from Codex, run this yourself in a terminal outside Codex, from the repo's top folder (add `--public` for a public repo):
 
@@ -448,11 +448,11 @@ The test scripts that call the model use `claude -p`, which uses your Claude Cod
 | "git is kept out of this repo (...)" at session start, or `not read (git kept out: ...)` in a snapshot | Something in the repo's `.git` leads to a network path, or the check can't be sure it doesn't. The word in brackets is the reason (section 16; SECURITY.md, "Known limits", lists what the check looks at) | Fix what the reason names (for example a link in `.git` to a network share, or an include more than ten deep), or work in another clone. The handoff still loads; only commit and branch facts are off |
 | A snapshot says `not read (<reason>)` | `git status` was skipped for the reason named (section 16) | Only the list of changed files is missing; the rest of the snapshot is there |
 | `status` says a file is a link, or `init` refuses | A dotfile manager (stow and the like) linked `.jbmem.json`, `handoff.md` or the state file into the memory folder. Trailmark never reads through links, so the file counts as missing, and `init` won't set up over it. A linked `MEMORY.md` (Claude Code's own index) doesn't stop `init`, but `status`, `budget`, `prune-report` and `archive-file` say it isn't read | Replace the link with a plain copy of the file it points to |
-| A checkpoint or park says a line starts with `JBMEM_EOF` | That is the end marker of the heredoc the Claude Code skills pass text in. A line starting with it could end the heredoc early when the handoff is copied forward. The message names the line by its number. The test takes out every character but a tab and printable ASCII first (and an ASCII character with combining marks after it, with the marks), so a line that starts on screen with a curly quote, an accented letter or a character that shows as nothing is refused too | The skill indents the line by two spaces and writes again. `handoff`, session start, the list of lines an exit code 4 refusal prints and the lines an exit code 3 refusal lists show such a line indented, also the part of a line after a U+2028 or U+2029 |
+| A checkpoint, handoff patch or park says a line starts with `JBMEM_EOF` | That is the end marker of the heredoc the Claude Code skills pass text in. A line starting with it could end the heredoc early when the handoff is copied forward. The message names the line by its number. The test takes out every character but a tab and printable ASCII first (and an ASCII character with combining marks after it, with the marks), so a line that starts on screen with a curly quote, an accented letter or a character that shows as nothing is refused too | The skill indents the line by two spaces and writes again. `handoff`, session start, the list of lines an exit code 4 refusal prints and the lines an exit code 3 refusal lists show such a line indented, also the part of a line after a U+2028 or U+2029 |
 | Each worktree of a bare repo has its own handoff | Worktrees share a memory folder through a main checkout's `.git`, and a bare repo has none | Nothing to fix. Set up each worktree you use |
 | Codex never shows the handoff | The hooks aren't trusted (they must be trusted again after an update that changes them); the app wasn't restarted | Trust the hooks in the app's Settings, Hooks configuration; restart it |
 | Codex shows no `[trailmark]` line at a chat's start | Nothing, when the chat has the handoff: Codex shows that message as a warning, so the Codex copy sends it only when there is one. When the chat doesn't have the handoff, see the row above | Ask the agent to run `tm-memory-setup`, whose step 4 checks that a new chat gets the handoff |
-| Codex asks you to approve every checkpoint, park, note or search | The memory folder is outside the workspace, so Codex's sandbox refuses the write until you approve it (a search writes its words to a file there first) | Nothing to fix. Section 8, step 4, says how to skip the prompts and what that costs |
+| Codex asks you to approve every checkpoint, handoff patch, park, note or search | The memory folder is outside the workspace, so Codex's sandbox refuses the write until you approve it (a search writes its words to a file there first) | Nothing to fix. Section 8, step 4, says how to skip the prompts and what that costs |
 | trailmark-watchdog reports two names that differ only by case | A case-sensitive folder holds both | Remove one. The pair can't be accepted |
 
 ## 14. Uninstall
@@ -642,7 +642,7 @@ The Antigravity copy (`plugins/trailmark-antigravity/`) keeps the same handoff i
 
 ### Terminal sandbox writes
 
-Checkpoints, parks, notes and searches write to the shared memory folder under `~/.claude/projects/`, which is outside the workspace. Antigravity's terminal sandbox blocks non-workspace writes by default, so the skills ask for non-workspace file access approval (`BypassSandbox`) when running the launcher. Approving each write prompt keeps write access limited to the launcher command you can inspect.
+Checkpoints, handoff patches, parks, notes and searches write to the shared memory folder under `~/.claude/projects/`, which is outside the workspace. Antigravity's terminal sandbox blocks non-workspace writes by default, so the skills ask for non-workspace file access approval (`BypassSandbox`) when running the launcher. Approving each write prompt keeps write access limited to the launcher command you can inspect.
 
 ### Skills and event differences
 

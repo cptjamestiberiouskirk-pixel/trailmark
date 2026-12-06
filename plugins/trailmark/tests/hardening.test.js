@@ -286,7 +286,7 @@ test('skills: note and search text is never in double quotes; heredocs end at a 
   for (const [name, text] of all) {
     // 0.3.5: a skill that runs trailmark.js says to stop when its path fails, never to go looking for another copy.
     if (/trailmark\.js/.test(text)) assert.match(text, /Don't look for trailmark\.js or memory\.js anywhere else, and don't run another copy/, `${name}: no rule against running another trailmark.js`);
-    assert.doesNotMatch(text, /trailmark\.js" (note|search)[^`\n]*[^=`\n]"</, `${name}: double-quoted note or search text`);
+    assert.doesNotMatch(text, /trailmark\.js" (note|search|mark-done|add-decision|set-next)[^`\n]*[^=`\n]"</, `${name}: double-quoted command text`);
     assert.doesNotMatch(text, /^\s*JBMEM_EOF\s*$/m, `${name}: bare heredoc marker`);
     const opens = text.match(/<<'([^']+)'/g) || [];
     for (const o of opens) {
@@ -995,7 +995,7 @@ test('batch O5, RS-T-longwriter: init sets up a memory folder of 300 characters 
 // message follows the same rule (RS-S-codexfolder, every route).
 test('skills: every route that saves an incoming file in the memory folder checks dir first (RS-S-codexfolder)', () => {
   const dir = path.join(ROOT, 'skills');
-  const NAMES = /incoming-(handoff|park|note|search)/i;
+  const NAMES = /incoming-(handoff|done|decision|next|park|note|search)/i;
   const VERB = /\b(sav(e|ed|ing)|creat(e|ed|ing)|put|writ(e|ten|ing)|mak(e|ing))\b/i;
   const TOOL = /Write tool|apply_patch|file-editing tool/;
   const LEANS = /as described next/;
@@ -1014,7 +1014,7 @@ test('skills: every route that saves an incoming file in the memory folder check
   const hash = (t) => require('crypto').createHash('sha256').update(t).digest('hex').slice(0, 12);
   const PINNED = [
     // Says where the session ID goes and how the drop file is named.
-    [/^The commands below carry this session's ID, filled in by Claude Code/, '0d6c895c6c46'],
+    [/^The commands below carry this session's ID, filled in by Claude Code/, 'a9c62e43a847'],
     // Save the text again to the drop file that a refused write-handoff
     // (exit 3 or 4) left in the folder: write-handoff checks that the repo
     // is set up before it reads the file (requireEnabled in memory.js).
@@ -1085,7 +1085,7 @@ test('skills: every route that saves an incoming file in the memory folder check
   }
   assert.deepStrictEqual(seen.sort(), PINNED.map(([, h]) => h).sort(), 'each pinned line is in the skills once');
   assert.deepStrictEqual([...new Set(routes)], ['checkpoint', 'park', 'recall', 'session-end']);
-  assert.strictEqual(routes.length, 5, routes.join(', '));
+  assert.strictEqual(routes.length, 6, routes.join(', '));
   const park = fs.readFileSync(path.join(dir, 'park', 'SKILL.md'), 'utf8');
   assert.match(park, /otherwise nothing can be parked: stop here, don't (save|create) the file or the park file of step 4/, 'the search step stops the whole park');
   // The scripts: three lines tell a session to save a file. Two are about a
@@ -1113,13 +1113,13 @@ test('skills: every route that saves an incoming file in the memory folder check
   const NAMED = [
     [/^memory\.js: if \(require\('tty'\)\.isatty\(0\)\) fail\('pipe the content on stdin/, '13ff217a30d7'],
     [/^memory\.js: if \(args\.length && fromFile\) fail\('give the text as words or with --from/, '225bff337c16'],
-    [/^trailmark\.js: const DROP_RE = /, '60f57d7fc7a4'],
+    [/^trailmark\.js: const DROP_RE = /, 'b13184f41a2f'],
     [/^trailmark\.js: const fromArgs = /, '946298668534'],
     [/^trailmark\.js: process\.stderr\.write\('trailmark: --from was given more than once/, '756ef2f20735'],
     [/^trailmark\.js: const file = path\.resolve\(cwd, fromArg\.slice\('--from='/, '6c5d0ddd8ae1'],
     [/^trailmark\.js: process\.stderr\.write\(`trailmark: --from must name a file inside the memory folder/, '6ba863aa3a9f'],
     [/^trailmark\.js: childArgs = /, '5ab83d5539b1'],
-    [/^lib\/store\.js: const DROP_NAME = /, 'c89465865e00'],
+    [/^lib\/store\.js: const DROP_NAME = /, '563b5c1d4c5c'],
     [/^lib\/store\.js: return walkMd\(dir\)\.filter/, 'd5bc00a7f63e'],
   ];
   const named = (l) => NAMED.some(([r, h]) => r.test(l) && hash(l) === h);

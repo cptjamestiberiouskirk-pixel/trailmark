@@ -55,10 +55,11 @@ const HOOKS = {
   'queue-reminder': { script: 'hook-queue-reminder.js', facts: [] },
 };
 
-const STDIN_COMMANDS = new Set(['write-handoff', 'park', 'note', 'search']);
+const PATCH_COMMANDS = new Set(['mark-done', 'add-decision', 'set-next']);
+const STDIN_COMMANDS = new Set(['write-handoff', 'mark-done', 'add-decision', 'set-next', 'park', 'note', 'search']);
 
 const SESSION_ID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
-const DROP_RE = new RegExp(`^incoming-(handoff|park|note|search)(-${SESSION_ID})?\\.md$`, process.platform === 'win32' ? 'i' : '');
+const DROP_RE = new RegExp(`^incoming-(handoff|done|decision|next|park|note|search)(-${SESSION_ID})?\\.md$`, process.platform === 'win32' ? 'i' : '');
 
 function insideFolder(dir, file) {
   const lexical = S.inside(path.resolve(dir), path.resolve(file));
@@ -95,7 +96,7 @@ function checkFromFile(dir, file) {
   }
 }
 
-const DROP_FOR = new Map([['handoff', 'write-handoff'], ['park', 'park'], ['note', 'note'], ['search', 'search']]);
+const DROP_FOR = new Map([['handoff', 'write-handoff'], ['done', 'mark-done'], ['decision', 'add-decision'], ['next', 'set-next'], ['park', 'park'], ['note', 'note'], ['search', 'search']]);
 function isDropFile(dir, file, cmd, session) {
   const f = path.resolve(file);
   const parent = path.dirname(f);
@@ -734,10 +735,12 @@ function cliMode(args) {
     stdin = 'inherit';
   }
   let facts;
-  if (cmd === 'write-handoff') {
+  if (cmd === 'write-handoff' || PATCH_COMMANDS.has(cmd)) {
     facts = handoffFacts(loc, cwd, sessionArg(opts));
-    const sweep = sweepFacts(loc, sessionArg(opts), cwd, 3000);
-    if (sweep) facts.sweep = sweep;
+    if (cmd === 'write-handoff') {
+      const sweep = sweepFacts(loc, sessionArg(opts), cwd, 3000);
+      if (sweep) facts.sweep = sweep;
+    }
   }
   const code = run('memory.js', childArgs, { dir: loc.dir, method: loc.method, root: loc.root, cwd, stdin, from, reads, writes, facts, dirMissing });
   if (code === 0 && dropFile && S.isEnabled(loc.dir)) { try { fs.unlinkSync(dropFile); } catch { /* left in place */ } }

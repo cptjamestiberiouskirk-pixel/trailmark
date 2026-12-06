@@ -496,7 +496,7 @@ test("codex skills: tm-memory-setup's hook check accepts a session-start note wi
 // message follows the same rule (RS-S-codexfolder, every route).
 test('codex skills: every route that saves an incoming file in the memory folder checks dir first (RS-S-codexfolder)', () => {
   const dir = path.join(ROOT, 'skills');
-  const NAMES = /incoming-(handoff|park|note|search)/i;
+  const NAMES = /incoming-(handoff|done|decision|next|park|note|search)/i;
   const VERB = /\b(sav(e|ed|ing)|creat(e|ed|ing)|put|writ(e|ten|ing)|mak(e|ing))\b/i;
   const TOOL = /Write tool|apply_patch|file-editing tool/;
   const LEANS = /as described next/;
@@ -586,7 +586,7 @@ test('codex skills: every route that saves an incoming file in the memory folder
   }
   assert.deepStrictEqual(seen.sort(), PINNED.map(([, h]) => h).sort(), 'each pinned line is in the skills once');
   assert.deepStrictEqual([...new Set(routes)], ['tm-checkpoint', 'tm-park', 'tm-recall', 'tm-session-end']);
-  assert.strictEqual(routes.length, 5, routes.join(', '));
+  assert.strictEqual(routes.length, 6, routes.join(', '));
   const park = fs.readFileSync(path.join(dir, 'tm-park', 'SKILL.md'), 'utf8');
   assert.match(park, /otherwise nothing can be parked: stop here, don't (save|create) the file or the park file of step 4/, 'the search step stops the whole park');
   // The scripts: three lines tell a session to save a file. Two are about a
@@ -614,13 +614,13 @@ test('codex skills: every route that saves an incoming file in the memory folder
   const NAMED = [
     [/^memory\.js: if \(require\('tty'\)\.isatty\(0\)\) fail\('pipe the content on stdin/, '13ff217a30d7'],
     [/^memory\.js: if \(args\.length && fromFile\) fail\('give the text as words or with --from/, '225bff337c16'],
-    [/^trailmark\.js: const DROP_RE = /, '60f57d7fc7a4'],
+    [/^trailmark\.js: const DROP_RE = /, 'b13184f41a2f'],
     [/^trailmark\.js: const fromArgs = /, '946298668534'],
     [/^trailmark\.js: process\.stderr\.write\('trailmark: --from was given more than once/, '756ef2f20735'],
     [/^trailmark\.js: const file = path\.resolve\(cwd, fromArg\.slice\('--from='/, '6c5d0ddd8ae1'],
     [/^trailmark\.js: process\.stderr\.write\(`trailmark: --from must name a file inside the memory folder/, '6ba863aa3a9f'],
     [/^trailmark\.js: childArgs = /, '5ab83d5539b1'],
-    [/^lib\/store\.js: const DROP_NAME = /, 'c89465865e00'],
+    [/^lib\/store\.js: const DROP_NAME = /, '563b5c1d4c5c'],
     [/^lib\/store\.js: return walkMd\(dir\)\.filter/, 'd5bc00a7f63e'],
   ];
   const named = (l) => NAMED.some(([r, h]) => r.test(l) && hash(l) === h);
