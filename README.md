@@ -236,7 +236,7 @@ Run `node tools/migrate-from-jb-memory.js --dry-run` from the release folder (or
 
 Most of the work happens in hooks. These are the skills you call, under each host's name:
 
-| Skill | Claude Code | Codex (ask the agent) | Antigravity | What it does |
+| Skill | Claude Code | Codex (`$` and the name, or ask the agent) | Antigravity | What it does |
 |---|---|---|---|---|
 | Checkpoint | `/trailmark:checkpoint` | `tm-checkpoint` | `/tm-checkpoint` | Rewrites `handoff.md` from the version it read. Finished `[done]` items move verbatim to the day's archive, and commits no hook logged are added to `notes/` as `(found later)` |
 | Session end | `/trailmark:session-end` | `tm-session-end` | `/tm-session-end` | Recovers what the checkpoints missed, shows you the final note to approve, archives finished items and reports memory size |
@@ -264,7 +264,7 @@ All three copies read and write the same `handoff.md` inside `~/.claude/projects
 
 | Feature | Claude Code (`plugins/trailmark`) | Codex (`plugins/trailmark-codex`) | Antigravity (`plugins/trailmark-antigravity`) |
 |---|---|---|---|
-| **Skill names** | `/trailmark:checkpoint`, `session-end`, `park`, `recall`, `memory-prune`, `memory-setup` | `tm-checkpoint`, `tm-session-end`, `tm-park`, `tm-recall`, `tm-memory-prune`, `tm-memory-setup` (ask agent) | `tm-checkpoint`, `tm-session-end`, `tm-park`, `tm-recall`, `tm-memory-prune`, `tm-memory-setup` (`/tm-...`) |
+| **Skill names** | `/trailmark:checkpoint`, `session-end`, `park`, `recall`, `memory-prune`, `memory-setup` | `tm-checkpoint`, `tm-session-end`, `tm-park`, `tm-recall`, `tm-memory-prune`, `tm-memory-setup` (`$` and the name, or ask the agent) | `tm-checkpoint`, `tm-session-end`, `tm-park`, `tm-recall`, `tm-memory-prune`, `tm-memory-setup` (`/tm-...`) |
 | **Shared handoff, version check (exit 3) & line guard (exit 4)** | Yes | Yes | Yes |
 | **Commits since the handoff & active-session list at start** | Yes | Yes | Yes |
 | **Milestone reminders** | Commits, PR merges and subagent results (`PostToolUse`, with `PreToolUse` start-folder record) | Commits and PR merges (`PostToolUse`, with `PreToolUse` start-folder record; no subagent reminder) | Commits and PR merges, queued on `PostToolUse` and injected on the next `PreInvocation` (no `PreToolUse` hook and no subagent reminder) |
