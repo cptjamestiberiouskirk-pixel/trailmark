@@ -17,8 +17,8 @@ d7c1d52607c52e5c0c4479a4850481143d833f4f9522c5bd4ccf9d4dec15d5c0 *./.github/work
 f31f76ba74260381fad218d7927387f314690a76a5a8dac8fbf4f269a3d7216a *./CHANGELOG.md
 927435a5d67e759eda57c5f6c0154c411508220c1628000b35b9fc2a30b6fd21 *./CONTRIBUTING.md
 2d172f3f7cebcf8c0ffd6db4720e86ce14fd91a6b152e07dc6102eb3c2f6ffc4 *./LICENSE
-d7d4f49368532368a23e88357ca0989d30b070f78dfefb38f5233b976a6941cc *./MANUAL.md
-b01dd0675e7c43a327fdb59aedd1acedee69127e452b88e2be14511505fc3df9 *./README.md
+8c151c18cf7a1ba1c565acb1f363008d7478859875152e4bf46f8d49bf52e5cd *./MANUAL.md
+23ba1b4d882e4e3b693b2718d8959aa1f243630fa9f4c724852747bfa62a3c00 *./README.md
 b11f451f4defa905a80d7da75660433d381004cf701268fa4d9c70d1958fb01d *./SECURITY.md
 b8457d25089fec28fd1fbba7caa2239db6f3233ad2ca19205a551be0795b0508 *./docs/architecture-flow.svg
 e131aea550a2941b959490c7c6e970f5c9337374e6f72ccc9736e09487879795 *./docs/badges/agent-antigravity.svg
@@ -78,7 +78,7 @@ c2d4e967c8d8ec2caab1f2458ac3203df910bf5e5a1c8bdb19d9aaa288971ca1 *./plugins/trai
 a7b3590c28b3484679be260197d260272b55cfa806dbd7a2603bba554be4c60c *./plugins/trailmark-antigravity/tests/handoff-checks.test.js
 39259ec03dcb411c48cabcf0a1a4ffa2bc43ccce6d3ff46dcf9de96d85735ebb *./plugins/trailmark-codex/.codex-plugin/plugin.json
 2d172f3f7cebcf8c0ffd6db4720e86ce14fd91a6b152e07dc6102eb3c2f6ffc4 *./plugins/trailmark-codex/LICENSE
-bbf1e45a87b1497a250ae3de1a04f75d20992292a191ef7f4d03dc9102c17f64 *./plugins/trailmark-codex/README.md
+35ec1c7a32b9b832b62df2ad700fce745f82225dc7355696b46c6a750396d4a0 *./plugins/trailmark-codex/README.md
 b1eb975b75c348a279e781ecf3a514e1b0265f8ad0198657a3c0a8fa41e4b664 *./plugins/trailmark-codex/hooks/hooks.json
 39259ec03dcb411c48cabcf0a1a4ffa2bc43ccce6d3ff46dcf9de96d85735ebb *./plugins/trailmark-codex/plugin.json
 99162c38fe4e1132b253b429b0ce1c894a8f7ee0e44a408939acfea59efaaa42 *./plugins/trailmark-codex/scripts/hook-commit-start.js

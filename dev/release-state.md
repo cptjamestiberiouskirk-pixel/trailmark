@@ -8,6 +8,13 @@ Added at the user's request on 2026-11-09, to work on later:
 
 - Make the lessons check enforced as well as followed. Today the only part a tool enforces is the log's format, which `dev/release-check.sh` fails on if an entry is broken. Sessions still follow the rest by hand. A commit or push hook could force the rules to appear, but that is a settings change and needs the user's approval.
 
+## Next version: Codex skills run with `$` (docs only) (2026-12-03, branch `docs/codex-skill-mention` off 6207ce6, rebased 2026-12-06 onto 6747f91)
+
+- Why: the user looked for `/` commands for the Codex copy in the ChatGPT desktop app and found none. The Codex copy ships skills and no commands (`plugins/trailmark-codex/` has no `commands/` folder), and OpenAI's plugin packaging page (developers.openai.com/codex/plugins/build/) lists skills, MCP servers, apps and hooks, with no commands.
+- Test (CONFIRMED on Windows, ChatGPT desktop app with Codex 26.1123): at 2026-12-03 21:14:06 local the user sent `[$trailmark-codex:tm-checkpoint](...\tm-checkpoint\SKILL.md)` in a Codex chat (rollout `~/.codex/sessions/2026/12/02/rollout-2026-12-02T21-06-00-01a239a6-...jsonl`, line 8588), and at 21:15:31 the agent reported "Checkpoint `fad274fac7b2` saved and verified". Codex Desktop's own instructions in a chat say a user names a skill "with $SkillName or plain text". Not tested: typing `$tm-checkpoint` as plain text without the app's link, and the other five skills.
+- What: `plugins/trailmark-codex/README.md` "Day to day", `README.md` "Day-to-day skills" table header and the "Skill names" row of the host differences table, and `MANUAL.md` section 8 (skill names line) and the Codex differences list now say to type `$` and the skill's name, or ask the agent, and that there is no `/` command in Codex.
+- Release note (for `CHANGELOG.md` at release, no "Unreleased" section): "Docs: in Codex, run a Trailmark skill by typing `$` and its name (`$tm-checkpoint`) or by asking the agent. Codex has no `/` command for them."
+
 ## Next version: P0-4, structured handoff patch commands (2026-12-02, branch `feat/handoff-patch` off 1fbc551, merged with `origin/main` 6207ce6 and 12e87a0)
 
 - Why (CONFIRMED on `9778e4a:plugins/trailmark/scripts/memory.js:415-470`, `store.js:1226-1320`, and `skills/checkpoint/SKILL.md:39-66`): every small handoff update -- closing one finished item, recording one decision, or replacing `## Next actions` -- previously had to rewrite the whole `handoff.md` through `write-handoff`, spending full-file tokens and risking accidental line-drop conflicts across concurrent sessions.

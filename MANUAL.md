@@ -217,7 +217,7 @@ This section describes Claude Code. In Codex the same things happen at a new cha
 - There is no reminder after a subagent's result, and no context watch.
 - The pause watch asks the agent to run `tm-checkpoint` and shows you no message.
 - The `[trailmark]` message at a chat's start is shown only when it holds a warning.
-- The skills have other names, which you ask the agent to run (section 8).
+- The skills have other names, which you run with `$` and the name, or by asking the agent (section 8).
 
 The Codex copy's README has the full list under "How it differs from the Claude Code plugin".
 
@@ -325,7 +325,7 @@ The Codex copy keeps the same handoff in the same folder as the Claude Code plug
    The variable is for that one command only. Set permanently, it would let a Codex session set up any repo on its own. `--force` is needed because, with no Claude Code session ever in the repo, the folder comes from Claude Code's naming formula and can't be confirmed. Claude Code uses the same formula, so it finds the same folder if you open the repo there later.
 7. Start a new Codex chat in the repo and ask it to run the `tm-memory-setup` skill.
 
-The Codex skills are named `tm-checkpoint`, `tm-recall`, `tm-park`, `tm-session-end`, `tm-memory-prune` and `tm-memory-setup`.
+The Codex skills are named `tm-checkpoint`, `tm-recall`, `tm-park`, `tm-session-end`, `tm-memory-prune` and `tm-memory-setup`. To run one, type `$` and its name in a chat (`$tm-checkpoint`), or ask the agent to run it by name. They have no `/` command in Codex.
 
 Codex installs a copy of the plugin in `~/.codex/plugins/cache/`. After updating the release folder, restart the app and trust the hooks again in its Settings, Hooks configuration (section 12, step 4).
 
