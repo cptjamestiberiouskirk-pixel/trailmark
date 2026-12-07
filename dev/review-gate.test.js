@@ -600,6 +600,27 @@ test('tier: a Windows short name (~N), and a name ending in a dot or a space or 
   ['docs/x~/a.md', 'docs/a~b.md', 'docs/~/a.md', 'docs/a.b/c.md', 'docs/a b/c.md', 'docs/.hidden/a.md', 'docs/a..b/c.md']);
 });
 
+test('tier: the release-folder CLI (root trailmark, trailmark.cmd, tools/trailmark-cli.js) and the installers are high and select the security lens (Q227)', () => {
+  // Batch 4's PR B (P0-3) adds a CLI that a user runs from the release folder:
+  // the root launchers trailmark and trailmark.cmd start tools/trailmark-cli.js,
+  // and install.ps1 and install.sh change with it. dev/tier.js reads these rules
+  // from the base branch, so they are on main before that PR opens. At d776e81
+  // the root launchers were tier medium with no lens, and tools/trailmark-cli.js
+  // and install.* were high with no lens.
+  for (const f of ['install.sh', 'install.ps1', 'install.cmd']) assert.ok(fs.existsSync(path.join(repoRoot, f)), f);
+  highWithLens(['trailmark', 'trailmark.cmd', 'TRAILMARK.CMD', 'tools/trailmark-cli.js', 'Tools/Trailmark-CLI.JS',
+    'install.sh', 'install.ps1', 'install.cmd', 'INSTALL.PS1'],
+  ['docs/trailmark', 'plugins/trailmark/trailmark.cmd', 'xtrailmark', 'trailmark/a.js', 'trailmarks/a.cmd', 'docs/install.sh',
+    'plugins/trailmark/install.sh', 'installer.sh', 'xinstall.sh', 'install']);
+  // Any other root trailmark* file, a launcher for another shell say, selects the lens too.
+  for (const f of ['trailmark.ps1', 'trailmark.sh', 'trailmark-cli', 'Trailmark.Bat']) assert.equal(lensAlone(f), true, f);
+  // Neighbors of the CLI script stay out of the lens (those under tools/ are high through ^tools/).
+  for (const f of ['tools/trailmark-cli.js.bak', 'tools/trailmark-cli.json', 'tools/trailmark-clixjs', 'tools/x/trailmark-cli.js',
+    'tools/trailmark.js', 'x/tools/trailmark-cli.js']) {
+    assert.equal(lensAlone(f), false, f);
+  }
+});
+
 test('tier: the dev/ scripts the workflows run, and every dev/ path a workflow names, select the security lens (Q157)', () => {
   // review-evals.yml runs dev/review-evals/run.js with the review token, and
   // release-draft.yml runs dev/release-draft.sh with a contents: write token.

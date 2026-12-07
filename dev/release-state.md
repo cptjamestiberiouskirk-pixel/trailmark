@@ -8,6 +8,16 @@ Added at the user's request on 2026-11-09, to work on later:
 
 - Make the lessons check enforced as well as followed. Today the only part a tool enforces is the log's format, which `dev/release-check.sh` fails on if an entry is broken. Sessions still follow the rest by hand. A commit or push hook could force the rules to appear, but that is a settings change and needs the user's approval.
 
+## Next version: Q227, the release-folder CLI and the installers in the security lens (2026-12-07, branch `claude/q227-cli-lens` off d776e81)
+
+Queue row Q227 from the Supervisor. Antigravity's Batch 4 PR B (P0-3, local branch `feat/trailmark-cli` at 79f9c07) adds the root launchers `trailmark` and `trailmark.cmd`, which start `tools/trailmark-cli.js` with no `--permission` flag (`trailmark` lines 249 and 251, `trailmark.cmd` line 59), and changes `install.ps1` and `install.sh`. `dev/tier.js` reads the rules from the base branch, so these entries are on `main` before PR B opens.
+
+- What: in `dev/risk-tiers.json`, the high list gains `^trailmark(\.cmd)?$`, and `securityLens` gains `^trailmark[^/]*$`, `^tools/trailmark-cli\.js$` and `^install\.` (the high list's own entry). `tools/trailmark-cli.js` and `install.*` were already high through `^tools/` and `^install\.`.
+- Probe (scratch script, `classify()` and `fileTier()` of `dev/tier.js` under d776e81's rules and the new ones, 2026-12-07, run between the two test runs named below): `trailmark`, `trailmark.cmd` medium with no lens before, high with the lens after; `tools/trailmark-cli.js`, `install.sh`, `install.ps1`, `install.cmd` high with no lens before, high with the lens after; `trailmark.ps1`, `trailmark.sh` medium with no lens before, medium with the lens after. Neighbors (`docs/trailmark`, `plugins/trailmark/trailmark.cmd`, `trailmark/a.js`, `docs/install.sh`, `installer.sh`, `tools/trailmark-cli.js.bak`, `x/tools/trailmark-cli.js` and others) and controls (`dev/tier.js`, `README.md`, `tools/memory.js`) do not move. Of the 213 tracked files, only `install.cmd`, `install.ps1` and `install.sh` change: high with no lens to high with the lens.
+- Test: `tier: the release-folder CLI (root trailmark, trailmark.cmd, tools/trailmark-cli.js) and the installers are high and select the security lens (Q227)`. On d776e81's rules it fails at its first path (`trailmark`: expected high, got medium; run `20261207-150211-1679`, 119/120 pass); on the new rules `--only dev/review-gate.test.js` passes 120/120 (run `20261207-150534-179`).
+- Docs: the security row of `CLAUDE.md` "Reviews" and the security lens of `REVIEW.md` name the installers, the root `trailmark*` files and `tools/trailmark-cli.js`.
+- Open: a root `trailmark*` file other than `trailmark` and `trailmark.cmd` (say a later `trailmark.ps1`) gets the lens but stays medium, as the queue row asked.
+
 ## Next version: P0-5, README comparison with background-observer memory plugins (2026-12-06, branch `docs/p0-5-readme-comparison` off 6747f91, rebased 2026-12-06 onto a38eda9)
 
 - Why (on the user's Gate 1 "Split, docs PR first" decision for Batch 4, `Roadmap 2026-11-30` item P0-5): developers evaluating per-project memory plugins compare Trailmark against continuous background-observer memory plugins, while `README.md` described Trailmark's own features without a side-by-side architectural comparison.
