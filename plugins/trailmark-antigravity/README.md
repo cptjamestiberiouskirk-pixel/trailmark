@@ -31,7 +31,7 @@ You need Node.js 24.22.1 or later (22.23.4 or 26.12.1 on those release lines), A
    agy plugin install ./plugins/trailmark-antigravity
    ```
 
-   Or run the release's installer with `--antigravity` (`install.ps1 -Antigravity` on Windows). It needs neither Claude Code nor Codex. It checks Node and the folder's permissions, runs the sandbox check and `agy plugin validate --strict`, then runs that install. It doesn't install over a copy that is already there: it stops, or only warns when `agy` was found rather than named, and gives the update command (Updating, below).
+   Or run `./trailmark install --antigravity` (`.\trailmark.cmd install --antigravity` on Windows, or `install.sh --antigravity` / `install.ps1 -Antigravity`). It needs neither Claude Code nor Codex. It checks Node and the folder's permissions, runs the sandbox check and `agy plugin validate --strict`, then runs that install. It doesn't install over a copy that is already there: it stops, or only warns when `agy` was found rather than named, and gives the update command (Updating, below).
 
    You can verify the plugin layout before installing with `agy plugin validate --strict ./plugins/trailmark-antigravity`. On Windows, `agy plugin install` (1.5.19) sometimes stops with `Access is denied` while it renames a folder under `~/.gemini/config/plugins/.install-<id>/`. Remove the leftover folder and run the install again: in pwsh, `Remove-Item -Recurse -Force ~/.gemini/config/plugins/.install-*`.
 
@@ -43,7 +43,7 @@ You need Node.js 24.22.1 or later (22.23.4 or 26.12.1 on those release lines), A
    [Environment]::SetEnvironmentVariable('NoDefaultCurrentDirectoryInExePath', '1', 'User')
    ```
 
-4. **Set up a repo.** If you also use Claude Code in the repo, set it up from Claude Code with `/trailmark:memory-setup`; Antigravity shares that same memory folder automatically. If you use only Antigravity in the repo, run `init --force` yourself in a terminal outside Antigravity, from the repo's top folder (add `--public` for a public repo):
+4. **Set up a repo.** If you also use Claude Code in the repo, set it up from Claude Code with `/trailmark:memory-setup`; Antigravity shares that same memory folder automatically. If you use only Antigravity in the repo, run the release CLI from the repo's top folder in a terminal outside Antigravity (`& "<release folder>\trailmark.cmd" init` in PowerShell on Windows, `"<release folder>/trailmark" init` on macOS or Linux, adding `--public` for a public repo) and type the repo folder's name when asked, or run `init --force` directly with the script in the release folder:
 
    ```powershell
    $env:JBMEM_ANTIGRAVITY_INIT = '1'
@@ -108,7 +108,7 @@ Outside the memory folder, the `transcript` command reads only this conversation
 |---|---|---|
 | Skill names | `trailmark:checkpoint` and so on | `tm-checkpoint`, `tm-recall`, `tm-park`, `tm-session-end`, `tm-memory-prune`, `tm-memory-setup` (invoked as `/tm-...`) |
 | Hooks file | `hooks/hooks.json` | `hooks.json` at the plugin root, using relative `./scripts/trailmark.js` paths |
-| Setup | `trailmark:memory-setup` creates the folder | Set the repo up from Claude Code, or run `init --force` with `JBMEM_ANTIGRAVITY_INIT=1` for an Antigravity-only repo (Install, step 4) |
+| Setup | `trailmark:memory-setup` creates the folder | Set the repo up from Claude Code, or run `"<release folder>/trailmark" init` (`& "<release folder>\trailmark.cmd" init` in PowerShell) inside the repo (or `init --force` with `JBMEM_ANTIGRAVITY_INIT=1`) for an Antigravity-only repo (Install, step 4) |
 | Finding trailmark.js | `${CLAUDE_PLUGIN_ROOT}` in skills | The session-start note includes a `Launcher:` line with the full path and session ID, and the skills use those |
 | Writing text | Heredoc, or a drop file in PowerShell | Always a drop file in the memory folder (`incoming-handoff-<session id>.md`, `incoming-done-...`, `incoming-decision-...`, `incoming-next-...`, `incoming-park-...`, `incoming-note-...`, `incoming-search-...`), then `--from` (a bare `mark-done` needs no file) |
 | Start-folder record (`PreToolUse`) | Records where a commit command starts (`pending/<id>.json`) | None: Antigravity's `PreToolUse` requires a `decision` field where `"allow"` auto-approves `run_command`, and each `run_command` starts a fresh shell, so `PostToolUse` reads the start folder from `args.Cwd` (resolved against `workspacePaths[0]` when local, under 4,096 characters raw and resolved, and not Windows drive-relative like `C:sub`; otherwise the start folder is unknown) or `workspacePaths[0]` when `args.Cwd` is omitted. With no `PreToolUse` time or `duration_ms`, `PostToolUse` uses the 11-minute (default) no-duration window on an empty `error` (and external commit folders join without a command-start floor). When `error` is non-empty, `PostToolUse` logs only commits with git's `[<branch> <sha>] ` header in `error`; unlogged commits in the workspace repo or a repo already in the conversation's commit folders (still reachable from a ref, not amended away, within 24 hours) are swept at `write-handoff --session` (`tm-checkpoint` / `tm-session-end`) or if that conversation resumes at `SessionStart` |

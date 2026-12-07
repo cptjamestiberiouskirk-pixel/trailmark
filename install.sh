@@ -44,6 +44,7 @@
 #   ./install.sh --antigravity   install for Antigravity
 #                                (the three can be combined)
 #   ./install.sh --check         run steps 1 to 4, change nothing
+#   ./install.sh --doctor        --check for trailmark doctor (installed Antigravity ok)
 #   ./install.sh --uninstall     uninstall from the tools named, or from each
 #                                one found; for Claude Code under the new and
 #                                the old id (memory folders are kept)
@@ -76,13 +77,14 @@ PLUGIN=trailmark
 # The marketplace name up to 0.6.3: trailmark@trailmark is moved to the new id.
 OLD_MKT=trailmark
 AGY_PLUGIN=trailmark-antigravity
-CLAUDE=0; CODEX=0; AGY=0; CHECK=0; UNINSTALL=0; OLDNODE=0; REPOINT=0; PREFLIGHT=0
+CLAUDE=0; CODEX=0; AGY=0; CHECK=0; UNINSTALL=0; OLDNODE=0; REPOINT=0; PREFLIGHT=0; DOCTOR=0
 for a in "$@"; do
   case "$a" in
     --claude) CLAUDE=1 ;;
     --codex) CODEX=1 ;;
     --antigravity) AGY=1 ;;
     --check) CHECK=1 ;;
+    --doctor) DOCTOR=1; CHECK=1 ;;
     --uninstall) UNINSTALL=1 ;;
     --allow-old-node) OLDNODE=1 ;;
     --repoint) REPOINT=1 ;;
@@ -364,7 +366,10 @@ if [ "$AGY" = 1 ]; then
     ok 'agy plugin validate --strict passes'
     if ! AL="$(agy plugin list --json 2>/dev/null)"; then AGY_WHY='agy plugin list --json failed, so an earlier install could not be checked.'
     elif ! AW="$(printf '%s' "$AL" | node "$CHECK_JS" agy-installed)"; then AGY_WHY='could not read the output of agy plugin list --json.'
-    elif [ -n "$AW" ]; then AGY_WHY="$AGY_PLUGIN is already installed in Antigravity ($AW). To update it to this release, run: agy plugin install \"$HERE/plugins/$AGY_PLUGIN\" (MANUAL.md, section 12)."
+    elif [ -n "$AW" ]; then
+      if [ "$DOCTOR" = 1 ]; then ok "$AGY_PLUGIN is installed in Antigravity ($AW)"
+      else AGY_WHY="$AGY_PLUGIN is already installed in Antigravity ($AW). To update it to this release, run: agy plugin install \"$HERE/plugins/$AGY_PLUGIN\" (MANUAL.md, section 12)."
+      fi
     else ok "$AGY_PLUGIN is not installed yet"; fi
   fi
   if [ -n "$AGY_WHY" ]; then
@@ -441,6 +446,8 @@ if [ "$CODEX$AGY" != 00 ]; then
   if [ "$CLAUDE" = 1 ]; then echo '    Codex and Antigravity read the same note, so that setup covers them too.'
   else
     echo '    Set the repo up once, in a terminal outside the agent, from its top folder:'
+    echo "      \"$HERE/trailmark\" init"
+    echo '      (it asks you to type the repo folder name; or run one of the single-command lines below)'
     if [ "$CODEX" = 1 ]; then echo "      JBMEM_CODEX_INIT=1 node \"$HERE/plugins/trailmark-codex/scripts/trailmark.js\" init --force"; fi
     if [ "$AGY" = 1 ]; then echo "      JBMEM_ANTIGRAVITY_INIT=1 node \"$HERE/plugins/$AGY_PLUGIN/scripts/trailmark.js\" init --force"; fi
     echo '      (add --public for a public repo; one line is enough, since the tools'
@@ -448,7 +455,7 @@ if [ "$CODEX$AGY" != 00 ]; then
   fi
   if [ "$AGY" = 1 ]; then echo '    Antigravity: start a new conversation there and run /tm-memory-setup.'; fi
 fi
-echo '  MANUAL.md in this folder covers the rest.'
+echo "  MANUAL.md in this folder covers the rest, and \"$HERE/trailmark\" doctor (run inside a repo) checks the setup."
 case "$CLAUDE$CODEX" in
   11) echo '  Keep this folder where it is: Claude Code loads the plugin from it, and the Codex marketplace points at it.' ;;
   10) echo '  Keep this folder where it is: Claude Code loads the plugin from it.' ;;

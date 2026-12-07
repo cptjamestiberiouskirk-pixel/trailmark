@@ -1,0 +1,252 @@
+#!/bin/sh
+# trailmark -- release-folder CLI wrapper for macOS and Linux.
+# Runs tools/trailmark-cli.js with node from absolute local PATH entries only,
+# skipping ".", empty, relative, "//*" network, working-folder and release-folder entries.
+set -u
+
+trim_dir() {
+  case "$1" in
+    /) printf '/' ;;
+    *) printf '%s' "${1%/}" ;;
+  esac
+}
+
+CWD_LOG="$(pwd -L 2>/dev/null || true)"
+CWD_PHYS="$(pwd -P 2>/dev/null || true)"
+[ -n "$CWD_LOG" ] && CWD_LOG="$(trim_dir "$CWD_LOG")"
+[ -n "$CWD_PHYS" ] && CWD_PHYS="$(trim_dir "$CWD_PHYS")"
+
+# Pass 1: build SAFE_PRE_PATH from absolute non-network PATH entries outside the
+# caller's working folder (logical and physical). Never export an empty PATH="".
+ABS_PATH=''
+SAFE_PRE_PATH=''
+IFS_OLD="$IFS"; IFS=':'; set -f
+for e in ${PATH:-}; do
+  case "$e" in
+    //*) ;;
+    /*)
+      ABS_PATH="${ABS_PATH:+$ABS_PATH:}$e"
+      EC="$(trim_dir "$e")"
+      ER="$(CDPATH='' cd -P -- "$e" 2>/dev/null && pwd -P || printf '%s' "$EC")"
+      ER="$(trim_dir "$ER")"
+      SKIP_PRE=0
+      case "$ER" in //*) SKIP_PRE=1 ;; esac
+      if [ -n "$CWD_LOG" ] && { [ "$EC" = "$CWD_LOG" ] || [ "$ER" = "$CWD_LOG" ]; }; then SKIP_PRE=1; fi
+      if [ -n "$CWD_PHYS" ] && { [ "$EC" = "$CWD_PHYS" ] || [ "$ER" = "$CWD_PHYS" ]; }; then SKIP_PRE=1; fi
+      if [ "$SKIP_PRE" = 0 ]; then
+        SAFE_PRE_PATH="${SAFE_PRE_PATH:+$SAFE_PRE_PATH:}$e"
+      fi
+      ;;
+  esac
+done
+set +f; IFS="$IFS_OLD"
+
+HERE=''
+NEWPATH=''
+READLINK_BIN=''
+
+find_readlink() {
+  if [ -n "$READLINK_BIN" ]; then
+    return 0
+  fi
+  for fixed_rl in /usr/bin/readlink /bin/readlink; do
+    if [ -f "$fixed_rl" ] && [ -x "$fixed_rl" ]; then
+      READLINK_BIN="$fixed_rl"
+      return 0
+    fi
+  done
+  SEARCH_RL_PATH="${NEWPATH:-$SAFE_PRE_PATH}"
+  if [ -z "$SEARCH_RL_PATH" ]; then
+    return 1
+  fi
+  RL_CAND="$(PATH="$SEARCH_RL_PATH" command -v readlink 2>/dev/null || true)"
+  case "$RL_CAND" in
+    //*|'') return 1 ;;
+    /*/*) RL_DIR="${RL_CAND%/*}" ;;
+    /*) RL_DIR=/ ;;
+    *) return 1 ;;
+  esac
+  if [ -L "$RL_CAND" ] || [ ! -f "$RL_CAND" ] || [ ! -x "$RL_CAND" ]; then
+    return 1
+  fi
+  RL_PDIR="$(CDPATH='' cd -P -- "$RL_DIR" 2>/dev/null && pwd -P)" || return 1
+  RL_PDIR="$(trim_dir "$RL_PDIR")"
+  case "$RL_PDIR" in //*) return 1 ;; esac
+  if [ -n "$CWD_LOG" ] && [ "$RL_PDIR" = "$CWD_LOG" ]; then return 1; fi
+  if [ -n "$CWD_PHYS" ] && [ "$RL_PDIR" = "$CWD_PHYS" ]; then return 1; fi
+  if [ -n "$HERE" ]; then
+    case "$RL_PDIR" in "$HERE"|"$HERE"/*) return 1 ;; esac
+  fi
+  READLINK_BIN="$RL_CAND"
+  return 0
+}
+
+resolve_file_phys() {
+  RFP_CUR="$1"
+  RFP_MODE="${2:-self}"
+  RFP_HOPS=0
+  while :; do
+    case "$RFP_CUR" in
+      //*|''|*/) return 1 ;;
+      /*/*)
+        RFP_DIR="${RFP_CUR%/*}"
+        RFP_BASE="${RFP_CUR##*/}"
+        ;;
+      /*)
+        RFP_DIR=/
+        RFP_BASE="${RFP_CUR#/}"
+        ;;
+      *) return 1 ;;
+    esac
+    case "$RFP_BASE" in
+      ''|.|..) return 1 ;;
+    esac
+    RFP_PDIR="$(CDPATH='' cd -P -- "$RFP_DIR" 2>/dev/null && pwd -P)" || return 1
+    RFP_PDIR="$(trim_dir "$RFP_PDIR")"
+    case "$RFP_PDIR" in
+      //*) return 1 ;;
+      /) RFP_CUR="/$RFP_BASE" ;;
+      *) RFP_CUR="$RFP_PDIR/$RFP_BASE" ;;
+    esac
+    if [ "$RFP_MODE" = node ]; then
+      if [ -n "$CWD_LOG" ] && [ "$RFP_PDIR" = "$CWD_LOG" ]; then return 2; fi
+      if [ -n "$CWD_PHYS" ] && [ "$RFP_PDIR" = "$CWD_PHYS" ]; then return 2; fi
+      case "$RFP_PDIR" in "$HERE"|"$HERE"/*) return 3 ;; esac
+    fi
+    if [ ! -L "$RFP_CUR" ]; then
+      printf '%s' "$RFP_CUR"
+      return 0
+    fi
+    RFP_HOPS=$((RFP_HOPS + 1))
+    if [ "$RFP_HOPS" -gt 40 ]; then
+      return 1
+    fi
+    find_readlink || return 1
+    RFP_TGT="$("$READLINK_BIN" "$RFP_CUR" 2>/dev/null || true)"
+    case "$RFP_TGT" in
+      ''|//*|*/) return 1 ;;
+      /*) RFP_CUR="$RFP_TGT" ;;
+      *)
+        if [ "$RFP_PDIR" = / ]; then
+          RFP_CUR="/$RFP_TGT"
+        else
+          RFP_CUR="$RFP_PDIR/$RFP_TGT"
+        fi
+        ;;
+    esac
+  done
+}
+
+case "$0" in
+  //*)
+    echo 'trailmark: could not locate release wrapper path.' >&2
+    exit 1
+    ;;
+  /*)
+    SELF_ABS="$0"
+    ;;
+  */*)
+    if [ -z "$CWD_PHYS" ]; then
+      echo 'trailmark: could not resolve working folder.' >&2
+      exit 1
+    fi
+    if [ "$CWD_PHYS" = / ]; then
+      SELF_ABS="/$0"
+    else
+      SELF_ABS="$CWD_PHYS/$0"
+    fi
+    ;;
+  *)
+    if [ -z "$SAFE_PRE_PATH" ]; then
+      echo 'trailmark: could not locate release wrapper path.' >&2
+      exit 1
+    fi
+    SELF_SRC="$(PATH="$SAFE_PRE_PATH" command -v -- "$0" 2>/dev/null || true)"
+    case "$SELF_SRC" in
+      //*)
+        echo 'trailmark: could not locate release wrapper path.' >&2
+        exit 1
+        ;;
+      /*)
+        SELF_ABS="$SELF_SRC"
+        ;;
+      *)
+        echo 'trailmark: could not locate release wrapper path.' >&2
+        exit 1
+        ;;
+    esac
+    ;;
+esac
+
+SELF_REAL="$(resolve_file_phys "$SELF_ABS" self)" || {
+  echo 'trailmark: could not resolve release folder.' >&2
+  exit 1
+}
+case "$SELF_REAL" in
+  /*/*) HERE="${SELF_REAL%/*}" ;;
+  /*) HERE=/ ;;
+  *)
+    echo 'trailmark: could not resolve release folder.' >&2
+    exit 1
+    ;;
+esac
+HERE="$(trim_dir "$HERE")"
+
+# Pass 2: exclude the caller's working folder and this release folder
+# (comparing both logical spelling and physical pwd -P target, e.g. /tmp -> /private/tmp).
+NEWPATH=''
+IFS_OLD="$IFS"; IFS=':'; set -f
+for e in ${ABS_PATH:-}; do
+  EC="$(trim_dir "$e")"
+  ER="$(CDPATH='' cd -P -- "$e" 2>/dev/null && pwd -P || printf '%s' "$EC")"
+  ER="$(trim_dir "$ER")"
+  SKIP=0
+  case "$ER" in //*) SKIP=1 ;; esac
+  if [ -n "$CWD_LOG" ] && { [ "$EC" = "$CWD_LOG" ] || [ "$ER" = "$CWD_LOG" ]; }; then SKIP=1; fi
+  if [ -n "$CWD_PHYS" ] && { [ "$EC" = "$CWD_PHYS" ] || [ "$ER" = "$CWD_PHYS" ]; }; then SKIP=1; fi
+  case "$EC" in "$HERE"|"$HERE"/*) SKIP=1 ;; esac
+  case "$ER" in "$HERE"|"$HERE"/*) SKIP=1 ;; esac
+  if [ "$SKIP" = 0 ]; then
+    NEWPATH="${NEWPATH:+$NEWPATH:}$e"
+  fi
+done
+set +f; IFS="$IFS_OLD"
+
+if [ -z "$NEWPATH" ]; then
+  echo 'trailmark: node is not on PATH (through an absolute local folder). Install Node.js LTS (24.22.1 or later) and open a new terminal.' >&2
+  exit 1
+fi
+PATH="$NEWPATH"; export PATH
+READLINK_BIN=''
+
+NODE_BIN="$(command -v node 2>/dev/null || true)"
+case "$NODE_BIN" in
+  //*)
+    echo 'trailmark: refused network node path.' >&2
+    exit 1
+    ;;
+  /*) ;;
+  *)
+    echo 'trailmark: node is not on PATH (through an absolute local folder). Install Node.js LTS (24.22.1 or later) and open a new terminal.' >&2
+    exit 1
+    ;;
+esac
+
+NODE_REAL="$(resolve_file_phys "$NODE_BIN" node)"
+NODE_RC=$?
+if [ "$NODE_RC" -eq 2 ]; then
+  echo 'trailmark: refused node inside the current working folder.' >&2
+  exit 1
+elif [ "$NODE_RC" -eq 3 ]; then
+  echo 'trailmark: the node on PATH is inside this release folder. Use the installed Node.' >&2
+  exit 1
+elif [ "$NODE_RC" -ne 0 ] || [ -z "$NODE_REAL" ] || [ ! -f "$NODE_REAL" ] || [ ! -x "$NODE_REAL" ]; then
+  echo 'trailmark: could not resolve local node binary.' >&2
+  exit 1
+fi
+
+if [ "${NODE_REAL##*/}" = node ]; then
+  exec "$NODE_REAL" "$HERE/tools/trailmark-cli.js" "$@"
+else
+  exec "$NODE_BIN" "$HERE/tools/trailmark-cli.js" "$@"
+fi

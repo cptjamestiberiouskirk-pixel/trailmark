@@ -6,7 +6,7 @@ This page describes the Claude Code plugin. The Codex copy, `plugins/trailmark-c
 
 ## What happens automatically
 
-Once Trailmark is installed at user scope, the hooks act only in repos set up with `/trailmark:memory-setup`.
+Once Trailmark is installed at user scope, the hooks act only in repos set up with `/trailmark:memory-setup` (or `./trailmark init --repo=<repo>` on macOS and Linux, `& "<release folder>\trailmark.cmd" init` inside `<repo>` on Windows).
 
 | Event | Hook does |
 |---|---|
@@ -350,7 +350,7 @@ It sends nothing. No script opens a network connection (a test checks that none 
 
 The daily log in `notes/` holds events only: session starts (with the sandbox state and which Node ran), commits (short SHA and subject line), PR merges (flag names only), compactions, refused handoff writes, writes that left another session's lines out and writes whose check could not read the state file (versions, counts, short session IDs and a short reason), and lines you ask for with `note`. It keeps no prompt or reply text. A day's file is deleted 90 days after its date, when a new day's log starts. `"notesKeepDays"` in `.jbmem.json` sets another number of days, and `"notes": false` turns the log off.
 
-The plugin works from its own folder alone. The hooks need only `node` on PATH; the installers in the release add checks around the install, nothing the hooks rely on.
+The plugin works from its own folder alone. The hooks need only `node` on PATH; the installers and the release CLI (`trailmark` and `trailmark.cmd`, wrapping `tools/trailmark-cli.js` for `install`, `init` and `doctor`) add checks and repo setup around the install, nothing the hooks rely on.
 
 ## Where files live
 

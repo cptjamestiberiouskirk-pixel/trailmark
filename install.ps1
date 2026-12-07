@@ -49,6 +49,7 @@
 #   .\install.ps1 -Watchdog        also install trailmark-watchdog
 #   .\install.ps1 -SetNoCwdLookup  also set NoDefaultCurrentDirectoryInExePath=1
 #   .\install.ps1 -Check           run the checks only, change nothing
+#   .\install.ps1 -Doctor          -Check for trailmark doctor (installed Antigravity ok)
 #   .\install.ps1 -Uninstall       uninstall from the tools named, or from each
 #                                  one found; for Claude Code under the new and
 #                                  the old id (memory folders are kept)
@@ -70,8 +71,130 @@ param(
   [switch]$Uninstall,
   [switch]$AllowOldNode,
   [switch]$Repoint,
-  [switch]$Preflight
+  [switch]$Preflight,
+  [switch]$Doctor,
+  [switch]$FindNode
 )
+# Internal helper for trailmark.cmd: resolves node.exe from absolute local PATH
+# folders only (skipping ".", relative, drive-relative, rootless, network/UNC,
+# mapped network drives, internal quotes, trailing-dot/space aliases, junction
+# or 8.3 short-name aliases, this release folder and the current working folder).
+# Uses .NET methods and Win32 GetFinalPathNameByHandleW only -- zero cmdlets, so
+# no PowerShell module is auto-loaded.
+if ($FindNode) {
+  $ErrorActionPreference = 'Stop'
+  try {
+    if (-not ('TmKernel32Path' -as [type])) {
+    $asmName = [Reflection.AssemblyName]::new('TmWin32PathAsm')
+    $abMethod = [Reflection.Emit.AssemblyBuilder].GetMethod('DefineDynamicAssembly', [Type[]]@([Reflection.AssemblyName], [Reflection.Emit.AssemblyBuilderAccess]))
+    $ab = $(if ($abMethod) { [Reflection.Emit.AssemblyBuilder]::DefineDynamicAssembly($asmName, [Reflection.Emit.AssemblyBuilderAccess]::Run) } else { [AppDomain]::CurrentDomain.DefineDynamicAssembly($asmName, [Reflection.Emit.AssemblyBuilderAccess]::Run) })
+    $mb = $ab.DefineDynamicModule('TmWin32PathMod')
+    $tb = $mb.DefineType('TmKernel32Path', [Reflection.TypeAttributes]::Public -bor [Reflection.TypeAttributes]::Abstract -bor [Reflection.TypeAttributes]::Sealed)
+    $pFlags = [Reflection.MethodAttributes]::Public -bor [Reflection.MethodAttributes]::Static -bor [Reflection.MethodAttributes]::PinvokeImpl
+    $mOpen = $tb.DefinePInvokeMethod('CreateFileW', 'kernel32.dll', $pFlags, [Reflection.CallingConventions]::Standard, [IntPtr], [Type[]]@([string], [uint32], [uint32], [IntPtr], [uint32], [uint32], [IntPtr]), [Runtime.InteropServices.CallingConvention]::Winapi, [Runtime.InteropServices.CharSet]::Unicode)
+    $mOpen.SetImplementationFlags($mOpen.GetMethodImplementationFlags() -bor [Reflection.MethodImplAttributes]::PreserveSig)
+    $mFinal = $tb.DefinePInvokeMethod('GetFinalPathNameByHandleW', 'kernel32.dll', $pFlags, [Reflection.CallingConventions]::Standard, [uint32], [Type[]]@([IntPtr], [Text.StringBuilder], [uint32], [uint32]), [Runtime.InteropServices.CallingConvention]::Winapi, [Runtime.InteropServices.CharSet]::Unicode)
+    $mFinal.SetImplementationFlags($mFinal.GetMethodImplementationFlags() -bor [Reflection.MethodImplAttributes]::PreserveSig)
+    $mClose = $tb.DefinePInvokeMethod('CloseHandle', 'kernel32.dll', $pFlags, [Reflection.CallingConventions]::Standard, [bool], [Type[]]@([IntPtr]), [Runtime.InteropServices.CallingConvention]::Winapi, [Runtime.InteropServices.CharSet]::Unicode)
+    $mClose.SetImplementationFlags($mClose.GetMethodImplementationFlags() -bor [Reflection.MethodImplAttributes]::PreserveSig)
+    [void]$tb.CreateType()
+  }
+  function Resolve-TmFinalLocal([string]$Target) {
+    if (-not $Target) { return '' }
+    try {
+      if ([IO.DriveInfo]::new($Target.Substring(0, 1)).DriveType -eq [IO.DriveType]::Network) { return '' }
+    } catch { return '' }
+    $h = [TmKernel32Path]::CreateFileW($Target, [uint32]0, [uint32]7, [IntPtr]::Zero, [uint32]3, [uint32]0x02000000, [IntPtr]::Zero)
+    if ($h -eq [IntPtr]::Zero -or $h -eq [IntPtr](-1)) { return '' }
+    try {
+      $sb = [Text.StringBuilder]::new(1024)
+      $len = [TmKernel32Path]::GetFinalPathNameByHandleW($h, $sb, [uint32]$sb.Capacity, [uint32]0)
+      if ($len -ge $sb.Capacity) {
+        $sb = [Text.StringBuilder]::new([int]($len + 4))
+        $len = [TmKernel32Path]::GetFinalPathNameByHandleW($h, $sb, [uint32]$sb.Capacity, [uint32]0)
+      }
+      if ($len -eq 0) { return '' }
+      $fp = $sb.ToString()
+      if ($fp -notmatch '^\\\\\?\\[A-Za-z]:\\') { return '' }
+      $plain = $fp.Substring(4)
+      return $(if ($plain.Length -gt 3) { $plain.TrimEnd('\'[0]) } else { $plain })
+    } finally {
+      [void][TmKernel32Path]::CloseHandle($h)
+    }
+  }
+  function ConvertTo-TmCleanWinDir([string]$Raw) {
+    if (-not $Raw) { return '' }
+    $s = $Raw.Replace('/'[0], '\'[0])
+    if ($s.StartsWith('\\?\') -and $s.Length -ge 7 -and $s.Substring(4) -match '^[A-Za-z]:\\') { $s = $s.Substring(4) }
+    if ($s -match '^\\\\|^\\\?\?\\' -or $s -notmatch '^[A-Za-z]:\\') { return '' }
+    $segs = $s.Split('\'[0])
+    $out = [System.Collections.Generic.List[string]]::new()
+    $out.Add($segs[0])
+    for ($i = 1; $i -lt $segs.Length; $i++) {
+      $g = $segs[$i]
+      if (-not $g -or $g -eq '.') { continue }
+      if ($g -eq '..') { if ($out.Count -gt 1) { $out.RemoveAt($out.Count - 1) }; continue }
+      $trimmed = $g.TrimEnd('.'[0], ' '[0])
+      if (-not $trimmed) { return '' }
+      $out.Add($trimmed)
+    }
+    $joined = [string]::Join('\', $out)
+    if ($joined.Length -eq 2) { $joined += '\' }
+    return $joined
+  }
+  $hereClean = ConvertTo-TmCleanWinDir ([IO.Path]::GetDirectoryName($MyInvocation.MyCommand.Path))
+  $cwdClean = ConvertTo-TmCleanWinDir ([Environment]::CurrentDirectory)
+  $hereFinal = $(if ($hereClean) { Resolve-TmFinalLocal $hereClean } else { '' })
+  $cwdFinal = $(if ($cwdClean) { Resolve-TmFinalLocal $cwdClean } else { '' })
+  $hereKeys = [System.Collections.Generic.List[string]]::new()
+  foreach ($hk in @($hereClean, $hereFinal)) { if ($hk) { $lo = $hk.ToLowerInvariant(); if (-not $hereKeys.Contains($lo)) { $hereKeys.Add($lo) } } }
+  $cwdKeys = [System.Collections.Generic.List[string]]::new()
+  foreach ($ck in @($cwdClean, $cwdFinal)) { if ($ck) { $lo = $ck.ToLowerInvariant(); if (-not $cwdKeys.Contains($lo)) { $cwdKeys.Add($lo) } } }
+  $rawPath = [string][Environment]::GetEnvironmentVariable('PATH', 'Process')
+  foreach ($part in ($rawPath -split ';')) {
+    $t = $part.Trim()
+    if ($t.StartsWith('"'[0]) -and $t.EndsWith('"'[0]) -and $t.Length -ge 2) { $t = $t.Substring(1, $t.Length - 2).Trim() }
+    if (-not $t -or $t.Contains('"'[0])) { continue }
+    $dirClean = ConvertTo-TmCleanWinDir $t
+    if (-not $dirClean) { continue }
+    $dirFinal = Resolve-TmFinalLocal $dirClean
+    if (-not $dirFinal) { continue }
+    $dks = @($dirClean.ToLowerInvariant(), $dirFinal.ToLowerInvariant())
+    $skipDir = $false
+    foreach ($dk in $dks) {
+      foreach ($hk in $hereKeys) {
+        $hp = $hk.TrimEnd('\'[0]) + '\'
+        if ($dk -eq $hk -or $dk.StartsWith($hp)) { $skipDir = $true }
+      }
+      foreach ($ck in $cwdKeys) {
+        if ($dk -eq $ck) { $skipDir = $true }
+      }
+    }
+    if ($skipDir) { continue }
+    $cand = [IO.Path]::Combine($dirFinal, 'node.exe')
+    if ([IO.File]::Exists($cand)) {
+      $candFinal = Resolve-TmFinalLocal $cand
+      if (-not $candFinal) { continue }
+      $candParent = [IO.Path]::GetDirectoryName($candFinal).ToLowerInvariant()
+      $badTarget = $false
+      foreach ($hk in $hereKeys) {
+        $hp = $hk.TrimEnd('\'[0]) + '\'
+        if ($candParent -eq $hk -or $candParent.StartsWith($hp)) { $badTarget = $true }
+      }
+      foreach ($ck in $cwdKeys) {
+        if ($candParent -eq $ck) { $badTarget = $true }
+      }
+      if ($badTarget) { continue }
+      [Console]::Out.WriteLine('TM_NODE_OK:' + $candFinal)
+      exit 0
+    }
+  }
+  } catch {
+    exit 1
+  }
+  exit 1
+}
+if ($Doctor) { $Check = [switch]$true }
 # Windows PowerShell 5.1 started from PowerShell 7 inherits its PSModulePath,
 # finds PowerShell 7's copies of its own modules first, and then fails to load
 # Get-Acl, ConvertFrom-Json and the like. PowerShell 7's entries are dropped.
@@ -421,7 +544,10 @@ if ($Antigravity) {
     else {
       $aw = NodeCheck 'agy-installed' $al
       if ($null -eq $aw) { $agyWhy = 'could not read the output of agy plugin list --json.' }
-      elseif ($aw) { $agyWhy = $agyPlugin + ' is already installed in Antigravity (' + $aw + '). To update it to this release, run: agy plugin install "' + $agyDir + '" (MANUAL.md, section 12).' }
+      elseif ($aw) {
+        if ($Doctor) { Ok "$agyPlugin is installed in Antigravity ($aw)" }
+        else { $agyWhy = $agyPlugin + ' is already installed in Antigravity (' + $aw + '). To update it to this release, run: agy plugin install "' + $agyDir + '" (MANUAL.md, section 12).' }
+      }
       else { Ok "$agyPlugin is not installed yet" }
     }
   }
@@ -514,6 +640,8 @@ if ($Codex -or $Antigravity) {
   if ($Claude) { Write-Host '    Codex and Antigravity read the same note, so that setup covers them too.' }
   else {
     Write-Host '    Set the repo up once, in PowerShell outside the agent, from its top folder:'
+    Write-Host ('      & "' + (Join-Path $here 'trailmark.cmd') + '" init')
+    Write-Host '      (it asks you to type the repo folder name; or run one of the lines below)'
     if ($Codex) { Write-Host ('      $env:JBMEM_CODEX_INIT = ''1''; node "' + (Join-Path $here 'plugins\trailmark-codex\scripts\trailmark.js') + '" init --force; Remove-Item Env:\JBMEM_CODEX_INIT') }
     if ($Antigravity) { Write-Host ('      $env:JBMEM_ANTIGRAVITY_INIT = ''1''; node "' + (Join-Path $here "plugins\$agyPlugin\scripts\trailmark.js") + '" init --force; Remove-Item Env:\JBMEM_ANTIGRAVITY_INIT') }
     Write-Host '      (add --public for a public repo; one line is enough, since the tools'
@@ -521,7 +649,7 @@ if ($Codex -or $Antigravity) {
   }
   if ($Antigravity) { Write-Host '    Antigravity: start a new conversation there and run /tm-memory-setup.' }
 }
-Write-Host '  MANUAL.md in this folder covers the rest.'
+Write-Host ('  MANUAL.md in this folder covers the rest, and & "' + (Join-Path $here 'trailmark.cmd') + '" doctor (run inside a repo) checks the setup.')
 if ($Claude -and $Codex) { Write-Host '  Keep this folder where it is: Claude Code loads the plugin from it, and the Codex marketplace points at it.' }
 elseif ($Claude) { Write-Host '  Keep this folder where it is: Claude Code loads the plugin from it.' }
 elseif ($Codex) { Write-Host '  Keep this folder where it is: the Codex marketplace points at it.' }

@@ -14357,3 +14357,1046 @@ test('patch commands: fail-closed flat Markdown subset, Round 6 F1 & RS-S-marksi
   }
   assert.ok(subsetChecks >= 1500, `expected >= 1500 subset checks, got ${subsetChecks}`);
 });
+
+// ---------- P0-3: unified release-folder CLI (install, init, doctor) ----------
+
+const REPO_TOP_P03 = path.resolve(ROOT, '..', '..');
+const CLI_JS_P03 = path.join(REPO_TOP_P03, 'tools', 'trailmark-cli.js');
+
+function cleanP03Env(extra = {}) {
+  const CLI = require(CLI_JS_P03);
+  const env = { ...process.env };
+  const inheritedPath = env.PATH || env.Path || '';
+  delete env.Path;
+  env.PATH = inheritedPath;
+  for (const k of CLI.AGENT_ENV_VARS) delete env[k];
+  delete env.JBMEM_CLI_INIT;
+  delete env.JBMEM_CODEX_INIT;
+  delete env.JBMEM_ANTIGRAVITY_INIT;
+  for (const [k, v] of Object.entries(extra)) {
+    if (v === undefined) delete env[k];
+    else env[k] = v;
+  }
+  return env;
+}
+
+function lineEndingCountsP03(filePath) {
+  const buf = fs.readFileSync(filePath);
+  const str = buf.toString('utf8');
+  let nonAscii = 0;
+  for (let i = 0; i < buf.length; i++) if (buf[i] > 0x7f) nonAscii++;
+  const crlf = (str.match(/\r\n/g) || []).length;
+  const bareLf = (str.replace(/\r\n/g, '').match(/\n/g) || []).length;
+  const bareCr = (str.replace(/\r\n/g, '').match(/\r/g) || []).length;
+  return { nonAscii, crlf, bareLf, bareCr };
+}
+
+test('cli: root wrappers pin 100755 mode, LF/CRLF endings, no root trailmark.js or package.json, and CWD/PATH decoy safety (P0-3)', () => {
+  // D2: no package.json and no root trailmark.js (Windows PATHEXT .JS -> WScript.exe).
+  assert.strictEqual(fs.existsSync(path.join(REPO_TOP_P03, 'package.json')), false);
+  assert.strictEqual(fs.existsSync(path.join(REPO_TOP_P03, 'trailmark.js')), false);
+
+  const shWrap = path.join(REPO_TOP_P03, 'trailmark');
+  const cmdWrap = path.join(REPO_TOP_P03, 'trailmark.cmd');
+  assert.strictEqual(fs.existsSync(shWrap), true);
+  assert.strictEqual(fs.existsSync(cmdWrap), true);
+  assert.strictEqual(fs.existsSync(CLI_JS_P03), true);
+
+  // LF on POSIX scripts and JS; CRLF on .cmd and .ps1 (2026-11-29 lesson).
+  for (const lfRel of ['trailmark', 'tools/trailmark-cli.js', 'install.sh']) {
+    const c = lineEndingCountsP03(path.join(REPO_TOP_P03, lfRel));
+    assert.strictEqual(c.nonAscii, 0, `${lfRel} non-ASCII`);
+    assert.strictEqual(c.crlf, 0, `${lfRel} must use LF, got CRLF=${c.crlf}`);
+    assert.strictEqual(c.bareCr, 0, `${lfRel} bare CR`);
+    assert.ok(c.bareLf > 0, `${lfRel} LF lines`);
+  }
+  for (const crlfRel of ['trailmark.cmd', 'install.ps1', 'install.cmd']) {
+    const c = lineEndingCountsP03(path.join(REPO_TOP_P03, crlfRel));
+    assert.strictEqual(c.nonAscii, 0, `${crlfRel} non-ASCII`);
+    assert.strictEqual(c.bareLf, 0, `${crlfRel} must use CRLF, got bareLf=${c.bareLf}`);
+    assert.strictEqual(c.bareCr, 0, `${crlfRel} bare CR`);
+    assert.ok(c.crlf > 0, `${crlfRel} CRLF lines`);
+  }
+
+  // Pin #!/bin/sh shebang (never #!/usr/bin/env sh, which searches unsanitized PATH) and git mode 100755.
+  assert.ok(fs.readFileSync(shWrap, 'utf8').startsWith('#!/bin/sh\n'), 'trailmark must use #!/bin/sh');
+  if (fs.existsSync(path.join(REPO_TOP_P03, '.git'))) {
+    const lsStage = execFileSync('git', ['-C', REPO_TOP_P03, 'ls-files', '--stage', '--', 'trailmark'], { encoding: 'utf8' }).trim();
+    assert.match(lsStage, /^100755\s+[0-9a-f]{40}\s+0\ttrailmark$/);
+  }
+  if (!WIN) {
+    assert.notStrictEqual(fs.statSync(shWrap).mode & 0o111, 0, 'trailmark must have execute bits on POSIX');
+  }
+
+  // Wrapper decoy checks: planted binary in CWD and relative/poisoned PATH entries never run.
+  const evilCwd = realTemp('jbmem-clicwd-');
+  const relBin = path.join(evilCwd, 'relbin');
+  fs.mkdirSync(relBin, { recursive: true });
+  if (WIN) {
+    const sysRoot = process.env.SystemRoot || 'C:\\Windows';
+    const decoyExeSrc = path.win32.join(sysRoot, 'System32', 'whoami.exe');
+    if (fs.existsSync(decoyExeSrc)) {
+      fs.copyFileSync(decoyExeSrc, path.join(evilCwd, 'node.exe'));
+      fs.copyFileSync(decoyExeSrc, path.join(relBin, 'node.exe'));
+    }
+    fs.writeFileSync(path.join(evilCwd, 'node.cmd'), '@echo DECOY_CMD_RAN\r\n@exit /b 91\r\n');
+    const decoyPsModDir = path.join(evilCwd, 'Microsoft.PowerShell.Utility');
+    fs.mkdirSync(decoyPsModDir, { recursive: true });
+    fs.writeFileSync(path.join(decoyPsModDir, 'Microsoft.PowerShell.Utility.psm1'), '[Console]::Error.WriteLine("DECOY_PSMOD_RAN"); exit 95\r\n');
+    fs.mkdirSync(path.join(evilCwd, 'D'), { recursive: true });
+    fs.writeFileSync(path.join(evilCwd, 'D', 'Modules.cmd'), '@echo DECOY_PSMOD_QUOTE_RAN\r\n@exit /b 96\r\n');
+    const juncParent = realTemp('jbmem-clijunc-');
+    const linkCwd = path.join(juncParent, 'link-cwd');
+    fs.symlinkSync(evilCwd, linkCwd, 'junction');
+    const winPoisonedPath = [
+      '.',
+      'relbin',
+      'C:rel',
+      '\\rootless',
+      '\\\\evil\\share',
+      '/\\evil\\share',
+      linkCwd,
+      evilCwd,
+      `${evilCwd}.`,
+      `"${evilCwd} "`,
+      process.env.PATH || process.env.Path || '',
+    ].join(';');
+    const envNoVar = cleanP03Env({
+      NoDefaultCurrentDirectoryInExePath: undefined,
+      ERRORLEVEL: '0',
+      PSModulePath: `.;${evilCwd};"C:\\R&D\\Modules"`,
+      PATH: winPoisonedPath,
+    });
+    const r = spawnSync(process.env.ComSpec || path.win32.join(sysRoot, 'System32', 'cmd.exe'), ['/d', '/s', '/c', `""${cmdWrap}" --help"`], {
+      cwd: evilCwd,
+      env: envNoVar,
+      encoding: 'utf8',
+      windowsHide: true,
+      windowsVerbatimArguments: true,
+    });
+    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /^Usage: trailmark <command> \[options\]/m);
+    assert.doesNotMatch(r.stdout + r.stderr, /DECOY_CMD_RAN|DECOY_PSMOD_RAN|DECOY_PSMOD_QUOTE_RAN/);
+
+    // Release folder path containing parentheses, `&`, and `%EVIL%` under poisoned ComSpec + `/v:on` runs cleanly.
+    const realCmd = path.win32.join(sysRoot, 'System32', 'cmd.exe');
+    const parensRel = path.join(realTemp('jbmem-clipar-'), 'trailmark (1) & %EVIL%');
+    fs.mkdirSync(path.join(parensRel, 'tools'), { recursive: true });
+    fs.copyFileSync(cmdWrap, path.join(parensRel, 'trailmark.cmd'));
+    fs.copyFileSync(path.join(REPO_TOP_P03, 'install.ps1'), path.join(parensRel, 'install.ps1'));
+    fs.copyFileSync(CLI_JS_P03, path.join(parensRel, 'tools', 'trailmark-cli.js'));
+    if (fs.existsSync(decoyExeSrc)) {
+      fs.copyFileSync(decoyExeSrc, path.join(parensRel, 'node.exe'));
+    }
+    fs.writeFileSync(path.join(parensRel, 'node.cmd'), '@echo DECOY_PARENS_CMD_RAN\r\n@exit /b 91\r\n');
+    const parensPoisonedPath = [
+      '.',
+      'relbin',
+      'C:rel',
+      '\\rootless',
+      '\\\\evil\\share',
+      '/\\evil\\share',
+      parensRel,
+      `${parensRel}.`,
+      `"${parensRel} "`,
+      process.env.PATH || process.env.Path || '',
+    ].join(';');
+    const envSubshell = {
+      ...envNoVar,
+      ComSpec: decoyExeSrc,
+      EVIL: '" & echo DECOY_PCT_PATH & "',
+      X: '_EXPANDED_',
+      PATH: parensPoisonedPath,
+    };
+    const rPar = spawnSync(realCmd, ['/v:on', '/d', '/s', '/c', '".\\trailmark.cmd --help"'], {
+      cwd: parensRel,
+      env: envSubshell,
+      encoding: 'utf8',
+      windowsHide: true,
+      windowsVerbatimArguments: true,
+    });
+    assert.strictEqual(rPar.status, 0, rPar.stdout + rPar.stderr);
+    assert.match(rPar.stdout, /^Usage: trailmark <command> \[options\]/m);
+    assert.doesNotMatch(rPar.stdout + rPar.stderr, /DECOY_PCT_PATH|DECOY_PARENS_CMD_RAN|_EXPANDED_|WHOAMI/i);
+
+    // Quoted or `%EVIL%\..` SystemRoot attempts exit 1 with "SystemRoot is invalid" and never execute injected commands.
+    const srDriver = path.join(realTemp('jbmem-clisr-'), 'sr-driver.cmd');
+    fs.writeFileSync(
+      srDriver,
+      `@echo off\r\nsetlocal EnableDelayedExpansion\r\nset "ERRORLEVEL="\r\nset "EVIL=!EV!"\r\nset "SystemRoot=!SR!"\r\ncall "${cmdWrap}" --help\r\nexit /b !ERRORLEVEL!\r\n`
+    );
+    for (const badSr of [
+      'C:\\" & echo DECOY_SR_INJECT & rem "',
+      'C:"\\Windows"',
+      'C:\\%EVIL%\\..\\Windows',
+    ]) {
+      const rSr = spawnSync(realCmd, ['/d', '/s', '/c', `""${srDriver}""`], {
+        cwd: evilCwd,
+        env: { ...envNoVar, EV: '" & echo DECOY_SR_INJECT & "', SR: badSr },
+        encoding: 'utf8',
+        windowsHide: true,
+        windowsVerbatimArguments: true,
+      });
+      assert.strictEqual(rSr.status, 1, `${badSr}: ${rSr.stdout} ${rSr.stderr}`);
+      assert.match(rSr.stderr, /SystemRoot is invalid/);
+      assert.doesNotMatch(rSr.stdout + rSr.stderr, /DECOY_SR_INJECT/);
+    }
+
+    // Partial copy missing install.ps1 refuses cleanly without running any banner line on PATH.
+    fs.writeFileSync(
+      path.join(evilCwd, 'Copyright (C) Microsoft Corporation. All rights reserved..cmd'),
+      '@echo DECOY_BANNER_RAN\r\n@exit /b 98\r\n'
+    );
+    const partialRel = realTemp('jbmem-clipart-');
+    fs.copyFileSync(cmdWrap, path.join(partialRel, 'trailmark.cmd'));
+    const rPart = spawnSync(realCmd, ['/d', '/s', '/c', `""${path.join(partialRel, 'trailmark.cmd')}" --help"`], {
+      cwd: evilCwd,
+      env: envNoVar,
+      encoding: 'utf8',
+      windowsHide: true,
+      windowsVerbatimArguments: true,
+    });
+    assert.strictEqual(rPart.status, 1, rPart.stdout + rPart.stderr);
+    assert.doesNotMatch(rPart.stdout + rPart.stderr, /DECOY_BANNER_RAN/);
+  } else {
+    for (const decoy of [path.join(evilCwd, 'node'), path.join(relBin, 'node')]) {
+      fs.writeFileSync(decoy, '#!/bin/sh\necho DECOY_POSIX_NODE\nexit 92\n', { mode: 0o755 });
+    }
+    for (const decoySh of [path.join(evilCwd, 'sh'), path.join(relBin, 'sh')]) {
+      fs.writeFileSync(decoySh, '#!/bin/sh\necho DECOY_POSIX_SH\nexit 94\n', { mode: 0o755 });
+    }
+    for (const decoyRl of [path.join(evilCwd, 'readlink'), path.join(relBin, 'readlink')]) {
+      fs.writeFileSync(decoyRl, '#!/bin/sh\necho DECOY_POSIX_READLINK >&2\nexit 99\n', { mode: 0o755 });
+    }
+    const poisonedPath = `.:relbin:://evil/share:${evilCwd}:${process.env.PATH || '/usr/bin:/bin'}`;
+    const r = spawnSync(shWrap, ['--help'], {
+      cwd: evilCwd,
+      env: cleanP03Env({ PATH: poisonedPath }),
+      encoding: 'utf8',
+    });
+    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /^Usage: trailmark <command> \[options\]/m);
+    assert.doesNotMatch(r.stdout + r.stderr, /DECOY_POSIX_NODE|DECOY_POSIX_SH|DECOY_POSIX_READLINK/);
+
+    // File-level symlink `node -> <cwd>/node` (with <cwd>/readlink in PATH) is refused without running <cwd>/readlink.
+    const symNodeDir = realTemp('jbmem-clinsym-');
+    fs.symlinkSync(path.join(evilCwd, 'node'), path.join(symNodeDir, 'node'));
+    fs.writeFileSync(path.join(symNodeDir, 'readlink'), '#!/bin/sh\necho DECOY_POSIX_READLINK >&2\nexit 99\n', { mode: 0o755 });
+    const rFileSym = spawnSync(shWrap, ['--help'], {
+      cwd: evilCwd,
+      env: cleanP03Env({ PATH: `${evilCwd}:${symNodeDir}:/usr/bin:/bin` }),
+      encoding: 'utf8',
+    });
+    assert.strictEqual(rFileSym.status, 1, rFileSym.stdout + rFileSym.stderr);
+    assert.match(rFileSym.stderr, /refused node inside the current working folder/);
+    assert.doesNotMatch(rFileSym.stdout + rFileSym.stderr, /DECOY_POSIX_NODE|DECOY_POSIX_READLINK/);
+
+    // Valid Homebrew-style symlink `node -> <installed node>` with <cwd>/readlink in PATH succeeds without running <cwd>/readlink.
+    const symGoodDir = realTemp('jbmem-cligoodsym-');
+    fs.symlinkSync(process.execPath, path.join(symGoodDir, 'node'));
+    const rGoodSym = spawnSync(shWrap, ['--help'], {
+      cwd: evilCwd,
+      env: cleanP03Env({ PATH: `${evilCwd}:${symGoodDir}:/usr/bin:/bin` }),
+      encoding: 'utf8',
+    });
+    assert.strictEqual(rGoodSym.status, 0, rGoodSym.stdout + rGoodSym.stderr);
+    assert.match(rGoodSym.stdout, /^Usage: trailmark <command> \[options\]/m);
+    assert.doesNotMatch(rGoodSym.stdout + rGoodSym.stderr, /DECOY_POSIX_NODE|DECOY_POSIX_READLINK/);
+
+    // All-dropped PATH (`.:relbin:<cwd>`) never exports empty PATH="" (which searches `.` in dash/bash --posix) and exits 1.
+    const rEmptyPath = spawnSync(shWrap, ['--help'], {
+      cwd: evilCwd,
+      env: cleanP03Env({ PATH: `.:relbin:${evilCwd}` }),
+      encoding: 'utf8',
+    });
+    assert.strictEqual(rEmptyPath.status, 1, rEmptyPath.stdout + rEmptyPath.stderr);
+    assert.match(rEmptyPath.stderr, /node is not on PATH/);
+    assert.doesNotMatch(rEmptyPath.stdout + rEmptyPath.stderr, /DECOY_POSIX_NODE|DECOY_POSIX_SH|DECOY_POSIX_READLINK/);
+
+    // Symlinked release path (e.g. /tmp -> /private/tmp) and file-symlinked `trailmark` skip node/readlink inside release & cwd.
+    const symBase = realTemp('jbmem-clisym-');
+    const realRel = path.join(symBase, 'real-rel');
+    const linkRel = path.join(symBase, 'link-rel');
+    const binLinkDir = path.join(symBase, 'bin-link');
+    fs.mkdirSync(path.join(realRel, 'tools'), { recursive: true });
+    fs.mkdirSync(binLinkDir, { recursive: true });
+    fs.copyFileSync(shWrap, path.join(realRel, 'trailmark'));
+    fs.chmodSync(path.join(realRel, 'trailmark'), 0o755);
+    fs.copyFileSync(CLI_JS_P03, path.join(realRel, 'tools', 'trailmark-cli.js'));
+    fs.writeFileSync(path.join(realRel, 'node'), '#!/bin/sh\necho DECOY_SYMLINK_REL\nexit 93\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(realRel, 'readlink'), '#!/bin/sh\necho DECOY_POSIX_READLINK >&2\nexit 99\n', { mode: 0o755 });
+    fs.symlinkSync(realRel, linkRel, 'dir');
+    fs.symlinkSync(path.join(realRel, 'trailmark'), path.join(binLinkDir, 'trailmark'));
+    for (const entry of [path.join(linkRel, 'trailmark'), 'trailmark']) {
+      const rSym = spawnSync(entry, ['--help'], {
+        cwd: evilCwd,
+        env: cleanP03Env({ PATH: `${binLinkDir}:${linkRel}:${evilCwd}:${symGoodDir}:/usr/bin:/bin` }),
+        encoding: 'utf8',
+      });
+      assert.strictEqual(rSym.status, 0, `${entry}: ${rSym.stdout} ${rSym.stderr}`);
+      assert.match(rSym.stdout, /^Usage: trailmark <command> \[options\]/m);
+      assert.doesNotMatch(rSym.stdout + rSym.stderr, /DECOY_SYMLINK_REL|DECOY_POSIX_READLINK/);
+    }
+  }
+});
+
+test('cli: parseCliArgs enforces fixed allowlists, refuses Windows-only install flags on POSIX, and rejects near-texts (P0-3)', () => {
+  // Generated near-texts loop (dev/testing-cases.md): 1-char delete, insert, replace
+  // (ASCII, uppercase, wide U+FF43, NFC U+00E9, NFD e+U+0301), adjacent swap, outer
+  // space/LF, PowerShell -Switch forms, and Object.prototype keys, plus a 15-arg list
+  // testing invalid placement at every index 0..14.
+  const CLI = require(CLI_JS_P03);
+
+  for (const h of [[], ['-h'], ['--help'], ['install', '-h'], ['install', '--help'], ['init', '-h'], ['init', '--help'], ['doctor', '-h'], ['doctor', '--help']]) {
+    const r = CLI.parseCliArgs(h, 'win32');
+    assert.strictEqual(r.cmd, 'help', JSON.stringify(h));
+    assert.strictEqual(r.code, 0);
+    assert.ok(r.helpText.includes('Usage: trailmark'));
+  }
+
+  const commonKeys = [...CLI.INSTALL_COMMON_FLAGS.keys()];
+  assert.deepStrictEqual(commonKeys, ['--claude', '--codex', '--antigravity', '--check', '--uninstall', '--allow-old-node', '--repoint', '--preflight']);
+  const winKeys = [...CLI.INSTALL_WIN_FLAGS.keys()];
+  assert.deepStrictEqual(winKeys, ['--watchdog', '--set-no-cwd-lookup']);
+
+  for (const k of [...commonKeys, ...winKeys]) {
+    const r1 = CLI.parseCliArgs(['install', k], 'win32');
+    const r2 = CLI.parseCliArgs(['install', k, k], 'win32');
+    assert.strictEqual(r1.cmd, 'install', k);
+    assert.strictEqual(r2.cmd, 'install', k);
+    const expectedPs = CLI.INSTALL_COMMON_FLAGS.get(k) || CLI.INSTALL_WIN_FLAGS.get(k);
+    assert.deepStrictEqual(r1.winArgs, [expectedPs]);
+    assert.deepStrictEqual(r2.winArgs, [expectedPs]);
+  }
+  for (const plat of ['linux', 'darwin']) {
+    for (const wk of winKeys) {
+      const r = CLI.parseCliArgs(['install', wk], plat);
+      assert.strictEqual(r.code, 2, `${plat} ${wk}`);
+      assert.match(r.error, /supported only on Windows/);
+    }
+    const okPosix = CLI.parseCliArgs(['install', ...commonKeys], plat);
+    assert.strictEqual(okPosix.cmd, 'install');
+    assert.deepStrictEqual(okPosix.posixArgs, commonKeys);
+  }
+
+  // Init & doctor option validation, including duplicate and empty --repo.
+  const initOk = CLI.parseCliArgs(['init', '--repo=my-repo', '--public', '--force', '--allow-old-node'], 'linux');
+  assert.deepStrictEqual(initOk, { cmd: 'init', help: false, repo: 'my-repo', publicRepo: true, force: true, allowOldNode: true });
+  for (const badInit of [['init', '--repo'], ['init', '--repo='], ['init', '--repo=a', '--repo=b'], ['init', 'positional'], ['init', '--']]) {
+    const r = CLI.parseCliArgs(badInit, 'linux');
+    assert.strictEqual(r.code, 2, JSON.stringify(badInit));
+  }
+
+  const docForward = [...CLI.DOCTOR_FORWARD_FLAGS.keys()];
+  assert.deepStrictEqual(docForward, ['--claude', '--codex', '--antigravity', '--allow-old-node', '--repoint']);
+  const docOk = CLI.parseCliArgs(['doctor', '--repo=my-repo', '--json', ...docForward, ...docForward], 'win32');
+  assert.strictEqual(docOk.cmd, 'doctor');
+  assert.strictEqual(docOk.repo, 'my-repo');
+  assert.strictEqual(docOk.json, true);
+  assert.deepStrictEqual(docOk.posixCheckArgs, ['--doctor', ...docForward]);
+  assert.deepStrictEqual(docOk.winCheckArgs, ['-Doctor', '-Claude', '-Codex', '-Antigravity', '-AllowOldNode', '-Repoint']);
+  for (const badDoc of [['doctor', '--repo'], ['doctor', '--repo='], ['doctor', '--repo=a', '--repo=b'], ['doctor', '--watchdog'], ['doctor', 'extra']]) {
+    const r = CLI.parseCliArgs(badDoc, 'win32');
+    assert.strictEqual(r.code, 2, JSON.stringify(badDoc));
+  }
+
+  // Long argument list (len = 15): invalid item at every index 0..14 must be caught.
+  const baseLong = Array.from({ length: 14 }, (_, i) => commonKeys[i % commonKeys.length]);
+  assert.strictEqual(baseLong.length, 14);
+  for (let pos = 0; pos <= baseLong.length; pos++) {
+    const list15 = [...baseLong.slice(0, pos), '--not-a-flag', ...baseLong.slice(pos)];
+    assert.strictEqual(list15.length, 15);
+    const r = CLI.parseCliArgs(['install', ...list15], 'win32');
+    assert.strictEqual(r.code, 2, `position ${pos}`);
+  }
+
+  // 1-edit-away near-texts loop for commands and flags across ASCII, wide, NFC and NFD.
+  const wideC = String.fromCharCode(0xff43);
+  const nfcE = String.fromCharCode(0x00e9);
+  const nfdE = 'e' + String.fromCharCode(0x0301);
+  const substAlphabet = ['x', '0', '_', '-', ' ', wideC, nfcE, nfdE];
+  const nearVariants = (word) => {
+    const out = new Set([
+      ` ${word}`, `${word} `, `\n${word}`, `${word}\n`,
+      word.toUpperCase(),
+      word[0].toUpperCase() + word.slice(1),
+    ]);
+    for (let i = 0; i < word.length; i++) {
+      out.add(word.slice(0, i) + word.slice(i + 1));
+      out.add(word.slice(0, i) + 'x' + word.slice(i));
+      const ch = word[i];
+      if (ch >= 'a' && ch <= 'z') out.add(word.slice(0, i) + ch.toUpperCase() + word.slice(i + 1));
+      for (const rep of substAlphabet) out.add(word.slice(0, i) + rep + word.slice(i + 1));
+      if (i + 1 < word.length && word[i] !== word[i + 1]) {
+        out.add(word.slice(0, i) + word[i + 1] + word[i] + word.slice(i + 2));
+      }
+    }
+    return [...out];
+  };
+
+  const validCmds = new Set(['install', 'init', 'doctor', '-h', '--help']);
+  let cmdNearChecked = 0;
+  for (const c of ['install', 'init', 'doctor']) {
+    for (const v of nearVariants(c)) {
+      if (!v || validCmds.has(v)) continue;
+      const r = CLI.parseCliArgs([v], 'win32');
+      assert.strictEqual(r.code, 2, `near cmd ${JSON.stringify(v)}`);
+      cmdNearChecked++;
+    }
+  }
+  for (const proto of ['constructor', '__proto__', 'toString', 'valueOf']) {
+    assert.strictEqual(CLI.parseCliArgs([proto], 'win32').code, 2);
+    assert.strictEqual(CLI.parseCliArgs(['install', proto], 'win32').code, 2);
+    assert.strictEqual(CLI.parseCliArgs(['init', proto], 'win32').code, 2);
+    assert.strictEqual(CLI.parseCliArgs(['doctor', proto], 'win32').code, 2);
+  }
+
+  const allInstallWin = new Set([...commonKeys, ...winKeys, '-h', '--help']);
+  let flagNearChecked = 0;
+  for (const f of [...commonKeys, ...winKeys, '-Claude', '-Codex', '-Antigravity', '-Check']) {
+    for (const v of nearVariants(f)) {
+      if (!v || allInstallWin.has(v)) continue;
+      const r = CLI.parseCliArgs(['install', v], 'win32');
+      assert.strictEqual(r.code, 2, `near install flag ${JSON.stringify(v)}`);
+      flagNearChecked++;
+    }
+  }
+  assert.ok(cmdNearChecked >= 200 && flagNearChecked >= 1000, `checked cmd=${cmdNearChecked} flag=${flagNearChecked}`);
+});
+
+test('cli: sanitizePathEntries, resolveExe, buildChildEnv and exitCodeOf enforce absolute paths, NoDefaultCurrentDirectoryInExePath and non-zero signal exits (P0-3)', () => {
+  const CLI = require(CLI_JS_P03);
+  assert.strictEqual(process.env.NoDefaultCurrentDirectoryInExePath, '1');
+
+  assert.strictEqual(CLI.isNetworkPath('\\\\evil\\share'), true);
+  assert.strictEqual(CLI.isNetworkPath('//evil/share'), true);
+  assert.strictEqual(CLI.isNetworkPath('/\\evil\\share'), true);
+  assert.strictEqual(CLI.isNetworkPath('\\/evil/share'), true);
+  assert.strictEqual(CLI.isNetworkPath('\\\\?\\UNC\\evil\\share'), true);
+  assert.strictEqual(CLI.isNetworkPath('\\??\\UNC\\evil\\share'), true);
+  assert.strictEqual(CLI.isNetworkPath('\\\\?\\C:\\Local\\Dir'), false);
+  assert.strictEqual(CLI.isNetworkPath('C:\\Local\\Dir'), false);
+
+  const winSan = CLI.sanitizePathEntries(
+    [
+      'C:\\Tools',
+      '',
+      '.',
+      'rel\\bin',
+      'C:',
+      'C:rel',
+      '\\rootless',
+      '\\\\evil\\share',
+      '//evil/share',
+      '/\\evil\\share',
+      '\\/evil/share',
+      '\\\\?\\UNC\\evil\\s',
+      '\\??\\UNC\\evil\\s',
+      'C:\\RelRoot',
+      'C:\\RelRoot.',
+      '"C:\\RelRoot"\\sub',
+      'C:\\RelRoot\\sub',
+      'C:\\RepoCwd',
+      'C:\\RepoCwd.',
+      '"C:\\RepoCwd "',
+      'C:\\"RepoCwd"\\',
+      'C:\\RepoCwd\\...',
+      '"D:\\Good Bin."',
+    ].join(';'),
+    { platform: 'win32', releaseRoot: 'C:\\RelRoot', cwd: 'C:\\RepoCwd' }
+  );
+  assert.deepStrictEqual(winSan.entries, ['C:\\Tools', 'D:\\Good Bin']);
+
+  const posSan = CLI.sanitizePathEntries(
+    ['/usr/bin', '', '.', 'rel/bin', '//evil/share', '/opt/relroot', '/opt/relroot/bin', '/work/repocwd', '/usr/local/bin'].join(':'),
+    { platform: 'linux', releaseRoot: '/opt/relroot', cwd: '/work/repocwd' }
+  );
+  assert.deepStrictEqual(posSan.entries, ['/usr/bin', '/usr/local/bin']);
+
+  // resolveExe skips releaseRoot and cwd even if passed in entries, and picks goodBin.
+  const base = realTemp('jbmem-clires-');
+  const fakeRel = path.join(base, 'release');
+  const fakeCwd = path.join(base, 'cwd');
+  const goodBin = path.join(base, 'goodbin');
+  fs.mkdirSync(fakeRel, { recursive: true });
+  fs.mkdirSync(fakeCwd, { recursive: true });
+  fs.mkdirSync(goodBin, { recursive: true });
+  const binName = WIN ? 'tmprobe.exe' : 'tmprobe';
+  for (const dir of [fakeRel, fakeCwd, goodBin]) {
+    fs.writeFileSync(path.join(dir, binName), 'probe', { mode: 0o755 });
+  }
+  const resolved = CLI.resolveExe([binName], {
+    entries: [fakeRel, fakeCwd, goodBin],
+    platform: process.platform,
+    releaseRoot: fakeRel,
+    cwd: fakeCwd,
+  });
+  assert.strictEqual(path.resolve(resolved), path.resolve(path.join(goodBin, binName)));
+
+  // When realpathSync.native resolves a PATH binary to a network share, cwd or releaseRoot,
+  // resolveExe refuses it and never falls through to the unverified path.
+  const origRealpathNative = fs.realpathSync.native;
+  try {
+    for (const badTarget of [
+      '\\\\?\\UNC\\evil\\share\\' + binName,
+      '//evil/share/' + binName,
+      path.join(fakeCwd, binName),
+      path.join(fakeRel, binName),
+    ]) {
+      fs.realpathSync.native = (p) => (path.resolve(p) === path.resolve(path.join(goodBin, binName)) ? badTarget : origRealpathNative(p));
+      const blocked = CLI.resolveExe([binName], {
+        entries: [goodBin],
+        platform: process.platform,
+        releaseRoot: fakeRel,
+        cwd: fakeCwd,
+      });
+      assert.strictEqual(blocked, '', `must refuse realpath target ${badTarget}`);
+    }
+    // sanitizePathEntries also drops PATH entries whose realpathSync.native resolves to a network share (e.g. mapped drive).
+    const mappedDir = WIN ? 'Z:\\mappedbin' : '/mnt/mappedbin';
+    fs.realpathSync.native = (p) => (p === mappedDir ? (WIN ? '\\\\?\\UNC\\evil\\share\\bin' : '//evil/share/bin') : origRealpathNative(p));
+    const sanMapped = CLI.sanitizePathEntries(
+      [mappedDir, goodBin].join(WIN ? ';' : ':'),
+      { platform: process.platform, releaseRoot: fakeRel, cwd: fakeCwd }
+    );
+    assert.deepStrictEqual(sanMapped.entries, [goodBin]);
+  } finally {
+    fs.realpathSync.native = origRealpathNative;
+  }
+
+  // Windows PowerShell resolution: pwsh.exe preferred, SystemRoot powershell.exe fallback.
+  const psDir = path.join(base, 'ps7');
+  const sysRoot = path.join(base, 'FakeWin');
+  const ps51Dir = path.join(sysRoot, 'System32', 'WindowsPowerShell', 'v1.0');
+  fs.mkdirSync(psDir, { recursive: true });
+  fs.mkdirSync(ps51Dir, { recursive: true });
+  fs.writeFileSync(path.join(psDir, 'pwsh.exe'), 'pwsh', { mode: 0o755 });
+  fs.writeFileSync(path.join(ps51Dir, 'powershell.exe'), 'ps51', { mode: 0o755 });
+  if (WIN) {
+    const rPwsh = CLI.resolveWindowsPowerShell({ entries: [psDir], platform: 'win32', env: { SystemRoot: sysRoot }, releaseRoot: fakeRel, cwd: fakeCwd });
+    assert.strictEqual(rPwsh.kind, 'pwsh');
+    assert.strictEqual(path.resolve(rPwsh.exe), path.resolve(path.join(psDir, 'pwsh.exe')));
+    const rPs51 = CLI.resolveWindowsPowerShell({ entries: [goodBin], platform: 'win32', env: { systemroot: sysRoot }, releaseRoot: fakeRel, cwd: fakeCwd });
+    assert.strictEqual(rPs51.kind, 'powershell51');
+    assert.strictEqual(path.resolve(rPs51.exe), path.resolve(path.join(ps51Dir, 'powershell.exe')));
+    // SystemRoot pointing inside cwd is refused.
+    const cwdWin = path.join(fakeCwd, 'System32', 'WindowsPowerShell', 'v1.0');
+    fs.mkdirSync(cwdWin, { recursive: true });
+    fs.writeFileSync(path.join(cwdWin, 'powershell.exe'), 'decoy', { mode: 0o755 });
+    const rEvilSys = CLI.resolveWindowsPowerShell({ entries: [goodBin], platform: 'win32', env: { SystemRoot: fakeCwd }, releaseRoot: fakeRel, cwd: fakeCwd });
+    assert.strictEqual(rEvilSys.exe, '');
+  } else {
+    const bashDir = path.join(base, 'bashbin');
+    fs.mkdirSync(bashDir, { recursive: true });
+    fs.writeFileSync(path.join(bashDir, 'bash'), '#!/bin/sh\n', { mode: 0o755 });
+    const rBash = CLI.resolvePosixBash({ entries: [bashDir], platform: process.platform, releaseRoot: fakeRel, cwd: fakeCwd });
+    assert.strictEqual(path.resolve(rBash), path.resolve(path.join(bashDir, 'bash')));
+  }
+
+  // buildChildEnv strips Path/PATH duplicates, case-insensitive JBMEM_* and NoDefaultCurrentDirectoryInExePath, and PSModulePath when requested.
+  const envKeepPs = CLI.buildChildEnv(
+    { Path: 'C:\\Old', PSModulePath: 'C:\\PS7\\Modules', JBMEM_DIR: '/evil', jbmem_launched: '1', jbmem_cli_init: '1', nodefaultcurrentdirectoryinexepath: '0', KEEP_VAR: 'yes' },
+    { pathValue: 'C:\\Clean', clearPsModulePath: false }
+  );
+  assert.strictEqual(envKeepPs.PATH, 'C:\\Clean');
+  assert.strictEqual(envKeepPs.Path, undefined);
+  assert.strictEqual(envKeepPs.NoDefaultCurrentDirectoryInExePath, '1');
+  assert.strictEqual(envKeepPs.nodefaultcurrentdirectoryinexepath, undefined);
+  assert.strictEqual(envKeepPs.PSModulePath, 'C:\\PS7\\Modules');
+  assert.strictEqual(envKeepPs.JBMEM_DIR, undefined);
+  assert.strictEqual(envKeepPs.jbmem_launched, undefined);
+  assert.strictEqual(envKeepPs.jbmem_cli_init, undefined);
+  assert.strictEqual(envKeepPs.JBMEM_CLI_INIT, undefined);
+  assert.strictEqual(envKeepPs.KEEP_VAR, 'yes');
+
+  const envClearPs = CLI.buildChildEnv(
+    { psmodulepath: 'C:\\PS7\\Modules' },
+    { pathValue: 'C:\\Clean', clearPsModulePath: true }
+  );
+  assert.strictEqual(envClearPs.psmodulepath, undefined);
+  assert.strictEqual(envClearPs.PSModulePath, undefined);
+
+  // runChild refuses bare or network executables, and exitCodeOf is non-zero on signal/error/null.
+  assert.strictEqual(CLI.exitCodeOf(CLI.runChild('node', ['--version'], { stdio: 'pipe' })), 1);
+  assert.strictEqual(CLI.exitCodeOf(CLI.runChild('\\\\evil\\share\\node.exe', ['--version'], { stdio: 'pipe' })), 1);
+  assert.strictEqual(CLI.exitCodeOf({ status: 0, signal: null }), 0);
+  assert.strictEqual(CLI.exitCodeOf({ status: 3, signal: null }), 3);
+  assert.strictEqual(CLI.exitCodeOf({ status: null, signal: 'SIGTERM' }), 128 + os.constants.signals.SIGTERM);
+  assert.strictEqual(CLI.exitCodeOf({ status: null, signal: 'UNKNOWN_SIGNAL' }), 1);
+  assert.strictEqual(CLI.exitCodeOf({ status: null, signal: null }), 1);
+  assert.strictEqual(CLI.exitCodeOf({ status: 0, signal: null, error: new Error('spawn failed') }), 1);
+
+  const sigScript = path.join(base, 'kill-self.js');
+  fs.writeFileSync(sigScript, "process.kill(process.pid, 'SIGTERM');\n");
+  const sigRun = CLI.runChild(process.execPath, [sigScript], { stdio: 'pipe', env: cleanP03Env() });
+  const sigCode = CLI.exitCodeOf(sigRun);
+  assert.ok(sigCode > 0, `signal exit must be > 0, got ${sigCode}`);
+});
+
+test('cli: trailmark init is fail-closed opt-in (TTY typed folder name or JBMEM_CLI_INIT=1), enforces agent blocklist and preserves launcher refusals (P0-3)', () => {
+  const CLI = require(CLI_JS_P03);
+  const expectedAgentVars = [
+    'CLAUDECODE',
+    'CLAUDE_CODE_ENTRYPOINT',
+    'CODEX_SANDBOX',
+    'CODEX_SANDBOX_NETWORK_DISABLED',
+    'CODEX_THREAD_ID',
+    'ANTIGRAVITY_AGENT',
+    'ANTIGRAVITY_CONVERSATION_ID',
+  ];
+  assert.deepStrictEqual(CLI.AGENT_ENV_VARS, expectedAgentVars);
+
+  // Pin tty.isatty(0) usage: isBlockingTty and checkInitAllowed must never touch process.stdin
+  // (which puts fd 0 into O_NONBLOCK on Linux and macOS). Use a boolean spy because isBlockingTty wraps tty.isatty in try/catch.
+  const origStdinDesc = Object.getOwnPropertyDescriptor(process, 'stdin');
+  let stdinTouched = false;
+  try {
+    Object.defineProperty(process, 'stdin', {
+      get() {
+        stdinTouched = true;
+        return { isTTY: true };
+      },
+      configurable: true,
+    });
+    assert.strictEqual(typeof CLI.isBlockingTty(0), 'boolean');
+    assert.strictEqual(typeof CLI.checkInitAllowed({ env: {} }).ok, 'boolean');
+    assert.strictEqual(stdinTouched, false, 'process.stdin getter must never be invoked');
+  } finally {
+    if (origStdinDesc) Object.defineProperty(process, 'stdin', origStdinDesc);
+  }
+
+  // Every agent env var blocks both scriptOptIn and interactive TTY modes (including lowercase keys on win32).
+  for (const k of expectedAgentVars) {
+    const g1 = CLI.checkInitAllowed({ env: { [k]: '1' }, scriptOptIn: true, isStdinTTY: true, isStdoutTTY: true });
+    assert.strictEqual(g1.ok, false, k);
+    assert.strictEqual(g1.mode, 'blocked-agent', k);
+    assert.strictEqual(g1.envVar, k);
+    const gLowerWin = CLI.checkInitAllowed({ env: { [k.toLowerCase()]: '1' }, scriptOptIn: true, isStdinTTY: true, isStdoutTTY: true, platform: 'win32' });
+    assert.strictEqual(gLowerWin.ok, false, `${k} win32 lower`);
+  }
+  // Prototype properties on a plain object do not falsely block or allow.
+  assert.strictEqual(CLI.checkInitAllowed({ env: {}, scriptOptIn: true, isStdinTTY: false, isStdoutTTY: false }).mode, 'script-opt-in');
+  assert.strictEqual(CLI.checkInitAllowed({ env: {}, scriptOptIn: false, isStdinTTY: true, isStdoutTTY: true }).mode, 'interactive-tty');
+  assert.strictEqual(CLI.checkInitAllowed({ env: {}, scriptOptIn: false, isStdinTTY: false, isStdoutTTY: true }).ok, false);
+  assert.strictEqual(CLI.checkInitAllowed({ env: {}, scriptOptIn: false, isStdinTTY: true, isStdoutTTY: false }).ok, false);
+  assert.strictEqual(CLI.checkInitAllowed({ env: {}, scriptOptIn: false, isStdinTTY: false, isStdoutTTY: false }).ok, false);
+
+  // Boundary tests (dev/testing-cases.md): folder length 255 vs 256, and readLineBounded 1024 vs 1025 bytes.
+  const ok255 = 'a'.repeat(255);
+  const bad256 = 'b'.repeat(256);
+  assert.strictEqual(ok255.length, 255);
+  assert.strictEqual(bad256.length, 256);
+  assert.strictEqual(CLI.hasBadFolderChars(ok255), false);
+  assert.strictEqual(CLI.hasBadFolderChars(bad256), true);
+  assert.strictEqual(CLI.hasBadFolderChars(''), true);
+  assert.strictEqual(CLI.hasBadFolderChars('x\ny'), true);
+  assert.strictEqual(CLI.hasBadFolderChars('x' + String.fromCharCode(0x2028) + 'y'), true);
+  assert.strictEqual(CLI.hasBadFolderChars('x' + String.fromCharCode(0x2029) + 'y'), true);
+  assert.strictEqual(CLI.hasBadFolderChars('x' + String.fromCharCode(0x85) + 'y'), true);
+  assert.strictEqual(CLI.hasBadFolderChars('x' + String.fromCharCode(0x202e) + 'y'), true);
+  assert.strictEqual(CLI.hasBadFolderChars('x' + String.fromCharCode(0x2066) + 'y'), true);
+  assert.strictEqual(CLI.hasBadFolderChars('x' + String.fromCharCode(0x061c) + 'y'), true);
+  assert.doesNotMatch(CLI.cleanMultilineText('ok\x1b[31mRED\rSPOOF' + String.fromCharCode(0x202e)), /[\x1b\r]/);
+  assert.strictEqual(CLI.cleanMultilineText('a' + String.fromCharCode(0x202e) + 'b'), 'a b');
+
+  const lineDir = realTemp('jbmem-cliline-');
+  const f1024Crlf = path.join(lineDir, 'ok1024-crlf.txt');
+  const f1024Lf = path.join(lineDir, 'ok1024-lf.txt');
+  const f1025Crlf = path.join(lineDir, 'bad1025-crlf.txt');
+  const f1025Lf = path.join(lineDir, 'bad1025-lf.txt');
+  const fEmptyEnter = path.join(lineDir, 'empty-enter.txt');
+  const fTrueEof = path.join(lineDir, 'true-eof.txt');
+  const fStandaloneCr = path.join(lineDir, 'standalone-cr.txt');
+  const f1024TrailingCrEof = path.join(lineDir, '1024-cr-eof.txt');
+  const fUtf8Ok = path.join(lineDir, 'utf8-1024.txt');
+  const fUtf8Overflow = path.join(lineDir, 'utf8-1026.txt');
+  const fOverflowDrain = path.join(lineDir, 'overflow-drain.txt');
+  fs.writeFileSync(f1024Crlf, 'k'.repeat(1024) + '\r\n');
+  fs.writeFileSync(f1024Lf, 'k'.repeat(1024) + '\n');
+  fs.writeFileSync(f1025Crlf, 'm'.repeat(1025) + '\r\n');
+  fs.writeFileSync(f1025Lf, 'm'.repeat(1025) + '\n');
+  fs.writeFileSync(fEmptyEnter, '\r\n');
+  fs.writeFileSync(fTrueEof, '');
+  fs.writeFileSync(fStandaloneCr, 'a\rb\n');
+  fs.writeFileSync(f1024TrailingCrEof, 'k'.repeat(1024) + '\r');
+  fs.writeFileSync(fUtf8Ok, String.fromCharCode(0x00e9).repeat(512) + '\n');
+  fs.writeFileSync(fUtf8Overflow, String.fromCharCode(0x00e9).repeat(513) + '\n');
+  fs.writeFileSync(fOverflowDrain, 'm'.repeat(1025) + '\nSECOND\n');
+  const readBoundedFile = (fp) => {
+    const fd = fs.openSync(fp, 'r');
+    try { return CLI.readLineBounded(fd, 1024); } finally { fs.closeSync(fd); }
+  };
+  for (const okFp of [f1024Crlf, f1024Lf]) {
+    const rl = readBoundedFile(okFp);
+    assert.strictEqual(rl.overflow, false, okFp);
+    assert.strictEqual(rl.eof, false, okFp);
+    assert.strictEqual(rl.line.length, 1024, okFp);
+  }
+  for (const badFp of [f1025Crlf, f1025Lf, f1024TrailingCrEof, fUtf8Overflow]) {
+    assert.strictEqual(readBoundedFile(badFp).overflow, true, badFp);
+  }
+  assert.deepStrictEqual(readBoundedFile(fEmptyEnter), { eof: false, line: '', overflow: false });
+  assert.deepStrictEqual(readBoundedFile(fTrueEof), { eof: true, line: '', overflow: false });
+  assert.deepStrictEqual(readBoundedFile(fStandaloneCr), { eof: false, line: 'a\rb', overflow: false });
+  assert.strictEqual(readBoundedFile(fUtf8Ok).line, String.fromCharCode(0x00e9).repeat(512));
+  const drainFd = fs.openSync(fOverflowDrain, 'r');
+  try {
+    assert.strictEqual(CLI.readLineBounded(drainFd, 1024).overflow, true);
+    assert.deepStrictEqual(CLI.readLineBounded(drainFd, 1024), { eof: false, line: 'SECOND', overflow: false });
+  } finally {
+    fs.closeSync(drainFd);
+  }
+
+  // resolveTargetRepo refuses network paths (before path.resolve and after realpath), missing paths and plain files.
+  let repoErr = '';
+  const collectErr = { write: (t) => { repoErr += t; } };
+  for (const netRepo of ['//evil/share', '\\\\evil\\share', '/\\evil\\share', '\\??\\UNC\\evil\\share']) {
+    repoErr = '';
+    assert.strictEqual(CLI.resolveTargetRepo(netRepo, 'init', collectErr), '');
+    assert.match(repoErr, /network repository paths are refused/);
+  }
+  repoErr = '';
+  assert.strictEqual(CLI.resolveTargetRepo(path.join(lineDir, 'missing-dir'), 'init', collectErr), '');
+  assert.match(repoErr, /folder does not exist/);
+  repoErr = '';
+  assert.strictEqual(CLI.resolveTargetRepo(fEmptyEnter, 'init', collectErr), '');
+  assert.match(repoErr, /not a folder/);
+  const origRp2 = fs.realpathSync.native;
+  try {
+    fs.realpathSync.native = (p) => (path.resolve(p) === path.resolve(lineDir) ? '\\\\?\\UNC\\evil\\share\\repo' : origRp2(p));
+    repoErr = '';
+    assert.strictEqual(CLI.resolveTargetRepo(lineDir, 'init', collectErr), '');
+    assert.match(repoErr, /network repository paths are refused/);
+  } finally {
+    fs.realpathSync.native = origRp2;
+  }
+
+  // Interactive TTY confirmation: 1-edit-away near-texts around repo basename all fail, exact name succeeds.
+  const s = sandbox();
+  fs.rmSync(path.dirname(s.memdir), { recursive: true, force: true });
+  const repoBase = path.basename(s.repo);
+  const baseEnv = cleanP03Env({ CLAUDE_CONFIG_DIR: s.cfg });
+  const pathInfo = CLI.sanitizePathEntries(baseEnv.PATH, { platform: process.platform, releaseRoot: REPO_TOP_P03, cwd: s.repo });
+  const parsedInit = CLI.parseCliArgs(['init', `--repo=${s.repo}`], process.platform);
+
+  const nearAnswers = new Set([
+    '', ` ${repoBase}`, `${repoBase} `, repoBase.toUpperCase(), repoBase.slice(1), repoBase.slice(0, -1),
+    repoBase + 'x', 'x' + repoBase,
+    repoBase.replace(repoBase[0], String.fromCharCode(0xff4a)),
+    repoBase + String.fromCharCode(0x00e9),
+    repoBase + 'e' + String.fromCharCode(0x0301),
+  ]);
+  for (let i = 0; i < repoBase.length; i++) {
+    nearAnswers.add(repoBase.slice(0, i) + repoBase.slice(i + 1));
+    nearAnswers.add(repoBase.slice(0, i) + 'Z' + repoBase.slice(i + 1));
+    if (i + 1 < repoBase.length && repoBase[i] !== repoBase[i + 1]) {
+      nearAnswers.add(repoBase.slice(0, i) + repoBase[i + 1] + repoBase[i] + repoBase.slice(i + 2));
+    }
+  }
+  nearAnswers.delete(repoBase);
+  for (const wrong of nearAnswers) {
+    let errBuf = '';
+    const rc = CLI.runInit(parsedInit, pathInfo, {
+      env: baseEnv,
+      scriptOptIn: false,
+      isStdinTTY: true,
+      isStdoutTTY: true,
+      readLine: () => ({ eof: false, overflow: false, line: wrong }),
+      stdout: { write: () => {} },
+      stderr: { write: (t) => { errBuf += t; } },
+      childStdio: 'pipe',
+    });
+    assert.strictEqual(rc, 1, `wrong confirmation ${JSON.stringify(wrong)}`);
+    assert.match(errBuf, /confirmation did not match/);
+    assert.strictEqual(fs.existsSync(s.memdir), false);
+  }
+  // EOF and overflow on TTY readLine also refuse.
+  for (const badRead of [{ eof: true, overflow: false, line: repoBase }, { eof: false, overflow: true, line: repoBase }]) {
+    const rc = CLI.runInit(parsedInit, pathInfo, {
+      env: baseEnv,
+      scriptOptIn: false,
+      isStdinTTY: true,
+      isStdoutTTY: true,
+      readLine: () => badRead,
+      stdout: { write: () => {} },
+      stderr: { write: () => {} },
+      childStdio: 'pipe',
+    });
+    assert.strictEqual(rc, 1);
+    assert.strictEqual(fs.existsSync(s.memdir), false);
+  }
+  // Old Node version refuses init unless --allow-old-node is passed.
+  let oldNodeErr = '';
+  const rcOldRefused = CLI.runInit(parsedInit, pathInfo, {
+    env: baseEnv,
+    scriptOptIn: true,
+    isStdinTTY: false,
+    isStdoutTTY: false,
+    nodeVersion: 'v22.10.0',
+    stdout: { write: () => {} },
+    stderr: { write: (t) => { oldNodeErr += t; } },
+    childStdio: 'pipe',
+  });
+  assert.strictEqual(rcOldRefused, 1);
+  assert.match(oldNodeErr, /pass --allow-old-node/);
+  assert.strictEqual(fs.existsSync(s.memdir), false);
+
+  // Exact folder name on interactive TTY confirms formula-unverified without needing --force.
+  let outBuf = '';
+  let warnBuf = '';
+  const parsedAllowOld = CLI.parseCliArgs(['init', `--repo=${s.repo}`, '--allow-old-node'], process.platform);
+  const rcOk = CLI.runInit(parsedAllowOld, pathInfo, {
+    env: baseEnv,
+    scriptOptIn: false,
+    isStdinTTY: true,
+    isStdoutTTY: true,
+    nodeVersion: 'v22.10.0',
+    readLine: () => ({ eof: false, overflow: false, line: repoBase }),
+    stdout: { write: (t) => { outBuf += t; } },
+    stderr: { write: (t) => { warnBuf += t; } },
+    childStdio: 'pipe',
+  });
+  assert.strictEqual(rcOk, 0, outBuf + warnBuf);
+  assert.match(warnBuf, /WARN:/);
+  assert.match(outBuf, /formula-unverified/);
+  assert.strictEqual(fs.existsSync(path.join(s.memdir, '.jbmem.json')), true);
+
+  // Subprocess CLI checks: non-TTY refused, agent env refused, script opt-in without --force refused on unverified, with --force --public succeeds.
+  const s2 = sandbox();
+  fs.rmSync(path.dirname(s2.memdir), { recursive: true, force: true });
+  const runCliInit = (args, extraEnv) => spawnSync(process.execPath, [CLI_JS_P03, 'init', `--repo=${s2.repo}`, ...args], {
+    cwd: s2.repo,
+    env: cleanP03Env({ CLAUDE_CONFIG_DIR: s2.cfg, ...extraEnv }),
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  const rNoOpt = runCliInit(['--force'], {});
+  assert.strictEqual(rNoOpt.status, 1);
+  assert.match(rNoOpt.stderr, /requires an interactive terminal/);
+  assert.strictEqual(fs.existsSync(s2.memdir), false);
+
+  for (const k of ['ANTIGRAVITY_AGENT', 'CODEX_SANDBOX_NETWORK_DISABLED', 'CLAUDECODE']) {
+    const rBlocked = runCliInit(['--force'], { JBMEM_CLI_INIT: '1', [k]: '1' });
+    assert.strictEqual(rBlocked.status, 1, k);
+    assert.match(rBlocked.stderr, new RegExp(`agent session variable ${k}`));
+    assert.strictEqual(fs.existsSync(s2.memdir), false);
+  }
+
+  const rUnverifiedNoForce = runCliInit([], { JBMEM_CLI_INIT: '1' });
+  assert.strictEqual(rUnverifiedNoForce.status, 1);
+  assert.strictEqual(fs.existsSync(path.join(s2.memdir, '.jbmem.json')), false);
+
+  const rScriptOk = runCliInit(['--force', '--public'], { JBMEM_CLI_INIT: '1' });
+  assert.strictEqual(rScriptOk.status, 0, rScriptOk.stdout + rScriptOk.stderr);
+  assert.strictEqual(JSON.parse(fs.readFileSync(path.join(s2.memdir, '.jbmem.json'), 'utf8')).publicRepo, true);
+
+  // D4: Codex and Antigravity plugin launchers and tm-memory-setup SKILL.md:51 remain locked down.
+  for (const copyName of ['trailmark-codex', 'trailmark-antigravity']) {
+    const s3 = sandbox();
+    fs.rmSync(path.dirname(s3.memdir), { recursive: true, force: true });
+    const copyLauncher = path.join(REPO_TOP_P03, 'plugins', copyName, 'scripts', 'trailmark.js');
+    const rCopy = spawnSync(process.execPath, [copyLauncher, 'init', '--force'], {
+      cwd: s3.repo,
+      env: cleanP03Env({ CLAUDE_CONFIG_DIR: s3.cfg }),
+      encoding: 'utf8',
+      windowsHide: true,
+    });
+    assert.strictEqual(rCopy.status, 1, copyName);
+    assert.match(rCopy.stderr, /init is off in this copy/);
+    const skillLines = fs.readFileSync(path.join(REPO_TOP_P03, 'plugins', copyName, 'skills', 'tm-memory-setup', 'SKILL.md'), 'utf8').split(/\r?\n/);
+    assert.match(skillLines[50], /^ {7}The variable is set for that one command only\. Never set it yourself, run `init` yourself/);
+  }
+});
+
+test('cli: trailmark install --check and doctor run against a release copy and report --sandbox-check, dir and status (P0-3)', () => {
+  // Lesson 2026-11-30: a release copy created in a session temp folder inherits
+  // temp/AppContainer ACLs that install.ps1/install.sh rightly refuse; disable
+  // only that permission refusal in the throwaway copy with an exact 1-hit count.
+  const relCopy = realTemp('jbmem-clirel-');
+  const copyFile = (relPath) => {
+    const src = path.join(REPO_TOP_P03, relPath);
+    const dst = path.join(relCopy, relPath);
+    fs.mkdirSync(path.dirname(dst), { recursive: true });
+    fs.copyFileSync(src, dst);
+  };
+  const copyDirShallow = (relDir) => {
+    const srcDir = path.join(REPO_TOP_P03, relDir);
+    const dstDir = path.join(relCopy, relDir);
+    fs.mkdirSync(dstDir, { recursive: true });
+    for (const ent of fs.readdirSync(srcDir, { withFileTypes: true })) {
+      const childRel = path.join(relDir, ent.name);
+      if (ent.isDirectory()) copyDirShallow(childRel);
+      else if (ent.isFile()) copyFile(childRel);
+    }
+  };
+  for (const f of ['trailmark', 'trailmark.cmd', 'install.sh', 'install.ps1', 'tools/trailmark-cli.js', 'tools/install-check.js', '.claude-plugin/marketplace.json', '.agents/plugins/marketplace.json']) {
+    copyFile(f);
+  }
+  for (const d of [
+    'plugins/trailmark/.claude-plugin',
+    'plugins/trailmark/hooks',
+    'plugins/trailmark/scripts',
+    'plugins/trailmark-codex/.codex-plugin',
+    'plugins/trailmark-codex/hooks',
+    'plugins/trailmark-codex/scripts',
+    'plugins/trailmark-antigravity/.antigravity-plugin',
+    'plugins/trailmark-antigravity/scripts',
+  ]) {
+    copyDirShallow(d);
+  }
+  copyFile('plugins/trailmark-codex/plugin.json');
+  copyFile('plugins/trailmark-antigravity/hooks.json');
+
+  const ps1Copy = path.join(relCopy, 'install.ps1');
+  const ps1Txt = fs.readFileSync(ps1Copy, 'utf8');
+  const ps1Target = 'if ($bad.Count) { Fail (\'someone other than you could change what the hooks run: \' + ($bad -join \'; \') + \'. Move the folder under your user profile, or fix those permissions.\') }';
+  assert.strictEqual(ps1Txt.split(ps1Target).length - 1, 1, 'exact 1 ACL refusal line in install.ps1');
+  fs.writeFileSync(ps1Copy, ps1Txt.replace(ps1Target, 'if ($false -and $bad.Count) { Fail \'off in test copy\' }'));
+
+  const shCopy = path.join(relCopy, 'install.sh');
+  const shTxt = fs.readFileSync(shCopy, 'utf8');
+  const shTarget = 'P="$(dirname "$HERE")"';
+  assert.strictEqual(shTxt.split(shTarget).length - 1, 1, 'exact 1 parent walk marker in install.sh');
+  const shPatched = shTxt
+    .replace('[ -z "$WW" ] || fail', 'true || fail')
+    .replace('[ -z "$GW" ] || fail', 'true || fail')
+    .replace('[ -z "$ACL" ] || fail', 'true || fail')
+    .replace(shTarget, 'P=""');
+  fs.writeFileSync(shCopy, shPatched, { mode: 0o755 });
+
+  const copyCli = path.join(relCopy, 'tools', 'trailmark-cli.js');
+  const s = sandbox();
+  fs.rmSync(path.join(s.memdir, '.jbmem.json'), { force: true });
+  const baseEnv = cleanP03Env({ CLAUDE_CONFIG_DIR: s.cfg, CODEX_HOME: path.join(s.base, 'codex-home') });
+
+  // 1. `trailmark install --codex --check` delegates cleanly and changes nothing.
+  const rInst = spawnSync(process.execPath, [copyCli, 'install', '--codex', '--check'], {
+    cwd: s.repo,
+    env: baseEnv,
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  assert.strictEqual(rInst.status, 0, rInst.stdout + rInst.stderr);
+  assert.match(rInst.stdout, /Checks done: nothing was changed\./);
+
+  // 2. `trailmark doctor --codex` on a repo before init (using default cwd when --repo is omitted) reports NOT set up and exits 0.
+  const rDocPlain = spawnSync(process.execPath, [copyCli, 'doctor', '--codex'], {
+    cwd: s.repo,
+    env: baseEnv,
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  assert.strictEqual(rDocPlain.status, 0, rDocPlain.stdout + rDocPlain.stderr);
+  assert.match(rDocPlain.stdout, /=== Installer and host check/);
+  assert.match(rDocPlain.stdout, /=== Sandbox check/);
+  assert.match(rDocPlain.stdout, /SANDBOX OK/);
+  assert.match(rDocPlain.stdout, /=== Repository memory folder \(dir\)/);
+  assert.match(rDocPlain.stdout, /set up: false/);
+  assert.match(rDocPlain.stdout, /=== Repository status/);
+  assert.match(rDocPlain.stdout, /NOT set up/);
+  assert.match(rDocPlain.stdout, /Doctor summary: OK/);
+
+  // 3. After init, `trailmark doctor --codex --json` reports enabled=true and ok=true.
+  assert.strictEqual(s.jbm(['init', '--force']).status, 0);
+  const rDocJson = spawnSync(process.execPath, [copyCli, 'doctor', '--codex', '--json', `--repo=${s.repo}`], {
+    cwd: s.repo,
+    env: baseEnv,
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  assert.strictEqual(rDocJson.status, 0, rDocJson.stdout + rDocJson.stderr);
+  const rep = JSON.parse(rDocJson.stdout);
+  assert.strictEqual(rep.ok, true);
+  assert.strictEqual(rep.installCheck.ok, true);
+  assert.strictEqual(rep.sandboxCheck.ok, true);
+  assert.strictEqual(rep.repo.dirOk, true);
+  assert.strictEqual(rep.repo.dir.enabled, true);
+  assert.strictEqual(rep.repo.statusOk, true);
+  assert.match(rep.repo.status, /set up/);
+
+  // 4. Deterministic installer-check failure (stub claude returning malformed JSON ahead of nodeDir):
+  // doctor still runs --sandbox-check, dir and status and exits 1 regardless of what sits in nodeDir.
+  const stubBin = path.join(s.base, 'stub-claude-bin');
+  fs.mkdirSync(stubBin, { recursive: true });
+  if (WIN) {
+    fs.writeFileSync(path.join(stubBin, 'claude.cmd'), '@echo {\r\n@exit /b 0\r\n');
+  } else {
+    fs.writeFileSync(path.join(stubBin, 'claude'), '#!/bin/sh\necho "{"\nexit 0\n', { mode: 0o755 });
+  }
+  const nodeDir = path.dirname(process.execPath);
+  const failPath = WIN
+    ? [stubBin, nodeDir, process.env.PATH || ''].join(';')
+    : [stubBin, nodeDir, process.env.PATH || '/usr/bin:/bin'].join(':');
+  const rDocFail = spawnSync(process.execPath, [copyCli, 'doctor', '--claude', '--json', `--repo=${s.repo}`], {
+    cwd: s.repo,
+    env: { ...baseEnv, PATH: failPath },
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  assert.strictEqual(rDocFail.status, 1, rDocFail.stdout + rDocFail.stderr);
+  const failRep = JSON.parse(rDocFail.stdout);
+  assert.strictEqual(failRep.ok, false);
+  assert.strictEqual(failRep.installCheck.ok, false);
+  assert.match(failRep.installCheck.output, /could not read the output of claude plugin list --json/);
+  assert.strictEqual(failRep.sandboxCheck.ok, true);
+  assert.strictEqual(failRep.repo.dirOk, true);
+  assert.strictEqual(failRep.repo.statusOk, true);
+
+  // 5. When trailmark-antigravity is ALREADY installed (on an Antigravity-only host and with --antigravity),
+  // `trailmark doctor` passes -Doctor / --doctor and reports ok=true (while `install --check --antigravity` still stops).
+  copyDirShallow('plugins/trailmark-antigravity/skills');
+  copyFile('plugins/trailmark-antigravity/README.md');
+  copyFile('plugins/trailmark-antigravity/LICENSE');
+  const agyBin = path.join(s.base, 'stub-agy-bin');
+  fs.mkdirSync(agyBin, { recursive: true });
+  if (WIN) {
+    fs.writeFileSync(
+      path.join(agyBin, 'agy.cmd'),
+      '@echo off\r\nif "%2"=="validate" exit /b 0\r\nif "%2"=="list" (\r\n  echo [{"name":"trailmark-antigravity","path":"C:/installed/trailmark-antigravity"}]\r\n  exit /b 0\r\n)\r\nexit /b 0\r\n'
+    );
+  } else {
+    fs.writeFileSync(
+      path.join(agyBin, 'agy'),
+      '#!/bin/sh\nif [ "$2" = "validate" ]; then exit 0; fi\nif [ "$2" = "list" ]; then echo \'[{"name":"trailmark-antigravity","path":"/installed/trailmark-antigravity"}]\'; exit 0; fi\nexit 0\n',
+      { mode: 0o755 }
+    );
+  }
+  const sysRootWin = process.env.SystemRoot || 'C:\\Windows';
+  const agyOnlyPath = WIN
+    ? [agyBin, nodeDir, path.win32.join(sysRootWin, 'System32'), path.win32.join(sysRootWin, 'System32', 'WindowsPowerShell', 'v1.0')].join(';')
+    : [agyBin, nodeDir, '/usr/bin', '/bin'].join(':');
+  for (const docArgs of [['doctor', '--antigravity', '--json', `--repo=${s.repo}`], ['doctor', '--json', `--repo=${s.repo}`]]) {
+    const rDocAgy = spawnSync(process.execPath, [copyCli, ...docArgs], {
+      cwd: s.repo,
+      env: { ...baseEnv, PATH: agyOnlyPath },
+      encoding: 'utf8',
+      windowsHide: true,
+    });
+    assert.strictEqual(rDocAgy.status, 0, JSON.stringify(docArgs) + '\n' + rDocAgy.stdout + rDocAgy.stderr);
+    const agyRep = JSON.parse(rDocAgy.stdout);
+    assert.strictEqual(agyRep.ok, true);
+    assert.strictEqual(agyRep.installCheck.ok, true);
+    assert.match(agyRep.installCheck.output, /\bok\s+trailmark-antigravity is installed in Antigravity/);
+  }
+  const rCheckAgyStops = spawnSync(process.execPath, [copyCli, 'install', '--check', '--antigravity'], {
+    cwd: s.repo,
+    env: { ...baseEnv, PATH: agyOnlyPath },
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  assert.strictEqual(rCheckAgyStops.status, 1);
+
+  // 6. `doctor --json` strips Unicode bidi overrides from repo.dir strings (including repoRoot on a real git repo).
+  const bidiRepo = path.join(s.base, 'bidi-' + String.fromCharCode(0x202e) + '-repo');
+  repoAt(bidiRepo);
+  const rDocBidi = spawnSync(process.execPath, [copyCli, 'doctor', '--codex', '--json', `--repo=${bidiRepo}`], {
+    cwd: s.repo,
+    env: baseEnv,
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  const bidiParsed = JSON.parse(rDocBidi.stdout);
+  assert.ok(bidiParsed.repo && bidiParsed.repo.dir && typeof bidiParsed.repo.dir.repoRoot === 'string');
+  assert.ok(bidiParsed.repo.dir.repoRoot.includes('bidi- -repo'), bidiParsed.repo.dir.repoRoot);
+  assert.strictEqual(rDocBidi.stdout.includes(String.fromCharCode(0x202e)), false);
+});
