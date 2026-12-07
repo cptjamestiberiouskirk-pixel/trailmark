@@ -610,7 +610,7 @@ test('tier: the release-folder CLI (root trailmark, trailmark.cmd, tools/trailma
   // with PATHEXT .COM;.EXE;.BAT;.CMD, `.\trailmark` in cmd.exe or pwsh runs a
   // trailmark.bat (or .com, .exe) before trailmark.cmd.
   for (const f of ['install.sh', 'install.ps1', 'install.cmd']) assert.ok(fs.existsSync(path.join(repoRoot, f)), f);
-  highWithLens(['trailmark', 'trailmark.cmd', 'TRAILMARK.CMD', 'trailmark.bat', 'trailmark.exe', 'trailmark.com', 'trailmark.ps1',
+  highWithLens(['trailmark', 'trailmark.cmd', 'TRAILMARK.CMD', 'trailmark.bat', 'Trailmark.Bat', 'trailmark.exe', 'trailmark.com', 'trailmark.ps1',
     'trailmark.sh', 'trailmark-cli', 'tools/trailmark-cli.js', 'Tools/Trailmark-CLI.JS', 'install.sh', 'install.ps1', 'install.cmd',
     'INSTALL.PS1'],
   ['docs/trailmark', 'plugins/trailmark/trailmark.cmd', 'xtrailmark', 'trailmark/a.js', 'trailmarks/a.cmd', 'docs/install.sh',
@@ -626,11 +626,15 @@ test('tier: what the installers start, tools/install-check.js and tools/windows/
   // install.sh and install.ps1 run tools/install-check.js with node, and
   // install.ps1 -Watchdog runs tools/windows/install-trailmark-watchdog.ps1 with
   // -ExecutionPolicy Bypass. At d776e81 both were high with no lens.
+  // Each file is checked where it is named and where it is run, so the test
+  // fails if an installer stops running it. install.ps1 is CRLF (-text).
   const install = (n) => fs.readFileSync(path.join(repoRoot, n), 'utf8');
-  assert.match(install('install.sh'), /node "\$CHECK_JS"/);
   assert.match(install('install.sh'), /^CHECK_JS="\$HERE\/tools\/install-check\.js"$/m);
-  assert.match(install('install.ps1'), /'tools\\install-check\.js'/);
-  assert.match(install('install.ps1'), /'tools\\windows\\install-trailmark-watchdog\.ps1'/);
+  assert.match(install('install.sh'), /node "\$CHECK_JS"/);
+  assert.match(install('install.ps1'), /^\$checkJs = Join-Path \$here 'tools\\install-check\.js'\r?$/m);
+  assert.match(install('install.ps1'), /& node \$checkJs /);
+  assert.match(install('install.ps1'), /^\s*\$wi = Join-Path \$here 'tools\\windows\\install-trailmark-watchdog\.ps1'\r?$/m);
+  assert.match(install('install.ps1'), /^\s*& \$ps51 [^\n]*-File \$wi\b/m);
   const own = ['tools/install-check.js', 'tools/windows/install-trailmark-watchdog.ps1', 'tools/windows/trailmark-watchdog.ps1'];
   for (const f of own) assert.ok(fs.existsSync(path.join(repoRoot, f)), f);
   highWithLens([...own, 'tools/windows/install-trailmark-watchdog.cmd', 'tools/windows/new/x.ps1', 'Tools/Windows/X.PS1', 'tools/windows'],
