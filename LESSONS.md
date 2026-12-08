@@ -14,6 +14,13 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
+## 2026-12-07: PR B Round 11 caught PowerShell `$(...)` 1-element array unwrapping, fail-open `$cwdFinal`, and `DriveInfo` before `QueryDosDeviceW`
+
+- What went wrong: Isolated Round 11 Security (`626a886d`), Regression (`8a30a0fa`), and Docs (`376a1334`) reviews on `4f9b249..2e25b50` caught four edge cases in `install.ps1 -FindNode`: (1) `$parts = $(if (...) { ...Split('\'[0]) })` unwrapped 1-segment drive-root paths (`C:\nodejs`, `C:\trailmark`) into a scalar `[string]` whose `.Length` was character count; (2) `$cwdFinal = ''` (reproduced with a 41-hop junction `cwd`) did not exit 1, letting a shorter `PATH` alias execute `cwd\node.exe`; (3) `[IO.DriveInfo].DriveType` (`GetDriveTypeW`) ran before `QueryDosDeviceW` (and non-`\Device\` DOS targets fell through); and (4) `for ($hop = 0; $hop -lt 40; $hop++)` allowed 39 hops rather than 40 because the terminal pass consumes one iteration.
+- Why: PowerShell's `$(...)` subexpression unboxes a single-element pipeline array unless wrapped in `@(...)` with `[string[]]`; excluding `cwd` from `PATH` fails open whenever `cwd`'s physical target is omitted; `GetDriveTypeW("X:\")` opens `\??\X:\` whereas `QueryDosDeviceW("X:")` queries the Object Manager symlink without opening the target; and a loop that validates the terminal non-reparse target inside the same counter needs `$hop -le $maxHops`.
+- Rule going forward: In PowerShell path walkers, bind split segments as `[string[]]$parts = @(if (...) { ... })` and test a 1-segment drive-root path; fail closed (`exit 1`) when `cwd` cannot be resolved physically (allowing in-place local `IO_REPARSE_TAG_CLOUD*` directories); run `QueryDosDeviceW` before P/Invoked `GetDriveTypeW` (requiring `^\\Device\\` on non-`\??\` targets); and test both `$maxHops` and `$maxHops + 1` on disk.
+- Status: open
+
 ## 2026-12-07: PR B Round 6 caught Pass-1 `ABS_PATH` on `readlink`, empty `PATH=""` `.` lookup, and `/b` slash overlap in `M31`
 
 - What went wrong: Isolated Round 6 Security (`14dda280`) and Regression (`eac5d06d`) reviews caught `resolve_file_phys` running `PATH="${ABS_PATH:+$ABS_PATH:}/usr/bin:/bin" readlink` (putting Pass-1 `ABS_PATH`, which still held `cwd` and `$HERE`, ahead of `/usr/bin:/bin`) and exporting `PATH=""` when all entries were dropped (confirmed in WSL `dash` and `bash --posix` to search `.`); and on the 34-mutant run (`task-1045`, `33/34` caught), `M31_cmd_raw_sr_quote` survived because `badSr[0]` contained `exit /b 97`, whose `/` also tripped `if not "%TM_SR:/=%"=="%TM_SR%"`.

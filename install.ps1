@@ -77,12 +77,16 @@ param(
 )
 # Internal helper for trailmark.cmd: resolves node.exe from absolute local PATH
 # folders only (skipping ".", relative, drive-relative, rootless, network/UNC,
-# mapped network drives, subst-to-UNC drives, internal quotes, trailing-dot/space
-# aliases, UNC/volume-GUID/unknown reparse targets, this release folder and the
-# current working folder). Walks every component with FILE_FLAG_OPEN_REPARSE_POINT
-# and FSCTL_GET_REPARSE_POINT before GetFinalPathNameByHandleW so network links
-# are refused without following them. Uses .NET methods and kernel32 P/Invoke only
-# (zero cmdlets, so no PowerShell module is auto-loaded).
+# mapped network/WSL drives, subst-to-UNC drives, non-\Device\ DOS devices,
+# internal quotes, trailing-dot/space aliases, UNC/volume-GUID/unknown reparse
+# targets, this release folder and the current working folder, failing closed
+# when either the release folder or current working folder cannot be resolved).
+# Checks QueryDosDeviceW before GetDriveTypeW, allows in-place local OneDrive
+# IO_REPARSE_TAG_CLOUD* directories, and walks every component with
+# FILE_FLAG_OPEN_REPARSE_POINT and FSCTL_GET_REPARSE_POINT before
+# GetFinalPathNameByHandleW so network links are refused without following them.
+# Uses .NET methods and kernel32 P/Invoke only (zero cmdlets, so no PowerShell
+# module is auto-loaded).
 if ($FindNode) {
   $ErrorActionPreference = 'Stop'
   try {
@@ -101,6 +105,8 @@ if ($FindNode) {
       $mIoctl.SetImplementationFlags($mIoctl.GetMethodImplementationFlags() -bor [Reflection.MethodImplAttributes]::PreserveSig)
       $mQdd = $tb.DefinePInvokeMethod('QueryDosDeviceW', 'kernel32.dll', $pFlags, [Reflection.CallingConventions]::Standard, [uint32], [Type[]]@([string], [char[]], [uint32]), [Runtime.InteropServices.CallingConvention]::Winapi, [Runtime.InteropServices.CharSet]::Unicode)
       $mQdd.SetImplementationFlags($mQdd.GetMethodImplementationFlags() -bor [Reflection.MethodImplAttributes]::PreserveSig)
+      $mGdt = $tb.DefinePInvokeMethod('GetDriveTypeW', 'kernel32.dll', $pFlags, [Reflection.CallingConventions]::Standard, [uint32], [Type[]]@([string]), [Runtime.InteropServices.CallingConvention]::Winapi, [Runtime.InteropServices.CharSet]::Unicode)
+      $mGdt.SetImplementationFlags($mGdt.GetMethodImplementationFlags() -bor [Reflection.MethodImplAttributes]::PreserveSig)
       $mFinal = $tb.DefinePInvokeMethod('GetFinalPathNameByHandleW', 'kernel32.dll', $pFlags, [Reflection.CallingConventions]::Standard, [uint32], [Type[]]@([IntPtr], [Text.StringBuilder], [uint32], [uint32]), [Runtime.InteropServices.CallingConvention]::Winapi, [Runtime.InteropServices.CharSet]::Unicode)
       $mFinal.SetImplementationFlags($mFinal.GetMethodImplementationFlags() -bor [Reflection.MethodImplAttributes]::PreserveSig)
       $mClose = $tb.DefinePInvokeMethod('CloseHandle', 'kernel32.dll', $pFlags, [Reflection.CallingConventions]::Standard, [bool], [Type[]]@([IntPtr]), [Runtime.InteropServices.CallingConvention]::Winapi, [Runtime.InteropServices.CharSet]::Unicode)
@@ -194,21 +200,11 @@ if ($FindNode) {
     }
     function Resolve-TmDriveStep([string]$CurPath) {
       if (-not $CurPath -or $CurPath -notmatch '^[A-Za-z]:\\') { return @{ Ok = $false; Subst = '' } }
-      try {
-        $dt = [IO.DriveInfo]::new($CurPath.Substring(0, 1)).DriveType
-        if ($dt -eq [IO.DriveType]::Network -or $dt -eq [IO.DriveType]::NoRootDirectory -or $dt -eq [IO.DriveType]::Unknown) {
-          return @{ Ok = $false; Subst = '' }
-        }
-      } catch {
-        return @{ Ok = $false; Subst = '' }
-      }
       $qbuf = [char[]]::new(4096)
       $ql = [TmKernel32Path]::QueryDosDeviceW($CurPath.Substring(0, 2), $qbuf, [uint32]$qbuf.Length)
       if ($ql -eq 0 -or $ql -gt [uint32]$qbuf.Length) { return @{ Ok = $false; Subst = '' } }
       $qs = [string]::new($qbuf, 0, [int]$ql).Split([char]0)[0]
-      if (-not $qs -or $qs -match '^\\Device\\(LanmanRedirector|Mup|WebDavRedirector|MRxNfs|RdpDr)') {
-        return @{ Ok = $false; Subst = '' }
-      }
+      if (-not $qs) { return @{ Ok = $false; Subst = '' } }
       if ($qs.StartsWith('\??\')) {
         if ($qs -notmatch '^\\\?\?\\[A-Za-z]:(\\|$)') { return @{ Ok = $false; Subst = '' } }
         $base = $qs.Substring(4)
@@ -220,6 +216,13 @@ if ($FindNode) {
         if (-not $cleanComb) { return @{ Ok = $false; Subst = '' } }
         return @{ Ok = $true; Subst = $cleanComb }
       }
+      if ($qs -notmatch '^\\Device\\' -or $qs -match '^\\Device\\(LanmanRedirector|Mup|WebDavRedirector|MRxNfs|RdpDr|P9Rdr)') {
+        return @{ Ok = $false; Subst = '' }
+      }
+      $dt = [TmKernel32Path]::GetDriveTypeW($CurPath.Substring(0, 3))
+      if ($dt -le [uint32]1 -or $dt -eq [uint32]4) {
+        return @{ Ok = $false; Subst = '' }
+      }
       return @{ Ok = $true; Subst = '' }
     }
     function Resolve-TmFinalLocal([string]$Target, [bool]$RequireFile = $false) {
@@ -227,13 +230,13 @@ if ($FindNode) {
       if (-not $cur) { return '' }
       $infoBuf = [byte[]]::new(52)
       $repBuf = [byte[]]::new(16384)
-      for ($hop = 0; $hop -lt 40; $hop++) {
+      for ($hop = 0; $hop -le 40; $hop++) {
         if (-not $cur -or $cur.Length -gt 4096) { return '' }
         $dStep = Resolve-TmDriveStep $cur
         if (-not $dStep.Ok) { return '' }
         if ($dStep.Subst) { $cur = $dStep.Subst; continue }
         $root = $cur.Substring(0, 3)
-        $parts = $(if ($cur.Length -le 3) { [string[]]@() } else { $cur.Substring(3).Split('\'[0]) })
+        [string[]]$parts = @(if ($cur.Length -gt 3) { $cur.Substring(3).Split('\'[0]) })
         $relinked = $false
         $at = $root
         for ($idx = 0; $idx -le $parts.Length; $idx++) {
@@ -250,18 +253,22 @@ if ($FindNode) {
               if (-not [TmKernel32Path]::DeviceIoControl($h, [uint32]0x000900A8, [IntPtr]::Zero, [uint32]0, $repBuf, [uint32]$repBuf.Length, [ref]$bytesRet, [IntPtr]::Zero)) {
                 return ''
               }
-              $repTarget = Read-TmReparseTarget $repBuf $bytesRet $parentAt
-              if (-not $repTarget) { return '' }
-              if (-not $isLast) {
-                $remList = [System.Collections.Generic.List[string]]::new()
-                for ($r = $idx; $r -lt $parts.Length; $r++) { $remList.Add($parts[$r]) }
-                $cur = ConvertTo-TmCleanWinDir ($repTarget.TrimEnd('\'[0]) + '\' + [string]::Join('\', $remList))
-              } else {
-                $cur = $repTarget
+              $tag = $(if ($bytesRet -ge 4) { [BitConverter]::ToInt32($repBuf, 0) } else { 0 })
+              $isInPlaceCloudDir = (($attr -band 0x10) -ne 0) -and (($tag -band 0xFFFF0FFF) -eq 0x9000001A)
+              if (-not $isInPlaceCloudDir) {
+                $repTarget = Read-TmReparseTarget $repBuf $bytesRet $parentAt
+                if (-not $repTarget) { return '' }
+                if (-not $isLast) {
+                  $remList = [System.Collections.Generic.List[string]]::new()
+                  for ($r = $idx; $r -lt $parts.Length; $r++) { $remList.Add($parts[$r]) }
+                  $cur = ConvertTo-TmCleanWinDir ($repTarget.TrimEnd('\'[0]) + '\' + [string]::Join('\', $remList))
+                } else {
+                  $cur = $repTarget
+                }
+                if (-not $cur) { return '' }
+                $relinked = $true
+                break
               }
-              if (-not $cur) { return '' }
-              $relinked = $true
-              break
             }
             if (-not $isLast) {
               if (($attr -band 0x10) -eq 0) { return '' }
@@ -298,6 +305,7 @@ if ($FindNode) {
     if (-not $hereClean -or -not $hereFinal) { exit 1 }
     $cwdClean = ConvertTo-TmCleanWinDir ([Environment]::CurrentDirectory)
     $cwdFinal = $(if ($cwdClean) { Resolve-TmFinalLocal $cwdClean $false } else { '' })
+    if (-not $cwdClean -or -not $cwdFinal) { exit 1 }
     $hereKeys = [System.Collections.Generic.List[string]]::new()
     foreach ($hk in @($hereClean, $hereFinal)) { if ($hk) { $lo = $hk.ToLowerInvariant(); if (-not $hereKeys.Contains($lo)) { $hereKeys.Add($lo) } } }
     $cwdKeys = [System.Collections.Generic.List[string]]::new()
