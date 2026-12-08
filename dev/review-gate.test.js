@@ -600,6 +600,52 @@ test('tier: a Windows short name (~N), and a name ending in a dot or a space or 
   ['docs/x~/a.md', 'docs/a~b.md', 'docs/~/a.md', 'docs/a.b/c.md', 'docs/a b/c.md', 'docs/.hidden/a.md', 'docs/a..b/c.md']);
 });
 
+test('tier: the release-folder CLI (root trailmark, trailmark.cmd, tools/trailmark-cli.js) and the installers are high and select the security lens (Q227)', () => {
+  // Batch 4's PR B (P0-3) adds a CLI that a user runs from the release folder:
+  // the root launchers trailmark and trailmark.cmd start tools/trailmark-cli.js,
+  // and install.ps1 and install.sh change with it. dev/tier.js reads these rules
+  // from the base branch, so they are on main before that PR opens. At d776e81
+  // the root launchers were tier medium with no lens, and tools/trailmark-cli.js
+  // and install.* were high with no lens. Every root trailmark* file is high:
+  // with PATHEXT .COM;.EXE;.BAT;.CMD, `.\trailmark` in cmd.exe or pwsh runs a
+  // trailmark.bat (or .com, .exe) before trailmark.cmd.
+  for (const f of ['install.sh', 'install.ps1', 'install.cmd']) assert.ok(fs.existsSync(path.join(repoRoot, f)), f);
+  highWithLens(['trailmark', 'trailmark.cmd', 'TRAILMARK.CMD', 'trailmark.bat', 'Trailmark.Bat', 'trailmark.exe', 'trailmark.com', 'trailmark.ps1',
+    'trailmark.sh', 'trailmark-cli', 'tools/trailmark-cli.js', 'Tools/Trailmark-CLI.JS', 'install.sh', 'install.ps1', 'install.cmd',
+    'INSTALL.PS1'],
+  ['docs/trailmark', 'plugins/trailmark/trailmark.cmd', 'xtrailmark', 'trailmark/a.js', 'trailmarks/a.cmd', 'docs/install.sh',
+    'plugins/trailmark/install.sh', 'installer.sh', 'xinstall.sh', 'install']);
+  // Neighbors of the CLI script stay out of the lens (those under tools/ are high through ^tools/).
+  for (const f of ['tools/trailmark-cli.js.bak', 'tools/trailmark-cli.json', 'tools/trailmark-clixjs', 'tools/x/trailmark-cli.js',
+    'tools/trailmark.js', 'x/tools/trailmark-cli.js']) {
+    assert.equal(lensAlone(f), false, f);
+  }
+});
+
+test('tier: what the installers start, tools/install-check.js and tools/windows/, selects the security lens (Q227)', () => {
+  // install.sh and install.ps1 run tools/install-check.js with node, and
+  // install.ps1 -Watchdog runs tools/windows/install-trailmark-watchdog.ps1 with
+  // -ExecutionPolicy Bypass. At d776e81 both were high with no lens.
+  // Each file is checked where it is named and where it is run, so the test
+  // fails if an installer stops running it. install.ps1 is CRLF (-text).
+  const install = (n) => fs.readFileSync(path.join(repoRoot, n), 'utf8');
+  assert.match(install('install.sh'), /^CHECK_JS="\$HERE\/tools\/install-check\.js"$/m);
+  assert.match(install('install.sh'), /node "\$CHECK_JS"/);
+  assert.match(install('install.ps1'), /^\$checkJs = Join-Path \$here 'tools\\install-check\.js'\r?$/m);
+  assert.match(install('install.ps1'), /& node \$checkJs /);
+  assert.match(install('install.ps1'), /^\s*\$wi = Join-Path \$here 'tools\\windows\\install-trailmark-watchdog\.ps1'\r?$/m);
+  assert.match(install('install.ps1'), /^\s*& \$ps51 [^\n]*-File \$wi\b/m);
+  const own = ['tools/install-check.js', 'tools/windows/install-trailmark-watchdog.ps1', 'tools/windows/trailmark-watchdog.ps1'];
+  for (const f of own) assert.ok(fs.existsSync(path.join(repoRoot, f)), f);
+  highWithLens([...own, 'tools/windows/install-trailmark-watchdog.cmd', 'tools/windows/new/x.ps1', 'Tools/Windows/X.PS1', 'tools/windows'],
+    []);
+  // Neighbors stay out of the lens (high through ^tools/, or not under tools/).
+  for (const f of ['tools/install-check.js.bak', 'tools/install-checkxjs', 'tools/x/install-check.js', 'tools/windowsx/a.ps1',
+    'tools/windows.ps1', 'tools/x/windows/a.ps1', 'docs/tools/windows/a.ps1', 'x/tools/install-check.js']) {
+    assert.equal(lensAlone(f), false, f);
+  }
+});
+
 test('tier: the dev/ scripts the workflows run, and every dev/ path a workflow names, select the security lens (Q157)', () => {
   // review-evals.yml runs dev/review-evals/run.js with the review token, and
   // release-draft.yml runs dev/release-draft.sh with a contents: write token.

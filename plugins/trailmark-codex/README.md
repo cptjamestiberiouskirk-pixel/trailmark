@@ -87,7 +87,7 @@ The release's installer does that second step too: `./install.sh --uninstall --c
 
 ## Day to day
 
-Most of it happens on its own. Ask the agent to run one of these skills when you want it:
+Most of it happens on its own. To run one of these skills, type `$` and its name in a Codex chat (`$tm-checkpoint`), or ask the agent to run it by name. They have no `/` command in Codex:
 
 | Skill | When to use it |
 |---|---|

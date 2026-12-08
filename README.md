@@ -12,7 +12,7 @@
 [![Codex](docs/badges/agent-codex.svg)](plugins/trailmark-codex/README.md)
 [![Antigravity](docs/badges/agent-antigravity.svg)](plugins/trailmark-antigravity/README.md)
 
-[Why](#why) | [Features](#features) | [Architecture](#architecture) | [What you need](#what-you-need) | [Install](#install) | [Quick start](#quick-start) | [Host differences](#host-differences) | [Documentation](#documentation)
+[Why](#why) | [How it differs](#how-trailmark-differs-from-background-observer-memory-plugins) | [Features](#features) | [Architecture](#architecture) | [What you need](#what-you-need) | [Install](#install) | [Quick start](#quick-start) | [Host differences](#host-differences) | [Documentation](#documentation)
 
 </div>
 
@@ -26,6 +26,21 @@
 A new Claude Code, Codex or Antigravity session starts cold. After a `/clear`, a restart or a compaction you explain the project again, or the agent rereads the code and sometimes redoes a fix that was already committed. And when you run more than one session or agent in the same repo at once, one agent has no safe way to see what the other just changed without overwriting its notes.
 
 Claude Code's own memory keeps stable facts about a project. Trailmark adds the live state register that changes from session to session: what was just done, what comes next, the decisions behind it and the questions still open. Hooks remind the agent to update the note at milestones and before reboots (and before auto-compaction in Claude Code), version and line guards keep parallel sessions from clobbering each other, and every session starts with the note checked against recent git commits.
+
+## How Trailmark differs from background-observer memory plugins
+
+Background-observer memory plugins hook into tool calls across a session and run a second model in the background to summarize prompts and outputs into a database. Trailmark keeps one plain-Markdown working-state note per repo instead:
+
+| Area | Typical background-observer plugins | Trailmark |
+|---|---|---|
+| **What is stored** | Continuous stream of tool calls summarized by a background model into a database or vector store | One `handoff.md` per repo in `~/.claude/projects/<project>/memory/` (120 lines / 7,000 characters and `SessionStart` injection under 8,500 characters by default), with `[done]` items moved verbatim to `archive/<YYYY-MM-DD>.md` |
+| **Background processes** | Long-lived worker daemon or local server, often with database or embedding sidecars | No daemon or local server. Each hook or skill runs a short-lived Node.js command and exits |
+| **Runtime dependencies** | External npm packages, secondary runtimes or embedding models | Zero npm dependencies: the hooks and writer use Node.js built-in modules only, plus optional `git` |
+| **Extra model cost** | Separate observer model calls on tool batches and session summaries | Zero background model calls. Hooks record git and session facts directly; only the active session authors checkpoints or quick patches (`write-handoff`, `mark-done`, `add-decision`, `set-next`) |
+| **Network and telemetry** | Observer model calls, plus optional cloud sync or telemetry | Zero network requests or telemetry (`handoff-checks.test.js` checks that no script loads a network module or calls `fetch`), and no promotional messages in hook output |
+| **Write boundary** | Worker process runs with normal user rights | Opt-in per repo; the launcher runs hardened `git` (repo hooks, filters, transports, pagers and signing off) and starts the writer under `node --permission` with write access limited to the repo's memory folder and child processes, worker threads, native addons and WASI off ([SECURITY.md](SECURITY.md)) |
+| **Parallel sessions** | Database locking over append-only observation rows | One shared `handoff.md` across Claude Code, Codex and Antigravity (and a non-bare repo's linked git worktrees), guarded by 12-hex SHA-256 `--base` version checks (exit code 3) and per-session line-ownership checks on rewrites (`write-handoff` and `set-next`, exit code 4) |
+| **Fact checking** | Model-written summaries stored without provenance tags | `SessionStart` checks the handoff's `HEAD` against recent `git` commits, and skills tag claims `CONFIRMED`, `INFERRED` or `HYPOTHESIZED` and decisions `[user YYYY-MM-DD]` or `[proposed]` |
 
 ## Features
 
@@ -236,7 +251,7 @@ Run `node tools/migrate-from-jb-memory.js --dry-run` from the release folder (or
 
 Most of the work happens in hooks. These are the skills you call, under each host's name:
 
-| Skill | Claude Code | Codex (ask the agent) | Antigravity | What it does |
+| Skill | Claude Code | Codex (`$` and the name, or ask the agent) | Antigravity | What it does |
 |---|---|---|---|---|
 | Checkpoint | `/trailmark:checkpoint` | `tm-checkpoint` | `/tm-checkpoint` | Rewrites `handoff.md` from the version it read. Finished `[done]` items move verbatim to the day's archive, and commits no hook logged are added to `notes/` as `(found later)` |
 | Session end | `/trailmark:session-end` | `tm-session-end` | `/tm-session-end` | Recovers what the checkpoints missed, shows you the final note to approve, archives finished items and reports memory size |
@@ -264,7 +279,7 @@ All three copies read and write the same `handoff.md` inside `~/.claude/projects
 
 | Feature | Claude Code (`plugins/trailmark`) | Codex (`plugins/trailmark-codex`) | Antigravity (`plugins/trailmark-antigravity`) |
 |---|---|---|---|
-| **Skill names** | `/trailmark:checkpoint`, `session-end`, `park`, `recall`, `memory-prune`, `memory-setup` | `tm-checkpoint`, `tm-session-end`, `tm-park`, `tm-recall`, `tm-memory-prune`, `tm-memory-setup` (ask agent) | `tm-checkpoint`, `tm-session-end`, `tm-park`, `tm-recall`, `tm-memory-prune`, `tm-memory-setup` (`/tm-...`) |
+| **Skill names** | `/trailmark:checkpoint`, `session-end`, `park`, `recall`, `memory-prune`, `memory-setup` | `tm-checkpoint`, `tm-session-end`, `tm-park`, `tm-recall`, `tm-memory-prune`, `tm-memory-setup` (`$` and the name, or ask the agent) | `tm-checkpoint`, `tm-session-end`, `tm-park`, `tm-recall`, `tm-memory-prune`, `tm-memory-setup` (`/tm-...`) |
 | **Shared handoff, version check (exit 3) & line guard (exit 4)** | Yes | Yes | Yes |
 | **Commits since the handoff & active-session list at start** | Yes | Yes | Yes |
 | **Milestone reminders** | Commits, PR merges and subagent results (`PostToolUse`, with `PreToolUse` start-folder record) | Commits and PR merges (`PostToolUse`, with `PreToolUse` start-folder record; no subagent reminder) | Commits and PR merges, queued on `PostToolUse` and injected on the next `PreInvocation` (no `PreToolUse` hook and no subagent reminder) |
