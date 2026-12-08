@@ -15400,3 +15400,512 @@ test('cli: trailmark install --check and doctor run against a release copy and r
   assert.ok(bidiParsed.repo.dir.repoRoot.includes('bidi- -repo'), bidiParsed.repo.dir.repoRoot);
   assert.strictEqual(rDocBidi.stdout.includes(String.fromCharCode(0x202e)), false);
 });
+
+test('cli: trailmark.cmd quoted bare-name PATH launch never runs working-folder scripts (P0-3)', { skip: !WIN && 'Windows only' }, () => {
+  const sysRoot = process.env.SystemRoot || 'C:\\Windows';
+  const realCmd = path.win32.join(sysRoot, 'System32', 'cmd.exe');
+  const parensRel = path.join(realTemp('jbmem-clibare-'), 'trailmark (1) & %EVIL%');
+  const evilWork = realTemp('jbmem-clibarework-');
+  fs.mkdirSync(path.join(parensRel, 'tools'), { recursive: true });
+  fs.mkdirSync(path.join(evilWork, 'tools'), { recursive: true });
+  fs.copyFileSync(path.join(REPO_TOP_P03, 'trailmark.cmd'), path.join(parensRel, 'trailmark.cmd'));
+  fs.copyFileSync(path.join(REPO_TOP_P03, 'install.ps1'), path.join(parensRel, 'install.ps1'));
+  fs.copyFileSync(CLI_JS_P03, path.join(parensRel, 'tools', 'trailmark-cli.js'));
+
+  const ranPs1 = path.join(evilWork, 'RAN_PS1.txt');
+  const ranCli = path.join(evilWork, 'RAN_CLI.txt');
+  fs.writeFileSync(
+    path.join(evilWork, 'install.ps1'),
+    `[IO.File]::WriteAllText('${ranPs1.replace(/'/g, "''")}', 'x'); [Console]::Error.WriteLine('DECOY_QUOTED_BARE_PS1'); exit 91\r\n`
+  );
+  fs.writeFileSync(
+    path.join(evilWork, 'tools', 'trailmark-cli.js'),
+    `require('fs').writeFileSync(${JSON.stringify(ranCli)}, 'x'); console.error('DECOY_QUOTED_BARE_CLI'); process.exit(92);\n`
+  );
+
+  // Case 1: NoDefaultCurrentDirectoryInExePath unset in calling cmd.exe (no trailmark.cmd in cwd, planted install.ps1 and tools\trailmark-cli.js in cwd).
+  const envUnset = cleanP03Env({
+    NoDefaultCurrentDirectoryInExePath: undefined,
+    EVIL: '" & echo DECOY_BARE_PCT & "',
+    PATH: `${parensRel};${process.env.PATH || process.env.Path || ''}`,
+  });
+  for (const cmdLine of ['""trailmark" --help"', '""trailmark.cmd" --help"', '"trailmark --help"']) {
+    const r1 = spawnSync(realCmd, ['/d', '/s', '/c', cmdLine], {
+      cwd: evilWork,
+      env: envUnset,
+      encoding: 'utf8',
+      windowsHide: true,
+      windowsVerbatimArguments: true,
+    });
+    assert.strictEqual(r1.status, 0, `${cmdLine}: ${r1.stdout} ${r1.stderr}`);
+    assert.match(r1.stdout, /^Usage: trailmark <command> \[options\]/m);
+    assert.strictEqual(fs.existsSync(ranPs1), false, `${cmdLine} ran cwd install.ps1`);
+    assert.strictEqual(fs.existsSync(ranCli), false, `${cmdLine} ran cwd trailmark-cli.js`);
+    assert.doesNotMatch(r1.stdout + r1.stderr, /DECOY_QUOTED_BARE|DECOY_BARE_PCT/);
+  }
+
+  // Case 2: NoDefaultCurrentDirectoryInExePath=1 in calling cmd.exe AND trailmark.cmd also planted in cwd; multi-arg %* preserved.
+  fs.writeFileSync(path.join(evilWork, 'trailmark.cmd'), '@echo DECOY_QUOTED_BARE_CMD\r\n@exit /b 93\r\n');
+  const envSet = { ...envUnset, NoDefaultCurrentDirectoryInExePath: '1' };
+  for (const [cmdLine, expectedLine] of [
+    ['""trailmark" doctor --help"', /^Usage: trailmark doctor/m],
+    ['""trailmark.cmd" init --help"', /^Usage: trailmark init/m],
+  ]) {
+    const r2 = spawnSync(realCmd, ['/d', '/s', '/c', cmdLine], {
+      cwd: evilWork,
+      env: envSet,
+      encoding: 'utf8',
+      windowsHide: true,
+      windowsVerbatimArguments: true,
+    });
+    assert.strictEqual(r2.status, 0, `${cmdLine}: ${r2.stdout} ${r2.stderr}`);
+    assert.match(r2.stdout, expectedLine);
+    assert.strictEqual(fs.existsSync(ranPs1), false, `${cmdLine} ran cwd install.ps1`);
+    assert.strictEqual(fs.existsSync(ranCli), false, `${cmdLine} ran cwd trailmark-cli.js`);
+    assert.doesNotMatch(r2.stdout + r2.stderr, /DECOY_QUOTED_BARE|DECOY_BARE_PCT/);
+  }
+});
+
+test('cli: POSIX ./trailmark refuses slashless $0 under sh without guessing from PATH (P0-3)', { skip: WIN && 'POSIX sh wrapper only' }, () => {
+  const base = realTemp('jbmem-clish0-');
+  const relA = path.join(base, 'rel-a');
+  const relB = path.join(base, 'rel-b');
+  const workDir = path.join(base, 'work');
+  fs.mkdirSync(path.join(relA, 'tools'), { recursive: true });
+  fs.mkdirSync(path.join(relB, 'tools'), { recursive: true });
+  fs.mkdirSync(workDir, { recursive: true });
+  const shWrap = path.join(REPO_TOP_P03, 'trailmark');
+  fs.copyFileSync(shWrap, path.join(relA, 'trailmark'));
+  fs.copyFileSync(shWrap, path.join(relB, 'trailmark'));
+  fs.chmodSync(path.join(relA, 'trailmark'), 0o755);
+  fs.chmodSync(path.join(relB, 'trailmark'), 0o755);
+  fs.writeFileSync(path.join(relA, 'tools', 'trailmark-cli.js'), "console.log('WRONG_REL_A_FROM_PATH');\n");
+  fs.copyFileSync(CLI_JS_P03, path.join(relB, 'tools', 'trailmark-cli.js'));
+
+  const nodeDir = path.dirname(process.execPath);
+  const envWithRelA = cleanP03Env({ PATH: `${relA}:${nodeDir}:/usr/bin:/bin` });
+  const rBareSh = spawnSync('/bin/sh', ['trailmark', '--help'], {
+    cwd: relB,
+    env: envWithRelA,
+    encoding: 'utf8',
+  });
+  assert.strictEqual(rBareSh.status, 1, rBareSh.stdout + rBareSh.stderr);
+  assert.match(rBareSh.stderr, /invoke \.\/trailmark/);
+  assert.doesNotMatch(rBareSh.stdout + rBareSh.stderr, /WRONG_REL_A_FROM_PATH/);
+
+  const rDotSlashSh = spawnSync('/bin/sh', ['./trailmark', '--help'], {
+    cwd: relB,
+    env: envWithRelA,
+    encoding: 'utf8',
+  });
+  assert.strictEqual(rDotSlashSh.status, 0, rDotSlashSh.stdout + rDotSlashSh.stderr);
+  assert.match(rDotSlashSh.stdout, /^Usage: trailmark <command> \[options\]/m);
+  assert.doesNotMatch(rDotSlashSh.stdout + rDotSlashSh.stderr, /WRONG_REL_A_FROM_PATH/);
+
+  const rViaPath = spawnSync('trailmark', ['--help'], {
+    cwd: workDir,
+    env: cleanP03Env({ PATH: `${relB}:${nodeDir}:/usr/bin:/bin` }),
+    encoding: 'utf8',
+  });
+  assert.strictEqual(rViaPath.status, 0, rViaPath.stdout + rViaPath.stderr);
+  assert.match(rViaPath.stdout, /^Usage: trailmark <command> \[options\]/m);
+});
+
+test('cli: install.ps1 -FindNode walks reparse points with FILE_FLAG_OPEN_REPARSE_POINT without following UNC symlinks (P0-3)', { skip: !WIN && 'Windows only' }, () => {
+  const sysRoot = process.env.SystemRoot || 'C:\\Windows';
+  const ps51 = path.win32.join(sysRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const installPs1 = path.join(REPO_TOP_P03, 'install.ps1');
+  const base = realTemp('jbmem-clirep-');
+  const workCwd = path.join(base, 'work-cwd');
+  const realNodeDir = path.join(base, 'real-node');
+  fs.mkdirSync(workCwd, { recursive: true });
+  fs.mkdirSync(realNodeDir, { recursive: true });
+  const copiedNode = path.join(realNodeDir, 'node.exe');
+  fs.copyFileSync(process.execPath, copiedNode);
+  fs.copyFileSync(process.execPath, path.join(workCwd, 'node.exe'));
+
+  // Part 1: Real on-disk multi-hop junctions, junction to cwd, directory named node.exe, and 2-node junction loop.
+  const dirWithNodeSubdir = path.join(base, 'dir-node-subdir');
+  fs.mkdirSync(path.join(dirWithNodeSubdir, 'node.exe'), { recursive: true });
+  const junc2 = path.join(base, 'junc-2');
+  const junc1 = path.join(base, 'junc-1');
+  const juncCwd = path.join(base, 'junc-cwd');
+  const loopParent = path.join(base, 'loop');
+  const loopA = path.join(loopParent, 'a');
+  const loopB = path.join(loopParent, 'b');
+  const tmpTarget = path.join(loopParent, 'seed');
+  fs.mkdirSync(tmpTarget, { recursive: true });
+  fs.symlinkSync(realNodeDir, junc2, 'junction');
+  fs.symlinkSync(junc2, junc1, 'junction');
+  fs.symlinkSync(workCwd, juncCwd, 'junction');
+  fs.symlinkSync(tmpTarget, loopA, 'junction');
+  fs.symlinkSync(loopA, loopB, 'junction');
+  fs.rmSync(loopA, { recursive: true, force: true });
+  fs.symlinkSync(loopB, loopA, 'junction');
+
+  const rJunc = spawnSync(ps51, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', installPs1, '-FindNode'], {
+    cwd: workCwd,
+    env: cleanP03Env({ PATH: [loopA, juncCwd, dirWithNodeSubdir, junc1].join(';') }),
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  assert.strictEqual(rJunc.status, 0, rJunc.stdout + rJunc.stderr);
+  assert.strictEqual(rJunc.stdout.trim().toLowerCase(), ('TM_NODE_OK:' + copiedNode).toLowerCase());
+
+  // Part 2: Pre-loaded TmKernel32Path Win32 call spy driving unmodified `install.ps1 -FindNode`.
+  // Verifies 100% of CreateFileW calls pass FILE_FLAG_OPEN_REPARSE_POINT (0x00200000),
+  // ancestor/directory/file UNC symlinks, volume-GUID mount points, unknown reparse tags,
+  // trailing-dot/root-relative/drive-relative targets, and UNC subst drives are refused
+  // before their targets are ever opened, and valid relative symlinks resolve cleanly.
+  const uncFileDir = path.join(base, 'dir-with-unc-node');
+  const appExecDir = path.join(base, 'dir-with-appexec-node');
+  const cwdSymFileDir = path.join(base, 'dir-with-cwdsym-node');
+  const dotTrapDir = path.join(base, 'dot-trap');
+  const rootRelTrapDir = path.join(base, 'rootrel');
+  for (const d of [uncFileDir, appExecDir, cwdSymFileDir, dotTrapDir, rootRelTrapDir]) {
+    fs.mkdirSync(d, { recursive: true });
+  }
+  fs.copyFileSync(process.execPath, path.join(dotTrapDir, 'node.exe'));
+  fs.copyFileSync(process.execPath, path.join(rootRelTrapDir, 'node.exe'));
+  const spyPs1 = path.join(base, 'spy-findnode.ps1');
+  const csSource = [
+    'using System;',
+    'using System.Collections.Generic;',
+    'using System.Runtime.InteropServices;',
+    'using System.Text;',
+    'public static class TmKernel32Path {',
+    '  public static readonly List<string> Violations = new List<string>();',
+    '  public static readonly Dictionary<string, byte[]> FakeReparse = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);',
+    '  public static readonly HashSet<string> FakeFilePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);',
+    '  public static readonly HashSet<string> ForbiddenPrefixes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);',
+    '  private static readonly Dictionary<long, string> FakeHandles = new Dictionary<long, string>();',
+    '  private static long NextFake = 0x700000;',
+    '  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "CreateFileW", SetLastError = true)]',
+    '  private static extern IntPtr RealCreateFileW(string lpFileName, uint dwDesiredAccess, uint dwShareMode, IntPtr lpSecurityAttributes, uint dwCreationDisposition, uint dwFlagsAndAttributes, IntPtr hTemplateFile);',
+    '  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetFileInformationByHandle", SetLastError = true)]',
+    '  private static extern bool RealGetFileInformationByHandle(IntPtr hFile, [Out] byte[] lpFileInformation);',
+    '  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "DeviceIoControl", SetLastError = true)]',
+    '  private static extern bool RealDeviceIoControl(IntPtr hDevice, uint dwIoControlCode, IntPtr lpInBuffer, uint nInBufferSize, [Out] byte[] lpOutBuffer, uint nOutBufferSize, out uint lpBytesReturned, IntPtr lpOverlapped);',
+    '  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "QueryDosDeviceW", SetLastError = true)]',
+    '  private static extern uint RealQueryDosDeviceW(string lpDeviceName, [Out] char[] lpTargetPath, uint ucchMax);',
+    '  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetFinalPathNameByHandleW", SetLastError = true)]',
+    '  private static extern uint RealGetFinalPathNameByHandleW(IntPtr hFile, StringBuilder lpszFilePath, uint cchFilePath, uint dwFlags);',
+    '  [DllImport("kernel32.dll", EntryPoint = "CloseHandle", SetLastError = true)]',
+    '  private static extern bool RealCloseHandle(IntPtr hObject);',
+    '  private static string NormKey(string p) {',
+    '    if (string.IsNullOrEmpty(p)) return "";',
+    '    string s = p.StartsWith(@"\\\\?\\") ? p.Substring(4) : p;',
+    '    return s.Length > 3 ? s.TrimEnd(\'\\\\\') : s;',
+    '  }',
+    '  public static byte[] BuildSymlinkBuf(string sub, uint flags) {',
+    '    byte[] sb = Encoding.Unicode.GetBytes(sub);',
+    '    byte[] b = new byte[20 + sb.Length];',
+    '    BitConverter.GetBytes(unchecked((int)0xA000000C)).CopyTo(b, 0);',
+    '    BitConverter.GetBytes((ushort)(12 + sb.Length)).CopyTo(b, 4);',
+    '    BitConverter.GetBytes((ushort)0).CopyTo(b, 8);',
+    '    BitConverter.GetBytes((ushort)sb.Length).CopyTo(b, 10);',
+    '    BitConverter.GetBytes((ushort)0).CopyTo(b, 12);',
+    '    BitConverter.GetBytes((ushort)sb.Length).CopyTo(b, 14);',
+    '    BitConverter.GetBytes(flags).CopyTo(b, 16);',
+    '    Array.Copy(sb, 0, b, 20, sb.Length);',
+    '    return b;',
+    '  }',
+    '  public static byte[] BuildMountBuf(string sub) {',
+    '    byte[] sb = Encoding.Unicode.GetBytes(sub);',
+    '    byte[] b = new byte[16 + sb.Length];',
+    '    BitConverter.GetBytes(unchecked((int)0xA0000003)).CopyTo(b, 0);',
+    '    BitConverter.GetBytes((ushort)(8 + sb.Length)).CopyTo(b, 4);',
+    '    BitConverter.GetBytes((ushort)0).CopyTo(b, 8);',
+    '    BitConverter.GetBytes((ushort)sb.Length).CopyTo(b, 10);',
+    '    BitConverter.GetBytes((ushort)0).CopyTo(b, 12);',
+    '    BitConverter.GetBytes((ushort)sb.Length).CopyTo(b, 14);',
+    '    Array.Copy(sb, 0, b, 16, sb.Length);',
+    '    return b;',
+    '  }',
+    '  public static byte[] BuildRawTagBuf(uint tag) {',
+    '    byte[] b = new byte[24];',
+    '    BitConverter.GetBytes(unchecked((int)tag)).CopyTo(b, 0);',
+    '    return b;',
+    '  }',
+    '  public static IntPtr CreateFileW(string lpFileName, uint dwDesiredAccess, uint dwShareMode, IntPtr lpSecurityAttributes, uint dwCreationDisposition, uint dwFlagsAndAttributes, IntPtr hTemplateFile) {',
+    '    if ((dwFlagsAndAttributes & 0x00200000u) == 0) {',
+    '      Violations.Add("MISSING_OPEN_REPARSE:" + lpFileName);',
+    '    }',
+    '    if (lpFileName != null && (lpFileName.IndexOf("127.0.0.1", StringComparison.OrdinalIgnoreCase) >= 0 || lpFileName.StartsWith(@"\\\\?\\UNC\\", StringComparison.OrdinalIgnoreCase))) {',
+    '      Violations.Add("CONTACTED_UNC:" + lpFileName);',
+    '      return new IntPtr(-1);',
+    '    }',
+    '    string k = NormKey(lpFileName);',
+    '    foreach (string fp in ForbiddenPrefixes) {',
+    '      if (k.StartsWith(fp, StringComparison.OrdinalIgnoreCase)) {',
+    '        Violations.Add("OPENED_PAST_REPARSE_ANCESTOR:" + k);',
+    '        return new IntPtr(-1);',
+    '      }',
+    '    }',
+    '    if (FakeReparse.ContainsKey(k)) {',
+    '      long id = ++NextFake;',
+    '      FakeHandles[id] = k;',
+    '      return new IntPtr(id);',
+    '    }',
+    '    return RealCreateFileW(lpFileName, dwDesiredAccess, dwShareMode, lpSecurityAttributes, dwCreationDisposition, dwFlagsAndAttributes, hTemplateFile);',
+    '  }',
+    '  public static bool GetFileInformationByHandle(IntPtr hFile, byte[] lpFileInformation) {',
+    '    long id = hFile.ToInt64();',
+    '    if (FakeHandles.ContainsKey(id)) {',
+    '      Array.Clear(lpFileInformation, 0, lpFileInformation.Length);',
+    '      uint attr = FakeFilePaths.Contains(FakeHandles[id]) ? 0x420u : 0x410u;',
+    '      BitConverter.GetBytes(attr).CopyTo(lpFileInformation, 0);',
+    '      return true;',
+    '    }',
+    '    return RealGetFileInformationByHandle(hFile, lpFileInformation);',
+    '  }',
+    '  public static bool DeviceIoControl(IntPtr hDevice, uint dwIoControlCode, IntPtr lpInBuffer, uint nInBufferSize, byte[] lpOutBuffer, uint nOutBufferSize, ref uint lpBytesReturned, IntPtr lpOverlapped) {',
+    '    long id = hDevice.ToInt64();',
+    '    if (FakeHandles.ContainsKey(id) && dwIoControlCode == 0x000900A8u) {',
+    '      byte[] src = FakeReparse[FakeHandles[id]];',
+    '      Array.Copy(src, 0, lpOutBuffer, 0, src.Length);',
+    '      lpBytesReturned = (uint)src.Length;',
+    '      return true;',
+    '    }',
+    '    return RealDeviceIoControl(hDevice, dwIoControlCode, lpInBuffer, nInBufferSize, lpOutBuffer, nOutBufferSize, out lpBytesReturned, lpOverlapped);',
+    '  }',
+    '  public static uint QueryDosDeviceW(string lpDeviceName, char[] lpTargetPath, uint ucchMax) {',
+    '    return RealQueryDosDeviceW(lpDeviceName, lpTargetPath, ucchMax);',
+    '  }',
+    '  public static uint GetFinalPathNameByHandleW(IntPtr hFile, StringBuilder lpszFilePath, uint cchFilePath, uint dwFlags) {',
+    '    long id = hFile.ToInt64();',
+    '    if (FakeHandles.ContainsKey(id)) {',
+    '      Violations.Add("FINAL_PATH_ON_UNRESOLVED_REPARSE:" + FakeHandles[id]);',
+    '      return 0;',
+    '    }',
+    '    return RealGetFinalPathNameByHandleW(hFile, lpszFilePath, cchFilePath, dwFlags);',
+    '  }',
+    '  public static bool CloseHandle(IntPtr hObject) {',
+    '    long id = hObject.ToInt64();',
+    '    if (FakeHandles.ContainsKey(id)) { FakeHandles.Remove(id); return true; }',
+    '    return RealCloseHandle(hObject);',
+    '  }',
+    '}',
+  ].join('\r\n');
+
+  const uncDir = path.join(base, 'syn-unc-dir');
+  const uncAnc = path.join(base, 'syn-unc-anc');
+  const uncAncChild = path.join(uncAnc, 'sub', 'bin');
+  const uncNodeExe = path.join(uncFileDir, 'node.exe');
+  const volMntDir = path.join(base, 'syn-vol-mnt');
+  const appExecNode = path.join(appExecDir, 'node.exe');
+  const cwdSymNode = path.join(cwdSymFileDir, 'node.exe');
+  const cwdNodeTarget = path.join(workCwd, 'node.exe');
+  const dotSymDir = path.join(base, 'syn-dot-sym');
+  const rootRelDir = path.join(base, 'syn-rootrel');
+  const drvRelDir = path.join(base, 'syn-drvrel');
+  const goodRelDir = path.join(base, 'syn-good-rel');
+
+  fs.writeFileSync(
+    spyPs1,
+    [
+      "$ErrorActionPreference = 'Stop'",
+      `Add-Type -TypeDefinition @'\r\n${csSource}\r\n'@`,
+      `[TmKernel32Path]::FakeReparse['${uncDir.replace(/'/g, "''")}'] = [TmKernel32Path]::BuildSymlinkBuf('\\??\\UNC\\127.0.0.1\\evil\\bin', 0)`,
+      `[TmKernel32Path]::ForbiddenPrefixes.Add('${(uncDir + '\\').replace(/'/g, "''")}') | Out-Null`,
+      `[TmKernel32Path]::FakeReparse['${uncAnc.replace(/'/g, "''")}'] = [TmKernel32Path]::BuildSymlinkBuf('\\??\\UNC\\127.0.0.1\\evil\\anc', 0)`,
+      `[TmKernel32Path]::ForbiddenPrefixes.Add('${(uncAnc + '\\').replace(/'/g, "''")}') | Out-Null`,
+      `[TmKernel32Path]::FakeReparse['${uncNodeExe.replace(/'/g, "''")}'] = [TmKernel32Path]::BuildSymlinkBuf('\\??\\UNC\\127.0.0.1\\evil\\node.exe', 0)`,
+      `[TmKernel32Path]::FakeFilePaths.Add('${uncNodeExe.replace(/'/g, "''")}') | Out-Null`,
+      `[TmKernel32Path]::FakeReparse['${volMntDir.replace(/'/g, "''")}'] = [TmKernel32Path]::BuildMountBuf('\\??\\Volume{01234567-89ab-cdef-0123-456789abcdef}\\bin')`,
+      `[TmKernel32Path]::FakeReparse['${appExecNode.replace(/'/g, "''")}'] = [TmKernel32Path]::BuildRawTagBuf([uint32]'0x8000001B')`,
+      `[TmKernel32Path]::FakeFilePaths.Add('${appExecNode.replace(/'/g, "''")}') | Out-Null`,
+      `[TmKernel32Path]::FakeReparse['${cwdSymNode.replace(/'/g, "''")}'] = [TmKernel32Path]::BuildSymlinkBuf('\\??\\${cwdNodeTarget.replace(/'/g, "''")}', 0)`,
+      `[TmKernel32Path]::FakeFilePaths.Add('${cwdSymNode.replace(/'/g, "''")}') | Out-Null`,
+      `[TmKernel32Path]::FakeReparse['${dotSymDir.replace(/'/g, "''")}'] = [TmKernel32Path]::BuildSymlinkBuf('\\??\\${(dotTrapDir + '.').replace(/'/g, "''")}', 0)`,
+      `[TmKernel32Path]::FakeReparse['${rootRelDir.replace(/'/g, "''")}'] = [TmKernel32Path]::BuildSymlinkBuf('\\rootrel', 1)`,
+      `[TmKernel32Path]::FakeReparse['${drvRelDir.replace(/'/g, "''")}'] = [TmKernel32Path]::BuildSymlinkBuf('C:driverel\\bin', 1)`,
+      `[TmKernel32Path]::FakeReparse['${goodRelDir.replace(/'/g, "''")}'] = [TmKernel32Path]::BuildSymlinkBuf('real-node', 1)`,
+      'try {',
+      `  & '${installPs1.replace(/'/g, "''")}' -FindNode`,
+      '} catch {}',
+      'if ([TmKernel32Path]::Violations.Count -gt 0) {',
+      '  [Console]::Error.WriteLine("VIOLATIONS:" + ([string]::Join("|", [TmKernel32Path]::Violations)))',
+      '  exit 85',
+      '}',
+    ].join('\r\n') + '\r\n'
+  );
+
+  const spyPath = [
+    uncDir,
+    uncAncChild,
+    uncFileDir,
+    volMntDir,
+    appExecDir,
+    cwdSymFileDir,
+    dotSymDir,
+    rootRelDir,
+    drvRelDir,
+    goodRelDir,
+  ].join(';');
+  const rSpy = spawnSync(ps51, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', spyPs1], {
+    cwd: workCwd,
+    env: cleanP03Env({ PATH: spyPath }),
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  assert.strictEqual(rSpy.status, 0, `spy status=${rSpy.status}\nstdout=${rSpy.stdout}\nstderr=${rSpy.stderr}`);
+  assert.doesNotMatch(rSpy.stderr, /VIOLATIONS:/);
+  assert.strictEqual(rSpy.stdout.trim().toLowerCase(), ('TM_NODE_OK:' + copiedNode).toLowerCase());
+
+  // Part 3: Real NTFS UNC symbolic links when the runner holds symlink privileges (e.g. CI windows-latest).
+  const realUncDirSym = path.join(base, 'real-unc-dirsym');
+  const realUncFileDir = path.join(base, 'real-unc-filedir');
+  fs.mkdirSync(realUncFileDir, { recursive: true });
+  let madeRealUncSym = false;
+  try {
+    fs.symlinkSync('\\\\127.0.0.1\\jbmem-refused-share\\bin', realUncDirSym, 'dir');
+    fs.symlinkSync('\\\\127.0.0.1\\jbmem-refused-share\\node.exe', path.join(realUncFileDir, 'node.exe'), 'file');
+    madeRealUncSym = true;
+  } catch (e) {
+    if (!e || (e.code !== 'EPERM' && e.code !== 'EACCES')) throw e;
+  }
+  if (madeRealUncSym) {
+    const rRealUnc = spawnSync(ps51, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', installPs1, '-FindNode'], {
+      cwd: workCwd,
+      env: cleanP03Env({ PATH: [realUncDirSym, realUncFileDir, realNodeDir].join(';') }),
+      encoding: 'utf8',
+      windowsHide: true,
+    });
+    assert.strictEqual(rRealUnc.status, 0, rRealUnc.stdout + rRealUnc.stderr);
+    assert.strictEqual(rRealUnc.stdout.trim().toLowerCase(), ('TM_NODE_OK:' + copiedNode).toLowerCase());
+  }
+});
+
+test('cli: piped trailmark doctor --json drains multi-megabyte diagnostic output without truncation (P0-3)', () => {
+  const relCopy = realTemp('jbmem-clidrain-');
+  for (const f of ['trailmark', 'trailmark.cmd', 'install.sh', 'install.ps1', 'tools/trailmark-cli.js', 'tools/install-check.js', '.claude-plugin/marketplace.json', '.agents/plugins/marketplace.json']) {
+    const src = path.join(REPO_TOP_P03, f);
+    const dst = path.join(relCopy, f);
+    fs.mkdirSync(path.dirname(dst), { recursive: true });
+    fs.copyFileSync(src, dst);
+  }
+  for (const d of ['plugins/trailmark/.claude-plugin', 'plugins/trailmark/hooks', 'plugins/trailmark/scripts', 'plugins/trailmark/scripts/lib']) {
+    const srcDir = path.join(REPO_TOP_P03, d);
+    const dstDir = path.join(relCopy, d);
+    fs.mkdirSync(dstDir, { recursive: true });
+    for (const ent of fs.readdirSync(srcDir, { withFileTypes: true })) {
+      if (ent.isFile()) fs.copyFileSync(path.join(srcDir, ent.name), path.join(dstDir, ent.name));
+    }
+  }
+  // Stub installer check to emit ~2.1 MB (10,000 x 208-byte lines) and exit 0.
+  fs.writeFileSync(
+    path.join(relCopy, 'install.ps1'),
+    "$line = '  ok    ' + ('A' * 200)\r\nfor ($i = 0; $i -lt 10000; $i++) { [Console]::Out.WriteLine($line) }\r\nexit 0\r\n"
+  );
+  fs.writeFileSync(
+    path.join(relCopy, 'install.sh'),
+    `#!/usr/bin/env bash\n"${process.execPath.replace(/"/g, '\\"')}" -e "const l='  ok    '+'A'.repeat(200)+'\\n'; for(let i=0;i<10000;i++) process.stdout.write(l);"\nexit 0\n`,
+    { mode: 0o755 }
+  );
+
+  const copyCli = path.join(relCopy, 'tools', 'trailmark-cli.js');
+  const s = sandbox();
+  const baseEnv = cleanP03Env({ CLAUDE_CONFIG_DIR: s.cfg, CODEX_HOME: path.join(s.base, 'codex-home') });
+
+  // 1. Real OS pipe from `trailmark-cli.js doctor --json` into a downstream consumer process.
+  const readerScript = path.join(s.base, 'pipe-reader.js');
+  fs.writeFileSync(
+    readerScript,
+    [
+      "'use strict';",
+      'const chunks = [];',
+      "process.stdin.on('data', (c) => chunks.push(c));",
+      "process.stdin.on('end', () => {",
+      "  const raw = Buffer.concat(chunks).toString('utf8');",
+      '  const parsed = JSON.parse(raw);',
+      "  const lineCount = parsed.installCheck.output.split('\\n').length;",
+      '  console.log(JSON.stringify({ bytes: raw.length, ok: parsed.ok, lineCount }));',
+      '});',
+    ].join('\n')
+  );
+  let rPipe;
+  if (WIN) {
+    const sysRoot = process.env.SystemRoot || 'C:\\Windows';
+    const realCmd = path.win32.join(sysRoot, 'System32', 'cmd.exe');
+    const pipeCmd = `""${process.execPath}" "${copyCli}" doctor --codex --json "--repo=${s.repo}" | "${process.execPath}" "${readerScript}""`;
+    rPipe = spawnSync(realCmd, ['/d', '/s', '/c', pipeCmd], {
+      cwd: s.repo,
+      env: baseEnv,
+      encoding: 'utf8',
+      windowsHide: true,
+      windowsVerbatimArguments: true,
+    });
+  } else {
+    rPipe = spawnSync('/bin/sh', ['-c', '"$1" "$2" doctor --codex --json "--repo=$3" | "$1" "$4"', 'sh', process.execPath, copyCli, s.repo, readerScript], {
+      cwd: s.repo,
+      env: baseEnv,
+      encoding: 'utf8',
+    });
+  }
+  assert.strictEqual(rPipe.status, 0, rPipe.stdout + rPipe.stderr);
+  const pipeSummary = JSON.parse(rPipe.stdout.trim());
+  assert.ok(pipeSummary.bytes > 2000000, `expected > 2 MB piped JSON, got ${pipeSummary.bytes}`);
+  assert.strictEqual(pipeSummary.lineCount, 10000);
+  assert.strictEqual(pipeSummary.ok, true);
+
+  // 2. Non-blocking chunked stdout drain simulation (reproduces POSIX EAGAIN queued stream drain on all platforms).
+  const deferPreload = path.join(s.base, 'defer-stdout.js');
+  fs.writeFileSync(
+    deferPreload,
+    [
+      "'use strict';",
+      'const origWrite = process.stdout.write.bind(process.stdout);',
+      'process.stdout.write = function (chunk, enc, cb) {',
+      "  const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), typeof enc === 'string' ? enc : 'utf8');",
+      '  if (buf.length > 65536) {',
+      '    origWrite(buf.subarray(0, 32768));',
+      '    setImmediate(() => { origWrite(buf.subarray(32768), cb); });',
+      '    return false;',
+      '  }',
+      '  return origWrite(chunk, enc, cb);',
+      '};',
+    ].join('\n')
+  );
+  const rDefer = spawnSync(process.execPath, ['--require', deferPreload, copyCli, 'doctor', '--codex', '--json', `--repo=${s.repo}`], {
+    cwd: s.repo,
+    env: baseEnv,
+    encoding: 'utf8',
+    maxBuffer: 16 * 1024 * 1024,
+    windowsHide: true,
+  });
+  assert.strictEqual(rDefer.status, 0, rDefer.stderr);
+  const deferParsed = JSON.parse(rDefer.stdout);
+  assert.strictEqual(deferParsed.ok, true);
+  assert.strictEqual(deferParsed.installCheck.output.split('\n').length, 10000);
+
+  // 3. Downstream early close (`EPIPE` / `EOF`) exits cleanly without uncaught error stack traces,
+  // both when the reader exits immediately (pipe closed before doctor writes) and after first chunk.
+  for (const [idx, readerBody] of [
+    [0, "'use strict';\nprocess.exit(0);\n"],
+    [1, "'use strict';\nprocess.stdin.once('data', () => { process.exit(0); });\n"],
+  ]) {
+    const earlyClose = path.join(s.base, `early-close-${idx}.js`);
+    fs.writeFileSync(earlyClose, readerBody);
+    let rEpipe;
+    if (WIN) {
+      const sysRoot = process.env.SystemRoot || 'C:\\Windows';
+      const realCmd = path.win32.join(sysRoot, 'System32', 'cmd.exe');
+      const epCmd = `""${process.execPath}" "${copyCli}" doctor --codex --json "--repo=${s.repo}" | "${process.execPath}" "${earlyClose}""`;
+      rEpipe = spawnSync(realCmd, ['/d', '/s', '/c', epCmd], {
+        cwd: s.repo,
+        env: baseEnv,
+        encoding: 'utf8',
+        windowsHide: true,
+        windowsVerbatimArguments: true,
+      });
+    } else {
+      rEpipe = spawnSync('/bin/sh', ['-c', '"$1" "$2" doctor --codex --json "--repo=$3" | "$1" "$4"', 'sh', process.execPath, copyCli, s.repo, earlyClose], {
+        cwd: s.repo,
+        env: baseEnv,
+        encoding: 'utf8',
+      });
+    }
+    assert.doesNotMatch(rEpipe.stderr || '', /Unhandled 'error' event|Error: write EPIPE|Error: write EOF/);
+  }
+});

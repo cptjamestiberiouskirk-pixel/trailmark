@@ -157,24 +157,8 @@ case "$0" in
     fi
     ;;
   *)
-    if [ -z "$SAFE_PRE_PATH" ]; then
-      echo 'trailmark: could not locate release wrapper path.' >&2
-      exit 1
-    fi
-    SELF_SRC="$(PATH="$SAFE_PRE_PATH" command -v -- "$0" 2>/dev/null || true)"
-    case "$SELF_SRC" in
-      //*)
-        echo 'trailmark: could not locate release wrapper path.' >&2
-        exit 1
-        ;;
-      /*)
-        SELF_ABS="$SELF_SRC"
-        ;;
-      *)
-        echo 'trailmark: could not locate release wrapper path.' >&2
-        exit 1
-        ;;
-    esac
+    echo 'trailmark: invoke ./trailmark (or /path/to/trailmark) rather than passing a bare name to sh.' >&2
+    exit 1
     ;;
 esac
 

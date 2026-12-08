@@ -77,103 +77,254 @@ param(
 )
 # Internal helper for trailmark.cmd: resolves node.exe from absolute local PATH
 # folders only (skipping ".", relative, drive-relative, rootless, network/UNC,
-# mapped network drives, internal quotes, trailing-dot/space aliases, junction
-# or 8.3 short-name aliases, this release folder and the current working folder).
-# Uses .NET methods and Win32 GetFinalPathNameByHandleW only -- zero cmdlets, so
-# no PowerShell module is auto-loaded.
+# mapped network drives, subst-to-UNC drives, internal quotes, trailing-dot/space
+# aliases, UNC/volume-GUID/unknown reparse targets, this release folder and the
+# current working folder). Walks every component with FILE_FLAG_OPEN_REPARSE_POINT
+# and FSCTL_GET_REPARSE_POINT before GetFinalPathNameByHandleW so network links
+# are refused without following them. Uses .NET methods and kernel32 P/Invoke only
+# (zero cmdlets, so no PowerShell module is auto-loaded).
 if ($FindNode) {
   $ErrorActionPreference = 'Stop'
   try {
     if (-not ('TmKernel32Path' -as [type])) {
-    $asmName = [Reflection.AssemblyName]::new('TmWin32PathAsm')
-    $abMethod = [Reflection.Emit.AssemblyBuilder].GetMethod('DefineDynamicAssembly', [Type[]]@([Reflection.AssemblyName], [Reflection.Emit.AssemblyBuilderAccess]))
-    $ab = $(if ($abMethod) { [Reflection.Emit.AssemblyBuilder]::DefineDynamicAssembly($asmName, [Reflection.Emit.AssemblyBuilderAccess]::Run) } else { [AppDomain]::CurrentDomain.DefineDynamicAssembly($asmName, [Reflection.Emit.AssemblyBuilderAccess]::Run) })
-    $mb = $ab.DefineDynamicModule('TmWin32PathMod')
-    $tb = $mb.DefineType('TmKernel32Path', [Reflection.TypeAttributes]::Public -bor [Reflection.TypeAttributes]::Abstract -bor [Reflection.TypeAttributes]::Sealed)
-    $pFlags = [Reflection.MethodAttributes]::Public -bor [Reflection.MethodAttributes]::Static -bor [Reflection.MethodAttributes]::PinvokeImpl
-    $mOpen = $tb.DefinePInvokeMethod('CreateFileW', 'kernel32.dll', $pFlags, [Reflection.CallingConventions]::Standard, [IntPtr], [Type[]]@([string], [uint32], [uint32], [IntPtr], [uint32], [uint32], [IntPtr]), [Runtime.InteropServices.CallingConvention]::Winapi, [Runtime.InteropServices.CharSet]::Unicode)
-    $mOpen.SetImplementationFlags($mOpen.GetMethodImplementationFlags() -bor [Reflection.MethodImplAttributes]::PreserveSig)
-    $mFinal = $tb.DefinePInvokeMethod('GetFinalPathNameByHandleW', 'kernel32.dll', $pFlags, [Reflection.CallingConventions]::Standard, [uint32], [Type[]]@([IntPtr], [Text.StringBuilder], [uint32], [uint32]), [Runtime.InteropServices.CallingConvention]::Winapi, [Runtime.InteropServices.CharSet]::Unicode)
-    $mFinal.SetImplementationFlags($mFinal.GetMethodImplementationFlags() -bor [Reflection.MethodImplAttributes]::PreserveSig)
-    $mClose = $tb.DefinePInvokeMethod('CloseHandle', 'kernel32.dll', $pFlags, [Reflection.CallingConventions]::Standard, [bool], [Type[]]@([IntPtr]), [Runtime.InteropServices.CallingConvention]::Winapi, [Runtime.InteropServices.CharSet]::Unicode)
-    $mClose.SetImplementationFlags($mClose.GetMethodImplementationFlags() -bor [Reflection.MethodImplAttributes]::PreserveSig)
-    [void]$tb.CreateType()
-  }
-  function Resolve-TmFinalLocal([string]$Target) {
-    if (-not $Target) { return '' }
-    try {
-      if ([IO.DriveInfo]::new($Target.Substring(0, 1)).DriveType -eq [IO.DriveType]::Network) { return '' }
-    } catch { return '' }
-    $h = [TmKernel32Path]::CreateFileW($Target, [uint32]0, [uint32]7, [IntPtr]::Zero, [uint32]3, [uint32]0x02000000, [IntPtr]::Zero)
-    if ($h -eq [IntPtr]::Zero -or $h -eq [IntPtr](-1)) { return '' }
-    try {
-      $sb = [Text.StringBuilder]::new(1024)
-      $len = [TmKernel32Path]::GetFinalPathNameByHandleW($h, $sb, [uint32]$sb.Capacity, [uint32]0)
-      if ($len -ge $sb.Capacity) {
-        $sb = [Text.StringBuilder]::new([int]($len + 4))
-        $len = [TmKernel32Path]::GetFinalPathNameByHandleW($h, $sb, [uint32]$sb.Capacity, [uint32]0)
-      }
-      if ($len -eq 0) { return '' }
-      $fp = $sb.ToString()
-      if ($fp -notmatch '^\\\\\?\\[A-Za-z]:\\') { return '' }
-      $plain = $fp.Substring(4)
-      return $(if ($plain.Length -gt 3) { $plain.TrimEnd('\'[0]) } else { $plain })
-    } finally {
-      [void][TmKernel32Path]::CloseHandle($h)
+      $asmName = [Reflection.AssemblyName]::new('TmWin32PathAsm')
+      $abMethod = [Reflection.Emit.AssemblyBuilder].GetMethod('DefineDynamicAssembly', [Type[]]@([Reflection.AssemblyName], [Reflection.Emit.AssemblyBuilderAccess]))
+      $ab = $(if ($abMethod) { [Reflection.Emit.AssemblyBuilder]::DefineDynamicAssembly($asmName, [Reflection.Emit.AssemblyBuilderAccess]::Run) } else { [AppDomain]::CurrentDomain.DefineDynamicAssembly($asmName, [Reflection.Emit.AssemblyBuilderAccess]::Run) })
+      $mb = $ab.DefineDynamicModule('TmWin32PathMod')
+      $tb = $mb.DefineType('TmKernel32Path', [Reflection.TypeAttributes]::Public -bor [Reflection.TypeAttributes]::Abstract -bor [Reflection.TypeAttributes]::Sealed)
+      $pFlags = [Reflection.MethodAttributes]::Public -bor [Reflection.MethodAttributes]::Static -bor [Reflection.MethodAttributes]::PinvokeImpl
+      $mOpen = $tb.DefinePInvokeMethod('CreateFileW', 'kernel32.dll', $pFlags, [Reflection.CallingConventions]::Standard, [IntPtr], [Type[]]@([string], [uint32], [uint32], [IntPtr], [uint32], [uint32], [IntPtr]), [Runtime.InteropServices.CallingConvention]::Winapi, [Runtime.InteropServices.CharSet]::Unicode)
+      $mOpen.SetImplementationFlags($mOpen.GetMethodImplementationFlags() -bor [Reflection.MethodImplAttributes]::PreserveSig)
+      $mInfo = $tb.DefinePInvokeMethod('GetFileInformationByHandle', 'kernel32.dll', $pFlags, [Reflection.CallingConventions]::Standard, [bool], [Type[]]@([IntPtr], [byte[]]), [Runtime.InteropServices.CallingConvention]::Winapi, [Runtime.InteropServices.CharSet]::Unicode)
+      $mInfo.SetImplementationFlags($mInfo.GetMethodImplementationFlags() -bor [Reflection.MethodImplAttributes]::PreserveSig)
+      $mIoctl = $tb.DefinePInvokeMethod('DeviceIoControl', 'kernel32.dll', $pFlags, [Reflection.CallingConventions]::Standard, [bool], [Type[]]@([IntPtr], [uint32], [IntPtr], [uint32], [byte[]], [uint32], [uint32].MakeByRefType(), [IntPtr]), [Runtime.InteropServices.CallingConvention]::Winapi, [Runtime.InteropServices.CharSet]::Unicode)
+      $mIoctl.SetImplementationFlags($mIoctl.GetMethodImplementationFlags() -bor [Reflection.MethodImplAttributes]::PreserveSig)
+      $mQdd = $tb.DefinePInvokeMethod('QueryDosDeviceW', 'kernel32.dll', $pFlags, [Reflection.CallingConventions]::Standard, [uint32], [Type[]]@([string], [char[]], [uint32]), [Runtime.InteropServices.CallingConvention]::Winapi, [Runtime.InteropServices.CharSet]::Unicode)
+      $mQdd.SetImplementationFlags($mQdd.GetMethodImplementationFlags() -bor [Reflection.MethodImplAttributes]::PreserveSig)
+      $mFinal = $tb.DefinePInvokeMethod('GetFinalPathNameByHandleW', 'kernel32.dll', $pFlags, [Reflection.CallingConventions]::Standard, [uint32], [Type[]]@([IntPtr], [Text.StringBuilder], [uint32], [uint32]), [Runtime.InteropServices.CallingConvention]::Winapi, [Runtime.InteropServices.CharSet]::Unicode)
+      $mFinal.SetImplementationFlags($mFinal.GetMethodImplementationFlags() -bor [Reflection.MethodImplAttributes]::PreserveSig)
+      $mClose = $tb.DefinePInvokeMethod('CloseHandle', 'kernel32.dll', $pFlags, [Reflection.CallingConventions]::Standard, [bool], [Type[]]@([IntPtr]), [Runtime.InteropServices.CallingConvention]::Winapi, [Runtime.InteropServices.CharSet]::Unicode)
+      $mClose.SetImplementationFlags($mClose.GetMethodImplementationFlags() -bor [Reflection.MethodImplAttributes]::PreserveSig)
+      [void]$tb.CreateType()
     }
-  }
-  function ConvertTo-TmCleanWinDir([string]$Raw) {
-    if (-not $Raw) { return '' }
-    $s = $Raw.Replace('/'[0], '\'[0])
-    if ($s.StartsWith('\\?\') -and $s.Length -ge 7 -and $s.Substring(4) -match '^[A-Za-z]:\\') { $s = $s.Substring(4) }
-    if ($s -match '^\\\\|^\\\?\?\\' -or $s -notmatch '^[A-Za-z]:\\') { return '' }
-    $segs = $s.Split('\'[0])
-    $out = [System.Collections.Generic.List[string]]::new()
-    $out.Add($segs[0])
-    for ($i = 1; $i -lt $segs.Length; $i++) {
-      $g = $segs[$i]
-      if (-not $g -or $g -eq '.') { continue }
-      if ($g -eq '..') { if ($out.Count -gt 1) { $out.RemoveAt($out.Count - 1) }; continue }
-      $trimmed = $g.TrimEnd('.'[0], ' '[0])
-      if (-not $trimmed) { return '' }
-      $out.Add($trimmed)
-    }
-    $joined = [string]::Join('\', $out)
-    if ($joined.Length -eq 2) { $joined += '\' }
-    return $joined
-  }
-  $hereClean = ConvertTo-TmCleanWinDir ([IO.Path]::GetDirectoryName($MyInvocation.MyCommand.Path))
-  $cwdClean = ConvertTo-TmCleanWinDir ([Environment]::CurrentDirectory)
-  $hereFinal = $(if ($hereClean) { Resolve-TmFinalLocal $hereClean } else { '' })
-  $cwdFinal = $(if ($cwdClean) { Resolve-TmFinalLocal $cwdClean } else { '' })
-  $hereKeys = [System.Collections.Generic.List[string]]::new()
-  foreach ($hk in @($hereClean, $hereFinal)) { if ($hk) { $lo = $hk.ToLowerInvariant(); if (-not $hereKeys.Contains($lo)) { $hereKeys.Add($lo) } } }
-  $cwdKeys = [System.Collections.Generic.List[string]]::new()
-  foreach ($ck in @($cwdClean, $cwdFinal)) { if ($ck) { $lo = $ck.ToLowerInvariant(); if (-not $cwdKeys.Contains($lo)) { $cwdKeys.Add($lo) } } }
-  $rawPath = [string][Environment]::GetEnvironmentVariable('PATH', 'Process')
-  foreach ($part in ($rawPath -split ';')) {
-    $t = $part.Trim()
-    if ($t.StartsWith('"'[0]) -and $t.EndsWith('"'[0]) -and $t.Length -ge 2) { $t = $t.Substring(1, $t.Length - 2).Trim() }
-    if (-not $t -or $t.Contains('"'[0])) { continue }
-    $dirClean = ConvertTo-TmCleanWinDir $t
-    if (-not $dirClean) { continue }
-    $dirFinal = Resolve-TmFinalLocal $dirClean
-    if (-not $dirFinal) { continue }
-    $dks = @($dirClean.ToLowerInvariant(), $dirFinal.ToLowerInvariant())
-    $skipDir = $false
-    foreach ($dk in $dks) {
-      foreach ($hk in $hereKeys) {
-        $hp = $hk.TrimEnd('\'[0]) + '\'
-        if ($dk -eq $hk -or $dk.StartsWith($hp)) { $skipDir = $true }
+    function Test-TmBadSegmentChars([string]$Seg) {
+      for ($k = 0; $k -lt $Seg.Length; $k++) {
+        $c = [int][char]$Seg[$k]
+        if ($c -lt 32 -or $c -eq 0xFFFD -or $c -eq 34 -or $c -eq 42 -or $c -eq 58 -or $c -eq 60 -or $c -eq 62 -or $c -eq 63 -or $c -eq 124) { return $true }
       }
-      foreach ($ck in $cwdKeys) {
-        if ($dk -eq $ck) { $skipDir = $true }
-      }
+      return $false
     }
-    if ($skipDir) { continue }
-    $cand = [IO.Path]::Combine($dirFinal, 'node.exe')
-    if ([IO.File]::Exists($cand)) {
-      $candFinal = Resolve-TmFinalLocal $cand
+    function Test-TmStrictReparseSegments([string]$Text, [bool]$AllowRelative) {
+      if (-not $Text -or $Text.Length -gt 4096) { return $false }
+      $s = $Text.Replace('/'[0], '\'[0])
+      $startIdx = 0
+      if ($AllowRelative) {
+        if ($s.StartsWith('\'[0]) -or $s.IndexOf(':'[0]) -ge 0) { return $false }
+      } else {
+        if ($s -notmatch '^[A-Za-z]:\\') { return $false }
+        $startIdx = 1
+      }
+      $segs = $s.Split('\'[0])
+      for ($i = $startIdx; $i -lt $segs.Length; $i++) {
+        $g = $segs[$i]
+        if (-not $g -or $g -eq '.' -or $g -eq '..') { continue }
+        if (Test-TmBadSegmentChars $g) { return $false }
+        $lastCh = $g[$g.Length - 1]
+        if ($lastCh -eq '.'[0] -or $lastCh -eq ' '[0]) { return $false }
+      }
+      return $true
+    }
+    function ConvertTo-TmCleanWinDir([string]$Raw) {
+      if (-not $Raw -or $Raw.Length -gt 4096) { return '' }
+      $s = $Raw.Replace('/'[0], '\'[0])
+      if ($s.StartsWith('\\?\') -and $s.Length -ge 7 -and $s.Substring(4) -match '^[A-Za-z]:\\') { $s = $s.Substring(4) }
+      if ($s -match '^\\\\|^\\\?\?\\' -or $s -notmatch '^[A-Za-z]:\\') { return '' }
+      $segs = $s.Split('\'[0])
+      $out = [System.Collections.Generic.List[string]]::new()
+      $out.Add($segs[0])
+      for ($i = 1; $i -lt $segs.Length; $i++) {
+        $g = $segs[$i]
+        if (-not $g -or $g -eq '.') { continue }
+        if ($g -eq '..') { if ($out.Count -gt 1) { $out.RemoveAt($out.Count - 1) }; continue }
+        if (Test-TmBadSegmentChars $g) { return '' }
+        $trimmed = $g.TrimEnd('.'[0], ' '[0])
+        if (-not $trimmed) { return '' }
+        $out.Add($trimmed)
+      }
+      $joined = [string]::Join('\', $out)
+      if ($joined.Length -eq 2) { $joined += '\' }
+      if ($joined.Length -gt 4096) { return '' }
+      return $joined
+    }
+    function Read-TmReparseTarget([byte[]]$Buf, [uint32]$BytesRet, [string]$ParentDir) {
+      if (-not $Buf -or $BytesRet -lt 8) { return '' }
+      $tag = [BitConverter]::ToInt32($Buf, 0)
+      if ($tag -eq 0xA000000C) {
+        if ($BytesRet -lt 20) { return '' }
+        $subOff = [int][BitConverter]::ToUInt16($Buf, 8)
+        $subLen = [int][BitConverter]::ToUInt16($Buf, 10)
+        $flags = [BitConverter]::ToUInt32($Buf, 16)
+        if ($subLen -le 0 -or ($subLen % 2) -ne 0 -or (20 + $subOff + $subLen) -gt [int]$BytesRet) { return '' }
+        $sub = [Text.Encoding]::Unicode.GetString($Buf, 20 + $subOff, $subLen)
+        if (($flags -band 1) -ne 0) {
+          if (-not (Test-TmStrictReparseSegments $sub $true)) { return '' }
+          return (ConvertTo-TmCleanWinDir ($ParentDir.TrimEnd('\'[0]) + '\' + $sub))
+        }
+        if ($sub -match '^(\\\?\?\\|\\\\\?\\)[A-Za-z]:(\\|$)') {
+          $sub = $sub.Substring(4)
+          if ($sub.Length -eq 2) { $sub += '\' }
+        }
+        if (-not (Test-TmStrictReparseSegments $sub $false)) { return '' }
+        return (ConvertTo-TmCleanWinDir $sub)
+      }
+      if ($tag -eq 0xA0000003) {
+        if ($BytesRet -lt 16) { return '' }
+        $subOff = [int][BitConverter]::ToUInt16($Buf, 8)
+        $subLen = [int][BitConverter]::ToUInt16($Buf, 10)
+        if ($subLen -le 0 -or ($subLen % 2) -ne 0 -or (16 + $subOff + $subLen) -gt [int]$BytesRet) { return '' }
+        $sub = [Text.Encoding]::Unicode.GetString($Buf, 16 + $subOff, $subLen)
+        if ($sub -match '^(\\\?\?\\|\\\\\?\\)[A-Za-z]:(\\|$)') {
+          $sub = $sub.Substring(4)
+          if ($sub.Length -eq 2) { $sub += '\' }
+        }
+        if (-not (Test-TmStrictReparseSegments $sub $false)) { return '' }
+        return (ConvertTo-TmCleanWinDir $sub)
+      }
+      return ''
+    }
+    function Resolve-TmDriveStep([string]$CurPath) {
+      if (-not $CurPath -or $CurPath -notmatch '^[A-Za-z]:\\') { return @{ Ok = $false; Subst = '' } }
+      try {
+        $dt = [IO.DriveInfo]::new($CurPath.Substring(0, 1)).DriveType
+        if ($dt -eq [IO.DriveType]::Network -or $dt -eq [IO.DriveType]::NoRootDirectory -or $dt -eq [IO.DriveType]::Unknown) {
+          return @{ Ok = $false; Subst = '' }
+        }
+      } catch {
+        return @{ Ok = $false; Subst = '' }
+      }
+      $qbuf = [char[]]::new(4096)
+      $ql = [TmKernel32Path]::QueryDosDeviceW($CurPath.Substring(0, 2), $qbuf, [uint32]$qbuf.Length)
+      if ($ql -eq 0 -or $ql -gt [uint32]$qbuf.Length) { return @{ Ok = $false; Subst = '' } }
+      $qs = [string]::new($qbuf, 0, [int]$ql).Split([char]0)[0]
+      if (-not $qs -or $qs -match '^\\Device\\(LanmanRedirector|Mup|WebDavRedirector|MRxNfs|RdpDr)') {
+        return @{ Ok = $false; Subst = '' }
+      }
+      if ($qs.StartsWith('\??\')) {
+        if ($qs -notmatch '^\\\?\?\\[A-Za-z]:(\\|$)') { return @{ Ok = $false; Subst = '' } }
+        $base = $qs.Substring(4)
+        if ($base.Length -eq 2) { $base += '\' }
+        if (-not (Test-TmStrictReparseSegments $base $false)) { return @{ Ok = $false; Subst = '' } }
+        $rest = $CurPath.Substring(3)
+        $comb = $(if ($rest) { $base.TrimEnd('\'[0]) + '\' + $rest } else { $base })
+        $cleanComb = ConvertTo-TmCleanWinDir $comb
+        if (-not $cleanComb) { return @{ Ok = $false; Subst = '' } }
+        return @{ Ok = $true; Subst = $cleanComb }
+      }
+      return @{ Ok = $true; Subst = '' }
+    }
+    function Resolve-TmFinalLocal([string]$Target, [bool]$RequireFile = $false) {
+      $cur = ConvertTo-TmCleanWinDir $Target
+      if (-not $cur) { return '' }
+      $infoBuf = [byte[]]::new(52)
+      $repBuf = [byte[]]::new(16384)
+      for ($hop = 0; $hop -lt 40; $hop++) {
+        if (-not $cur -or $cur.Length -gt 4096) { return '' }
+        $dStep = Resolve-TmDriveStep $cur
+        if (-not $dStep.Ok) { return '' }
+        if ($dStep.Subst) { $cur = $dStep.Subst; continue }
+        $root = $cur.Substring(0, 3)
+        $parts = $(if ($cur.Length -le 3) { [string[]]@() } else { $cur.Substring(3).Split('\'[0]) })
+        $relinked = $false
+        $at = $root
+        for ($idx = 0; $idx -le $parts.Length; $idx++) {
+          $isLast = ($idx -eq $parts.Length)
+          $parentAt = $(if ($idx -le 1) { $root } else { $at })
+          $at = $(if ($idx -eq 0) { $root } elseif ($idx -eq 1) { $root + $parts[0] } else { $at + '\' + $parts[$idx - 1] })
+          $h = [TmKernel32Path]::CreateFileW('\\?\' + $at, [uint32]0, [uint32]7, [IntPtr]::Zero, [uint32]3, [uint32]0x02200000, [IntPtr]::Zero)
+          if ($h -eq [IntPtr]::Zero -or $h -eq [IntPtr](-1)) { return '' }
+          try {
+            if (-not [TmKernel32Path]::GetFileInformationByHandle($h, $infoBuf)) { return '' }
+            $attr = [BitConverter]::ToUInt32($infoBuf, 0)
+            if (($attr -band 0x400) -ne 0) {
+              [uint32]$bytesRet = 0
+              if (-not [TmKernel32Path]::DeviceIoControl($h, [uint32]0x000900A8, [IntPtr]::Zero, [uint32]0, $repBuf, [uint32]$repBuf.Length, [ref]$bytesRet, [IntPtr]::Zero)) {
+                return ''
+              }
+              $repTarget = Read-TmReparseTarget $repBuf $bytesRet $parentAt
+              if (-not $repTarget) { return '' }
+              if (-not $isLast) {
+                $remList = [System.Collections.Generic.List[string]]::new()
+                for ($r = $idx; $r -lt $parts.Length; $r++) { $remList.Add($parts[$r]) }
+                $cur = ConvertTo-TmCleanWinDir ($repTarget.TrimEnd('\'[0]) + '\' + [string]::Join('\', $remList))
+              } else {
+                $cur = $repTarget
+              }
+              if (-not $cur) { return '' }
+              $relinked = $true
+              break
+            }
+            if (-not $isLast) {
+              if (($attr -band 0x10) -eq 0) { return '' }
+            } else {
+              if ($RequireFile) {
+                if (($attr -band 0x10) -ne 0) { return '' }
+              } else {
+                if (($attr -band 0x10) -eq 0) { return '' }
+              }
+              $sb = [Text.StringBuilder]::new(1024)
+              $len = [TmKernel32Path]::GetFinalPathNameByHandleW($h, $sb, [uint32]$sb.Capacity, [uint32]0)
+              if ($len -ge $sb.Capacity) {
+                $sb = [Text.StringBuilder]::new([int]($len + 4))
+                $len = [TmKernel32Path]::GetFinalPathNameByHandleW($h, $sb, [uint32]$sb.Capacity, [uint32]0)
+              }
+              if ($len -eq 0) { return '' }
+              $fp = $sb.ToString()
+              if ($fp -notmatch '^\\\\\?\\[A-Za-z]:\\') { return '' }
+              $plain = $fp.Substring(4)
+              $finalDrv = Resolve-TmDriveStep ($(if ($plain.Length -eq 2) { $plain + '\' } else { $plain }))
+              if (-not $finalDrv.Ok -or $finalDrv.Subst) { return '' }
+              return $(if ($plain.Length -gt 3) { $plain.TrimEnd('\'[0]) } else { $plain })
+            }
+          } finally {
+            [void][TmKernel32Path]::CloseHandle($h)
+          }
+        }
+        if (-not $relinked) { return '' }
+      }
+      return ''
+    }
+    $hereClean = ConvertTo-TmCleanWinDir ([IO.Path]::GetDirectoryName($MyInvocation.MyCommand.Path))
+    $hereFinal = $(if ($hereClean) { Resolve-TmFinalLocal $hereClean $false } else { '' })
+    if (-not $hereClean -or -not $hereFinal) { exit 1 }
+    $cwdClean = ConvertTo-TmCleanWinDir ([Environment]::CurrentDirectory)
+    $cwdFinal = $(if ($cwdClean) { Resolve-TmFinalLocal $cwdClean $false } else { '' })
+    $hereKeys = [System.Collections.Generic.List[string]]::new()
+    foreach ($hk in @($hereClean, $hereFinal)) { if ($hk) { $lo = $hk.ToLowerInvariant(); if (-not $hereKeys.Contains($lo)) { $hereKeys.Add($lo) } } }
+    $cwdKeys = [System.Collections.Generic.List[string]]::new()
+    foreach ($ck in @($cwdClean, $cwdFinal)) { if ($ck) { $lo = $ck.ToLowerInvariant(); if (-not $cwdKeys.Contains($lo)) { $cwdKeys.Add($lo) } } }
+    $rawPath = [string][Environment]::GetEnvironmentVariable('PATH', 'Process')
+    foreach ($part in ($rawPath -split ';')) {
+      $t = $part.Trim()
+      if ($t.StartsWith('"'[0]) -and $t.EndsWith('"'[0]) -and $t.Length -ge 2) { $t = $t.Substring(1, $t.Length - 2).Trim() }
+      if (-not $t -or $t.Contains('"'[0])) { continue }
+      $dirClean = ConvertTo-TmCleanWinDir $t
+      if (-not $dirClean) { continue }
+      $dirFinal = Resolve-TmFinalLocal $dirClean $false
+      if (-not $dirFinal) { continue }
+      $dks = @($dirClean.ToLowerInvariant(), $dirFinal.ToLowerInvariant())
+      $skipDir = $false
+      foreach ($dk in $dks) {
+        foreach ($hk in $hereKeys) {
+          $hp = $hk.TrimEnd('\'[0]) + '\'
+          if ($dk -eq $hk -or $dk.StartsWith($hp)) { $skipDir = $true }
+        }
+        foreach ($ck in $cwdKeys) {
+          if ($dk -eq $ck) { $skipDir = $true }
+        }
+      }
+      if ($skipDir) { continue }
+      $cand = [IO.Path]::Combine($dirFinal, 'node.exe')
+      $candFinal = Resolve-TmFinalLocal $cand $true
       if (-not $candFinal) { continue }
       $candParent = [IO.Path]::GetDirectoryName($candFinal).ToLowerInvariant()
       $badTarget = $false
@@ -188,7 +339,6 @@ if ($FindNode) {
       [Console]::Out.WriteLine('TM_NODE_OK:' + $candFinal)
       exit 0
     }
-  }
   } catch {
     exit 1
   }

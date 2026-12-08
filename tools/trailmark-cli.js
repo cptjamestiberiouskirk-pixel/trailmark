@@ -999,7 +999,13 @@ function main(argv = process.argv.slice(2)) {
 }
 
 if (require.main === module) {
-  process.exit(main());
+  const ignoreBrokenPipe = (err) => {
+    if (err && (err.code === 'EPIPE' || err.code === 'EOF')) return;
+    throw err;
+  };
+  process.stdout.on('error', ignoreBrokenPipe);
+  process.stderr.on('error', ignoreBrokenPipe);
+  process.exitCode = main();
 }
 
 module.exports = {

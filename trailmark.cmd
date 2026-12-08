@@ -55,8 +55,18 @@ if not exist "%TM_PS%" (
   echo trailmark: WindowsPowerShell is missing under SystemRoot. 1>&2
   exit /b 1
 )
-set "TM_PS1=%~dp0install.ps1"
-set "TM_CLI=%~dp0tools\trailmark-cli.js"
+set "TM_SELF="
+set "TM_PS1="
+set "TM_CLI="
+call :tm_resolve_here
+if not defined TM_SELF (
+  echo trailmark: trailmark.cmd is missing from this release folder. 1>&2
+  exit /b 1
+)
+if not exist "%TM_SELF%" (
+  echo trailmark: trailmark.cmd is missing from this release folder. 1>&2
+  exit /b 1
+)
 if not exist "%TM_PS1%" (
   echo trailmark: install.ps1 is missing from this release folder. 1>&2
   exit /b 1
@@ -127,3 +137,9 @@ if not exist "%TM_NODE%" (
 )
 "%TM_NODE%" "%TM_CLI%" %*
 exit /b %ERRORLEVEL%
+
+:tm_resolve_here
+set "TM_SELF=%~dp0trailmark.cmd"
+set "TM_PS1=%~dp0install.ps1"
+set "TM_CLI=%~dp0tools\trailmark-cli.js"
+exit /b 0
