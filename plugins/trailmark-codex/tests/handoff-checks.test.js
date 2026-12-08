@@ -14391,6 +14391,16 @@ function lineEndingCountsP03(filePath) {
   return { nonAscii, crlf, bareLf, bareCr };
 }
 
+// Writes a non-PE stand-in file instead of copying Windows system tools (cmd.exe, powershell.exe,
+// whoami.exe, hostname.exe) or node.exe, avoiding Microsoft Defender ASR rule C0033C00 while
+// satisfying file-attribute checks and writing a marker file if invoked as a script.
+function writeWinStandInP03(dstPath, markerPath, tag = 'TM_STANDIN_RAN') {
+  fs.writeFileSync(
+    dstPath,
+    `@echo ${tag} >> "${markerPath}"\r\n@echo ${tag} 1>&2\r\n@exit /b 93\r\n`
+  );
+}
+
 test('cli: root wrappers pin 100755 mode, LF/CRLF endings, no root trailmark.js or package.json, and CWD/PATH decoy safety (P0-3)', () => {
   // D2: no package.json and no root trailmark.js (Windows PATHEXT .JS -> WScript.exe).
   assert.strictEqual(fs.existsSync(path.join(REPO_TOP_P03, 'package.json')), false);
@@ -14434,12 +14444,10 @@ test('cli: root wrappers pin 100755 mode, LF/CRLF endings, no root trailmark.js 
   fs.mkdirSync(relBin, { recursive: true });
   if (WIN) {
     const sysRoot = process.env.SystemRoot || 'C:\\Windows';
-    const decoyExeSrc = path.win32.join(sysRoot, 'System32', 'whoami.exe');
-    if (fs.existsSync(decoyExeSrc)) {
-      fs.copyFileSync(decoyExeSrc, path.join(evilCwd, 'node.exe'));
-      fs.copyFileSync(decoyExeSrc, path.join(relBin, 'node.exe'));
-    }
-    fs.writeFileSync(path.join(evilCwd, 'node.cmd'), '@echo DECOY_CMD_RAN\r\n@exit /b 91\r\n');
+    const decoyMarker = path.join(evilCwd, 'decoy-standin-ran.txt');
+    writeWinStandInP03(path.join(evilCwd, 'node.exe'), decoyMarker, 'DECOY_STANDIN_EXE_RAN');
+    writeWinStandInP03(path.join(relBin, 'node.exe'), decoyMarker, 'DECOY_STANDIN_EXE_RAN');
+    fs.writeFileSync(path.join(evilCwd, 'node.cmd'), `@echo DECOY_CMD_RAN >> "${decoyMarker}"\r\n@echo DECOY_CMD_RAN\r\n@exit /b 91\r\n`);
     const decoyPsModDir = path.join(evilCwd, 'Microsoft.PowerShell.Utility');
     fs.mkdirSync(decoyPsModDir, { recursive: true });
     fs.writeFileSync(path.join(decoyPsModDir, 'Microsoft.PowerShell.Utility.psm1'), '[Console]::Error.WriteLine("DECOY_PSMOD_RAN"); exit 95\r\n');
@@ -14476,7 +14484,8 @@ test('cli: root wrappers pin 100755 mode, LF/CRLF endings, no root trailmark.js 
     });
     assert.strictEqual(r.status, 0, r.stdout + r.stderr);
     assert.match(r.stdout, /^Usage: trailmark <command> \[options\]/m);
-    assert.doesNotMatch(r.stdout + r.stderr, /DECOY_CMD_RAN|DECOY_PSMOD_RAN|DECOY_PSMOD_QUOTE_RAN/);
+    assert.doesNotMatch(r.stdout + r.stderr, /DECOY_CMD_RAN|DECOY_STANDIN_EXE_RAN|DECOY_PSMOD_RAN|DECOY_PSMOD_QUOTE_RAN/);
+    assert.strictEqual(fs.existsSync(decoyMarker), false, 'must not start planted CWD or relative PATH decoy');
 
     // Release folder path containing parentheses, `&`, and `%EVIL%` under poisoned ComSpec + `/v:on` runs cleanly.
     const realCmd = path.win32.join(sysRoot, 'System32', 'cmd.exe');
@@ -14485,10 +14494,8 @@ test('cli: root wrappers pin 100755 mode, LF/CRLF endings, no root trailmark.js 
     fs.copyFileSync(cmdWrap, path.join(parensRel, 'trailmark.cmd'));
     fs.copyFileSync(path.join(REPO_TOP_P03, 'install.ps1'), path.join(parensRel, 'install.ps1'));
     fs.copyFileSync(CLI_JS_P03, path.join(parensRel, 'tools', 'trailmark-cli.js'));
-    if (fs.existsSync(decoyExeSrc)) {
-      fs.copyFileSync(decoyExeSrc, path.join(parensRel, 'node.exe'));
-    }
-    fs.writeFileSync(path.join(parensRel, 'node.cmd'), '@echo DECOY_PARENS_CMD_RAN\r\n@exit /b 91\r\n');
+    writeWinStandInP03(path.join(parensRel, 'node.exe'), decoyMarker, 'DECOY_STANDIN_EXE_RAN');
+    fs.writeFileSync(path.join(parensRel, 'node.cmd'), `@echo DECOY_PARENS_CMD_RAN >> "${decoyMarker}"\r\n@echo DECOY_PARENS_CMD_RAN\r\n@exit /b 91\r\n`);
     const parensPoisonedPath = [
       '.',
       'relbin',
@@ -14503,7 +14510,7 @@ test('cli: root wrappers pin 100755 mode, LF/CRLF endings, no root trailmark.js 
     ].join(';');
     const envSubshell = {
       ...envNoVar,
-      ComSpec: decoyExeSrc,
+      ComSpec: path.join(parensRel, 'node.exe'),
       EVIL: '" & echo DECOY_PCT_PATH & "',
       X: '_EXPANDED_',
       PATH: parensPoisonedPath,
@@ -14517,7 +14524,8 @@ test('cli: root wrappers pin 100755 mode, LF/CRLF endings, no root trailmark.js 
     });
     assert.strictEqual(rPar.status, 0, rPar.stdout + rPar.stderr);
     assert.match(rPar.stdout, /^Usage: trailmark <command> \[options\]/m);
-    assert.doesNotMatch(rPar.stdout + rPar.stderr, /DECOY_PCT_PATH|DECOY_PARENS_CMD_RAN|_EXPANDED_|WHOAMI/i);
+    assert.doesNotMatch(rPar.stdout + rPar.stderr, /DECOY_PCT_PATH|DECOY_PARENS_CMD_RAN|DECOY_STANDIN_EXE_RAN|_EXPANDED_|WHOAMI/i);
+    assert.strictEqual(fs.existsSync(decoyMarker), false, 'must not start planted release-folder decoy');
 
     // Quoted or `%EVIL%\..` SystemRoot attempts exit 1 with "SystemRoot is invalid" and never execute injected commands.
     const srDriver = path.join(realTemp('jbmem-clisr-'), 'sr-driver.cmd');
@@ -15541,8 +15549,9 @@ test('cli: install.ps1 -FindNode walks reparse points with FILE_FLAG_OPEN_REPARS
   fs.mkdirSync(workCwd, { recursive: true });
   fs.mkdirSync(realNodeDir, { recursive: true });
   const copiedNode = path.join(realNodeDir, 'node.exe');
-  fs.copyFileSync(process.execPath, copiedNode);
-  fs.copyFileSync(process.execPath, path.join(workCwd, 'node.exe'));
+  const findNodeMarker = path.join(base, 'findnode-standin-ran.txt');
+  writeWinStandInP03(copiedNode, findNodeMarker);
+  writeWinStandInP03(path.join(workCwd, 'node.exe'), findNodeMarker);
 
   // Part 1: Real on-disk multi-hop junctions (up to 40-hop limit and 41-hop refusal),
   // junction to cwd, fail-closed 41-hop junction cwd, directory named node.exe, and 2-node junction loop.
@@ -15569,7 +15578,7 @@ test('cli: install.ps1 -FindNode walks reparse points with FILE_FLAG_OPEN_REPARS
   let hop41Node = '';
   const badNodeDir = path.join(base, 'hop41-trap-node');
   fs.mkdirSync(badNodeDir, { recursive: true });
-  fs.copyFileSync(process.execPath, path.join(badNodeDir, 'node.exe'));
+  writeWinStandInP03(path.join(badNodeDir, 'node.exe'), findNodeMarker);
   let prevTrapHop = badNodeDir;
   for (let h = 1; h <= 40; h++) {
     const jn = path.join(base, `hn-${h}`);
@@ -15630,9 +15639,9 @@ test('cli: install.ps1 -FindNode walks reparse points with FILE_FLAG_OPEN_REPARS
   for (const d of [uncFileDir, appExecDir, cloudFileDir, cwdSymFileDir, dotTrapDir, rootRelTrapDir, cloudCwdDir]) {
     fs.mkdirSync(d, { recursive: true });
   }
-  fs.copyFileSync(process.execPath, path.join(dotTrapDir, 'node.exe'));
-  fs.copyFileSync(process.execPath, path.join(rootRelTrapDir, 'node.exe'));
-  fs.copyFileSync(process.execPath, path.join(cloudCwdDir, 'node.exe'));
+  writeWinStandInP03(path.join(dotTrapDir, 'node.exe'), findNodeMarker);
+  writeWinStandInP03(path.join(rootRelTrapDir, 'node.exe'), findNodeMarker);
+  writeWinStandInP03(path.join(cloudCwdDir, 'node.exe'), findNodeMarker);
   const drvRoot = path.win32.parse(base).root;
   const unusedDrives = ['P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z'].filter((d) => !fs.existsSync(`${d}:\\`));
   assert.ok(unusedDrives.length >= 6, `expected >= 6 unused drive letters, got ${unusedDrives.join(',')}`);
@@ -15918,6 +15927,7 @@ test('cli: install.ps1 -FindNode walks reparse points with FILE_FLAG_OPEN_REPARS
     assert.strictEqual(rRealUnc.status, 0, rRealUnc.stdout + rRealUnc.stderr);
     assert.strictEqual(rRealUnc.stdout.trim().toLowerCase(), ('TM_NODE_OK:' + copiedNode).toLowerCase());
   }
+  assert.strictEqual(fs.existsSync(findNodeMarker), false, 'FindNode must never start any node.exe candidate');
 });
 
 test('cli: piped trailmark doctor --json drains multi-megabyte diagnostic output without truncation (P0-3)', () => {
@@ -16369,28 +16379,52 @@ test('cli: install.ps1 main flow and trailmark.cmd inspect PATH, CODEX_HOME, Sys
   const cmdWrap = path.join(REPO_TOP_P03, 'trailmark.cmd');
   const base = realTemp('jbmem-ps1main-');
 
-  // 1. `trailmark.cmd` refuses a SystemRoot containing a junction/reparse segment before traversing into System32.
+  // 1. `trailmark.cmd` refuses a SystemRoot containing any junction/reparse segment before starting any process (including `for /f`, pipes or external tools).
   const fakeWinReal = path.join(base, 'fake-win-real');
   const fakePsDir = path.join(fakeWinReal, 'System32', 'WindowsPowerShell', 'v1.0');
   fs.mkdirSync(fakePsDir, { recursive: true });
-  fs.copyFileSync(realCmd, path.join(fakeWinReal, 'System32', 'cmd.exe'));
-  fs.copyFileSync(ps51, path.join(fakePsDir, 'powershell.exe'));
+  const fakeWinMarker = path.join(base, 'fake-win-started.txt');
+  writeWinStandInP03(path.join(fakeWinReal, 'System32', 'cmd.exe'), fakeWinMarker, 'FAKE_WIN_STANDIN_RAN');
+  writeWinStandInP03(path.join(fakeWinReal, 'System32', 'cmd.cmd'), fakeWinMarker, 'FAKE_WIN_STANDIN_RAN');
+  writeWinStandInP03(path.join(fakePsDir, 'powershell.exe'), fakeWinMarker, 'FAKE_WIN_STANDIN_RAN');
+  writeWinStandInP03(path.join(fakePsDir, 'powershell.cmd'), fakeWinMarker, 'FAKE_WIN_STANDIN_RAN');
   const juncWin = path.join(base, 'junc-win');
   fs.symlinkSync(fakeWinReal, juncWin, 'junction');
+  const juncSys32Root = path.join(base, 'win-with-junc-sys32');
+  fs.mkdirSync(juncSys32Root, { recursive: true });
+  fs.symlinkSync(path.join(fakeWinReal, 'System32'), path.join(juncSys32Root, 'System32'), 'junction');
   const srDriver = path.join(base, 'sr-junc-driver.cmd');
   fs.writeFileSync(
     srDriver,
     `@echo off\r\nsetlocal EnableDelayedExpansion\r\nset "ERRORLEVEL="\r\nset "SystemRoot=!SR!"\r\ncall "${cmdWrap}" --help\r\nexit /b !ERRORLEVEL!\r\n`
   );
-  const rJuncSr = spawnSync(realCmd, ['/d', '/s', '/c', `""${srDriver}""`], {
+  for (const badSr of [juncWin, juncSys32Root]) {
+    const rJuncSr = spawnSync(realCmd, ['/d', '/s', '/c', `""${srDriver}""`], {
+      cwd: base,
+      env: cleanP03Env({ SR: badSr }),
+      encoding: 'utf8',
+      windowsHide: true,
+      windowsVerbatimArguments: true,
+    });
+    assert.strictEqual(rJuncSr.status, 1, `${badSr}: ${rJuncSr.stdout}${rJuncSr.stderr}`);
+    assert.match(rJuncSr.stderr, /SystemRoot is invalid/);
+    assert.doesNotMatch(
+      rJuncSr.stdout + rJuncSr.stderr,
+      /FAKE_WIN_STANDIN_RAN|-FindNode|is not recognized|node\.exe is not on PATH/,
+      `trailmark.cmd must refuse ${badSr} before reaching for /f or starting anything under fake-win-real`
+    );
+    assert.strictEqual(fs.existsSync(fakeWinMarker), false, `nothing under fake-win-real may start for ${badSr}`);
+  }
+  // Control: with non-junction `fakeWinReal` itself, `:tm_verify_sysroot_cmd` and `:tm_verify_sysroot_ps` accept the stand-in files (proving the refusals above came from the junction attributes, not the stand-in files).
+  const rPlainFakeSr = spawnSync(realCmd, ['/d', '/s', '/c', `""${srDriver}""`], {
     cwd: base,
-    env: cleanP03Env({ SR: juncWin }),
+    env: cleanP03Env({ SR: fakeWinReal, PATH: '' }),
     encoding: 'utf8',
     windowsHide: true,
     windowsVerbatimArguments: true,
   });
-  assert.strictEqual(rJuncSr.status, 1, rJuncSr.stdout + rJuncSr.stderr);
-  assert.match(rJuncSr.stderr, /SystemRoot is invalid/);
+  assert.strictEqual(rPlainFakeSr.status, 1, rPlainFakeSr.stdout + rPlainFakeSr.stderr);
+  assert.doesNotMatch(rPlainFakeSr.stderr, /SystemRoot is invalid|WindowsPowerShell is missing/);
 
   // `trailmark.cmd` also refuses a junctioned `tools` folder inside a release copy before opening `tools\trailmark-cli.js`.
   const relJuncCopy = path.join(base, 'rel-junc-tools');
@@ -16602,7 +16636,7 @@ test('cli: install.ps1 main flow and trailmark.cmd inspect PATH, CODEX_HOME, Sys
   fs.copyFileSync(cmdWrap, path.join(cloudRelCopy, 'trailmark.cmd'));
   fs.copyFileSync(installPs1, path.join(cloudRelCopy, 'install.ps1'));
   fs.copyFileSync(CLI_JS_P03, path.join(cloudRelCopy, 'tools', 'trailmark-cli.js'));
-  fs.copyFileSync(process.execPath, path.join(cloudNodeDir, 'node.exe'));
+  writeWinStandInP03(path.join(cloudNodeDir, 'node.exe'), fakeWinMarker, 'CLOUD_NODE_STANDIN_RAN');
   const spyCloudRelPs1 = path.join(base, 'spy-cloud-rel.ps1');
   fs.writeFileSync(
     spyCloudRelPs1,
@@ -16672,12 +16706,13 @@ test('cli: install.ps1 main flow and trailmark.cmd inspect PATH, CODEX_HOME, Sys
 
   const rPs1ShimExitReset = spawnSync(ps51, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', installPs1, '-Claude', '-Antigravity', '-Uninstall'], {
     cwd: base,
-    env: cleanP03Env({ PATH: `${onlyGoodClaudeDir};${cloudNodeDir};${sysRoot}\\System32` }),
+    env: cleanP03Env({ PATH: `${onlyGoodClaudeDir};${path.dirname(process.execPath)};${sysRoot}\\System32` }),
     encoding: 'utf8',
     windowsHide: true,
   });
   assert.strictEqual(rPs1ShimExitReset.status, 0, rPs1ShimExitReset.stdout + rPs1ShimExitReset.stderr);
   assert.match(rPs1ShimExitReset.stdout, /was not installed in Antigravity/);
+  assert.strictEqual(fs.existsSync(fakeWinMarker), false, 'no stand-in binary may execute');
 });
 
 test('cli: trailmark-cli.js preserves POSIX PATH quotes/spaces, refuses --check --uninstall, excludes doctor --repo from shell lookup, and checks links before realpathSync (P0-3)', () => {

@@ -201,12 +201,8 @@ walk_local_dir() {
           WLD_STATE=unsafe
           return 0
         fi
-        WLD_RAW="$("$READLINK_BIN" "$WLD_ACC" 2>/dev/null && printf x)" || { WLD_STATE=unsafe; return 0; }
-        WLD_RAW="${WLD_RAW%x}"
-        case "$WLD_RAW" in
-          *"$NL_CHAR") WLD_TGT="${WLD_RAW%?}" ;;
-          *) WLD_TGT="$WLD_RAW" ;;
-        esac
+        WLD_RAW="$("$READLINK_BIN" -n "$WLD_ACC" 2>/dev/null && printf x)" || { WLD_STATE=unsafe; return 0; }
+        WLD_TGT="${WLD_RAW%x}"
         case "$WLD_TGT" in
           ''|//*|*"$NL_CHAR"*) WLD_STATE=unsafe; return 0 ;;
           /*) WLD_NEXT="$WLD_TGT" ;;
@@ -306,12 +302,8 @@ resolve_file_phys() {
       return 1
     fi
     find_readlink || return 1
-    RFP_RAW="$("$READLINK_BIN" "$RFP_CUR" 2>/dev/null && printf x)" || return 1
-    RFP_RAW="${RFP_RAW%x}"
-    case "$RFP_RAW" in
-      *"$NL_CHAR") RFP_TGT="${RFP_RAW%?}" ;;
-      *) RFP_TGT="$RFP_RAW" ;;
-    esac
+    RFP_RAW="$("$READLINK_BIN" -n "$RFP_CUR" 2>/dev/null && printf x)" || return 1
+    RFP_TGT="${RFP_RAW%x}"
     case "$RFP_TGT" in
       ''|//*|*/|*"$NL_CHAR"*) return 1 ;;
       /*) RFP_CUR="$RFP_TGT" ;;

@@ -154,6 +154,10 @@ set "TM_CLI=%~dp0tools\trailmark-cli.js"
 exit /b 0
 
 :tm_verify_sysroot_cmd
+set "TM_W_TARGET=%SystemRoot:~0,3%"
+set "TM_W_EXP=d"
+call :tm_check_attr
+if errorlevel 1 exit /b 1
 set "TM_W_ACC=%SystemRoot:~0,2%"
 set "TM_W_REST=%SystemRoot:~3%"
 set "TM_W_SEG="
@@ -166,7 +170,8 @@ if "%TM_W_C%"=="?" exit /b 1
 if "%TM_W_C%"==":" exit /b 1
 if "%TM_W_C%"=="\" (
   if defined TM_W_SEG (
-    call :tm_sr_step || exit /b 1
+    call :tm_sr_step
+    if errorlevel 1 exit /b 1
   )
   goto :tm_sr_ch
 )
@@ -174,28 +179,34 @@ set "TM_W_SEG=%TM_W_SEG%%TM_W_C%"
 goto :tm_sr_ch
 :tm_sr_end
 if defined TM_W_SEG (
-  call :tm_sr_step || exit /b 1
+  call :tm_sr_step
+  if errorlevel 1 exit /b 1
 )
 if /i "%TM_W_ACC%"=="%SystemRoot:~0,2%" exit /b 1
 set "TM_SR_CLEAN=%TM_W_ACC%"
 set "TM_W_TARGET=%TM_SR_CLEAN%\System32"
 set "TM_W_EXP=d"
-call :tm_check_attr || exit /b 1
+call :tm_check_attr
+if errorlevel 1 exit /b 1
 set "TM_W_TARGET=%TM_SR_CLEAN%\System32\cmd.exe"
 set "TM_W_EXP=-"
-call :tm_check_attr || exit /b 1
+call :tm_check_attr
+if errorlevel 1 exit /b 1
 exit /b 0
 
 :tm_verify_sysroot_ps
 set "TM_W_TARGET=%TM_SR_CLEAN%\System32\WindowsPowerShell"
 set "TM_W_EXP=d"
-call :tm_check_attr || exit /b 1
+call :tm_check_attr
+if errorlevel 1 exit /b 1
 set "TM_W_TARGET=%TM_SR_CLEAN%\System32\WindowsPowerShell\v1.0"
 set "TM_W_EXP=d"
-call :tm_check_attr || exit /b 1
+call :tm_check_attr
+if errorlevel 1 exit /b 1
 set "TM_W_TARGET=%TM_SR_CLEAN%\System32\WindowsPowerShell\v1.0\powershell.exe"
 set "TM_W_EXP=-"
-call :tm_check_attr || exit /b 1
+call :tm_check_attr
+if errorlevel 1 exit /b 1
 exit /b 0
 
 :tm_sr_step
@@ -207,7 +218,8 @@ set "TM_W_ACC=%TM_W_ACC%\%TM_W_SEG%"
 set "TM_W_SEG="
 set "TM_W_TARGET=%TM_W_ACC%"
 set "TM_W_EXP=d"
-call :tm_check_attr || exit /b 1
+call :tm_check_attr
+if errorlevel 1 exit /b 1
 exit /b 0
 
 :tm_check_attr

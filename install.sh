@@ -253,12 +253,8 @@ walk_local_path() {
           WALK_STATE=unsafe
           return 0
         fi
-        WLP_RAW="$("$READLINK_BIN" "$WLP_ACC" 2>/dev/null && printf x)" || { WALK_STATE=unsafe; return 0; }
-        WLP_RAW="${WLP_RAW%x}"
-        case "$WLP_RAW" in
-          *"$NL_CHAR") WLP_TGT="${WLP_RAW%?}" ;;
-          *) WLP_TGT="$WLP_RAW" ;;
-        esac
+        WLP_RAW="$("$READLINK_BIN" -n "$WLP_ACC" 2>/dev/null && printf x)" || { WALK_STATE=unsafe; return 0; }
+        WLP_TGT="${WLP_RAW%x}"
         case "$WLP_TGT" in
           //*) WALK_STATE=unsafe; WALK_NET=1; return 0 ;;
           ''|*"$NL_CHAR"*) WALK_STATE=unsafe; return 0 ;;
