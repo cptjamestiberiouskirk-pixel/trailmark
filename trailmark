@@ -49,7 +49,7 @@ find_readlink() {
   if [ -n "$READLINK_BIN" ]; then
     return 0
   fi
-  for fixed_rl in /usr/bin/readlink /bin/readlink; do
+  for fixed_rl in /usr/bin/readlink /bin/readlink /run/current-system/sw/bin/readlink /nix/var/nix/profiles/default/bin/readlink /run/current-system/profile/bin/readlink; do
     if [ -f "$fixed_rl" ] && [ -x "$fixed_rl" ]; then
       READLINK_BIN="$fixed_rl"
       return 0

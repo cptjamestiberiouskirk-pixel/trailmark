@@ -28,7 +28,7 @@ You need Node.js 24.22.1 or later (22.23.4 or 26.12.1 on those release lines), t
    codex plugin marketplace add <release folder>
    ```
 
-   The release's installer runs that command for you: `./install.sh --codex` (`install.ps1 -Codex` on Windows). It needs neither Claude Code nor Antigravity. With no tool named, it installs for each tool whose command it finds on PATH.
+   The release's CLI and installer run that command for you: `./trailmark install --codex` (`.\trailmark.cmd install --codex` on Windows, or `./install.sh --codex` / `install.ps1 -Codex`). It needs neither Claude Code nor Antigravity. With no tool named, it installs for each tool whose command it finds on PATH.
 
    Restart the ChatGPT desktop app, open the Plugins directory, choose the **trailmark-codex** marketplace and install the plugin. Newer Codex CLIs can install it instead with `codex plugin add trailmark-codex@trailmark-codex`. With Codex 0.169 on Windows, the app (after a restart) and `codex exec` ran its hooks installed that way.
 
@@ -57,7 +57,7 @@ You need Node.js 24.22.1 or later (22.23.4 or 26.12.1 on those release lines), t
 
 5. **Restart the ChatGPT desktop app.** The app copies the plugin to `~/.codex/plugins/cache/<marketplace>/trailmark-codex/<version>/` and runs it from there, so it picks up new files only after a restart. The same goes after every update.
 
-6. **Set up a repo.** If you also use Claude Code in the repo, set it up from there with `/trailmark:memory-setup`. A repo already set up from Claude Code or the Antigravity copy uses the same folder and needs nothing more. If you use only Codex in it, run this yourself, outside Codex, from the repo's top folder (add `--public` for a public repo):
+6. **Set up a repo.** If you also use Claude Code in the repo, set it up from there with `/trailmark:memory-setup`. A repo already set up from Claude Code or the Antigravity copy uses the same folder and needs nothing more. If you use only Codex in it, run the release CLI yourself in a terminal outside Codex, from the repo's top folder (`& "<release folder>\trailmark.cmd" init` in PowerShell on Windows, `"<release folder>/trailmark" init` on macOS or Linux, adding `--public` for a public repo) and type the repo folder's name when asked, or run `init --force` directly with the script in the release folder:
 
    ```powershell
    $env:JBMEM_CODEX_INIT = '1'
@@ -67,7 +67,7 @@ You need Node.js 24.22.1 or later (22.23.4 or 26.12.1 on those release lines), t
 
    On macOS or Linux: `JBMEM_CODEX_INIT=1 node "<release folder>/plugins/trailmark-codex/scripts/trailmark.js" init --force`. Keep the variable to that one command: set permanently, it would let a Codex session set up any repo on its own. `--force` is needed because, with no Claude Code session ever in the repo, the folder comes from Claude Code's naming formula and can't be confirmed. Claude Code uses the same formula, so it finds the same folder if you open the repo there later.
 
-7. **Check it.** Start a new Codex chat in the repo and ask the agent to run the `tm-memory-setup` skill. It runs the sandbox check, finds the memory folder, writes a test note and confirms the session-start note arrived.
+7. **Check it.** Start a new Codex chat in the repo and ask the agent to run the `tm-memory-setup` skill. It runs the sandbox check, finds the memory folder, writes a test note and confirms the session-start note arrived. From a terminal inside the repo, `"<release folder>/trailmark" doctor` (`& "<release folder>\trailmark.cmd" doctor` in PowerShell) runs the read-only release-folder, sandbox and repo checks without starting a chat.
 
 [MANUAL.md](https://github.com/cptjamestiberiouskirk-pixel/trailmark/blob/main/MANUAL.md), section 8, walks through the same install with more detail.
 
@@ -83,7 +83,7 @@ Uninstall trailmark-codex in the ChatGPT app first, since the app shows a plugin
 codex plugin marketplace remove trailmark-codex
 ```
 
-The release's installer does that second step too: `./install.sh --uninstall --codex` (`install.ps1 -Uninstall -Codex`). Without `--codex` it uninstalls for each tool it finds, Claude Code and Antigravity included. Your notes stay in the memory folder either way. To stop using Trailmark in one repo only, delete `.jbmem.json` from that repo's memory folder. That stops it for Claude Code and Antigravity in that repo too, since all three share the folder.
+The release's CLI and installer do that second step too: `./trailmark install --uninstall --codex` (`.\trailmark.cmd install --uninstall --codex` on Windows, or `./install.sh --uninstall --codex` / `install.ps1 -Uninstall -Codex`). Without `--codex` it uninstalls for each tool it finds, Claude Code and Antigravity included. Your notes stay in the memory folder either way. To stop using Trailmark in one repo only, delete `.jbmem.json` from that repo's memory folder. That stops it for Claude Code and Antigravity in that repo too, since all three share the folder.
 
 ## Day to day
 
@@ -115,7 +115,7 @@ Outside the memory folder, this copy:
 | Area | Claude Code plugin | This copy |
 |---|---|---|
 | Skill names | `trailmark:checkpoint` and so on | `tm-checkpoint`, `tm-recall`, `tm-park`, `tm-session-end`, `tm-memory-prune`, `tm-memory-setup` |
-| Setup | `trailmark:memory-setup` creates the folder | Set the repo up from Claude Code. `init` is refused here, since a folder guessed by this copy could split the handoff in two. For a repo used only from Codex, run `init --force` yourself (Install, step 6) |
+| Setup | `trailmark:memory-setup` creates the folder | Set the repo up from Claude Code, or run `"<release folder>/trailmark" init` (`& "<release folder>\trailmark.cmd" init` in PowerShell) inside the repo in a terminal outside Codex (or `init --force` with `JBMEM_CODEX_INIT=1`) for a Codex-only repo (Install, step 6). `init` in this copy's own launcher is refused without `JBMEM_CODEX_INIT=1`, since a folder guessed inside a chat could split the handoff in two |
 | Finding trailmark.js | `${CLAUDE_PLUGIN_ROOT}` in skills | Codex doesn't fill in skill text, so the chat-start note gives the launcher's full path and the session ID, and the skills use those |
 | Hooks | `args` arrays, `if` filters, PostToolUseFailure | One command string per hook, the same for PowerShell, cmd and sh. The PostToolUse hook starts on every shell command and leaves at once unless it's a commit or a PR merge |
 | Writing text | heredoc, or a drop file in PowerShell | Always a drop file in the memory folder (`incoming-handoff-<session id>.md`, `incoming-done-...`, `incoming-decision-...`, `incoming-next-...`, `incoming-park-...`, `incoming-note-...` or `incoming-search-...`), then `--from` (a bare `mark-done` needs no file) |
