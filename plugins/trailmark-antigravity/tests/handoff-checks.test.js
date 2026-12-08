@@ -15592,28 +15592,31 @@ test('cli: install.ps1 -FindNode walks reparse points with FILE_FLAG_OPEN_REPARS
   // Part 2: Pre-loaded TmKernel32Path Win32 call spy driving unmodified `install.ps1 -FindNode`.
   // Verifies 100% of CreateFileW calls pass FILE_FLAG_OPEN_REPARSE_POINT (0x00200000),
   // QueryDosDeviceW runs before GetDriveTypeW (refusing UNC subst, LanmanRedirector, P9Rdr and
-  // \GLOBAL??\ DOS targets without calling GetDriveTypeW or CreateFileW on them, while expanding
-  // a valid local \??\ subst drive), in-place OneDrive IO_REPARSE_TAG_CLOUD* ancestor directories
-  // and 1-segment drive-root paths resolve cleanly, and ancestor/directory/file UNC symlinks,
-  // file symlinks to cwd, volume-GUID mount points, unknown file reparse tags, and
-  // trailing-dot/root-relative/drive-relative targets are refused before their targets are opened.
+  // \GLOBAL??\ DOS targets without calling GetDriveTypeW or CreateFileW on them, refusing custom
+  // \Device\ redirectors returning DRIVE_REMOTE=4 before CreateFileW, and expanding a drive-letter
+  // \??\ subst target), in-place OneDrive IO_REPARSE_TAG_CLOUD* ancestor/leaf directories and
+  // 1-segment drive-root paths resolve cleanly, file symlinks to cwd are refused after final-path
+  // resolution, and ancestor/directory/file UNC symlinks, volume-GUID mount points, unknown or
+  // cloud-placeholder file reparse tags, and trailing-dot/root-relative/drive-relative targets are
+  // refused before their targets are opened.
   const uncFileDir = path.join(base, 'dir-with-unc-node');
   const appExecDir = path.join(base, 'dir-with-appexec-node');
+  const cloudFileDir = path.join(base, 'dir-with-cloud-node');
   const cwdSymFileDir = path.join(base, 'dir-with-cwdsym-node');
   const dotTrapDir = path.join(base, 'dot-trap');
   const rootRelTrapDir = path.join(base, 'rootrel');
   const cloudAncDir = path.join(base, 'onedrive-anc');
   const cloudCwdDir = path.join(cloudAncDir, 'repo');
-  for (const d of [uncFileDir, appExecDir, cwdSymFileDir, dotTrapDir, rootRelTrapDir, cloudCwdDir]) {
+  for (const d of [uncFileDir, appExecDir, cloudFileDir, cwdSymFileDir, dotTrapDir, rootRelTrapDir, cloudCwdDir]) {
     fs.mkdirSync(d, { recursive: true });
   }
   fs.copyFileSync(process.execPath, path.join(dotTrapDir, 'node.exe'));
   fs.copyFileSync(process.execPath, path.join(rootRelTrapDir, 'node.exe'));
   fs.copyFileSync(process.execPath, path.join(cloudCwdDir, 'node.exe'));
   const drvRoot = path.win32.parse(base).root;
-  const unusedDrives = ['Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z'].filter((d) => !fs.existsSync(`${d}:\\`));
-  assert.ok(unusedDrives.length >= 5, `expected >= 5 unused drive letters, got ${unusedDrives.join(',')}`);
-  const [dUncSubst, dLanman, dP9, dGlobal, dGoodSubst] = unusedDrives;
+  const unusedDrives = ['P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z'].filter((d) => !fs.existsSync(`${d}:\\`));
+  assert.ok(unusedDrives.length >= 6, `expected >= 6 unused drive letters, got ${unusedDrives.join(',')}`);
+  const [dUncSubst, dLanman, dP9, dGlobal, dCustomNet, dGoodSubst] = unusedDrives;
   const spyPs1 = path.join(base, 'spy-findnode.ps1');
   const csSource = [
     'using System;',
@@ -15624,9 +15627,12 @@ test('cli: install.ps1 -FindNode walks reparse points with FILE_FLAG_OPEN_REPARS
     '  public static readonly List<string> Violations = new List<string>();',
     '  public static readonly Dictionary<string, byte[]> FakeReparse = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);',
     '  public static readonly Dictionary<string, string> FakeDosDevices = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);',
+    '  public static readonly Dictionary<string, uint> FakeDriveTypes = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase);',
     '  public static readonly HashSet<string> FakeFilePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);',
+    '  public static readonly HashSet<string> InPlaceCloudDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);',
     '  public static readonly HashSet<string> ForbiddenPrefixes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);',
-    '  public static readonly HashSet<string> ForbiddenDrives = new HashSet<string>(StringComparer.OrdinalIgnoreCase);',
+    '  public static readonly HashSet<string> ForbiddenOpenDrives = new HashSet<string>(StringComparer.OrdinalIgnoreCase);',
+    '  public static readonly HashSet<string> ForbiddenGetDriveType = new HashSet<string>(StringComparer.OrdinalIgnoreCase);',
     '  private static readonly Dictionary<long, string> FakeHandles = new Dictionary<long, string>();',
     '  private static long NextFake = 0x700000;',
     '  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "CreateFileW", SetLastError = true)]',
@@ -15687,7 +15693,7 @@ test('cli: install.ps1 -FindNode walks reparse points with FILE_FLAG_OPEN_REPARS
     '      return new IntPtr(-1);',
     '    }',
     '    string k = NormKey(lpFileName);',
-    '    if (k.Length >= 2 && ForbiddenDrives.Contains(k.Substring(0, 2))) {',
+    '    if (k.Length >= 2 && ForbiddenOpenDrives.Contains(k.Substring(0, 2))) {',
     '      Violations.Add("OPENED_FORBIDDEN_DRIVE:" + k);',
     '      return new IntPtr(-1);',
     '    }',
@@ -15733,16 +15739,29 @@ test('cli: install.ps1 -FindNode walks reparse points with FILE_FLAG_OPEN_REPARS
     '    return RealQueryDosDeviceW(lpDeviceName, lpTargetPath, ucchMax);',
     '  }',
     '  public static uint GetDriveTypeW(string lpRootPathName) {',
-    '    if (!string.IsNullOrEmpty(lpRootPathName) && lpRootPathName.Length >= 2 && ForbiddenDrives.Contains(lpRootPathName.Substring(0, 2))) {',
-    '      Violations.Add("GETDRIVETYPE_ON_FORBIDDEN_DRIVE:" + lpRootPathName);',
-    '      return 4u;',
+    '    if (!string.IsNullOrEmpty(lpRootPathName) && lpRootPathName.Length >= 2) {',
+    '      string drv = lpRootPathName.Substring(0, 2);',
+    '      if (ForbiddenGetDriveType.Contains(drv)) {',
+    '        Violations.Add("GETDRIVETYPE_ON_FORBIDDEN_DRIVE:" + lpRootPathName);',
+    '        return 4u;',
+    '      }',
+    '      if (FakeDriveTypes.ContainsKey(drv)) {',
+    '        return FakeDriveTypes[drv];',
+    '      }',
     '    }',
     '    return RealGetDriveTypeW(lpRootPathName);',
     '  }',
     '  public static uint GetFinalPathNameByHandleW(IntPtr hFile, StringBuilder lpszFilePath, uint cchFilePath, uint dwFlags) {',
     '    long id = hFile.ToInt64();',
     '    if (FakeHandles.ContainsKey(id)) {',
-    '      Violations.Add("FINAL_PATH_ON_UNRESOLVED_REPARSE:" + FakeHandles[id]);',
+    '      string target = FakeHandles[id];',
+    '      if (InPlaceCloudDirs.Contains(target)) {',
+    '        string full = @"\\\\?\\" + target;',
+    '        lpszFilePath.Clear();',
+    '        lpszFilePath.Append(full);',
+    '        return (uint)full.Length;',
+    '      }',
+    '      Violations.Add("FINAL_PATH_ON_UNRESOLVED_REPARSE:" + target);',
     '      return 0;',
     '    }',
     '    return RealGetFinalPathNameByHandleW(hFile, lpszFilePath, cchFilePath, dwFlags);',
@@ -15761,6 +15780,7 @@ test('cli: install.ps1 -FindNode walks reparse points with FILE_FLAG_OPEN_REPARS
   const uncNodeExe = path.join(uncFileDir, 'node.exe');
   const volMntDir = path.join(base, 'syn-vol-mnt');
   const appExecNode = path.join(appExecDir, 'node.exe');
+  const cloudPlaceholderNode = path.join(cloudFileDir, 'node.exe');
   const cwdSymNode = path.join(cwdSymFileDir, 'node.exe');
   const cwdNodeTarget = path.join(cloudCwdDir, 'node.exe');
   const dotSymDir = path.join(base, 'syn-dot-sym');
@@ -15775,16 +15795,27 @@ test('cli: install.ps1 -FindNode walks reparse points with FILE_FLAG_OPEN_REPARS
       "$ErrorActionPreference = 'Stop'",
       `Add-Type -TypeDefinition @'\r\n${csSource}\r\n'@`,
       `[TmKernel32Path]::FakeDosDevices['${dUncSubst}:'] = '\\??\\UNC\\127.0.0.1\\evil\\bin'`,
-      `[TmKernel32Path]::ForbiddenDrives.Add('${dUncSubst}:') | Out-Null`,
+      `[TmKernel32Path]::ForbiddenOpenDrives.Add('${dUncSubst}:') | Out-Null`,
+      `[TmKernel32Path]::ForbiddenGetDriveType.Add('${dUncSubst}:') | Out-Null`,
       `[TmKernel32Path]::FakeDosDevices['${dLanman}:'] = '\\Device\\LanmanRedirector\\;${dLanman}:000000000001\\127.0.0.1\\evil'`,
-      `[TmKernel32Path]::ForbiddenDrives.Add('${dLanman}:') | Out-Null`,
+      `[TmKernel32Path]::ForbiddenOpenDrives.Add('${dLanman}:') | Out-Null`,
+      `[TmKernel32Path]::ForbiddenGetDriveType.Add('${dLanman}:') | Out-Null`,
       `[TmKernel32Path]::FakeDosDevices['${dP9}:'] = '\\Device\\P9Rdr\\;${dP9}:000000000001\\wsl\\Ubuntu'`,
-      `[TmKernel32Path]::ForbiddenDrives.Add('${dP9}:') | Out-Null`,
+      `[TmKernel32Path]::ForbiddenOpenDrives.Add('${dP9}:') | Out-Null`,
+      `[TmKernel32Path]::ForbiddenGetDriveType.Add('${dP9}:') | Out-Null`,
       `[TmKernel32Path]::FakeDosDevices['${dGlobal}:'] = '\\GLOBAL??\\UNC\\127.0.0.1\\evil\\bin'`,
-      `[TmKernel32Path]::ForbiddenDrives.Add('${dGlobal}:') | Out-Null`,
+      `[TmKernel32Path]::ForbiddenOpenDrives.Add('${dGlobal}:') | Out-Null`,
+      `[TmKernel32Path]::ForbiddenGetDriveType.Add('${dGlobal}:') | Out-Null`,
+      `[TmKernel32Path]::FakeDosDevices['${dCustomNet}:'] = '\\Device\\CustomNetRedirector\\;${dCustomNet}:000000000001\\evil'`,
+      `[TmKernel32Path]::FakeDriveTypes['${dCustomNet}:'] = [uint32]4`,
+      `[TmKernel32Path]::ForbiddenOpenDrives.Add('${dCustomNet}:') | Out-Null`,
       `[TmKernel32Path]::FakeDosDevices['${dGoodSubst}:'] = '\\??\\${oneSegGood.replace(/'/g, "''")}'`,
-      `[TmKernel32Path]::ForbiddenDrives.Add('${dGoodSubst}:') | Out-Null`,
+      `[TmKernel32Path]::ForbiddenOpenDrives.Add('${dGoodSubst}:') | Out-Null`,
+      `[TmKernel32Path]::ForbiddenGetDriveType.Add('${dGoodSubst}:') | Out-Null`,
       `[TmKernel32Path]::FakeReparse['${cloudAncDir.replace(/'/g, "''")}'] = [TmKernel32Path]::BuildRawTagBuf([uint32]'0x9000601A')`,
+      `[TmKernel32Path]::InPlaceCloudDirs.Add('${cloudAncDir.replace(/'/g, "''")}') | Out-Null`,
+      `[TmKernel32Path]::FakeReparse['${cloudCwdDir.replace(/'/g, "''")}'] = [TmKernel32Path]::BuildRawTagBuf([uint32]'0x9000601A')`,
+      `[TmKernel32Path]::InPlaceCloudDirs.Add('${cloudCwdDir.replace(/'/g, "''")}') | Out-Null`,
       `[TmKernel32Path]::FakeReparse['${uncDir.replace(/'/g, "''")}'] = [TmKernel32Path]::BuildSymlinkBuf('\\??\\UNC\\127.0.0.1\\evil\\bin', 0)`,
       `[TmKernel32Path]::ForbiddenPrefixes.Add('${(uncDir + '\\').replace(/'/g, "''")}') | Out-Null`,
       `[TmKernel32Path]::FakeReparse['${uncAnc.replace(/'/g, "''")}'] = [TmKernel32Path]::BuildSymlinkBuf('\\??\\UNC\\127.0.0.1\\evil\\anc', 0)`,
@@ -15794,6 +15825,8 @@ test('cli: install.ps1 -FindNode walks reparse points with FILE_FLAG_OPEN_REPARS
       `[TmKernel32Path]::FakeReparse['${volMntDir.replace(/'/g, "''")}'] = [TmKernel32Path]::BuildMountBuf('\\??\\Volume{01234567-89ab-cdef-0123-456789abcdef}\\bin')`,
       `[TmKernel32Path]::FakeReparse['${appExecNode.replace(/'/g, "''")}'] = [TmKernel32Path]::BuildRawTagBuf([uint32]'0x8000001B')`,
       `[TmKernel32Path]::FakeFilePaths.Add('${appExecNode.replace(/'/g, "''")}') | Out-Null`,
+      `[TmKernel32Path]::FakeReparse['${cloudPlaceholderNode.replace(/'/g, "''")}'] = [TmKernel32Path]::BuildRawTagBuf([uint32]'0x9000601A')`,
+      `[TmKernel32Path]::FakeFilePaths.Add('${cloudPlaceholderNode.replace(/'/g, "''")}') | Out-Null`,
       `[TmKernel32Path]::FakeReparse['${cwdSymNode.replace(/'/g, "''")}'] = [TmKernel32Path]::BuildSymlinkBuf('\\??\\${cwdNodeTarget.replace(/'/g, "''")}', 0)`,
       `[TmKernel32Path]::FakeFilePaths.Add('${cwdSymNode.replace(/'/g, "''")}') | Out-Null`,
       `[TmKernel32Path]::FakeReparse['${dotSymDir.replace(/'/g, "''")}'] = [TmKernel32Path]::BuildSymlinkBuf('\\??\\${(dotTrapDir + '.').replace(/'/g, "''")}', 0)`,
@@ -15816,12 +15849,14 @@ test('cli: install.ps1 -FindNode walks reparse points with FILE_FLAG_OPEN_REPARS
     `${dLanman}:\\bin`,
     `${dP9}:\\bin`,
     `${dGlobal}:\\bin`,
+    `${dCustomNet}:\\bin`,
     cloudCwdDir,
     uncDir,
     uncAncChild,
     uncFileDir,
     volMntDir,
     appExecDir,
+    cloudFileDir,
     cwdSymFileDir,
     dotSymDir,
     rootRelDir,
