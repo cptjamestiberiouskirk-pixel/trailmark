@@ -31,7 +31,7 @@ You need Node.js 24.22.1 or later (22.23.4 or 26.12.1 on those release lines), A
    agy plugin install ./plugins/trailmark-antigravity
    ```
 
-   Or run `./trailmark install --antigravity` (`.\trailmark.cmd install --antigravity` on Windows, or `install.sh --antigravity` / `install.ps1 -Antigravity`). It needs neither Claude Code nor Codex. It checks Node and the folder's permissions, runs the sandbox check and `agy plugin validate --strict`, then runs that install. It doesn't install over a copy that is already there: it stops, or only warns when `agy` was found rather than named, and gives the update command (Updating, below).
+   Or run `./trailmark install --antigravity` (`.\trailmark.cmd install --antigravity` on Windows, or `./install.sh --antigravity` / `install.ps1 -Antigravity`). It needs neither Claude Code nor Codex. It checks Node and the folder's permissions, runs the sandbox check and `agy plugin validate --strict`, then runs that install. It doesn't install over a copy that is already there: it stops, or only warns when `agy` was found rather than named, and gives the update command (Updating, below).
 
    You can verify the plugin layout before installing with `agy plugin validate --strict ./plugins/trailmark-antigravity`. On Windows, `agy plugin install` (1.5.19) sometimes stops with `Access is denied` while it renames a folder under `~/.gemini/config/plugins/.install-<id>/`. Remove the leftover folder and run the install again: in pwsh, `Remove-Item -Recurse -Force ~/.gemini/config/plugins/.install-*`.
 

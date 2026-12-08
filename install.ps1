@@ -75,234 +75,287 @@ param(
   [switch]$Doctor,
   [switch]$FindNode
 )
-# Internal helper for trailmark.cmd: resolves node.exe from absolute local PATH
-# folders only (skipping ".", relative, drive-relative, rootless, network/UNC,
-# mapped network/WSL drives, subst-to-UNC drives, non-\Device\ DOS devices,
-# internal quotes, trailing-dot/space aliases, UNC/volume-GUID/unknown reparse
-# targets, this release folder and the current working folder, failing closed
-# when either the release folder or current working folder cannot be resolved).
-# Checks QueryDosDeviceW before GetDriveTypeW, allows in-place local OneDrive
-# IO_REPARSE_TAG_CLOUD* directories, and walks every component with
-# FILE_FLAG_OPEN_REPARSE_POINT and FSCTL_GET_REPARSE_POINT before
-# GetFinalPathNameByHandleW so network links are refused without following them.
-# Uses .NET methods and kernel32 P/Invoke only (zero cmdlets, so no PowerShell
-# module is auto-loaded).
+$tmIsWin = ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT)
+# Shared Windows local-path and reparse-point helpers for -FindNode and the main
+# installer: checks QueryDosDeviceW before GetDriveTypeW (expanding drive-letter
+# \??\<drive>:\ subst targets and refusing network/WSL redirectors and non-\Device\
+# DOS targets without opening them), allows in-place local OneDrive
+# IO_REPARSE_TAG_CLOUD* directories, and walks every component across up to 40
+# subst or reparse hops with FILE_FLAG_OPEN_REPARSE_POINT and FSCTL_GET_REPARSE_POINT
+# before GetFinalPathNameByHandleW so network links are refused without following
+# them. Uses .NET methods and kernel32 P/Invoke only (zero cmdlets).
+if ($tmIsWin) {
+  if (-not ('TmKernel32Path' -as [type])) {
+    $tmAsmName = [Reflection.AssemblyName]::new('TmWin32PathAsm')
+    $tmAbMethod = [Reflection.Emit.AssemblyBuilder].GetMethod('DefineDynamicAssembly', [Type[]]@([Reflection.AssemblyName], [Reflection.Emit.AssemblyBuilderAccess]))
+    $tmAb = $(if ($tmAbMethod) { [Reflection.Emit.AssemblyBuilder]::DefineDynamicAssembly($tmAsmName, [Reflection.Emit.AssemblyBuilderAccess]::Run) } else { [AppDomain]::CurrentDomain.DefineDynamicAssembly($tmAsmName, [Reflection.Emit.AssemblyBuilderAccess]::Run) })
+    $tmMb = $tmAb.DefineDynamicModule('TmWin32PathMod')
+    $tmTb = $tmMb.DefineType('TmKernel32Path', [Reflection.TypeAttributes]::Public -bor [Reflection.TypeAttributes]::Abstract -bor [Reflection.TypeAttributes]::Sealed)
+    $tmPFlags = [Reflection.MethodAttributes]::Public -bor [Reflection.MethodAttributes]::Static -bor [Reflection.MethodAttributes]::PinvokeImpl
+    $tmMOpen = $tmTb.DefinePInvokeMethod('CreateFileW', 'kernel32.dll', $tmPFlags, [Reflection.CallingConventions]::Standard, [IntPtr], [Type[]]@([string], [uint32], [uint32], [IntPtr], [uint32], [uint32], [IntPtr]), [Runtime.InteropServices.CallingConvention]::Winapi, [Runtime.InteropServices.CharSet]::Unicode)
+    $tmMOpen.SetImplementationFlags($tmMOpen.GetMethodImplementationFlags() -bor [Reflection.MethodImplAttributes]::PreserveSig)
+    $tmMInfo = $tmTb.DefinePInvokeMethod('GetFileInformationByHandle', 'kernel32.dll', $tmPFlags, [Reflection.CallingConventions]::Standard, [bool], [Type[]]@([IntPtr], [byte[]]), [Runtime.InteropServices.CallingConvention]::Winapi, [Runtime.InteropServices.CharSet]::Unicode)
+    $tmMInfo.SetImplementationFlags($tmMInfo.GetMethodImplementationFlags() -bor [Reflection.MethodImplAttributes]::PreserveSig)
+    $tmMIoctl = $tmTb.DefinePInvokeMethod('DeviceIoControl', 'kernel32.dll', $tmPFlags, [Reflection.CallingConventions]::Standard, [bool], [Type[]]@([IntPtr], [uint32], [IntPtr], [uint32], [byte[]], [uint32], [uint32].MakeByRefType(), [IntPtr]), [Runtime.InteropServices.CallingConvention]::Winapi, [Runtime.InteropServices.CharSet]::Unicode)
+    $tmMIoctl.SetImplementationFlags($tmMIoctl.GetMethodImplementationFlags() -bor [Reflection.MethodImplAttributes]::PreserveSig)
+    $tmMQdd = $tmTb.DefinePInvokeMethod('QueryDosDeviceW', 'kernel32.dll', $tmPFlags, [Reflection.CallingConventions]::Standard, [uint32], [Type[]]@([string], [char[]], [uint32]), [Runtime.InteropServices.CallingConvention]::Winapi, [Runtime.InteropServices.CharSet]::Unicode)
+    $tmMQdd.SetImplementationFlags($tmMQdd.GetMethodImplementationFlags() -bor [Reflection.MethodImplAttributes]::PreserveSig)
+    $tmMGdt = $tmTb.DefinePInvokeMethod('GetDriveTypeW', 'kernel32.dll', $tmPFlags, [Reflection.CallingConventions]::Standard, [uint32], [Type[]]@([string]), [Runtime.InteropServices.CallingConvention]::Winapi, [Runtime.InteropServices.CharSet]::Unicode)
+    $tmMGdt.SetImplementationFlags($tmMGdt.GetMethodImplementationFlags() -bor [Reflection.MethodImplAttributes]::PreserveSig)
+    $tmMFinal = $tmTb.DefinePInvokeMethod('GetFinalPathNameByHandleW', 'kernel32.dll', $tmPFlags, [Reflection.CallingConventions]::Standard, [uint32], [Type[]]@([IntPtr], [Text.StringBuilder], [uint32], [uint32]), [Runtime.InteropServices.CallingConvention]::Winapi, [Runtime.InteropServices.CharSet]::Unicode)
+    $tmMFinal.SetImplementationFlags($tmMFinal.GetMethodImplementationFlags() -bor [Reflection.MethodImplAttributes]::PreserveSig)
+    $tmMClose = $tmTb.DefinePInvokeMethod('CloseHandle', 'kernel32.dll', $tmPFlags, [Reflection.CallingConventions]::Standard, [bool], [Type[]]@([IntPtr]), [Runtime.InteropServices.CallingConvention]::Winapi, [Runtime.InteropServices.CharSet]::Unicode)
+    $tmMClose.SetImplementationFlags($tmMClose.GetMethodImplementationFlags() -bor [Reflection.MethodImplAttributes]::PreserveSig)
+    [void]$tmTb.CreateType()
+  }
+  function Test-TmBadSegmentChars([string]$Seg) {
+    for ($k = 0; $k -lt $Seg.Length; $k++) {
+      $c = [int][char]$Seg[$k]
+      if ($c -lt 32 -or $c -eq 0xFFFD -or $c -eq 34 -or $c -eq 42 -or $c -eq 58 -or $c -eq 60 -or $c -eq 62 -or $c -eq 63 -or $c -eq 124) { return $true }
+    }
+    return $false
+  }
+  function Test-TmStrictReparseSegments([string]$Text, [bool]$AllowRelative) {
+    if (-not $Text -or $Text.Length -gt 4096) { return $false }
+    $s = $Text.Replace('/'[0], '\'[0])
+    $startIdx = 0
+    if ($AllowRelative) {
+      if ($s.StartsWith('\'[0]) -or $s.IndexOf(':'[0]) -ge 0) { return $false }
+    } else {
+      if ($s -notmatch '^[A-Za-z]:\\') { return $false }
+      $startIdx = 1
+    }
+    $segs = $s.Split('\'[0])
+    for ($i = $startIdx; $i -lt $segs.Length; $i++) {
+      $g = $segs[$i]
+      if (-not $g -or $g -eq '.' -or $g -eq '..') { continue }
+      if (Test-TmBadSegmentChars $g) { return $false }
+      $lastCh = $g[$g.Length - 1]
+      if ($lastCh -eq '.'[0] -or $lastCh -eq ' '[0]) { return $false }
+    }
+    return $true
+  }
+  function ConvertTo-TmCleanWinDir([string]$Raw) {
+    if (-not $Raw -or $Raw.Length -gt 4096) { return '' }
+    $s = $Raw.Replace('/'[0], '\'[0])
+    if ($s.StartsWith('\\?\') -and $s.Length -ge 7 -and $s.Substring(4) -match '^[A-Za-z]:\\') { $s = $s.Substring(4) }
+    if ($s -match '^\\\\|^\\\?\?\\' -or $s -notmatch '^[A-Za-z]:\\') { return '' }
+    $segs = $s.Split('\'[0])
+    $out = [System.Collections.Generic.List[string]]::new()
+    $out.Add($segs[0])
+    for ($i = 1; $i -lt $segs.Length; $i++) {
+      $g = $segs[$i]
+      if (-not $g -or $g -eq '.') { continue }
+      if ($g -eq '..') { if ($out.Count -gt 1) { $out.RemoveAt($out.Count - 1) }; continue }
+      if (Test-TmBadSegmentChars $g) { return '' }
+      $trimmed = $g.TrimEnd('.'[0], ' '[0])
+      if (-not $trimmed) { return '' }
+      $out.Add($trimmed)
+    }
+    $joined = [string]::Join('\', $out)
+    if ($joined.Length -eq 2) { $joined += '\' }
+    if ($joined.Length -gt 4096) { return '' }
+    return $joined
+  }
+  function Read-TmReparseTarget([byte[]]$Buf, [uint32]$BytesRet, [string]$ParentDir) {
+    if (-not $Buf -or $BytesRet -lt 8) { return '' }
+    $tag = [BitConverter]::ToInt32($Buf, 0)
+    if ($tag -eq 0xA000000C) {
+      if ($BytesRet -lt 20) { return '' }
+      $subOff = [int][BitConverter]::ToUInt16($Buf, 8)
+      $subLen = [int][BitConverter]::ToUInt16($Buf, 10)
+      $flags = [BitConverter]::ToUInt32($Buf, 16)
+      if ($subLen -le 0 -or ($subLen % 2) -ne 0 -or (20 + $subOff + $subLen) -gt [int]$BytesRet) { return '' }
+      $sub = [Text.Encoding]::Unicode.GetString($Buf, 20 + $subOff, $subLen)
+      if (($flags -band 1) -ne 0) {
+        if (-not (Test-TmStrictReparseSegments $sub $true)) { return '' }
+        return (ConvertTo-TmCleanWinDir ($ParentDir.TrimEnd('\'[0]) + '\' + $sub))
+      }
+      if ($sub -match '^(\\\?\?\\|\\\\\?\\)[A-Za-z]:(\\|$)') {
+        $sub = $sub.Substring(4)
+        if ($sub.Length -eq 2) { $sub += '\' }
+      }
+      if (-not (Test-TmStrictReparseSegments $sub $false)) { return '' }
+      return (ConvertTo-TmCleanWinDir $sub)
+    }
+    if ($tag -eq 0xA0000003) {
+      if ($BytesRet -lt 16) { return '' }
+      $subOff = [int][BitConverter]::ToUInt16($Buf, 8)
+      $subLen = [int][BitConverter]::ToUInt16($Buf, 10)
+      if ($subLen -le 0 -or ($subLen % 2) -ne 0 -or (16 + $subOff + $subLen) -gt [int]$BytesRet) { return '' }
+      $sub = [Text.Encoding]::Unicode.GetString($Buf, 16 + $subOff, $subLen)
+      if ($sub -match '^(\\\?\?\\|\\\\\?\\)[A-Za-z]:(\\|$)') {
+        $sub = $sub.Substring(4)
+        if ($sub.Length -eq 2) { $sub += '\' }
+      }
+      if (-not (Test-TmStrictReparseSegments $sub $false)) { return '' }
+      return (ConvertTo-TmCleanWinDir $sub)
+    }
+    return ''
+  }
+  function Resolve-TmDriveStep([string]$CurPath) {
+    if (-not $CurPath -or $CurPath -notmatch '^[A-Za-z]:\\') { return @{ Ok = $false; Subst = '' } }
+    $qbuf = [char[]]::new(4096)
+    $ql = [TmKernel32Path]::QueryDosDeviceW($CurPath.Substring(0, 2), $qbuf, [uint32]$qbuf.Length)
+    if ($ql -eq 0 -or $ql -gt [uint32]$qbuf.Length) { return @{ Ok = $false; Subst = '' } }
+    $qs = [string]::new($qbuf, 0, [int]$ql).Split([char]0)[0]
+    if (-not $qs) { return @{ Ok = $false; Subst = '' } }
+    if ($qs.StartsWith('\??\')) {
+      if ($qs -notmatch '^\\\?\?\\[A-Za-z]:(\\|$)') { return @{ Ok = $false; Subst = '' } }
+      $base = $qs.Substring(4)
+      if ($base.Length -eq 2) { $base += '\' }
+      if (-not (Test-TmStrictReparseSegments $base $false)) { return @{ Ok = $false; Subst = '' } }
+      $rest = $CurPath.Substring(3)
+      $comb = $(if ($rest) { $base.TrimEnd('\'[0]) + '\' + $rest } else { $base })
+      $cleanComb = ConvertTo-TmCleanWinDir $comb
+      if (-not $cleanComb) { return @{ Ok = $false; Subst = '' } }
+      return @{ Ok = $true; Subst = $cleanComb }
+    }
+    if ($qs -notmatch '^\\Device\\' -or $qs -match '^\\Device\\(LanmanRedirector|Mup|WebDavRedirector|MRxNfs|RdpDr|P9Rdr)') {
+      return @{ Ok = $false; Subst = '' }
+    }
+    $dt = [TmKernel32Path]::GetDriveTypeW($CurPath.Substring(0, 3))
+    if ($dt -le [uint32]1 -or $dt -eq [uint32]4) {
+      return @{ Ok = $false; Subst = '' }
+    }
+    return @{ Ok = $true; Subst = '' }
+  }
+  function Inspect-TmLocalPath([string]$Target, [bool]$RequireFile = $false, [bool]$DistinguishMissing = $false) {
+    $cur = ConvertTo-TmCleanWinDir $Target
+    if (-not $cur) { return @{ State = 'unsafe'; Path = '' } }
+    $infoBuf = [byte[]]::new(52)
+    $repBuf = [byte[]]::new(16384)
+    for ($hop = 0; $hop -le 40; $hop++) {
+      if (-not $cur -or $cur.Length -gt 4096) { return @{ State = 'unsafe'; Path = '' } }
+      $dStep = Resolve-TmDriveStep $cur
+      if (-not $dStep.Ok) { return @{ State = 'unsafe'; Path = '' } }
+      if ($dStep.Subst) { $cur = $dStep.Subst; continue }
+      $root = $cur.Substring(0, 3)
+      [string[]]$parts = @(if ($cur.Length -gt 3) { $cur.Substring(3).Split('\'[0]) })
+      $relinked = $false
+      $at = $root
+      for ($idx = 0; $idx -le $parts.Length; $idx++) {
+        $isLast = ($idx -eq $parts.Length)
+        $parentAt = $(if ($idx -le 1) { $root } else { $at })
+        $at = $(if ($idx -eq 0) { $root } elseif ($idx -eq 1) { $root + $parts[0] } else { $at + '\' + $parts[$idx - 1] })
+        $h = [TmKernel32Path]::CreateFileW('\\?\' + $at, [uint32]0, [uint32]7, [IntPtr]::Zero, [uint32]3, [uint32]0x02200000, [IntPtr]::Zero)
+        if ($h -eq [IntPtr]::Zero -or $h -eq [IntPtr](-1)) {
+          if ($DistinguishMissing -and $idx -gt 0) {
+            try {
+              $found = [IO.Directory]::GetFileSystemEntries($parentAt, $parts[$idx - 1])
+              if ($found -and $found.Length -gt 0) { return @{ State = 'unsafe'; Path = '' } }
+              return @{ State = 'missing'; Path = '' }
+            } catch {
+              return @{ State = 'unsafe'; Path = '' }
+            }
+          }
+          return @{ State = 'unsafe'; Path = '' }
+        }
+        try {
+          if (-not [TmKernel32Path]::GetFileInformationByHandle($h, $infoBuf)) { return @{ State = 'unsafe'; Path = '' } }
+          $attr = [BitConverter]::ToUInt32($infoBuf, 0)
+          if (($attr -band 0x400) -ne 0) {
+            [uint32]$bytesRet = 0
+            if (-not [TmKernel32Path]::DeviceIoControl($h, [uint32]0x000900A8, [IntPtr]::Zero, [uint32]0, $repBuf, [uint32]$repBuf.Length, [ref]$bytesRet, [IntPtr]::Zero)) {
+              return @{ State = 'unsafe'; Path = '' }
+            }
+            $tag = $(if ($bytesRet -ge 4) { [BitConverter]::ToInt32($repBuf, 0) } else { 0 })
+            $isInPlaceCloudDir = (($attr -band 0x10) -ne 0) -and (($tag -band 0xFFFF0FFF) -eq 0x9000001A)
+            if (-not $isInPlaceCloudDir) {
+              $repTarget = Read-TmReparseTarget $repBuf $bytesRet $parentAt
+              if (-not $repTarget) { return @{ State = 'unsafe'; Path = '' } }
+              if (-not $isLast) {
+                $remList = [System.Collections.Generic.List[string]]::new()
+                for ($r = $idx; $r -lt $parts.Length; $r++) { $remList.Add($parts[$r]) }
+                $cur = ConvertTo-TmCleanWinDir ($repTarget.TrimEnd('\'[0]) + '\' + [string]::Join('\', $remList))
+              } else {
+                $cur = $repTarget
+              }
+              if (-not $cur) { return @{ State = 'unsafe'; Path = '' } }
+              $relinked = $true
+              break
+            }
+          }
+          if (-not $isLast) {
+            if (($attr -band 0x10) -eq 0) { return @{ State = 'unsafe'; Path = '' } }
+          } else {
+            if ($RequireFile) {
+              if (($attr -band 0x10) -ne 0) { return @{ State = 'unsafe'; Path = '' } }
+            } else {
+              if (($attr -band 0x10) -eq 0) { return @{ State = 'unsafe'; Path = '' } }
+            }
+            $sb = [Text.StringBuilder]::new(1024)
+            $len = [TmKernel32Path]::GetFinalPathNameByHandleW($h, $sb, [uint32]$sb.Capacity, [uint32]0)
+            if ($len -ge $sb.Capacity) {
+              $sb = [Text.StringBuilder]::new([int]($len + 4))
+              $len = [TmKernel32Path]::GetFinalPathNameByHandleW($h, $sb, [uint32]$sb.Capacity, [uint32]0)
+            }
+            if ($len -eq 0) { return @{ State = 'unsafe'; Path = '' } }
+            $fp = $sb.ToString()
+            if ($fp -notmatch '^\\\\\?\\[A-Za-z]:\\') { return @{ State = 'unsafe'; Path = '' } }
+            $plain = $fp.Substring(4)
+            $finalDrv = Resolve-TmDriveStep ($(if ($plain.Length -eq 2) { $plain + '\' } else { $plain }))
+            if (-not $finalDrv.Ok -or $finalDrv.Subst) { return @{ State = 'unsafe'; Path = '' } }
+            $finalNorm = $(if ($plain.Length -gt 3) { $plain.TrimEnd('\'[0]) } else { $plain })
+            return @{ State = 'ok'; Path = $finalNorm }
+          }
+        } finally {
+          [void][TmKernel32Path]::CloseHandle($h)
+        }
+      }
+      if (-not $relinked) { return @{ State = 'unsafe'; Path = '' } }
+    }
+    return @{ State = 'unsafe'; Path = '' }
+  }
+  function Get-TmReleaseEntryState([string]$EntryPath, [bool]$ExpectDir) {
+    $cleanEntry = ConvertTo-TmCleanWinDir $EntryPath
+    if (-not $cleanEntry) { return 'unsafe' }
+    $h = [TmKernel32Path]::CreateFileW('\\?\' + $cleanEntry, [uint32]0, [uint32]7, [IntPtr]::Zero, [uint32]3, [uint32]0x02200000, [IntPtr]::Zero)
+    if ($h -eq [IntPtr]::Zero -or $h -eq [IntPtr](-1)) { return 'missing' }
+    try {
+      $ib = [byte[]]::new(52)
+      if (-not [TmKernel32Path]::GetFileInformationByHandle($h, $ib)) { return 'unsafe' }
+      $attr = [BitConverter]::ToUInt32($ib, 0)
+      $isDir = (($attr -band 0x10) -ne 0)
+      if ($ExpectDir -ne $isDir) { return 'unsafe' }
+      if (($attr -band 0x400) -ne 0) {
+        $rb = [byte[]]::new(16384)
+        [uint32]$br = 0
+        if (-not [TmKernel32Path]::DeviceIoControl($h, [uint32]0x000900A8, [IntPtr]::Zero, [uint32]0, $rb, [uint32]$rb.Length, [ref]$br, [IntPtr]::Zero)) { return 'unsafe' }
+        $tag = $(if ($br -ge 4) { [BitConverter]::ToInt32($rb, 0) } else { 0 })
+        # Allow hydrated OneDrive IO_REPARSE_TAG_CLOUD* (0x9000*01A) entries; refuse symlinks, junctions and unhydrated placeholders.
+        if (($tag -band 0xFFFF0FFF) -ne 0x9000001A) { return 'unsafe' }
+        if (-not $isDir -and (($attr -band 0x00401000) -ne 0)) { return 'unsafe' }
+      }
+      return 'ok'
+    } finally {
+      [void][TmKernel32Path]::CloseHandle($h)
+    }
+  }
+  function Resolve-TmFinalLocal([string]$Target, [bool]$RequireFile = $false) {
+    $res = Inspect-TmLocalPath $Target $RequireFile $false
+    if ($res.State -eq 'ok') { return $res.Path }
+    return ''
+  }
+}
 if ($FindNode) {
+  if (-not $tmIsWin) { exit 1 }
   $ErrorActionPreference = 'Stop'
   try {
-    if (-not ('TmKernel32Path' -as [type])) {
-      $asmName = [Reflection.AssemblyName]::new('TmWin32PathAsm')
-      $abMethod = [Reflection.Emit.AssemblyBuilder].GetMethod('DefineDynamicAssembly', [Type[]]@([Reflection.AssemblyName], [Reflection.Emit.AssemblyBuilderAccess]))
-      $ab = $(if ($abMethod) { [Reflection.Emit.AssemblyBuilder]::DefineDynamicAssembly($asmName, [Reflection.Emit.AssemblyBuilderAccess]::Run) } else { [AppDomain]::CurrentDomain.DefineDynamicAssembly($asmName, [Reflection.Emit.AssemblyBuilderAccess]::Run) })
-      $mb = $ab.DefineDynamicModule('TmWin32PathMod')
-      $tb = $mb.DefineType('TmKernel32Path', [Reflection.TypeAttributes]::Public -bor [Reflection.TypeAttributes]::Abstract -bor [Reflection.TypeAttributes]::Sealed)
-      $pFlags = [Reflection.MethodAttributes]::Public -bor [Reflection.MethodAttributes]::Static -bor [Reflection.MethodAttributes]::PinvokeImpl
-      $mOpen = $tb.DefinePInvokeMethod('CreateFileW', 'kernel32.dll', $pFlags, [Reflection.CallingConventions]::Standard, [IntPtr], [Type[]]@([string], [uint32], [uint32], [IntPtr], [uint32], [uint32], [IntPtr]), [Runtime.InteropServices.CallingConvention]::Winapi, [Runtime.InteropServices.CharSet]::Unicode)
-      $mOpen.SetImplementationFlags($mOpen.GetMethodImplementationFlags() -bor [Reflection.MethodImplAttributes]::PreserveSig)
-      $mInfo = $tb.DefinePInvokeMethod('GetFileInformationByHandle', 'kernel32.dll', $pFlags, [Reflection.CallingConventions]::Standard, [bool], [Type[]]@([IntPtr], [byte[]]), [Runtime.InteropServices.CallingConvention]::Winapi, [Runtime.InteropServices.CharSet]::Unicode)
-      $mInfo.SetImplementationFlags($mInfo.GetMethodImplementationFlags() -bor [Reflection.MethodImplAttributes]::PreserveSig)
-      $mIoctl = $tb.DefinePInvokeMethod('DeviceIoControl', 'kernel32.dll', $pFlags, [Reflection.CallingConventions]::Standard, [bool], [Type[]]@([IntPtr], [uint32], [IntPtr], [uint32], [byte[]], [uint32], [uint32].MakeByRefType(), [IntPtr]), [Runtime.InteropServices.CallingConvention]::Winapi, [Runtime.InteropServices.CharSet]::Unicode)
-      $mIoctl.SetImplementationFlags($mIoctl.GetMethodImplementationFlags() -bor [Reflection.MethodImplAttributes]::PreserveSig)
-      $mQdd = $tb.DefinePInvokeMethod('QueryDosDeviceW', 'kernel32.dll', $pFlags, [Reflection.CallingConventions]::Standard, [uint32], [Type[]]@([string], [char[]], [uint32]), [Runtime.InteropServices.CallingConvention]::Winapi, [Runtime.InteropServices.CharSet]::Unicode)
-      $mQdd.SetImplementationFlags($mQdd.GetMethodImplementationFlags() -bor [Reflection.MethodImplAttributes]::PreserveSig)
-      $mGdt = $tb.DefinePInvokeMethod('GetDriveTypeW', 'kernel32.dll', $pFlags, [Reflection.CallingConventions]::Standard, [uint32], [Type[]]@([string]), [Runtime.InteropServices.CallingConvention]::Winapi, [Runtime.InteropServices.CharSet]::Unicode)
-      $mGdt.SetImplementationFlags($mGdt.GetMethodImplementationFlags() -bor [Reflection.MethodImplAttributes]::PreserveSig)
-      $mFinal = $tb.DefinePInvokeMethod('GetFinalPathNameByHandleW', 'kernel32.dll', $pFlags, [Reflection.CallingConventions]::Standard, [uint32], [Type[]]@([IntPtr], [Text.StringBuilder], [uint32], [uint32]), [Runtime.InteropServices.CallingConvention]::Winapi, [Runtime.InteropServices.CharSet]::Unicode)
-      $mFinal.SetImplementationFlags($mFinal.GetMethodImplementationFlags() -bor [Reflection.MethodImplAttributes]::PreserveSig)
-      $mClose = $tb.DefinePInvokeMethod('CloseHandle', 'kernel32.dll', $pFlags, [Reflection.CallingConventions]::Standard, [bool], [Type[]]@([IntPtr]), [Runtime.InteropServices.CallingConvention]::Winapi, [Runtime.InteropServices.CharSet]::Unicode)
-      $mClose.SetImplementationFlags($mClose.GetMethodImplementationFlags() -bor [Reflection.MethodImplAttributes]::PreserveSig)
-      [void]$tb.CreateType()
-    }
-    function Test-TmBadSegmentChars([string]$Seg) {
-      for ($k = 0; $k -lt $Seg.Length; $k++) {
-        $c = [int][char]$Seg[$k]
-        if ($c -lt 32 -or $c -eq 0xFFFD -or $c -eq 34 -or $c -eq 42 -or $c -eq 58 -or $c -eq 60 -or $c -eq 62 -or $c -eq 63 -or $c -eq 124) { return $true }
-      }
-      return $false
-    }
-    function Test-TmStrictReparseSegments([string]$Text, [bool]$AllowRelative) {
-      if (-not $Text -or $Text.Length -gt 4096) { return $false }
-      $s = $Text.Replace('/'[0], '\'[0])
-      $startIdx = 0
-      if ($AllowRelative) {
-        if ($s.StartsWith('\'[0]) -or $s.IndexOf(':'[0]) -ge 0) { return $false }
-      } else {
-        if ($s -notmatch '^[A-Za-z]:\\') { return $false }
-        $startIdx = 1
-      }
-      $segs = $s.Split('\'[0])
-      for ($i = $startIdx; $i -lt $segs.Length; $i++) {
-        $g = $segs[$i]
-        if (-not $g -or $g -eq '.' -or $g -eq '..') { continue }
-        if (Test-TmBadSegmentChars $g) { return $false }
-        $lastCh = $g[$g.Length - 1]
-        if ($lastCh -eq '.'[0] -or $lastCh -eq ' '[0]) { return $false }
-      }
-      return $true
-    }
-    function ConvertTo-TmCleanWinDir([string]$Raw) {
-      if (-not $Raw -or $Raw.Length -gt 4096) { return '' }
-      $s = $Raw.Replace('/'[0], '\'[0])
-      if ($s.StartsWith('\\?\') -and $s.Length -ge 7 -and $s.Substring(4) -match '^[A-Za-z]:\\') { $s = $s.Substring(4) }
-      if ($s -match '^\\\\|^\\\?\?\\' -or $s -notmatch '^[A-Za-z]:\\') { return '' }
-      $segs = $s.Split('\'[0])
-      $out = [System.Collections.Generic.List[string]]::new()
-      $out.Add($segs[0])
-      for ($i = 1; $i -lt $segs.Length; $i++) {
-        $g = $segs[$i]
-        if (-not $g -or $g -eq '.') { continue }
-        if ($g -eq '..') { if ($out.Count -gt 1) { $out.RemoveAt($out.Count - 1) }; continue }
-        if (Test-TmBadSegmentChars $g) { return '' }
-        $trimmed = $g.TrimEnd('.'[0], ' '[0])
-        if (-not $trimmed) { return '' }
-        $out.Add($trimmed)
-      }
-      $joined = [string]::Join('\', $out)
-      if ($joined.Length -eq 2) { $joined += '\' }
-      if ($joined.Length -gt 4096) { return '' }
-      return $joined
-    }
-    function Read-TmReparseTarget([byte[]]$Buf, [uint32]$BytesRet, [string]$ParentDir) {
-      if (-not $Buf -or $BytesRet -lt 8) { return '' }
-      $tag = [BitConverter]::ToInt32($Buf, 0)
-      if ($tag -eq 0xA000000C) {
-        if ($BytesRet -lt 20) { return '' }
-        $subOff = [int][BitConverter]::ToUInt16($Buf, 8)
-        $subLen = [int][BitConverter]::ToUInt16($Buf, 10)
-        $flags = [BitConverter]::ToUInt32($Buf, 16)
-        if ($subLen -le 0 -or ($subLen % 2) -ne 0 -or (20 + $subOff + $subLen) -gt [int]$BytesRet) { return '' }
-        $sub = [Text.Encoding]::Unicode.GetString($Buf, 20 + $subOff, $subLen)
-        if (($flags -band 1) -ne 0) {
-          if (-not (Test-TmStrictReparseSegments $sub $true)) { return '' }
-          return (ConvertTo-TmCleanWinDir ($ParentDir.TrimEnd('\'[0]) + '\' + $sub))
-        }
-        if ($sub -match '^(\\\?\?\\|\\\\\?\\)[A-Za-z]:(\\|$)') {
-          $sub = $sub.Substring(4)
-          if ($sub.Length -eq 2) { $sub += '\' }
-        }
-        if (-not (Test-TmStrictReparseSegments $sub $false)) { return '' }
-        return (ConvertTo-TmCleanWinDir $sub)
-      }
-      if ($tag -eq 0xA0000003) {
-        if ($BytesRet -lt 16) { return '' }
-        $subOff = [int][BitConverter]::ToUInt16($Buf, 8)
-        $subLen = [int][BitConverter]::ToUInt16($Buf, 10)
-        if ($subLen -le 0 -or ($subLen % 2) -ne 0 -or (16 + $subOff + $subLen) -gt [int]$BytesRet) { return '' }
-        $sub = [Text.Encoding]::Unicode.GetString($Buf, 16 + $subOff, $subLen)
-        if ($sub -match '^(\\\?\?\\|\\\\\?\\)[A-Za-z]:(\\|$)') {
-          $sub = $sub.Substring(4)
-          if ($sub.Length -eq 2) { $sub += '\' }
-        }
-        if (-not (Test-TmStrictReparseSegments $sub $false)) { return '' }
-        return (ConvertTo-TmCleanWinDir $sub)
-      }
-      return ''
-    }
-    function Resolve-TmDriveStep([string]$CurPath) {
-      if (-not $CurPath -or $CurPath -notmatch '^[A-Za-z]:\\') { return @{ Ok = $false; Subst = '' } }
-      $qbuf = [char[]]::new(4096)
-      $ql = [TmKernel32Path]::QueryDosDeviceW($CurPath.Substring(0, 2), $qbuf, [uint32]$qbuf.Length)
-      if ($ql -eq 0 -or $ql -gt [uint32]$qbuf.Length) { return @{ Ok = $false; Subst = '' } }
-      $qs = [string]::new($qbuf, 0, [int]$ql).Split([char]0)[0]
-      if (-not $qs) { return @{ Ok = $false; Subst = '' } }
-      if ($qs.StartsWith('\??\')) {
-        if ($qs -notmatch '^\\\?\?\\[A-Za-z]:(\\|$)') { return @{ Ok = $false; Subst = '' } }
-        $base = $qs.Substring(4)
-        if ($base.Length -eq 2) { $base += '\' }
-        if (-not (Test-TmStrictReparseSegments $base $false)) { return @{ Ok = $false; Subst = '' } }
-        $rest = $CurPath.Substring(3)
-        $comb = $(if ($rest) { $base.TrimEnd('\'[0]) + '\' + $rest } else { $base })
-        $cleanComb = ConvertTo-TmCleanWinDir $comb
-        if (-not $cleanComb) { return @{ Ok = $false; Subst = '' } }
-        return @{ Ok = $true; Subst = $cleanComb }
-      }
-      if ($qs -notmatch '^\\Device\\' -or $qs -match '^\\Device\\(LanmanRedirector|Mup|WebDavRedirector|MRxNfs|RdpDr|P9Rdr)') {
-        return @{ Ok = $false; Subst = '' }
-      }
-      $dt = [TmKernel32Path]::GetDriveTypeW($CurPath.Substring(0, 3))
-      if ($dt -le [uint32]1 -or $dt -eq [uint32]4) {
-        return @{ Ok = $false; Subst = '' }
-      }
-      return @{ Ok = $true; Subst = '' }
-    }
-    function Resolve-TmFinalLocal([string]$Target, [bool]$RequireFile = $false) {
-      $cur = ConvertTo-TmCleanWinDir $Target
-      if (-not $cur) { return '' }
-      $infoBuf = [byte[]]::new(52)
-      $repBuf = [byte[]]::new(16384)
-      for ($hop = 0; $hop -le 40; $hop++) {
-        if (-not $cur -or $cur.Length -gt 4096) { return '' }
-        $dStep = Resolve-TmDriveStep $cur
-        if (-not $dStep.Ok) { return '' }
-        if ($dStep.Subst) { $cur = $dStep.Subst; continue }
-        $root = $cur.Substring(0, 3)
-        [string[]]$parts = @(if ($cur.Length -gt 3) { $cur.Substring(3).Split('\'[0]) })
-        $relinked = $false
-        $at = $root
-        for ($idx = 0; $idx -le $parts.Length; $idx++) {
-          $isLast = ($idx -eq $parts.Length)
-          $parentAt = $(if ($idx -le 1) { $root } else { $at })
-          $at = $(if ($idx -eq 0) { $root } elseif ($idx -eq 1) { $root + $parts[0] } else { $at + '\' + $parts[$idx - 1] })
-          $h = [TmKernel32Path]::CreateFileW('\\?\' + $at, [uint32]0, [uint32]7, [IntPtr]::Zero, [uint32]3, [uint32]0x02200000, [IntPtr]::Zero)
-          if ($h -eq [IntPtr]::Zero -or $h -eq [IntPtr](-1)) { return '' }
-          try {
-            if (-not [TmKernel32Path]::GetFileInformationByHandle($h, $infoBuf)) { return '' }
-            $attr = [BitConverter]::ToUInt32($infoBuf, 0)
-            if (($attr -band 0x400) -ne 0) {
-              [uint32]$bytesRet = 0
-              if (-not [TmKernel32Path]::DeviceIoControl($h, [uint32]0x000900A8, [IntPtr]::Zero, [uint32]0, $repBuf, [uint32]$repBuf.Length, [ref]$bytesRet, [IntPtr]::Zero)) {
-                return ''
-              }
-              $tag = $(if ($bytesRet -ge 4) { [BitConverter]::ToInt32($repBuf, 0) } else { 0 })
-              $isInPlaceCloudDir = (($attr -band 0x10) -ne 0) -and (($tag -band 0xFFFF0FFF) -eq 0x9000001A)
-              if (-not $isInPlaceCloudDir) {
-                $repTarget = Read-TmReparseTarget $repBuf $bytesRet $parentAt
-                if (-not $repTarget) { return '' }
-                if (-not $isLast) {
-                  $remList = [System.Collections.Generic.List[string]]::new()
-                  for ($r = $idx; $r -lt $parts.Length; $r++) { $remList.Add($parts[$r]) }
-                  $cur = ConvertTo-TmCleanWinDir ($repTarget.TrimEnd('\'[0]) + '\' + [string]::Join('\', $remList))
-                } else {
-                  $cur = $repTarget
-                }
-                if (-not $cur) { return '' }
-                $relinked = $true
-                break
-              }
-            }
-            if (-not $isLast) {
-              if (($attr -band 0x10) -eq 0) { return '' }
-            } else {
-              if ($RequireFile) {
-                if (($attr -band 0x10) -ne 0) { return '' }
-              } else {
-                if (($attr -band 0x10) -eq 0) { return '' }
-              }
-              $sb = [Text.StringBuilder]::new(1024)
-              $len = [TmKernel32Path]::GetFinalPathNameByHandleW($h, $sb, [uint32]$sb.Capacity, [uint32]0)
-              if ($len -ge $sb.Capacity) {
-                $sb = [Text.StringBuilder]::new([int]($len + 4))
-                $len = [TmKernel32Path]::GetFinalPathNameByHandleW($h, $sb, [uint32]$sb.Capacity, [uint32]0)
-              }
-              if ($len -eq 0) { return '' }
-              $fp = $sb.ToString()
-              if ($fp -notmatch '^\\\\\?\\[A-Za-z]:\\') { return '' }
-              $plain = $fp.Substring(4)
-              $finalDrv = Resolve-TmDriveStep ($(if ($plain.Length -eq 2) { $plain + '\' } else { $plain }))
-              if (-not $finalDrv.Ok -or $finalDrv.Subst) { return '' }
-              return $(if ($plain.Length -gt 3) { $plain.TrimEnd('\'[0]) } else { $plain })
-            }
-          } finally {
-            [void][TmKernel32Path]::CloseHandle($h)
-          }
-        }
-        if (-not $relinked) { return '' }
-      }
-      return ''
-    }
     $hereClean = ConvertTo-TmCleanWinDir ([IO.Path]::GetDirectoryName($MyInvocation.MyCommand.Path))
     $hereFinal = $(if ($hereClean) { Resolve-TmFinalLocal $hereClean $false } else { '' })
     if (-not $hereClean -or -not $hereFinal) { exit 1 }
+    if ((Get-TmReleaseEntryState ($hereFinal.TrimEnd('\'[0]) + '\install.ps1') $false) -ne 'ok') { exit 1 }
+    $tmCmdState = Get-TmReleaseEntryState ($hereFinal.TrimEnd('\'[0]) + '\trailmark.cmd') $false
+    if ($tmCmdState -eq 'unsafe') { exit 1 }
+    if ($tmCmdState -eq 'ok') {
+      $tmToolsDir = $hereFinal.TrimEnd('\'[0]) + '\tools'
+      $tmCliFile = $tmToolsDir + '\trailmark-cli.js'
+      if ((Get-TmReleaseEntryState $tmToolsDir $true) -ne 'ok' -or (Get-TmReleaseEntryState $tmCliFile $false) -ne 'ok') {
+        [Console]::Out.WriteLine('TM_REL_MISSING:1')
+        exit 1
+      }
+    }
     $cwdClean = ConvertTo-TmCleanWinDir ([Environment]::CurrentDirectory)
     $cwdFinal = $(if ($cwdClean) { Resolve-TmFinalLocal $cwdClean $false } else { '' })
     if (-not $cwdClean -or -not $cwdFinal) { exit 1 }
@@ -353,6 +406,10 @@ if ($FindNode) {
   exit 1
 }
 if ($Doctor) { $Check = [switch]$true }
+if ($Uninstall -and ($Check -or $Preflight)) {
+  Write-Host '  FAIL  -Uninstall cannot be combined with -Check, -Doctor or -Preflight.' -ForegroundColor Red
+  exit 2
+}
 # Windows PowerShell 5.1 started from PowerShell 7 inherits its PSModulePath,
 # finds PowerShell 7's copies of its own modules first, and then fails to load
 # Get-Acl, ConvertFrom-Json and the like. PowerShell 7's entries are dropped.
@@ -368,45 +425,109 @@ if ($PSVersionTable.PSVersion.Major -lt 6 -and $env:PSModulePath) {
 }
 
 # Programs are run by name (node, claude, codex, agy, git), and the claude and
-# codex .cmd shims start node by name: PATH keeps only absolute folders for
-# this run, so "." or a relative entry can't find one in the current folder.
+# codex .cmd shims start node by name: PATH keeps only absolute local folders for
+# this run, so "." or a relative entry can't find one in the current folder and a
+# UNC folder or link to a network share is skipped before Resolve-TmCommand or a child touches it.
+$ErrorActionPreference = 'Continue'
 $tmPathKeep = [System.Collections.Generic.List[string]]::new()
 $tmPathDropped = ''
+$tmBadPathChars = [IO.Path]::GetInvalidPathChars()
 foreach ($p in ([string]$env:PATH).Split([IO.Path]::PathSeparator)) {
-  $t = $p.Trim().Trim('"')
+  $t = $p.Trim()
+  if ($t.StartsWith('"'[0]) -and $t.EndsWith('"'[0]) -and $t.Length -ge 2) { $t = $t.Substring(1, $t.Length - 2).Trim() }
   if ($t -eq '') { continue }
+  if ($t.Contains('"'[0]) -or $t.IndexOfAny($tmBadPathChars) -ge 0) { continue }
   # Drive-relative forms (C:, C:x) and a rooted path without a drive (\x) count as relative.
   if (-not [IO.Path]::IsPathRooted($t) -or $t -match '^[A-Za-z]:([^\\/]|$)' -or ($t -match '^[\\/][^\\/]' -and [IO.Path]::DirectorySeparatorChar -eq '\')) { if (-not $tmPathDropped) { $tmPathDropped = $t }; continue }
-  $tmPathKeep.Add($p)
+  if ($tmIsWin) {
+    $tmCleanDir = ConvertTo-TmCleanWinDir $t
+    if (-not $tmCleanDir) { continue }
+    $tmFinalDir = Resolve-TmFinalLocal $tmCleanDir $false
+    if (-not $tmFinalDir) { continue }
+    $tmPathKeep.Add($tmFinalDir)
+  } else {
+    $tmPathKeep.Add($p)
+  }
 }
 $env:PATH = $tmPathKeep -join [IO.Path]::PathSeparator
 
 # cmd.exe, which runs the claude and codex .cmd shims, would otherwise look
 # for node.exe in the current folder (a repo) before PATH. For this run only.
 $env:NoDefaultCurrentDirectoryInExePath = '1'
-
-$ErrorActionPreference = 'Continue'
 # UTF-8 both ways with node and claude, so paths outside ASCII survive.
 $OutputEncoding = New-Object System.Text.UTF8Encoding $false
 try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch { }
-$here   = (Resolve-Path -LiteralPath (Split-Path -Parent $MyInvocation.MyCommand.Path)).ProviderPath.TrimEnd('\')
-if ($here -match '^[A-Za-z]:$') { $here += '\' }
+$tmRawHere = [IO.Path]::GetDirectoryName($MyInvocation.MyCommand.Path)
+if ($tmIsWin) {
+  $here = Resolve-TmFinalLocal $tmRawHere $false
+  if (-not $here) { Write-Host '  FAIL  this release folder path could not be verified as local.' -ForegroundColor Red; exit 1 }
+} else {
+  $here = (Resolve-Path -LiteralPath $tmRawHere).ProviderPath.TrimEnd('\')
+  if ($here -match '^[A-Za-z]:$') { $here += '\' }
+}
 $mkt    = 'trailmark-claude'
 $plugin = 'trailmark'
 # The marketplace name up to 0.6.3: trailmark@trailmark is moved to the new id.
 $oldMkt = 'trailmark'
 $agyPlugin = 'trailmark-antigravity'
 
+$tmPathext = [System.Collections.Generic.List[string]]::new()
+foreach ($pe in (([string]$(if ($env:PATHEXT) { $env:PATHEXT } else { '.COM;.EXE;.BAT;.CMD' })) -split ';')) {
+  $peTrim = $pe.Trim()
+  if ($peTrim -match '^\.[A-Za-z0-9]+$' -and -not $tmPathext.Contains($peTrim.ToUpperInvariant())) {
+    $tmPathext.Add($peTrim.ToUpperInvariant())
+  }
+}
+if ($tmPathext.Count -eq 0) { foreach ($pe in @('.COM', '.EXE', '.BAT', '.CMD')) { $tmPathext.Add($pe) } }
+if ($tmIsWin) { $env:PATHEXT = ($tmPathext -join ';') }
+$tmSearchExts = [System.Collections.Generic.List[string]]::new()
+foreach ($pe in $tmPathext) { $tmSearchExts.Add($pe) }
+if (-not $tmSearchExts.Contains('.PS1')) { $tmSearchExts.Add('.PS1') }
+
+function Resolve-TmCommand([string]$Name) {
+  if (-not $Name) { return '' }
+  if (-not $tmIsWin) {
+    $cmdInfo = Get-Command $Name -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    return $(if ($cmdInfo) { [string]$cmdInfo.Source } else { '' })
+  }
+  foreach ($dir in $tmPathKeep) {
+    foreach ($ext in $tmSearchExts) {
+      $cand = [IO.Path]::Combine($dir, ($Name + $ext))
+      $insp = Inspect-TmLocalPath $cand $true $true
+      if ($insp.State -eq 'unsafe') { return '' }
+      if ($insp.State -eq 'ok') {
+        # PowerShell resolves .ps1 scripts on PATH ahead of later PATH folders even
+        # when .PS1 is omitted from PATHEXT; node must never resolve to a .ps1 shim.
+        if ($ext -eq '.PS1' -and $Name -ieq 'node') { return '' }
+        return $insp.Path
+      }
+    }
+  }
+  return ''
+}
+
 function Step([string]$t) { Write-Host ''; Write-Host "=== $t" }
 function Ok([string]$t) { Write-Host ('  ok    ' + $t) }
 function Warn([string]$t) { Write-Host ('  WARN  ' + $t) -ForegroundColor Yellow }
 function Fail([string]$t) { Write-Host ('  FAIL  ' + $t) -ForegroundColor Red; exit 1 }
-function Have([string]$n) { return [bool](Get-Command $n -ErrorAction SilentlyContinue) }
-# Runs a native command and returns its output as one string; $LASTEXITCODE is kept.
-function Run([string]$Exe, [string[]]$A) { $o = & $Exe @A 2>&1 | ForEach-Object { [string]$_ }; return ($o -join "`n") }
+function Have([string]$n) { return [bool](Resolve-TmCommand $n) }
+# Runs a verified local command and returns its output as one string; $LASTEXITCODE is kept.
+function Run([string]$Exe, [string[]]$A) {
+  $runExe = $(if ($tmIsWin -and -not [IO.Path]::IsPathRooted($Exe)) { Resolve-TmCommand $Exe } else { $Exe })
+  if (-not $runExe) { $global:LASTEXITCODE = 1; return '' }
+  $global:LASTEXITCODE = 0
+  $o = & $runExe @A 2>&1 | ForEach-Object { [string]$_ }
+  return ($o -join "`n")
+}
 # Standard output only, for output that is parsed: a notice the command
 # prints on stderr (an update is available, say) must not end up in the JSON.
-function RunOut([string]$Exe, [string[]]$A) { $o = & $Exe @A 2>$null | ForEach-Object { [string]$_ }; return ($o -join "`n") }
+function RunOut([string]$Exe, [string[]]$A) {
+  $runExe = $(if ($tmIsWin -and -not [IO.Path]::IsPathRooted($Exe)) { Resolve-TmCommand $Exe } else { $Exe })
+  if (-not $runExe) { $global:LASTEXITCODE = 1; return '' }
+  $global:LASTEXITCODE = 0
+  $o = & $runExe @A 2>$null | ForEach-Object { [string]$_ }
+  return ($o -join "`n")
+}
 # The checks that parse JSON run tools\install-check.js, never JavaScript on
 # the command line: Windows PowerShell 5.1 drops the quotes inside a native
 # argument, which made such code fail silently. Returns the printed value, or
@@ -415,9 +536,12 @@ $checkJs = Join-Path $here 'tools\install-check.js'
 function NodeCheck([string]$What, [string]$In, [string]$Arg = '') {
   # Without node the call below fails and leaves an older exit code in
   # $LASTEXITCODE, so a missing node is a failure of its own.
-  if (-not (Have 'node')) { return $null }
+  $nodeExe = $(if ($tmIsWin) { Resolve-TmCommand 'node' } else { 'node' })
+  if (-not $nodeExe -or (-not $tmIsWin -and -not (Have 'node'))) { return $null }
+  if ($tmIsWin -and $nodeExe.StartsWith($here.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) { return $null }
   $a = @($checkJs, $What); if ($Arg) { $a += $Arg }
-  $o = $In | & node @a 2>$null
+  $global:LASTEXITCODE = 0
+  $o = $In | & $nodeExe @a 2>$null
   if ($LASTEXITCODE -ne 0) { return $null }
   return ([string]($o -join "`n")).Trim()
 }
@@ -427,13 +551,17 @@ $pfDefault = $false
 if ($Preflight -and -not ($Claude -or $Codex -or $Antigravity)) { $Claude = [switch]$true; $pfDefault = $true }
 # No tool named: each one whose command is on PATH. For -Uninstall, Codex
 # also counts when its config.toml is there (the ChatGPT app without the CLI).
-$codexHome = $(if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $env:USERPROFILE '.codex' })
-$codexCfgPath = Join-Path $codexHome 'config.toml'
+$tmRawCodexEnv = ([string]$env:CODEX_HOME).Trim()
+$tmRawUserEnv = ([string]$env:USERPROFILE).Trim()
+$codexHomeUnset = (-not $tmRawCodexEnv -and -not $tmRawUserEnv)
+$codexHome = $(if ($tmRawCodexEnv) { $tmRawCodexEnv } elseif ($tmRawUserEnv) { $tmRawUserEnv.TrimEnd('\'[0], '/'[0]) + '\.codex' } else { '' })
+$codexCfgPath = $(if ($codexHome) { $codexHome.TrimEnd('\'[0], '/'[0]) + '\config.toml' } else { '' })
+$codexCfgCheck = $(if ($codexHomeUnset) { @{ State = 'missing'; Path = '' } } elseif ($tmIsWin) { Inspect-TmLocalPath $codexCfgPath $true $true } elseif ([IO.File]::Exists($codexCfgPath)) { @{ State = 'ok'; Path = $codexCfgPath } } else { @{ State = 'missing'; Path = '' } })
 $picked = 'named'
 if (-not ($Claude -or $Codex -or $Antigravity)) {
   $picked = 'found'
   if (Have 'claude') { $Claude = [switch]$true }
-  if ((Have 'codex') -or ($Uninstall -and [IO.File]::Exists($codexCfgPath))) { $Codex = [switch]$true }
+  if ((Have 'codex') -or ($Uninstall -and $codexCfgCheck.State -ne 'missing')) { $Codex = [switch]$true }
   if (Have 'agy') { $Antigravity = [switch]$true }
   if (-not ($Claude -or $Codex -or $Antigravity)) { Fail 'none of claude (Claude Code), codex (Codex) or agy (Antigravity) is on PATH. Install one, open a new terminal and run this again, or name the tool: -Claude, -Codex or -Antigravity.' }
 }
@@ -469,10 +597,16 @@ if ($Uninstall) {
     # A config.toml that is there but can't be read keeps it too.
     $codexCfg = ''
     $cfgUnread = $false
-    if ([IO.File]::Exists($codexCfgPath)) {
-      try { $codexCfg = [IO.File]::ReadAllText($codexCfgPath) } catch { $cfgUnread = $true }
+    if ($codexCfgCheck.State -eq 'ok') {
+      try { $codexCfg = [IO.File]::ReadAllText($codexCfgCheck.Path) } catch { $cfgUnread = $true }
     }
-    if ($cfgUnread) {
+    if ($codexHomeUnset) {
+      Warn 'USERPROFILE and CODEX_HOME are both unset, so config.toml could not be checked and the trailmark-codex marketplace was kept.'
+      $rc = 2
+    } elseif ($codexCfgCheck.State -eq 'unsafe') {
+      Warn "$codexCfgPath could not be verified as a local plain file, so the trailmark-codex marketplace was kept: if trailmark-codex is installed, the ChatGPT app shows it only through that marketplace."
+      $rc = 2
+    } elseif ($cfgUnread) {
       Warn "$codexCfgPath can't be read, so the trailmark-codex marketplace was kept: if trailmark-codex is installed, the ChatGPT app shows it only through that marketplace."
       $rc = 2
     } elseif ($codexCfg -match '(?m)^\s*\[\s*plugins\s*\.\s*"trailmark-codex@') {
@@ -488,7 +622,10 @@ if ($Uninstall) {
     }
   }
   if ($Antigravity) {
+    $uninstNode = $(if ($tmIsWin) { Resolve-TmCommand 'node' } else { $(if (Have 'node') { 'node' } else { '' }) })
     if (-not (Have 'agy')) { Warn 'agy is not on PATH, so the Antigravity plugin was left as it is.'; $rc = 2 }
+    elseif (-not $uninstNode) { Warn 'node is not on PATH, so the Antigravity plugin was left as it is.'; $rc = 2 }
+    elseif ($tmIsWin -and $uninstNode.StartsWith($here.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) { Warn 'the node on PATH is inside this folder, so the Antigravity plugin was left as it is.'; $rc = 2 }
     else {
       $al = RunOut 'agy' @('plugin', 'list', '--json')
       $aw = $(if ($LASTEXITCODE -eq 0) { NodeCheck 'agy-installed' $al } else { $null })
@@ -511,7 +648,8 @@ if ($Uninstall) {
 if ($pfDefault) { Step "Check the tools (for $names; the -Preflight default)" }
 else { Step "Check the tools (for $names; tools $picked)" }
 if (-not (Have 'node')) { Fail 'node is not on PATH. Install the Node.js LTS (24.22.1 or later), open a new terminal and run this again.' }
-$nodePath = (Get-Command node).Source
+$nodePath = Resolve-TmCommand 'node'
+if ($nodePath.StartsWith($here.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) { Fail 'the node on PATH is inside this folder. Use the installed Node.' }
 $nodeVer = (Run 'node' @('-p', 'process.version')).Trim()
 if (-not (Test-Path -LiteralPath $checkJs -PathType Leaf)) { Fail 'tools\install-check.js is missing; run install.ps1 from the release folder.' }
 $advice = NodeCheck 'node-advice' ''
@@ -519,7 +657,6 @@ if ($null -eq $advice) { Fail 'node could not run tools\install-check.js.' }
 if ($advice) {
   if ($AllowOldNode) { Warn ($advice + ' (continuing: -AllowOldNode)') } else { Fail ($advice + ' Or run again with -AllowOldNode.') }
 } else { Ok ('node ' + $nodeVer + ' (' + $nodePath + ')') }
-if ($nodePath.StartsWith($here + '\', [StringComparison]::OrdinalIgnoreCase)) { Fail 'the node on PATH is inside this folder. Use the installed Node.' }
 if (Have 'git') { Ok (Run 'git' @('--version')) } else { Warn 'git is not on PATH. trailmark works, but logs no commits and shows no branch until it is.' }
 if ($Claude) {
   if (-not (Have 'claude')) { Fail 'claude is not on PATH. Install Claude Code first, or leave out -Claude.' }
@@ -536,7 +673,7 @@ if ($Codex) {
 }
 if ($Antigravity) {
   if (-not (Have 'agy')) { Fail 'agy is not on PATH. Install Antigravity and its agy command first, or leave out -Antigravity.' }
-  Ok ('agy (' + (Get-Command agy).Source + ')')
+  Ok ('agy (' + (Resolve-TmCommand 'agy') + ')')
 }
 if ($tmPathDropped) { Warn ('PATH holds a relative entry ("' + $tmPathDropped + '"), which is looked up from the current folder. This run left it out; remove it from PATH, since every hook starts node by name.') }
 
@@ -650,7 +787,8 @@ if ($Claude) {
   if ($LASTEXITCODE -ne 0) { Fail 'claude plugin marketplace list --json failed, so other marketplaces could not be checked.' }
   $where = NodeCheck 'marketplace' $mlist
   if ($null -eq $where) { Fail 'could not read the output of claude plugin marketplace list --json.' }
-  $hereReal = [string](& node $checkJs real $here)
+  $global:LASTEXITCODE = 0
+  $hereReal = [string]$(if ($tmIsWin) { & $nodePath $checkJs real $here } else { & node $checkJs real $here })
   if ($where -and -not ($where.TrimEnd('\') -ieq $here) -and -not ($where.TrimEnd('\') -ieq $hereReal.TrimEnd('\'))) {
     if ($Repoint) { Warn ('the ' + $mkt + ' marketplace pointed at ' + $where + '; it will point here (-Repoint).') }
     else { Fail ('a marketplace named ' + $mkt + ' already points at ' + $where + '. Run again with -Repoint to point it here, or install from that folder.') }
@@ -736,9 +874,13 @@ if ($Claude) {
     if ($LASTEXITCODE -ne 0) { Fail ("claude plugin marketplace remove $oldMkt failed: $o." + $again) }
     Ok "removed the marketplace $oldMkt"
   }
-  & claude plugin marketplace add $here
+  $claudeExe = $(if ($tmIsWin) { Resolve-TmCommand 'claude' } else { 'claude' })
+  if (-not $claudeExe) { Fail ('claude is not on PATH.' + $again) }
+  $global:LASTEXITCODE = 0
+  & $claudeExe plugin marketplace add $here
   if ($LASTEXITCODE -ne 0) { Fail ('claude plugin marketplace add failed.' + $again) }
-  & claude plugin install "$plugin@$mkt"
+  $global:LASTEXITCODE = 0
+  & $claudeExe plugin install "$plugin@$mkt"
   if ($LASTEXITCODE -ne 0) { Fail ('claude plugin install failed.' + $again) }
   if ($old) {
     if ($oldState -eq 'off') {
@@ -747,7 +889,8 @@ if ($Claude) {
       else { Warn "$plugin@$oldMkt was turned off, and turning $plugin@$mkt off failed. To turn it off: claude plugin disable $plugin@$mkt --scope user" }
     }
     if ($oldPath) {
-      $cl = & node $checkJs clear-cache $oldPath 2>&1 | ForEach-Object { [string]$_ }
+      $global:LASTEXITCODE = 0
+      $cl = $(if ($tmIsWin) { & $nodePath $checkJs clear-cache $oldPath 2>&1 } else { & node $checkJs clear-cache $oldPath 2>&1 }) | ForEach-Object { [string]$_ }
       $clCode = $LASTEXITCODE
       foreach ($l in @($cl)) { if ($l) { Write-Host ('  ' + $l) } }
       if ($clCode -ne 0) { Warn 'an old copy was kept in the plugin cache (above), so Trailmark reports another copy until it is gone. Remove that folder by hand.' }
@@ -759,7 +902,8 @@ $codexAdded = $false
 if ($Codex) {
   Step 'Codex'
   if (Have 'codex') {
-    & codex plugin marketplace add $here
+    $codexExe = $(if ($tmIsWin) { Resolve-TmCommand 'codex' } else { 'codex' })
+    if (-not $codexExe) { $global:LASTEXITCODE = 1 } else { $global:LASTEXITCODE = 0; & $codexExe plugin marketplace add $here }
     if ($LASTEXITCODE -ne 0) { Warn 'codex plugin marketplace add failed.' } else { $codexAdded = $true }
     Write-Host '  Next, in the ChatGPT desktop app: restart it, open Plugins, choose the'
     Write-Host '  trailmark-codex marketplace, install trailmark-codex, then review and trust'
@@ -769,7 +913,8 @@ if ($Codex) {
 
 if ($Antigravity) {
   Step 'Install for Antigravity'
-  & agy plugin install (Join-Path $here "plugins\$agyPlugin")
+  $agyExe = $(if ($tmIsWin) { Resolve-TmCommand 'agy' } else { 'agy' })
+  if (-not $agyExe) { $global:LASTEXITCODE = 1 } else { $global:LASTEXITCODE = 0; & $agyExe plugin install (Join-Path $here "plugins\$agyPlugin") }
   if ($LASTEXITCODE -ne 0) {
     # Name only what worked: a Claude Code failure stops before this, a
     # Codex one only warns.
@@ -783,9 +928,18 @@ if ($Antigravity) {
 if ($Watchdog) {
   Step 'trailmark-watchdog'
   $wi = Join-Path $here 'tools\windows\install-trailmark-watchdog.ps1'
-  $ps51 = Join-Path $env:windir 'System32\WindowsPowerShell\v1.0\powershell.exe'
-  & $ps51 -NoProfile -ExecutionPolicy Bypass -File $wi -Root $here
-  if ($LASTEXITCODE -ne 0) { $watchdogFailed = $true; Warn ('trailmark-watchdog was not installed (exit ' + $LASTEXITCODE + '); its messages are above. Trailmark itself is installed.') }
+  $tmWatchdogCwd = $(if ($tmIsWin) { Resolve-TmFinalLocal ([Environment]::CurrentDirectory) $false } else { '' })
+  $tmRawWindir = ([string]$env:windir).Trim().Trim('"'[0]).TrimEnd('\'[0], '/'[0])
+  $tmRawPs51 = $(if ($tmRawWindir) { $tmRawWindir + '\System32\WindowsPowerShell\v1.0\powershell.exe' } else { '' })
+  $ps51 = $(if ($tmRawPs51 -and $tmIsWin) { Resolve-TmFinalLocal $tmRawPs51 $true } elseif ($tmRawPs51) { $tmRawPs51 } else { '' })
+  $tmBadPs51 = (-not $ps51) -or ($tmIsWin -and -not $tmWatchdogCwd) -or ($ps51 -ieq $here) -or $ps51.StartsWith($here.TrimEnd('\'[0]) + '\', [StringComparison]::OrdinalIgnoreCase) -or ($tmWatchdogCwd -and (($ps51 -ieq $tmWatchdogCwd) -or $ps51.StartsWith($tmWatchdogCwd.TrimEnd('\'[0]) + '\', [StringComparison]::OrdinalIgnoreCase)))
+  if ($tmBadPs51) {
+    $watchdogFailed = $true
+    Warn 'WindowsPowerShell under windir could not be verified as local; trailmark-watchdog was not installed. Trailmark itself is installed.'
+  } else {
+    & $ps51 -NoProfile -ExecutionPolicy Bypass -File $wi -Root $here
+    if ($LASTEXITCODE -ne 0) { $watchdogFailed = $true; Warn ('trailmark-watchdog was not installed (exit ' + $LASTEXITCODE + '); its messages are above. Trailmark itself is installed.') }
+  }
 }
 
 Step 'Done'

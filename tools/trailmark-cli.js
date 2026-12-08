@@ -45,9 +45,118 @@ const path = require('path');
 const tty = require('tty');
 const { spawnSync } = require('child_process');
 
+// Matches \\server, //server, mixed /\server or \/server, \\?\UNC\server and \??\...
+function isNetworkPath(p) {
+  const s = String(p || '');
+  if (/^[\\/]\?\?[\\/]/.test(s)) return true;
+  if (/^[\\/]{2}\?[\\/]UNC[\\/]/i.test(s)) return true;
+  if (/^[\\/]{2}\?[\\/][A-Za-z]:[\\/]/.test(s)) return false;
+  return /^[\\/]{2}/.test(s);
+}
+
+function hasWinDotEndSegment(p) {
+  const s = String(p || '');
+  return /[. ](?:[\\/]|$)/.test(s) && s.split(/[\\/]+/).some((x) => x !== '.' && x !== '..' && /[. ]$/.test(x));
+}
+
+function walkLocalPathNoFollow(targetPath, platform = process.platform) {
+  const rawStr = String(targetPath || '');
+  if (!rawStr || rawStr.length > 32767 || /[\0\uFFFD]/.test(rawStr) || isNetworkPath(rawStr)) return '';
+  const isWin = platform === 'win32';
+  const P = isWin ? path.win32 : path.posix;
+  if (isWin && hasWinDotEndSegment(rawStr)) return '';
+  let cur;
+  if (isWin) {
+    cur = P.resolve(rawStr);
+  } else if (rawStr.startsWith('/')) {
+    cur = rawStr;
+  } else {
+    let baseCwd = '';
+    try { baseCwd = process.cwd(); } catch { return ''; }
+    if (!baseCwd || !baseCwd.startsWith('/') || isNetworkPath(baseCwd) || /[\0\uFFFD]/.test(baseCwd)) return '';
+    cur = /\/$/.test(baseCwd) ? baseCwd + rawStr : `${baseCwd}/${rawStr}`;
+  }
+  if (isNetworkPath(cur)) return '';
+  for (let hop = 0; hop <= 40; hop++) {
+    if (!cur || cur.length > 32767 || isNetworkPath(cur)) return '';
+    if (isWin && hasWinDotEndSegment(cur)) return '';
+    const root = P.parse(cur).root;
+    if (!root) return '';
+    const parts = cur.slice(root.length).split(isWin ? /[\\/]+/ : /\/+/).filter((x) => x && x !== '.');
+    let at = root;
+    let relinked = false;
+    for (let i = 0; i < parts.length; i++) {
+      if (parts[i] === '..') { at = P.dirname(at); continue; }
+      const next = P.join(at, parts[i]);
+      let st;
+      try {
+        st = fs.lstatSync(next);
+      } catch (e) {
+        const code = e && e.code;
+        if (code === 'ENOENT' || code === 'ENOTDIR') {
+          if (parts.slice(i + 1).includes('..')) return '';
+          if (platform === process.platform) {
+            try {
+              const realAt = fs.realpathSync.native(at);
+              if (!realAt || isNetworkPath(realAt)) return '';
+            } catch {
+              // Unmounted drive letter in synthetic unit tests throws ENOENT on at; keep if localPath accepted rawStr.
+            }
+          }
+          return P.resolve(at, ...parts.slice(i));
+        }
+        return '';
+      }
+      if (st.isSymbolicLink()) {
+        if (hop >= 40) return '';
+        let t;
+        try { t = fs.readlinkSync(next); } catch { return ''; }
+        if (!t || /[\0\uFFFD]/.test(t) || isNetworkPath(t)) return '';
+        if (isWin) {
+          let normT = t;
+          if (/^(?:\\\?\?\\|\\\\\?\\)[A-Za-z]:(?:[\\/]|$)/.test(normT)) {
+            normT = normT.slice(4);
+            if (normT.length === 2) normT += '\\';
+          }
+          const cleanT = normT.replace(/"/g, '').trim();
+          if (/^[A-Za-z]:(?![\\/])/.test(cleanT) || /^[\\/](?![\\/])/.test(cleanT) || hasWinDotEndSegment(cleanT) || isNetworkPath(cleanT)) {
+            return '';
+          }
+          t = normT;
+        }
+        const rest = parts.slice(i + 1).join(P.sep);
+        if (isWin) {
+          cur = P.isAbsolute(t) ? P.resolve(t) : P.resolve(at, t);
+          if (rest) cur = P.resolve(cur, rest);
+        } else {
+          cur = t.startsWith('/') ? t : (/\/$/.test(at) ? at + t : `${at}/${t}`);
+          if (rest) cur = /\/$/.test(cur) ? cur + rest : `${cur}/${rest}`;
+        }
+        if (isNetworkPath(cur)) return '';
+        relinked = true;
+        break;
+      }
+      at = next;
+    }
+    if (!relinked) return at;
+  }
+  return '';
+}
+
 const RAW_HERE = path.resolve(__dirname, '..');
 let HERE = RAW_HERE;
-try { HERE = fs.realpathSync.native(RAW_HERE); } catch { HERE = RAW_HERE; }
+let HERE_LOCAL_OK = false;
+if (walkLocalPathNoFollow(RAW_HERE)) {
+  try {
+    const rp = fs.realpathSync.native(RAW_HERE);
+    if (!isNetworkPath(rp)) {
+      HERE = rp;
+      HERE_LOCAL_OK = true;
+    }
+  } catch {
+    HERE = RAW_HERE;
+  }
+}
 
 const CC_LAUNCHER = path.join(HERE, 'plugins', 'trailmark', 'scripts', 'trailmark.js');
 const HEALTH_PATH = path.join(HERE, 'plugins', 'trailmark', 'scripts', 'lib', 'health.js');
@@ -104,15 +213,6 @@ const DOCTOR_FORWARD_FLAGS = new Map([
   ['--repoint', '-Repoint'],
 ]);
 
-// Matches \\server, //server, mixed /\server or \/server, \\?\UNC\server and \??\...
-function isNetworkPath(p) {
-  const s = String(p || '');
-  if (/^[\\/]\?\?[\\/]/.test(s)) return true;
-  if (/^[\\/]{2}\?[\\/]UNC[\\/]/i.test(s)) return true;
-  if (/^[\\/]{2}\?[\\/][A-Za-z]:[\\/]/.test(s)) return false;
-  return /^[\\/]{2}/.test(s);
-}
-
 // Strips Windows per-segment trailing dots and spaces (RS-D-findgitdot), and
 // marks segments that collapse to empty (e.g. "..." or " ") as invalid.
 function cleanWinPathSegments(raw) {
@@ -155,11 +255,7 @@ function normVariants(dir, platform = process.platform) {
   const out = [normDir(dir, platform)];
   if (platform === process.platform && !isNetworkPath(dir)) {
     try {
-      let okLocal = true;
-      if (fs.existsSync(GITBIN_PATH)) {
-        okLocal = Boolean(require(GITBIN_PATH).localPath(String(dir)));
-      }
-      if (okLocal) {
+      if (isLocalPathSafe(String(dir), platform)) {
         const rp = fs.realpathSync.native(String(dir));
         if (!isNetworkPath(rp)) {
           const nr = normDir(rp, platform);
@@ -201,8 +297,8 @@ function sanitizePathEntries(rawPath, { platform = process.platform, releaseRoot
   const keep = [];
   const dropped = [];
   for (const part of parts) {
-    let t = part.trim();
-    if (t.startsWith('"') && t.endsWith('"') && t.length >= 2) {
+    let t = platform === 'win32' ? part.trim() : part;
+    if (platform === 'win32' && t.startsWith('"') && t.endsWith('"') && t.length >= 2) {
       t = t.slice(1, -1).trim();
     }
     if (!t) {
@@ -249,11 +345,15 @@ function sanitizePathEntries(rawPath, { platform = process.platform, releaseRoot
 
 function isLocalPathSafe(filePath, platform = process.platform) {
   if (!filePath || isNetworkPath(filePath)) return false;
-  if (platform === process.platform && fs.existsSync(GITBIN_PATH)) {
-    try {
-      if (!require(GITBIN_PATH).localPath(filePath)) return false;
-    } catch {
-      return false;
+  if (platform === process.platform) {
+    if (!walkLocalPathNoFollow(filePath, platform)) return false;
+    if (HERE_LOCAL_OK) {
+      try {
+        const st = fs.lstatSync(GITBIN_PATH);
+        if (!st.isSymbolicLink() && st.isFile() && !require(GITBIN_PATH).localPath(filePath)) return false;
+      } catch {
+        return false;
+      }
     }
   }
   return true;
@@ -271,7 +371,7 @@ function isExecutableFile(filePath, platform = process.platform) {
   }
 }
 
-function verifyResolvedExe(candidate, { platform = process.platform, releaseRoot = HERE, cwd = process.cwd() } = {}) {
+function verifyResolvedExe(candidate, { platform = process.platform, releaseRoot = HERE, cwd = process.cwd(), extraCwd = '' } = {}) {
   if (!isExecutableFile(candidate, platform)) return '';
   const P = platform === 'win32' ? path.win32 : path.posix;
   let resolved = candidate;
@@ -289,30 +389,33 @@ function verifyResolvedExe(candidate, { platform = process.platform, releaseRoot
   if (cwd && (sameDir(cwd, P.dirname(resolved), platform) || sameDir(cwd, resolved, platform))) {
     return '';
   }
+  if (extraCwd && (sameDir(extraCwd, P.dirname(resolved), platform) || sameDir(extraCwd, resolved, platform))) {
+    return '';
+  }
   return resolved;
 }
 
 // Resolves a binary name (or candidate names) to a verified absolute local path
 // across sanitized PATH entries only, never looking in cwd or the release folder
 // and refusing symlinks/junctions to network shares, cwd or the release folder.
-function resolveExe(candidates, { entries, platform = process.platform, releaseRoot = HERE, cwd = process.cwd() } = {}) {
+function resolveExe(candidates, { entries, platform = process.platform, releaseRoot = HERE, cwd = process.cwd(), extraCwd = '' } = {}) {
   const names = Array.isArray(candidates) ? candidates : [candidates];
   const P = platform === 'win32' ? path.win32 : path.posix;
   const dirs = Array.isArray(entries) ? entries : sanitizePathEntries(process.env.PATH, { platform, releaseRoot, cwd }).entries;
   for (const dir of dirs) {
     if (!dir || isNetworkPath(dir)) continue;
-    if ((releaseRoot && insideOrSame(releaseRoot, dir, platform)) || (cwd && sameDir(cwd, dir, platform))) continue;
+    if ((releaseRoot && insideOrSame(releaseRoot, dir, platform)) || (cwd && sameDir(cwd, dir, platform)) || (extraCwd && sameDir(extraCwd, dir, platform))) continue;
     for (const name of names) {
       const full = P.join(dir, name);
-      const ok = verifyResolvedExe(full, { platform, releaseRoot, cwd });
+      const ok = verifyResolvedExe(full, { platform, releaseRoot, cwd, extraCwd });
       if (ok) return ok;
     }
   }
   return '';
 }
 
-function resolveWindowsPowerShell({ entries, platform = process.platform, env = process.env, releaseRoot = HERE, cwd = process.cwd() } = {}) {
-  const pwsh = resolveExe(['pwsh.exe'], { entries, platform, releaseRoot, cwd });
+function resolveWindowsPowerShell({ entries, platform = process.platform, env = process.env, releaseRoot = HERE, cwd = process.cwd(), extraCwd = '' } = {}) {
+  const pwsh = resolveExe(['pwsh.exe'], { entries, platform, releaseRoot, cwd, extraCwd });
   if (pwsh) return { exe: pwsh, kind: 'pwsh' };
   const sysRoot = String(getEnvValue(env, 'SystemRoot', 'win32') || getEnvValue(env, 'windir', 'win32') || '').trim();
   if (
@@ -320,32 +423,33 @@ function resolveWindowsPowerShell({ entries, platform = process.platform, env = 
     !isNetworkPath(sysRoot) &&
     /^[A-Za-z]:[\\/]/.test(sysRoot) &&
     !(releaseRoot && insideOrSame(releaseRoot, sysRoot, platform)) &&
-    !(cwd && insideOrSame(cwd, sysRoot, platform))
+    !(cwd && insideOrSame(cwd, sysRoot, platform)) &&
+    !(extraCwd && insideOrSame(extraCwd, sysRoot, platform))
   ) {
     const ps51 = path.win32.join(sysRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-    const verified = verifyResolvedExe(ps51, { platform, releaseRoot, cwd });
+    const verified = verifyResolvedExe(ps51, { platform, releaseRoot, cwd, extraCwd });
     if (verified) return { exe: verified, kind: 'powershell51' };
   }
-  const fallback = resolveExe(['powershell.exe'], { entries, platform, releaseRoot, cwd });
+  const fallback = resolveExe(['powershell.exe'], { entries, platform, releaseRoot, cwd, extraCwd });
   if (fallback) return { exe: fallback, kind: 'powershell51' };
   return { exe: '', kind: '' };
 }
 
-function resolvePosixBash({ entries, platform = process.platform, releaseRoot = HERE, cwd = process.cwd() } = {}) {
-  const found = resolveExe(['bash'], { entries, platform, releaseRoot, cwd });
+function resolvePosixBash({ entries, platform = process.platform, releaseRoot = HERE, cwd = process.cwd(), extraCwd = '' } = {}) {
+  const found = resolveExe(['bash'], { entries, platform, releaseRoot, cwd, extraCwd });
   if (found) return found;
   for (const std of ['/usr/bin/bash', '/bin/bash']) {
-    const verified = verifyResolvedExe(std, { platform, releaseRoot, cwd });
+    const verified = verifyResolvedExe(std, { platform, releaseRoot, cwd, extraCwd });
     if (verified) return verified;
   }
   return '';
 }
 
-function resolveHostClis({ entries, platform = process.platform, releaseRoot = HERE, cwd = process.cwd() } = {}) {
+function resolveHostClis({ entries, platform = process.platform, releaseRoot = HERE, cwd = process.cwd(), extraCwd = '' } = {}) {
   const out = Object.create(null);
   for (const tool of ['claude', 'codex', 'agy']) {
     const names = platform === 'win32' ? [`${tool}.exe`, `${tool}.cmd`] : [tool];
-    const p = resolveExe(names, { entries, platform, releaseRoot, cwd });
+    const p = resolveExe(names, { entries, platform, releaseRoot, cwd, extraCwd });
     if (p) out[tool] = p;
   }
   return out;
@@ -548,6 +652,9 @@ function parseInstallArgs(args, platform = process.platform) {
     }
     return { error: `trailmark install: unknown option: ${sanitizeTextOneLine(a, 120)} (see trailmark install --help)`, code: 2 };
   }
+  if (seen.has('--uninstall') && (seen.has('--check') || seen.has('--preflight'))) {
+    return { error: 'trailmark install: --uninstall cannot be combined with --check or --preflight.', code: 2 };
+  }
   return { help: false, posixArgs, winArgs };
 }
 
@@ -733,18 +840,41 @@ function readLineBounded(fd = 0, maxBytes = 1024) {
 }
 
 function verifyReleaseFolder() {
+  if (!HERE_LOCAL_OK || isNetworkPath(HERE)) {
+    process.stderr.write('trailmark: release folder path could not be verified as local.\n');
+    return false;
+  }
   for (const reqFile of [CC_LAUNCHER, HEALTH_PATH, GITBIN_PATH, STORE_PATH, path.join(HERE, 'install.sh'), path.join(HERE, 'install.ps1'), path.join(HERE, 'tools', 'install-check.js')]) {
-    if (!fs.existsSync(reqFile)) {
+    let st = null;
+    if (walkLocalPathNoFollow(reqFile)) {
+      try { st = fs.lstatSync(reqFile); } catch { st = null; }
+    }
+    if (!st || st.isSymbolicLink() || !st.isFile()) {
       process.stderr.write(`trailmark: release file missing (${sanitizeTextOneLine(reqFile, 240)}). Run trailmark from an intact release folder.\n`);
       return false;
     }
   }
-  if (insideOrSame(HERE, path.dirname(process.execPath), process.platform)) {
+  if (!walkLocalPathNoFollow(process.execPath)) {
+    process.stderr.write('trailmark: Node executable path could not be verified as local.\n');
+    return false;
+  }
+  let realExec = '';
+  try { realExec = fs.realpathSync.native(process.execPath); } catch { realExec = ''; }
+  if (!realExec || isNetworkPath(realExec)) {
+    process.stderr.write('trailmark: Node executable path could not be verified as local.\n');
+    return false;
+  }
+  const cwd = process.cwd();
+  if (!isLocalPathSafe(cwd)) {
+    process.stderr.write('trailmark: current working folder could not be verified as local.\n');
+    return false;
+  }
+  if (insideOrSame(HERE, path.dirname(process.execPath), process.platform) || insideOrSame(HERE, path.dirname(realExec), process.platform)) {
     process.stderr.write('trailmark: the Node binary running trailmark is inside this release folder. Use the installed Node.\n');
     return false;
   }
   const { nodeInside } = require(HEALTH_PATH);
-  const insideMsg = nodeInside(process.execPath, [process.cwd()]);
+  const insideMsg = nodeInside(process.execPath, [cwd]) || (realExec !== process.execPath ? nodeInside(realExec, [cwd]) : null);
   if (insideMsg) {
     process.stderr.write(`trailmark: ${insideMsg}\n`);
     return false;
@@ -757,13 +887,16 @@ function resolveTargetRepo(repoOpt, cmdName, stderr = process.stderr) {
     stderr.write(`trailmark ${cmdName}: network repository paths are refused.\n`);
     return '';
   }
+  if (repoOpt !== null && repoOpt !== undefined && !isLocalPathSafe(repoOpt)) {
+    stderr.write(`trailmark ${cmdName}: repository path could not be verified as local.\n`);
+    return '';
+  }
   const raw = repoOpt === null || repoOpt === undefined ? process.cwd() : path.resolve(process.cwd(), repoOpt);
   if (isNetworkPath(raw)) {
     stderr.write(`trailmark ${cmdName}: network repository paths are refused.\n`);
     return '';
   }
-  const { localPath } = require(GITBIN_PATH);
-  if (!localPath(raw)) {
+  if (!isLocalPathSafe(raw)) {
     stderr.write(`trailmark ${cmdName}: repository path could not be verified as local.\n`);
     return '';
   }
@@ -776,8 +909,19 @@ function resolveTargetRepo(repoOpt, cmdName, stderr = process.stderr) {
     stderr.write(`trailmark ${cmdName}: not a folder: ${sanitizeTextOneLine(raw, 300)}\n`);
     return '';
   }
+  if (!walkLocalPathNoFollow(process.execPath)) {
+    stderr.write(`trailmark ${cmdName}: Node executable path could not be verified as local.\n`);
+    return '';
+  }
+  let realExecRepo = '';
+  try { realExecRepo = fs.realpathSync.native(process.execPath); } catch { realExecRepo = ''; }
+  if (!realExecRepo || isNetworkPath(realExecRepo)) {
+    stderr.write(`trailmark ${cmdName}: Node executable path could not be verified as local.\n`);
+    return '';
+  }
   const { nodeInside } = require(HEALTH_PATH);
-  const insideRepo = nodeInside(process.execPath, [raw]);
+  const insideRepo = nodeInside(process.execPath, [raw])
+    || (realExecRepo !== process.execPath ? nodeInside(realExecRepo, [raw]) : null);
   if (insideRepo) {
     stderr.write(`trailmark ${cmdName}: ${insideRepo}\n`);
     return '';
@@ -796,9 +940,9 @@ function resolveTargetRepo(repoOpt, cmdName, stderr = process.stderr) {
   return rp;
 }
 
-function spawnInstaller(winArgs, posixArgs, { pathInfo, stdio = 'inherit' }) {
+function spawnInstaller(winArgs, posixArgs, { pathInfo, stdio = 'inherit', extraCwd = '' }) {
   if (process.platform === 'win32') {
-    const ps = resolveWindowsPowerShell({ entries: pathInfo.entries, platform: 'win32', env: process.env, releaseRoot: HERE, cwd: process.cwd() });
+    const ps = resolveWindowsPowerShell({ entries: pathInfo.entries, platform: 'win32', env: process.env, releaseRoot: HERE, cwd: process.cwd(), extraCwd });
     if (!ps.exe) {
       const msg = 'trailmark: neither pwsh.exe nor Windows PowerShell was found on absolute PATH folders.\n';
       if (stdio === 'inherit') process.stderr.write(msg);
@@ -811,7 +955,7 @@ function spawnInstaller(winArgs, posixArgs, { pathInfo, stdio = 'inherit' }) {
     const r = runChild(ps.exe, psArgs, { cwd: HERE, env, stdio });
     return { code: exitCodeOf(r), stdout: r.stdout || '', stderr: r.stderr || '' };
   }
-  const bashExe = resolvePosixBash({ entries: pathInfo.entries, platform: process.platform, releaseRoot: HERE, cwd: process.cwd() });
+  const bashExe = resolvePosixBash({ entries: pathInfo.entries, platform: process.platform, releaseRoot: HERE, cwd: process.cwd(), extraCwd });
   if (!bashExe) {
     const msg = 'trailmark: bash was not found on absolute PATH folders.\n';
     if (stdio === 'inherit') process.stderr.write(msg);
@@ -923,7 +1067,7 @@ function runDoctor(parsed, pathInfo, io = {}) {
 
   const repoPathInfo = sanitizePathEntries(pathInfo.pathValue, { platform: process.platform, releaseRoot: HERE, cwd: targetRepo });
   const childEnv = buildChildEnv(process.env, { pathValue: repoPathInfo.pathValue });
-  const inst = spawnInstaller(parsed.winCheckArgs, parsed.posixCheckArgs, { pathInfo: repoPathInfo, stdio: 'pipe' });
+  const inst = spawnInstaller(parsed.winCheckArgs, parsed.posixCheckArgs, { pathInfo: repoPathInfo, stdio: 'pipe', extraCwd: targetRepo });
   const sbRun = runChild(process.execPath, [CC_LAUNCHER, '--sandbox-check'], { cwd: targetRepo, env: childEnv, stdio: 'pipe' });
   const sbCode = exitCodeOf(sbRun);
   const sbOut = String(sbRun.stdout || '') + String(sbRun.stderr || '');
@@ -942,7 +1086,7 @@ function runDoctor(parsed, pathInfo, io = {}) {
   if (parsed.json) {
     let dirParsed = null;
     try { dirParsed = sanitizeJsonValue(JSON.parse(String(dirRun.stdout || '').trim())); } catch { dirParsed = null; }
-    const hostClis = resolveHostClis({ entries: repoPathInfo.entries, platform: process.platform, releaseRoot: HERE, cwd: targetRepo });
+    const hostClis = resolveHostClis({ entries: repoPathInfo.entries, platform: process.platform, releaseRoot: HERE, cwd: process.cwd(), extraCwd: targetRepo });
     const report = {
       ok: allOk,
       node: { version: process.version, execPath: sanitizeTextOneLine(process.execPath, 500) },
@@ -1014,6 +1158,7 @@ module.exports = {
   INSTALL_WIN_FLAGS,
   DOCTOR_FORWARD_FLAGS,
   isNetworkPath,
+  walkLocalPathNoFollow,
   cleanWinPathSegments,
   sameDir,
   insideOrSame,

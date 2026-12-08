@@ -54,7 +54,7 @@ Version 0.6.3, for Claude Code, Codex and Antigravity (trailmark-watchdog 1.7.0)
 | Claude Code | 2.1.304 or later (the oldest tested) | The hooks use the `args` and `if` options, which 2.1.42 ignores. Versions between the two are untested. The installer warns on an older one. The installers need the `claude` command only when they install for Claude Code (section 3) |
 | git | Any current release | Optional. Without it nothing breaks, but no commits are logged and the handoff's `Updated:` line has no branch or HEAD |
 | Windows | Windows 10 or 11. PowerShell 7 (`pwsh`) for the commands this manual gives | PowerShell 7 isn't part of Windows: `winget install --id Microsoft.PowerShell --source winget` installs it next to Windows PowerShell 5.1, which stays. Every `pwsh` command in this manual needs it. `install.cmd`, `trailmark.cmd` and the other `.cmd` files need nothing extra, since they start the built-in Windows PowerShell 5.1 (`trailmark.cmd` uses `pwsh` for `install` and `doctor` when it is on PATH, and falls back to 5.1). trailmark-watchdog is the exception: it needs 5.1, which its scheduled scans run under, so its commands in section 10 use `powershell.exe` and need no PowerShell 7 |
-| macOS, Linux | bash | The plugin's tests run in CI on Linux, macOS and Windows. `install.sh` (and `trailmark install` or `trailmark doctor`, which run it) needs `bash`; `./trailmark` itself uses `/bin/sh`. The installer is tested on Linux |
+| macOS, Linux | bash | The plugin's tests run in CI on Linux, macOS and Windows. `trailmark install` and `trailmark doctor` start `install.sh` with `bash`; `./trailmark` and `./install.sh` themselves run under `/bin/sh`. The installer is tested on Linux |
 | Codex copy | The ChatGPT desktop app with Codex mode, and the Codex CLI for the marketplace command (the installer warns and leaves that step out without it) | Tested with the desktop app on Windows. macOS and Linux are untested there, though CI runs the copy's own tests on all three |
 | Antigravity copy | Antigravity IDE or the Antigravity CLI (`agy`) | The installer needs `agy` when it installs for Antigravity, and runs `agy plugin install` (section 17) |
 
@@ -91,7 +91,7 @@ The installer downloads nothing and changes no file in the release folder. It st
 
 It works through these steps in order:
 
-1. It leaves PATH entries that aren't absolute folders (`.`, an empty entry, a relative or drive-relative folder) out of its own run, and says so. Then it checks Node against the security floors and looks for git and for the command of each tool it installs for (`claude`, `codex`, `agy`).
+1. It leaves PATH entries that aren't absolute local folders (`.`, an empty entry, a relative or drive-relative folder, a network path or a folder linked to one; `install.sh` also leaves the working folder out, and on Windows `install.ps1` keeps existing verified-local folders only) out of its own run (`install.sh` also refuses a slashless `$0` such as `bash install.sh` without `./`, and stops if no absolute local PATH folder remains), and warns when it drops relative entries (or empty, `//` network and network-linked entries in `install.sh`). Then it checks Node against the security floors and looks for git and for the command of each tool it installs for (`claude`, `codex`, `agy`).
 2. It refuses a release folder that someone else could change, and a release that holds links. The exact rules are under "Folder permissions" below.
 3. On Windows, it checks `NoDefaultCurrentDirectoryInExePath` (section 9).
 4. It runs the sandbox check of each copy it installs.
@@ -122,7 +122,7 @@ Exit codes:
 |---|---|
 | 0 | Done |
 | 1 | Stopped at a failed check. The FAIL line says why |
-| 2 | `trailmark` or `install.sh` was given an option or command it doesn't know (including `--watchdog` or `--set-no-cwd-lookup` on macOS and Linux, or `--repo` given without a path or more than once). From `--uninstall` / `-Uninstall`, a step failed for a reason other than already being gone, `claude` or `agy` (not `codex`) wasn't on PATH for a tool it uninstalls for, or trailmark-codex is still installed in the ChatGPT app (its marketplace is kept until you uninstall it there), or Codex's `config.toml` can't be read or found (`install.sh` with `HOME` and `CODEX_HOME` both unset) |
+| 2 | `trailmark` or `install.sh` was given an option or command it doesn't know (including `--watchdog` or `--set-no-cwd-lookup` on macOS and Linux, or `--repo` given without a path or more than once), or `--uninstall` / `-Uninstall` was combined with `--check` / `-Check`, `--doctor` / `-Doctor` or `--preflight` / `-Preflight` (in `trailmark install`, `install.sh` or `install.ps1`). From `--uninstall` / `-Uninstall`, a step failed for a reason other than already being gone, `claude`, `agy` or (for Antigravity uninstall) a local `node` outside the release folder (not `codex`) wasn't on PATH for a tool it uninstalls for, or trailmark-codex is still installed in the ChatGPT app (its marketplace is kept until you uninstall it there), or Codex's `config.toml` can't be read, verified as a local plain file or found (`HOME` and `CODEX_HOME` unset on macOS and Linux; `USERPROFILE` and `CODEX_HOME` unset on Windows) |
 | 3 | From `install.ps1`: Trailmark was installed but trailmark-watchdog wasn't. The watchdog installer's output says why |
 
 #### Folder permissions

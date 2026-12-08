@@ -14668,15 +14668,19 @@ test('cli: parseCliArgs enforces fixed allowlists, refuses Windows-only install 
     assert.deepStrictEqual(r1.winArgs, [expectedPs]);
     assert.deepStrictEqual(r2.winArgs, [expectedPs]);
   }
+  const nonUninstallCommon = commonKeys.filter((k) => k !== '--uninstall');
   for (const plat of ['linux', 'darwin']) {
     for (const wk of winKeys) {
       const r = CLI.parseCliArgs(['install', wk], plat);
       assert.strictEqual(r.code, 2, `${plat} ${wk}`);
       assert.match(r.error, /supported only on Windows/);
     }
-    const okPosix = CLI.parseCliArgs(['install', ...commonKeys], plat);
+    const okPosix = CLI.parseCliArgs(['install', ...nonUninstallCommon], plat);
     assert.strictEqual(okPosix.cmd, 'install');
-    assert.deepStrictEqual(okPosix.posixArgs, commonKeys);
+    assert.deepStrictEqual(okPosix.posixArgs, nonUninstallCommon);
+    const okUninst = CLI.parseCliArgs(['install', '--claude', '--uninstall'], plat);
+    assert.strictEqual(okUninst.cmd, 'install');
+    assert.deepStrictEqual(okUninst.posixArgs, ['--claude', '--uninstall']);
   }
 
   // Init & doctor option validation, including duplicate and empty --repo.
@@ -14701,7 +14705,7 @@ test('cli: parseCliArgs enforces fixed allowlists, refuses Windows-only install 
   }
 
   // Long argument list (len = 15): invalid item at every index 0..14 must be caught.
-  const baseLong = Array.from({ length: 14 }, (_, i) => commonKeys[i % commonKeys.length]);
+  const baseLong = Array.from({ length: 14 }, (_, i) => nonUninstallCommon[i % nonUninstallCommon.length]);
   assert.strictEqual(baseLong.length, 14);
   for (let pos = 0; pos <= baseLong.length; pos++) {
     const list15 = [...baseLong.slice(0, pos), '--not-a-flag', ...baseLong.slice(pos)];
@@ -15466,7 +15470,23 @@ test('cli: trailmark.cmd quoted bare-name PATH launch never runs working-folder 
   }
 });
 
-test('cli: POSIX ./trailmark refuses slashless $0 under sh without guessing from PATH (P0-3)', { skip: WIN && 'POSIX sh wrapper only' }, () => {
+function runPosixBashProbeP03(args, opts = {}) {
+  return spawnSync('bash', args, { encoding: 'utf8', timeout: 60000, windowsHide: true, ...opts });
+}
+
+function toBashPathP03(p) {
+  if (!WIN) return p;
+  const r = runPosixBashProbeP03(['-c', 'if command -v cygpath >/dev/null 2>&1; then cygpath -u "$1"; else printf "%s" "$1"; fi', 'sh', p]);
+  if (r.status === 0 && r.stdout.trim()) return r.stdout.trim();
+  return p.replace(/\\/g, '/');
+}
+
+test('cli: POSIX ./trailmark refuses slashless $0 under sh without guessing from PATH (P0-3)', (t) => {
+  const probe = runPosixBashProbeP03(['-c', WIN ? 'command -v sh >/dev/null 2>&1 && command -v cygpath >/dev/null 2>&1' : 'command -v sh >/dev/null 2>&1']);
+  if (probe.error || probe.status !== 0) {
+    assert.notStrictEqual(process.env.GITHUB_ACTIONS, 'true', 'bash/sh must be available on CI');
+    return t.skip('POSIX sh is needed');
+  }
   const base = realTemp('jbmem-clish0-');
   const relA = path.join(base, 'rel-a');
   const relB = path.join(base, 'rel-b');
@@ -15482,30 +15502,30 @@ test('cli: POSIX ./trailmark refuses slashless $0 under sh without guessing from
   fs.writeFileSync(path.join(relA, 'tools', 'trailmark-cli.js'), "console.log('WRONG_REL_A_FROM_PATH');\n");
   fs.copyFileSync(CLI_JS_P03, path.join(relB, 'tools', 'trailmark-cli.js'));
 
-  const nodeDir = path.dirname(process.execPath);
-  const envWithRelA = cleanP03Env({ PATH: `${relA}:${nodeDir}:/usr/bin:/bin` });
-  const rBareSh = spawnSync('/bin/sh', ['trailmark', '--help'], {
+  const pRelA = toBashPathP03(relA);
+  const pRelB = toBashPathP03(relB);
+  const pNodeDir = toBashPathP03(path.dirname(process.execPath));
+  const pathWithRelA = `${pRelA}:${pNodeDir}:/usr/bin:/bin`;
+  const rBareSh = runPosixBashProbeP03(['-c', 'PATH="$1" exec sh trailmark --help', 'sh', pathWithRelA], {
     cwd: relB,
-    env: envWithRelA,
-    encoding: 'utf8',
+    env: cleanP03Env(),
   });
   assert.strictEqual(rBareSh.status, 1, rBareSh.stdout + rBareSh.stderr);
   assert.match(rBareSh.stderr, /invoke \.\/trailmark/);
   assert.doesNotMatch(rBareSh.stdout + rBareSh.stderr, /WRONG_REL_A_FROM_PATH/);
 
-  const rDotSlashSh = spawnSync('/bin/sh', ['./trailmark', '--help'], {
+  const rDotSlashSh = runPosixBashProbeP03(['-c', 'PATH="$1" exec sh ./trailmark --help', 'sh', pathWithRelA], {
     cwd: relB,
-    env: envWithRelA,
-    encoding: 'utf8',
+    env: cleanP03Env(),
   });
   assert.strictEqual(rDotSlashSh.status, 0, rDotSlashSh.stdout + rDotSlashSh.stderr);
   assert.match(rDotSlashSh.stdout, /^Usage: trailmark <command> \[options\]/m);
   assert.doesNotMatch(rDotSlashSh.stdout + rDotSlashSh.stderr, /WRONG_REL_A_FROM_PATH/);
 
-  const rViaPath = spawnSync('trailmark', ['--help'], {
+  const pathWithRelB = `${pRelB}:${pNodeDir}:/usr/bin:/bin`;
+  const rViaPath = runPosixBashProbeP03(['-c', 'PATH="$1" exec trailmark --help', 'sh', pathWithRelB], {
     cwd: workDir,
-    env: cleanP03Env({ PATH: `${relB}:${nodeDir}:/usr/bin:/bin` }),
-    encoding: 'utf8',
+    env: cleanP03Env(),
   });
   assert.strictEqual(rViaPath.status, 0, rViaPath.stdout + rViaPath.stderr);
   assert.match(rViaPath.stdout, /^Usage: trailmark <command> \[options\]/m);
@@ -15885,6 +15905,9 @@ test('cli: install.ps1 -FindNode walks reparse points with FILE_FLAG_OPEN_REPARS
   } catch (e) {
     if (!e || (e.code !== 'EPERM' && e.code !== 'EACCES')) throw e;
   }
+  if (process.env.GITHUB_ACTIONS === 'true') {
+    assert.strictEqual(madeRealUncSym, true, 'expected real symlink creation privilege on GitHub Actions Windows runner');
+  }
   if (madeRealUncSym) {
     const rRealUnc = spawnSync(ps51, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', installPs1, '-FindNode'], {
       cwd: workCwd,
@@ -16029,5 +16052,836 @@ test('cli: piped trailmark doctor --json drains multi-megabyte diagnostic output
     assert.strictEqual(rEpipe.status, 0, rEpipe.stderr || '');
     assert.strictEqual(rEpipe.stderr || '', '');
     assert.strictEqual(rEpipe.stdout, idx === 1 ? 'SAW_CHUNK' : '');
+  }
+});
+
+test('cli: install.sh refuses slashless $0, empty or // network PATH entries, --check --uninstall, and network CODEX_HOME without touching shares (P0-3)', (t) => {
+  const probe = runPosixBashProbeP03(['-c', WIN ? 'command -v sh >/dev/null 2>&1 && command -v cygpath >/dev/null 2>&1' : 'command -v sh >/dev/null 2>&1']);
+  if (probe.error || probe.status !== 0) {
+    assert.notStrictEqual(process.env.GITHUB_ACTIONS, 'true', 'bash must be available on CI');
+    return t.skip('bash is needed');
+  }
+  const base = realTemp('jbmem-instsh0-');
+  const relDir = path.join(base, 'rel');
+  const evilCwd = path.join(base, 'evil-cwd');
+  const stubBin = path.join(base, 'stub-bin');
+  fs.mkdirSync(relDir, { recursive: true });
+  fs.mkdirSync(evilCwd, { recursive: true });
+  fs.mkdirSync(stubBin, { recursive: true });
+  const instShSrc = path.join(REPO_TOP_P03, 'install.sh');
+  const relInstSh = path.join(relDir, 'install.sh');
+  fs.mkdirSync(path.join(relDir, 'tools'), { recursive: true });
+  fs.copyFileSync(instShSrc, relInstSh);
+  fs.copyFileSync(path.join(REPO_TOP_P03, 'tools', 'install-check.js'), path.join(relDir, 'tools', 'install-check.js'));
+  fs.chmodSync(relInstSh, 0o755);
+
+  // Plant decoys in evilCwd (`install.sh`, `bash`, `awk`, `node`, `codex`).
+  fs.writeFileSync(path.join(evilCwd, 'install.sh'), '#!/bin/sh\n# DECOY_CWD_INSTALL_HELP\necho DECOY_CWD_INSTALL_RAN\nexit 91\n', { mode: 0o755 });
+  for (const tool of ['bash', 'awk', 'node', 'codex']) {
+    fs.writeFileSync(path.join(evilCwd, tool), `#!/bin/sh\necho DECOY_CWD_${tool.toUpperCase()}_RAN\nexit 92\n`, { mode: 0o755 });
+  }
+  const codexMarker = path.join(base, 'codex-remove-ran.txt');
+  fs.writeFileSync(
+    path.join(stubBin, 'codex'),
+    `#!/bin/sh\necho "$@" > "${toBashPathP03(codexMarker)}"\necho "removed"\nexit 0\n`,
+    { mode: 0o755 }
+  );
+
+  const pRelInstSh = toBashPathP03(relInstSh);
+  const pStubBin = toBashPathP03(stubBin);
+
+  // 1. Slashless $0 (`bash install.sh --help` without `./`) refuses with exit 1 instead of setting SELF_DIR=., while direct `./install.sh --help` (`#!/bin/sh`) succeeds even with `.:rel` first on PATH.
+  const rBashBare = runPosixBashProbeP03(
+    ['-c', 'PATH="/usr/bin:/bin" exec bash install.sh --help'],
+    { cwd: relDir, env: cleanP03Env() }
+  );
+  assert.strictEqual(rBashBare.status, 1, rBashBare.stdout + rBashBare.stderr);
+  assert.match(rBashBare.stderr, /invoke \.\/install\.sh/);
+
+  const rDirectShebang = runPosixBashProbeP03(
+    ['-c', 'PATH=".:rel:/usr/bin:/bin" exec "$1" --help', 'sh', pRelInstSh],
+    { cwd: evilCwd, env: cleanP03Env() }
+  );
+  assert.strictEqual(rDirectShebang.status, 0, rDirectShebang.stdout + rDirectShebang.stderr);
+  assert.match(rDirectShebang.stdout, /^install\.sh -- installs trailmark/m);
+  assert.doesNotMatch(rDirectShebang.stdout + rDirectShebang.stderr, /DECOY_CWD_BASH_RAN|DECOY_CWD_AWK_RAN/);
+
+  // 2. `./install.sh --help` with all-relative PATH=.:rel refuses to export empty PATH="" or run cwd/awk, and prints help cleanly.
+  const rHelpEmptyPath = runPosixBashProbeP03(
+    ['-c', 'B="$(command -v bash)" && PATH=".:rel" exec "$B" "$1" --help', 'sh', pRelInstSh],
+    { cwd: evilCwd, env: cleanP03Env() }
+  );
+  assert.strictEqual(rHelpEmptyPath.status, 0, rHelpEmptyPath.stdout + rHelpEmptyPath.stderr);
+  assert.match(rHelpEmptyPath.stdout, /^install\.sh -- installs trailmark/m);
+  assert.doesNotMatch(rHelpEmptyPath.stdout + rHelpEmptyPath.stderr, /DECOY_CWD_AWK_RAN/);
+
+  // 3. `./install.sh --codex --check` with all-relative/network PATH=.:rel://127.0.0.1/jbmem-refused-share/bin (or only evilCwd on PATH) exits 1 before running any external tool in cwd,
+  // and having `evilCwd` first on PATH alongside system dirs excludes `cwd` from NEWPATH so `evilCwd/node` and `evilCwd/codex` never run.
+  for (const badOnlyPath of ['.:rel://127.0.0.1/jbmem-refused-share/bin', toBashPathP03(evilCwd)]) {
+    const rAllBadPath = runPosixBashProbeP03(
+      ['-c', 'B="$(command -v bash)" && PATH="$1" exec "$B" "$2" --codex --check', 'sh', badOnlyPath, pRelInstSh],
+      { cwd: evilCwd, env: cleanP03Env() }
+    );
+    assert.strictEqual(rAllBadPath.status, 1, `${badOnlyPath}: ${rAllBadPath.stdout} ${rAllBadPath.stderr}`);
+    assert.match(rAllBadPath.stdout + rAllBadPath.stderr, /PATH holds no absolute local folder/);
+    assert.doesNotMatch(rAllBadPath.stdout + rAllBadPath.stderr, /DECOY_CWD_NODE_RAN|DECOY_CWD_CODEX_RAN/);
+  }
+  const rCwdOnPath = runPosixBashProbeP03(
+    ['-c', 'B="$(command -v bash)" && PATH="$1:$2:/usr/bin:/bin" exec "$B" "$3" --claude --uninstall', 'sh', toBashPathP03(evilCwd), toBashPathP03(path.join(base, 'no-such-bin')), pRelInstSh],
+    { cwd: evilCwd, env: cleanP03Env() }
+  );
+  assert.doesNotMatch(rCwdOnPath.stdout + rCwdOnPath.stderr, /DECOY_CWD_/);
+
+  // 4. `--check --uninstall` (and `--doctor --uninstall`, `--preflight --uninstall`) refuses with exit 2 without uninstalling.
+  for (const flag of ['--check', '--doctor', '--preflight']) {
+    const rCombo = runPosixBashProbeP03(
+      ['-c', 'PATH="$1:/usr/bin:/bin" bash "$2" --codex "$3" --uninstall', 'sh', pStubBin, pRelInstSh, flag],
+      { cwd: evilCwd, env: cleanP03Env() }
+    );
+    assert.strictEqual(rCombo.status, 2, `${flag}: ${rCombo.stdout} ${rCombo.stderr}`);
+    assert.match(rCombo.stderr, /--uninstall cannot be combined/);
+    assert.strictEqual(fs.existsSync(codexMarker), false, `${flag} ran codex uninstall`);
+  }
+
+  // 5. `--uninstall` with network `CODEX_HOME=//127.0.0.1/jbmem-refused-share/codex` refuses to touch share or remove Codex marketplace (exits 2),
+  // whereas `HOME=/` (with CODEX_HOME unset and stub claude returning not_installed/not_configured) does not build `//.codex/config.toml` and exits 0,
+  // and `--uninstall --antigravity` without a local `node` fails closed (exits 2) before running `node`.
+  const rNetCodex = runPosixBashProbeP03(
+    ['-c', 'PATH="//127.0.0.1/jbmem-refused-share/bin:$1:/usr/bin:/bin" CODEX_HOME="//127.0.0.1/jbmem-refused-share/codex" bash "$2" --uninstall', 'sh', pStubBin, pRelInstSh],
+    { cwd: evilCwd, env: cleanP03Env() }
+  );
+  assert.strictEqual(rNetCodex.status, 2, rNetCodex.stdout + rNetCodex.stderr);
+  assert.match(rNetCodex.stdout, /could not be verified as a local plain file/);
+  assert.strictEqual(fs.existsSync(codexMarker), false, 'must keep marketplace when CODEX_HOME is a network path');
+
+  const stubClaudeAgyBin = path.join(base, 'stub-claude-agy');
+  fs.mkdirSync(stubClaudeAgyBin, { recursive: true });
+  fs.writeFileSync(
+    path.join(stubClaudeAgyBin, 'claude'),
+    '#!/bin/sh\nif [ "$2" = "uninstall" ]; then echo \'{"failureCode":"not_installed"}\'; else echo \'{"failureCode":"not_configured"}\'; fi\nexit 1\n',
+    { mode: 0o755 }
+  );
+  const agyUninstallRan = path.join(base, 'agy-uninstall-ran.txt');
+  fs.writeFileSync(
+    path.join(stubClaudeAgyBin, 'agy'),
+    `#!/bin/sh\nif [ "$2" = "uninstall" ]; then echo ran > "${toBashPathP03(agyUninstallRan)}"; fi\necho "[]"\nexit 0\n`,
+    { mode: 0o755 }
+  );
+  const pStubClaudeAgy = toBashPathP03(stubClaudeAgyBin);
+  const rHomeRoot = runPosixBashProbeP03(
+    ['-c', 'unset CODEX_HOME; HOME=/ PATH="$1:/usr/bin:/bin" bash "$2" --claude --uninstall', 'sh', pStubClaudeAgy, pRelInstSh],
+    { cwd: evilCwd, env: cleanP03Env({ HOME: '/' }) }
+  );
+  assert.strictEqual(rHomeRoot.status, 0, rHomeRoot.stdout + rHomeRoot.stderr);
+
+  const rAgyNoNode = runPosixBashProbeP03(
+    ['-c', 'B="$(command -v bash)" && PATH="$1" exec "$B" "$2" --antigravity --uninstall', 'sh', pStubClaudeAgy, pRelInstSh],
+    { cwd: evilCwd, env: cleanP03Env() }
+  );
+  assert.strictEqual(rAgyNoNode.status, 2, rAgyNoNode.stdout + rAgyNoNode.stderr);
+  assert.match(rAgyNoNode.stdout, /node is not on PATH/);
+  assert.strictEqual(fs.existsSync(agyUninstallRan), false);
+
+  // `install.sh` refuses a `node` binary inside `$HERE` BEFORE executing `node` (both `--check` and `--antigravity --uninstall`).
+  const relWithNode = path.join(base, 'rel-with-node');
+  fs.mkdirSync(relWithNode, { recursive: true });
+  fs.copyFileSync(instShSrc, path.join(relWithNode, 'install.sh'));
+  fs.chmodSync(path.join(relWithNode, 'install.sh'), 0o755);
+  const relNodeRan = path.join(base, 'rel-node-ran.txt');
+  fs.writeFileSync(
+    path.join(relWithNode, 'node'),
+    `#!/bin/sh\necho ran > "${toBashPathP03(relNodeRan)}"\necho DECOY_REL_NODE_RAN\nexit 0\n`,
+    { mode: 0o755 }
+  );
+  const pRelWithNode = toBashPathP03(relWithNode);
+  const pRelWithNodeSh = toBashPathP03(path.join(relWithNode, 'install.sh'));
+  const rNodeInHereCheck = runPosixBashProbeP03(
+    ['-c', 'PATH="$1:/usr/bin:/bin" bash "$2" --codex --check', 'sh', pRelWithNode, pRelWithNodeSh],
+    { cwd: evilCwd, env: cleanP03Env() }
+  );
+  assert.strictEqual(rNodeInHereCheck.status, 1, rNodeInHereCheck.stdout + rNodeInHereCheck.stderr);
+  assert.match(rNodeInHereCheck.stdout + rNodeInHereCheck.stderr, /node on PATH is inside this folder/);
+  assert.strictEqual(fs.existsSync(relNodeRan), false, 'must refuse node inside $HERE before running node');
+
+  const rNodeInHereUninst = runPosixBashProbeP03(
+    ['-c', 'B="$(command -v bash)" && PATH="$1:$2" exec "$B" "$3" --antigravity --uninstall', 'sh', pRelWithNode, pStubClaudeAgy, pRelWithNodeSh],
+    { cwd: evilCwd, env: cleanP03Env() }
+  );
+  assert.strictEqual(rNodeInHereUninst.status, 2, rNodeInHereUninst.stdout + rNodeInHereUninst.stderr);
+  assert.match(rNodeInHereUninst.stdout + rNodeInHereUninst.stderr, /node on PATH is inside this folder/);
+  assert.strictEqual(fs.existsSync(relNodeRan), false, 'must refuse node inside $HERE on --antigravity --uninstall');
+
+  // 6. On POSIX, local symlinks to `//*`, symlink targets containing `:` or trailing `\n`, symlinked `node -> $HERE/node`, and unsearchable `CODEX_HOME` fail closed.
+  if (!WIN) {
+    const symCodexHome = path.join(base, 'sym-codex-home');
+    const symPathDir = path.join(base, 'sym-path-dir');
+    const nlBoxDir = path.join(base, 'nl-box');
+    fs.mkdirSync(symCodexHome, { recursive: true });
+    fs.mkdirSync(path.join(nlBoxDir, 'sub'), { recursive: true });
+    fs.writeFileSync(path.join(nlBoxDir, 'sub', 'node'), '#!/bin/sh\necho NL_SUB_NODE_RAN\nexit 0\n', { mode: 0o755 });
+    fs.symlinkSync('//127.0.0.1/jbmem-refused-share/bin', path.join(nlBoxDir, 'sub\n'));
+    fs.symlinkSync('sub\n', path.join(nlBoxDir, 'entry'));
+    fs.symlinkSync('//127.0.0.1/jbmem-refused-share/config.toml', path.join(symCodexHome, 'config.toml'));
+    fs.symlinkSync('//127.0.0.1/jbmem-refused-share/bin', symPathDir);
+    const rSymCodex = runPosixBashProbeP03(
+      ['-c', 'PATH="$1:$2:$3:/usr/bin:/bin" CODEX_HOME="$4" bash "$5" --codex --uninstall', 'sh', toBashPathP03(path.join(nlBoxDir, 'entry')), toBashPathP03(symPathDir), pStubBin, toBashPathP03(symCodexHome), pRelInstSh],
+      { cwd: evilCwd, env: cleanP03Env() }
+    );
+    assert.strictEqual(rSymCodex.status, 2, rSymCodex.stdout + rSymCodex.stderr);
+    assert.match(rSymCodex.stdout, /could not be verified as a local plain file/);
+    assert.strictEqual(fs.existsSync(codexMarker), false, 'must keep marketplace when config.toml is a network symlink');
+
+    const rNlNode = runPosixBashProbeP03(
+      ['-c', 'B="$(command -v bash)" && PATH="$1" exec "$B" "$2" --codex --check', 'sh', toBashPathP03(path.join(nlBoxDir, 'entry')), pRelInstSh],
+      { cwd: evilCwd, env: cleanP03Env() }
+    );
+    assert.strictEqual(rNlNode.status, 1, rNlNode.stdout + rNlNode.stderr);
+    assert.doesNotMatch(rNlNode.stdout + rNlNode.stderr, /NL_SUB_NODE_RAN/);
+
+    // Directory name ending in `\n` on PATH must not truncate via `pwd -P` onto sibling `plaindir`, and symlink to `a::b` must not inject empty `::` (`.`) into PATH.
+    fs.mkdirSync(path.join(nlBoxDir, 'plaindir'), { recursive: true });
+    fs.mkdirSync(path.join(nlBoxDir, 'plaindir\n'), { recursive: true });
+    fs.writeFileSync(path.join(nlBoxDir, 'plaindir', 'node'), '#!/bin/sh\necho NL_PLAINDIR_NODE_RAN\nexit 0\n', { mode: 0o755 });
+    const colonTarget = path.join(base, 'a::b');
+    const colonLink = path.join(base, 'colon-link');
+    fs.mkdirSync(colonTarget, { recursive: true });
+    fs.symlinkSync(colonTarget, colonLink);
+    for (const trickyEntry of [path.join(nlBoxDir, 'plaindir\n'), colonLink]) {
+      const rTricky = runPosixBashProbeP03(
+        ['-c', 'B="$(command -v bash)" && PATH="$1" exec "$B" "$2" --codex --check', 'sh', trickyEntry, pRelInstSh],
+        { cwd: evilCwd, env: cleanP03Env() }
+      );
+      assert.strictEqual(rTricky.status, 1, `${trickyEntry}: ${rTricky.stdout} ${rTricky.stderr}`);
+      assert.doesNotMatch(rTricky.stdout + rTricky.stderr, /NL_PLAINDIR_NODE_RAN|DECOY_CWD_/);
+    }
+
+    // Symlink `/tmp/.../sym-node-bin/node -> $HERE/node` is refused before executing `$HERE/node`.
+    const symNodeBin = path.join(base, 'sym-node-bin');
+    fs.mkdirSync(symNodeBin, { recursive: true });
+    fs.symlinkSync(path.join(relWithNode, 'node'), path.join(symNodeBin, 'node'));
+    const rSymNodeHere = runPosixBashProbeP03(
+      ['-c', 'PATH="$1:/usr/bin:/bin" bash "$2" --codex --check', 'sh', symNodeBin, pRelWithNodeSh],
+      { cwd: evilCwd, env: cleanP03Env() }
+    );
+    assert.strictEqual(rSymNodeHere.status, 1, rSymNodeHere.stdout + rSymNodeHere.stderr);
+    assert.match(rSymNodeHere.stdout + rSymNodeHere.stderr, /node on PATH is inside this folder/);
+    assert.strictEqual(fs.existsSync(relNodeRan), false, 'symlinked node -> $HERE/node must not execute');
+
+    // `./trailmark --help` also drops directory symlinks to `//*` and `<missing>/../evil-cwd` on PATH without failing when real Node is on PATH,
+    // while a shadowed file-level `//*` symlink for `node` earlier on PATH fails closed in both `./install.sh` and `./trailmark`.
+    const rWrapSymPath = runPosixBashProbeP03(
+      ['-c', 'PATH="$1:$2:$3:/usr/bin:/bin" exec "$4" --help', 'sh', symPathDir, `${toBashPathP03(path.join(base, 'no-such-dir'))}/../evil-cwd`, path.dirname(process.execPath), path.join(REPO_TOP_P03, 'trailmark')],
+      { cwd: evilCwd, env: cleanP03Env() }
+    );
+    assert.strictEqual(rWrapSymPath.status, 0, rWrapSymPath.stdout + rWrapSymPath.stderr);
+
+    const shadowFileSymBin = path.join(base, 'shadow-file-sym-bin');
+    fs.mkdirSync(shadowFileSymBin, { recursive: true });
+    fs.symlinkSync('//127.0.0.1/jbmem-refused-share/node', path.join(shadowFileSymBin, 'node'));
+    const rShadowInst = runPosixBashProbeP03(
+      ['-c', 'PATH="$1:$2:/usr/bin:/bin" bash "$3" --codex --check', 'sh', shadowFileSymBin, path.dirname(process.execPath), pRelInstSh],
+      { cwd: evilCwd, env: cleanP03Env() }
+    );
+    assert.strictEqual(rShadowInst.status, 1, rShadowInst.stdout + rShadowInst.stderr);
+    assert.match(rShadowInst.stdout + rShadowInst.stderr, /could not be verified as a local file/);
+
+    const rShadowWrap = runPosixBashProbeP03(
+      ['-c', 'PATH="$1:$2:/usr/bin:/bin" exec "$3" --help', 'sh', shadowFileSymBin, path.dirname(process.execPath), path.join(REPO_TOP_P03, 'trailmark')],
+      { cwd: evilCwd, env: cleanP03Env() }
+    );
+    assert.strictEqual(rShadowWrap.status, 1, rShadowWrap.stdout + rShadowWrap.stderr);
+
+    // On POSIX, an earlier `node.exe` file on PATH must NOT shadow or blind `scan_path_cmd` / `./trailmark` (no `.exe` probe off Windows),
+    // and `--antigravity --uninstall` preserves `argv[0]` (`node`) on multicall `volta-shim` symlinks.
+    const fakeExeDir = path.join(base, 'fake-exe-dir');
+    const voltaDir = path.join(base, 'volta-dir');
+    fs.mkdirSync(fakeExeDir, { recursive: true });
+    fs.mkdirSync(voltaDir, { recursive: true });
+    fs.writeFileSync(path.join(fakeExeDir, 'node.exe'), '#!/bin/sh\necho FAKE_EXE_RAN >&2\nexit 94\n', { mode: 0o755 });
+    fs.writeFileSync(
+      path.join(voltaDir, 'volta-shim'),
+      `#!/bin/sh\n[ "\${0##*/}" = node ] || { echo "LOST_ARGV0:\$0" >&2; exit 127; }\nexec "${process.execPath}" "$@"\n`,
+      { mode: 0o755 }
+    );
+    fs.symlinkSync(path.join(voltaDir, 'volta-shim'), path.join(voltaDir, 'node'));
+    const rFakeExeShadow = runPosixBashProbeP03(
+      ['-c', 'PATH="$1:$2:$3:/usr/bin:/bin" bash "$4" --codex --check', 'sh', fakeExeDir, shadowFileSymBin, path.dirname(process.execPath), pRelInstSh],
+      { cwd: evilCwd, env: cleanP03Env() }
+    );
+    assert.strictEqual(rFakeExeShadow.status, 1, rFakeExeShadow.stdout + rFakeExeShadow.stderr);
+    assert.match(rFakeExeShadow.stdout + rFakeExeShadow.stderr, /could not be verified as a local file/);
+
+    const rVoltaAgyUninst = runPosixBashProbeP03(
+      ['-c', 'PATH="$1:$2:$3:/usr/bin:/bin" bash "$4" --antigravity --uninstall', 'sh', fakeExeDir, voltaDir, pStubClaudeAgy, pRelInstSh],
+      { cwd: evilCwd, env: cleanP03Env() }
+    );
+    assert.strictEqual(rVoltaAgyUninst.status, 0, rVoltaAgyUninst.stdout + rVoltaAgyUninst.stderr);
+    assert.doesNotMatch(rVoltaAgyUninst.stdout + rVoltaAgyUninst.stderr, /LOST_ARGV0|FAKE_EXE_RAN/);
+
+    // Dangling local `node` symlink pointing into a removed directory (`../Cellar/node/22.0.0/bin/node`) is skipped in both `./trailmark` and `./install.sh`.
+    const staleBrewBin = path.join(base, 'stale-brew-bin');
+    fs.mkdirSync(staleBrewBin, { recursive: true });
+    fs.symlinkSync('../Cellar/node/22.0.0/bin/node', path.join(staleBrewBin, 'node'));
+    const rStaleWrap = runPosixBashProbeP03(
+      ['-c', 'PATH="$1:$2:/usr/bin:/bin" exec "$3" --help', 'sh', staleBrewBin, voltaDir, path.join(REPO_TOP_P03, 'trailmark')],
+      { cwd: evilCwd, env: cleanP03Env() }
+    );
+    assert.strictEqual(rStaleWrap.status, 0, rStaleWrap.stdout + rStaleWrap.stderr);
+    const rStaleInst = runPosixBashProbeP03(
+      ['-c', 'PATH="$1:$2:$3:/usr/bin:/bin" bash "$4" --antigravity --uninstall', 'sh', staleBrewBin, voltaDir, pStubClaudeAgy, pRelInstSh],
+      { cwd: evilCwd, env: cleanP03Env() }
+    );
+    assert.strictEqual(rStaleInst.status, 0, rStaleInst.stdout + rStaleInst.stderr);
+
+    const rMissingDotDotInst = runPosixBashProbeP03(
+      ['-c', 'B="$(command -v bash)" && PATH="$1" exec "$B" "$2" --codex --check', 'sh', `${toBashPathP03(path.join(base, 'no-such-dir'))}/../evil-cwd`, pRelInstSh],
+      { cwd: evilCwd, env: cleanP03Env() }
+    );
+    assert.strictEqual(rMissingDotDotInst.status, 1, rMissingDotDotInst.stdout + rMissingDotDotInst.stderr);
+    assert.match(rMissingDotDotInst.stdout + rMissingDotDotInst.stderr, /PATH holds no absolute local folder/);
+
+    // Unsearchable `CODEX_HOME` (`chmod 000`) sets `WALK_STATE=unsafe` (not `missing`) and keeps the Codex marketplace with exit 2.
+    if (typeof process.getuid === 'function' && process.getuid() !== 0) {
+      const lockedCodexHome = path.join(base, 'locked-codex-home');
+      fs.mkdirSync(lockedCodexHome, { recursive: true });
+      fs.writeFileSync(path.join(lockedCodexHome, 'config.toml'), '[plugins."trailmark-codex@trailmark-codex"]\n');
+      fs.chmodSync(lockedCodexHome, 0o000);
+      try {
+        const rLockedCodex = runPosixBashProbeP03(
+          ['-c', 'PATH="$1:/usr/bin:/bin" CODEX_HOME="$2" bash "$3" --codex --uninstall', 'sh', pStubBin, lockedCodexHome, pRelInstSh],
+          { cwd: evilCwd, env: cleanP03Env() }
+        );
+        assert.strictEqual(rLockedCodex.status, 2, rLockedCodex.stdout + rLockedCodex.stderr);
+        assert.match(rLockedCodex.stdout, /could not be verified as a local plain file/);
+        assert.strictEqual(fs.existsSync(codexMarker), false, 'must keep marketplace when CODEX_HOME lacks search permission');
+      } finally {
+        fs.chmodSync(lockedCodexHome, 0o700);
+      }
+    }
+  }
+});
+
+test('cli: install.ps1 main flow and trailmark.cmd inspect PATH, CODEX_HOME, SystemRoot and release files for links before opening targets (P0-3)', { skip: !WIN && 'Windows only' }, () => {
+  const sysRoot = process.env.SystemRoot || 'C:\\Windows';
+  const realCmd = path.win32.join(sysRoot, 'System32', 'cmd.exe');
+  const ps51 = path.win32.join(sysRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const installPs1 = path.join(REPO_TOP_P03, 'install.ps1');
+  const cmdWrap = path.join(REPO_TOP_P03, 'trailmark.cmd');
+  const base = realTemp('jbmem-ps1main-');
+
+  // 1. `trailmark.cmd` refuses a SystemRoot containing a junction/reparse segment before traversing into System32.
+  const fakeWinReal = path.join(base, 'fake-win-real');
+  const fakePsDir = path.join(fakeWinReal, 'System32', 'WindowsPowerShell', 'v1.0');
+  fs.mkdirSync(fakePsDir, { recursive: true });
+  fs.copyFileSync(realCmd, path.join(fakeWinReal, 'System32', 'cmd.exe'));
+  fs.copyFileSync(ps51, path.join(fakePsDir, 'powershell.exe'));
+  const juncWin = path.join(base, 'junc-win');
+  fs.symlinkSync(fakeWinReal, juncWin, 'junction');
+  const srDriver = path.join(base, 'sr-junc-driver.cmd');
+  fs.writeFileSync(
+    srDriver,
+    `@echo off\r\nsetlocal EnableDelayedExpansion\r\nset "ERRORLEVEL="\r\nset "SystemRoot=!SR!"\r\ncall "${cmdWrap}" --help\r\nexit /b !ERRORLEVEL!\r\n`
+  );
+  const rJuncSr = spawnSync(realCmd, ['/d', '/s', '/c', `""${srDriver}""`], {
+    cwd: base,
+    env: cleanP03Env({ SR: juncWin }),
+    encoding: 'utf8',
+    windowsHide: true,
+    windowsVerbatimArguments: true,
+  });
+  assert.strictEqual(rJuncSr.status, 1, rJuncSr.stdout + rJuncSr.stderr);
+  assert.match(rJuncSr.stderr, /SystemRoot is invalid/);
+
+  // `trailmark.cmd` also refuses a junctioned `tools` folder inside a release copy before opening `tools\trailmark-cli.js`.
+  const relJuncCopy = path.join(base, 'rel-junc-tools');
+  const realToolsDir = path.join(base, 'real-tools-target');
+  fs.mkdirSync(relJuncCopy, { recursive: true });
+  fs.mkdirSync(realToolsDir, { recursive: true });
+  fs.copyFileSync(cmdWrap, path.join(relJuncCopy, 'trailmark.cmd'));
+  fs.copyFileSync(installPs1, path.join(relJuncCopy, 'install.ps1'));
+  fs.copyFileSync(CLI_JS_P03, path.join(realToolsDir, 'trailmark-cli.js'));
+  fs.symlinkSync(realToolsDir, path.join(relJuncCopy, 'tools'), 'junction');
+  const rJuncTools = spawnSync(realCmd, ['/d', '/s', '/c', `""${path.join(relJuncCopy, 'trailmark.cmd')}" --help"`], {
+    cwd: base,
+    env: cleanP03Env(),
+    encoding: 'utf8',
+    windowsHide: true,
+    windowsVerbatimArguments: true,
+  });
+  assert.strictEqual(rJuncTools.status, 1, rJuncTools.stdout + rJuncTools.stderr);
+  assert.match(rJuncTools.stderr, /tools\\trailmark-cli\.js is missing/);
+
+  // 2. `install.ps1` refuses `-Check -Uninstall`, `-Doctor -Uninstall` and `-Preflight -Uninstall` with exit 2.
+  for (const sw of ['-Check', '-Doctor', '-Preflight']) {
+    const rSw = spawnSync(ps51, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', installPs1, '-Codex', sw, '-Uninstall'], {
+      cwd: base,
+      env: cleanP03Env(),
+      encoding: 'utf8',
+      windowsHide: true,
+    });
+    assert.strictEqual(rSw.status, 2, `${sw}: ${rSw.stdout} ${rSw.stderr}`);
+    assert.match(rSw.stdout + rSw.stderr, /-Uninstall cannot be combined/);
+  }
+
+  // 3. Pre-loaded TmKernel32Path Win32 spy driving unmodified `install.ps1 -Uninstall`:
+  // verifies main-flow PATH filtering, Resolve-TmCommand tool lookup, and CODEX_HOME/config.toml inspection
+  // never open UNC paths, network drives, directory symlinks to UNC, or file symlinks to UNC, and fail closed (exit 2) keeping Codex marketplace.
+  const stubCodexDir = path.join(base, 'stub-codex-dir');
+  const uncDirOnPath = path.join(base, 'unc-dir-on-path');
+  const uncFileDirOnPath = path.join(base, 'unc-file-dir-on-path');
+  const localCodexHome = path.join(base, 'local-codex-home');
+  for (const d of [stubCodexDir, uncDirOnPath, uncFileDirOnPath, localCodexHome]) fs.mkdirSync(d, { recursive: true });
+  const codexRanFile = path.join(base, 'codex-ps1-remove-ran.txt');
+  const claudeLaterRanFile = path.join(base, 'claude-later-ran.txt');
+  fs.writeFileSync(path.join(stubCodexDir, 'codex.cmd'), `@echo removed > "${codexRanFile}"\r\n@exit /b 0\r\n`);
+  fs.writeFileSync(path.join(stubCodexDir, 'claude.cmd'), `@echo claude_ran > "${claudeLaterRanFile}"\r\n@exit /b 0\r\n`);
+  fs.writeFileSync(path.join(uncFileDirOnPath, 'claude.ps1'), 'Write-Output "SHOULD_NOT_RUN"\r\nexit 0\r\n');
+  fs.writeFileSync(path.join(localCodexHome, 'config.toml'), '[plugins."trailmark-codex@trailmark-codex"]\r\n');
+
+  const unused = ['P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z'].filter((d) => !fs.existsSync(`${d}:\\`));
+  assert.ok(unused.length >= 2, 'need >= 2 unused drive letters');
+  const [dSubstUnc, dNetMap] = unused;
+
+  const spyMainPs1 = path.join(base, 'spy-main-install.ps1');
+  const csMain = [
+    'using System;',
+    'using System.Collections.Generic;',
+    'using System.Runtime.InteropServices;',
+    'using System.Text;',
+    'public static class TmKernel32Path {',
+    '  public static readonly List<string> Violations = new List<string>();',
+    '  public static readonly Dictionary<string, byte[]> FakeReparse = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);',
+    '  public static readonly Dictionary<string, string> FakeDosDevices = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);',
+    '  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "CreateFileW", SetLastError = true)]',
+    '  private static extern IntPtr RealCreateFileW(string lpFileName, uint dwDesiredAccess, uint dwShareMode, IntPtr lpSecurityAttributes, uint dwCreationDisposition, uint dwFlagsAndAttributes, IntPtr hTemplateFile);',
+    '  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetFileInformationByHandle", SetLastError = true)]',
+    '  private static extern bool RealGetFileInformationByHandle(IntPtr hFile, [Out] byte[] lpFileInformation);',
+    '  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "DeviceIoControl", SetLastError = true)]',
+    '  private static extern bool RealDeviceIoControl(IntPtr hDevice, uint dwIoControlCode, IntPtr lpInBuffer, uint nInBufferSize, [Out] byte[] lpOutBuffer, uint nOutBufferSize, out uint lpBytesReturned, IntPtr lpOverlapped);',
+    '  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "QueryDosDeviceW", SetLastError = true)]',
+    '  private static extern uint RealQueryDosDeviceW(string lpDeviceName, [Out] char[] lpTargetPath, uint ucchMax);',
+    '  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetDriveTypeW", SetLastError = true)]',
+    '  private static extern uint RealGetDriveTypeW(string lpRootPathName);',
+    '  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetFinalPathNameByHandleW", SetLastError = true)]',
+    '  private static extern uint RealGetFinalPathNameByHandleW(IntPtr hFile, StringBuilder lpszFilePath, uint cchFilePath, uint dwFlags);',
+    '  [DllImport("kernel32.dll", EntryPoint = "CloseHandle", SetLastError = true)]',
+    '  private static extern bool RealCloseHandle(IntPtr hObject);',
+    '  private static readonly Dictionary<long, string> RepHandles = new Dictionary<long, string>();',
+    '  private static long NextH = 0x710000;',
+    '  private static string Norm(string p) { string s = (p ?? "").StartsWith(@"\\\\?\\") ? p.Substring(4) : (p ?? ""); return s.Length > 3 ? s.TrimEnd(\'\\\\\') : s; }',
+    '  public static byte[] MakeSym(string sub) {',
+    '    byte[] sb = Encoding.Unicode.GetBytes(sub);',
+    '    byte[] b = new byte[20 + sb.Length];',
+    '    BitConverter.GetBytes(unchecked((int)0xA000000C)).CopyTo(b, 0);',
+    '    BitConverter.GetBytes((ushort)(12 + sb.Length)).CopyTo(b, 4);',
+    '    BitConverter.GetBytes((ushort)0).CopyTo(b, 8);',
+    '    BitConverter.GetBytes((ushort)sb.Length).CopyTo(b, 10);',
+    '    BitConverter.GetBytes((ushort)0).CopyTo(b, 12);',
+    '    BitConverter.GetBytes((ushort)sb.Length).CopyTo(b, 14);',
+    '    BitConverter.GetBytes((uint)0).CopyTo(b, 16);',
+    '    Array.Copy(sb, 0, b, 20, sb.Length);',
+    '    return b;',
+    '  }',
+    '  public static IntPtr CreateFileW(string lpFileName, uint dwDesiredAccess, uint dwShareMode, IntPtr lpSecurityAttributes, uint dwCreationDisposition, uint dwFlagsAndAttributes, IntPtr hTemplateFile) {',
+    '    if ((dwFlagsAndAttributes & 0x00200000u) == 0) Violations.Add("NO_OPEN_REPARSE:" + lpFileName);',
+    '    string k = Norm(lpFileName);',
+    '    if (k.IndexOf("127.0.0.1", StringComparison.OrdinalIgnoreCase) >= 0) { Violations.Add("UNC_OPEN:" + lpFileName); return new IntPtr(-1); }',
+    '    if (k.Length >= 2 && FakeDosDevices.ContainsKey(k.Substring(0, 2))) { Violations.Add("BAD_DRV_OPEN:" + lpFileName); return new IntPtr(-1); }',
+    '    if (FakeReparse.ContainsKey(k)) { long h = NextH++; RepHandles[h] = k; return new IntPtr(h); }',
+    '    return RealCreateFileW(lpFileName, dwDesiredAccess, dwShareMode, lpSecurityAttributes, dwCreationDisposition, dwFlagsAndAttributes, hTemplateFile);',
+    '  }',
+    '  public static bool GetFileInformationByHandle(IntPtr hFile, byte[] info) {',
+    '    long v = hFile.ToInt64();',
+    '    if (RepHandles.ContainsKey(v)) {',
+    '      Array.Clear(info, 0, info.Length);',
+    '      string k = RepHandles[v];',
+    '      uint attr = k.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) || k.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase) || k.EndsWith(".toml", StringComparison.OrdinalIgnoreCase) ? 0x0480u : 0x0410u;',
+    '      BitConverter.GetBytes(attr).CopyTo(info, 0);',
+    '      return true;',
+    '    }',
+    '    return RealGetFileInformationByHandle(hFile, info);',
+    '  }',
+    '  public static bool DeviceIoControl(IntPtr hDevice, uint code, IntPtr inB, uint inS, byte[] outB, uint outS, out uint ret, IntPtr ov) {',
+    '    long v = hDevice.ToInt64();',
+    '    if (RepHandles.ContainsKey(v) && code == 0x000900A8u) {',
+    '      byte[] src = FakeReparse[RepHandles[v]];',
+    '      Array.Copy(src, 0, outB, 0, src.Length);',
+    '      ret = (uint)src.Length;',
+    '      return true;',
+    '    }',
+    '    return RealDeviceIoControl(hDevice, code, inB, inS, outB, outS, out ret, ov);',
+    '  }',
+    '  public static uint QueryDosDeviceW(string dev, char[] buf, uint max) {',
+    '    if (!string.IsNullOrEmpty(dev) && FakeDosDevices.ContainsKey(dev)) {',
+    '      string s = FakeDosDevices[dev] + "\\0\\0";',
+    '      s.CopyTo(0, buf, 0, s.Length);',
+    '      return (uint)s.Length;',
+    '    }',
+    '    return RealQueryDosDeviceW(dev, buf, max);',
+    '  }',
+    '  public static uint GetDriveTypeW(string root) {',
+    '    if (!string.IsNullOrEmpty(root) && root.Length >= 2 && FakeDosDevices.ContainsKey(root.Substring(0, 2))) {',
+    '      Violations.Add("GDT_BEFORE_QDD:" + root);',
+    '      return 4u;',
+    '    }',
+    '    return RealGetDriveTypeW(root);',
+    '  }',
+    '  public static uint GetFinalPathNameByHandleW(IntPtr hFile, StringBuilder sb, uint cap, uint flags) {',
+    '    if (RepHandles.ContainsKey(hFile.ToInt64())) { Violations.Add("FINAL_ON_REPARSE:" + RepHandles[hFile.ToInt64()]); return 0u; }',
+    '    return RealGetFinalPathNameByHandleW(hFile, sb, cap, flags);',
+    '  }',
+    '  public static bool CloseHandle(IntPtr h) {',
+    '    if (RepHandles.Remove(h.ToInt64())) return true;',
+    '    return RealCloseHandle(h);',
+    '  }',
+    '}',
+  ].join('\r\n');
+  const psEsc = (s) => s.replace(/'/g, "''");
+  fs.writeFileSync(
+    spyMainPs1,
+    [
+      `$cs = @'\r\n${csMain}\r\n'@`,
+      'Add-Type -TypeDefinition $cs -Language CSharp',
+      `[TmKernel32Path]::FakeDosDevices['${dSubstUnc}:'] = '\\??\\UNC\\127.0.0.1\\jbmem-refused-share'`,
+      `[TmKernel32Path]::FakeDosDevices['${dNetMap}:'] = '\\Device\\LanmanRedirector\\;${dNetMap}:0000000000000001\\127.0.0.1\\jbmem-refused-share'`,
+      `[TmKernel32Path]::FakeReparse['${psEsc(uncDirOnPath)}'] = [TmKernel32Path]::MakeSym('\\??\\UNC\\127.0.0.1\\jbmem-refused-share\\bin')`,
+      `[TmKernel32Path]::FakeReparse['${psEsc(path.join(uncFileDirOnPath, 'claude.ps1'))}'] = [TmKernel32Path]::MakeSym('\\??\\UNC\\127.0.0.1\\jbmem-refused-share\\claude.ps1')`,
+      `[TmKernel32Path]::FakeReparse['${psEsc(path.join(localCodexHome, 'config.toml'))}'] = [TmKernel32Path]::MakeSym('\\??\\UNC\\127.0.0.1\\jbmem-refused-share\\config.toml')`,
+      '$exitCode = 0',
+      `try { & '${psEsc(installPs1)}' -Uninstall; $exitCode = $LASTEXITCODE } catch { $exitCode = 99 }`,
+      'if ([TmKernel32Path]::Violations.Count -gt 0) {',
+      '  [Console]::Error.WriteLine("VIOLATIONS:" + ([string]::Join("|", [TmKernel32Path]::Violations)))',
+      '  exit 85',
+      '}',
+      'exit $exitCode',
+    ].join('\r\n') + '\r\n'
+  );
+  const mainSpyPath = [
+    '"C:\\UnmatchedQuoteBin',
+    'C:\\Illegal<Pipe>|Bin',
+    '\\\\127.0.0.1\\jbmem-refused-share\\bin',
+    `${dSubstUnc}:\\bin`,
+    `${dNetMap}:\\bin`,
+    uncDirOnPath,
+    uncFileDirOnPath,
+    stubCodexDir,
+  ].join(';');
+  const rMainSpy = spawnSync(ps51, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', spyMainPs1], {
+    cwd: base,
+    env: cleanP03Env({ PATH: mainSpyPath, CODEX_HOME: localCodexHome }),
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  assert.strictEqual(rMainSpy.status, 2, `status=${rMainSpy.status}\nstdout=${rMainSpy.stdout}\nstderr=${rMainSpy.stderr}`);
+  assert.doesNotMatch(rMainSpy.stderr, /VIOLATIONS:|Cannot find drive|Illegal characters/);
+  assert.match(rMainSpy.stdout, /could not be verified as a local plain file/);
+  assert.doesNotMatch(rMainSpy.stdout, /Claude Code/);
+  assert.strictEqual(fs.existsSync(claudeLaterRanFile), false, 'must fail closed on shadowed claude.ps1 UNC symlink');
+  assert.strictEqual(fs.existsSync(codexRanFile), false, 'must keep Codex marketplace when config.toml is a UNC symlink');
+
+  // Non-PSDrive subst-to-UNC CODEX_HOME (`${dSubstUnc}:\codex`) without codex on PATH: zero Join-Path drive error, keeps Codex marketplace (exit 2).
+  const onlyGoodClaudeDir = path.join(base, 'only-good-claude');
+  fs.mkdirSync(onlyGoodClaudeDir, { recursive: true });
+  fs.writeFileSync(path.join(onlyGoodClaudeDir, 'claude.cmd'), '@if "%~2"=="uninstall" (echo {"failureCode":"not_installed"}) else (echo {"failureCode":"not_configured"})\r\n@exit /b 1\r\n');
+  const rSubstCodexHome = spawnSync(ps51, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', spyMainPs1], {
+    cwd: base,
+    env: cleanP03Env({ PATH: onlyGoodClaudeDir, CODEX_HOME: `${dSubstUnc}:\\codex` }),
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  assert.strictEqual(rSubstCodexHome.status, 2, `status=${rSubstCodexHome.status}\nstdout=${rSubstCodexHome.stdout}\nstderr=${rSubstCodexHome.stderr}`);
+  assert.doesNotMatch(rSubstCodexHome.stderr, /VIOLATIONS:|Cannot find drive/);
+  assert.match(rSubstCodexHome.stdout, /could not be verified as a local plain file/);
+
+  // Hydrated OneDrive IO_REPARSE_TAG_CLOUD (0x9000601A) on release files (`trailmark.cmd`, `install.ps1`, `tools\trailmark-cli.js`) and `tools` dir passes `-FindNode`,
+  // while an unhydrated `0x00401000` recall placeholder on `trailmark-cli.js` is refused (`TM_REL_MISSING:1`).
+  const cloudRelCopy = path.join(base, 'cloud-rel-copy');
+  const cloudNodeDir = path.join(base, 'cloud-node-dir');
+  fs.mkdirSync(path.join(cloudRelCopy, 'tools'), { recursive: true });
+  fs.mkdirSync(cloudNodeDir, { recursive: true });
+  fs.copyFileSync(cmdWrap, path.join(cloudRelCopy, 'trailmark.cmd'));
+  fs.copyFileSync(installPs1, path.join(cloudRelCopy, 'install.ps1'));
+  fs.copyFileSync(CLI_JS_P03, path.join(cloudRelCopy, 'tools', 'trailmark-cli.js'));
+  fs.copyFileSync(process.execPath, path.join(cloudNodeDir, 'node.exe'));
+  const spyCloudRelPs1 = path.join(base, 'spy-cloud-rel.ps1');
+  fs.writeFileSync(
+    spyCloudRelPs1,
+    [
+      'param([switch]$UnhydratedCli)',
+      `$cs = @'\r\n${csMain.replace(
+        'uint attr = k.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) || k.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase) || k.EndsWith(".toml", StringComparison.OrdinalIgnoreCase) ? 0x0480u : 0x0410u;',
+        'uint attr = k.EndsWith("\\\\tools", StringComparison.OrdinalIgnoreCase) ? 0x0410u : (UnhydratedPaths.Contains(k) ? 0x00401480u : 0x0480u);'
+      ).replace(
+        'public static readonly Dictionary<string, string> FakeDosDevices = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);',
+        'public static readonly Dictionary<string, string> FakeDosDevices = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);\r\n  public static readonly HashSet<string> UnhydratedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);'
+      )}\r\n'@`,
+      'Add-Type -TypeDefinition $cs -Language CSharp',
+      '$cloudBuf = [byte[]]::new(8); [BitConverter]::GetBytes([int]0x9000601A).CopyTo($cloudBuf, 0)',
+      `foreach ($rp in @('${psEsc(path.join(cloudRelCopy, 'trailmark.cmd'))}', '${psEsc(path.join(cloudRelCopy, 'install.ps1'))}', '${psEsc(path.join(cloudRelCopy, 'tools'))}', '${psEsc(path.join(cloudRelCopy, 'tools', 'trailmark-cli.js'))}')) { [TmKernel32Path]::FakeReparse[$rp] = $cloudBuf }`,
+      `if ($UnhydratedCli) { [void][TmKernel32Path]::UnhydratedPaths.Add('${psEsc(path.join(cloudRelCopy, 'tools', 'trailmark-cli.js'))}') }`,
+      `& '${psEsc(path.join(cloudRelCopy, 'install.ps1'))}' -FindNode`,
+      'exit $LASTEXITCODE',
+    ].join('\r\n') + '\r\n'
+  );
+  const rCloudHydrated = spawnSync(ps51, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', spyCloudRelPs1], {
+    cwd: base,
+    env: cleanP03Env({ PATH: cloudNodeDir }),
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  assert.strictEqual(rCloudHydrated.status, 0, rCloudHydrated.stdout + rCloudHydrated.stderr);
+  assert.strictEqual(rCloudHydrated.stdout.trim().toLowerCase(), ('TM_NODE_OK:' + path.join(cloudNodeDir, 'node.exe')).toLowerCase());
+
+  const rCloudUnhydrated = spawnSync(ps51, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', spyCloudRelPs1, '-UnhydratedCli'], {
+    cwd: base,
+    env: cleanP03Env({ PATH: cloudNodeDir }),
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  assert.strictEqual(rCloudUnhydrated.status, 1, rCloudUnhydrated.stdout + rCloudUnhydrated.stderr);
+  assert.strictEqual(rCloudUnhydrated.stdout.trim(), 'TM_REL_MISSING:1');
+
+  // `install.ps1` refuses a `node.cmd` inside `$here` BEFORE running it (both `-Codex -Check` and `-Antigravity -Uninstall`),
+  // and resets `$LASTEXITCODE` before `.ps1` shims (`agy.ps1` without `exit 0` after `claude.cmd` exits 1).
+  const relWithNodeWin = path.join(base, 'rel-with-node-win');
+  fs.mkdirSync(path.join(relWithNodeWin, 'tools'), { recursive: true });
+  fs.copyFileSync(installPs1, path.join(relWithNodeWin, 'install.ps1'));
+  fs.copyFileSync(path.join(REPO_TOP_P03, 'tools', 'install-check.js'), path.join(relWithNodeWin, 'tools', 'install-check.js'));
+  const winRelNodeRan = path.join(base, 'win-rel-node-ran.txt');
+  fs.writeFileSync(path.join(relWithNodeWin, 'node.cmd'), `@echo ran > "${winRelNodeRan}"\r\n@exit /b 0\r\n`);
+  fs.writeFileSync(path.join(onlyGoodClaudeDir, 'agy.ps1'), "Write-Output '[]'\r\n");
+  const rWinNodeInHereCheck = spawnSync(ps51, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(relWithNodeWin, 'install.ps1'), '-Codex', '-Check'], {
+    cwd: base,
+    env: cleanP03Env({ PATH: `${relWithNodeWin};${sysRoot}\\System32` }),
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  assert.strictEqual(rWinNodeInHereCheck.status, 1, rWinNodeInHereCheck.stdout + rWinNodeInHereCheck.stderr);
+  assert.match(rWinNodeInHereCheck.stdout + rWinNodeInHereCheck.stderr, /node on PATH is inside this folder/);
+  assert.strictEqual(fs.existsSync(winRelNodeRan), false, 'install.ps1 must refuse node inside $here before running it');
+
+  const rWinNodeInHereUninst = spawnSync(ps51, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(relWithNodeWin, 'install.ps1'), '-Antigravity', '-Uninstall'], {
+    cwd: base,
+    env: cleanP03Env({ PATH: `${relWithNodeWin};${onlyGoodClaudeDir}` }),
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  assert.strictEqual(rWinNodeInHereUninst.status, 2, rWinNodeInHereUninst.stdout + rWinNodeInHereUninst.stderr);
+  assert.match(rWinNodeInHereUninst.stdout + rWinNodeInHereUninst.stderr, /node on PATH is inside this folder/);
+  assert.strictEqual(fs.existsSync(winRelNodeRan), false, 'install.ps1 -Uninstall must refuse node inside $here before running it');
+
+  const rPs1ShimExitReset = spawnSync(ps51, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', installPs1, '-Claude', '-Antigravity', '-Uninstall'], {
+    cwd: base,
+    env: cleanP03Env({ PATH: `${onlyGoodClaudeDir};${cloudNodeDir};${sysRoot}\\System32` }),
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  assert.strictEqual(rPs1ShimExitReset.status, 0, rPs1ShimExitReset.stdout + rPs1ShimExitReset.stderr);
+  assert.match(rPs1ShimExitReset.stdout, /was not installed in Antigravity/);
+});
+
+test('cli: trailmark-cli.js preserves POSIX PATH quotes/spaces, refuses --check --uninstall, excludes doctor --repo from shell lookup, and checks links before realpathSync (P0-3)', () => {
+  const CLI = require(CLI_JS_P03);
+
+  // 1. On POSIX, leading/trailing spaces and surrounding quotes are literal directory characters, not stripped into absolute paths.
+  const posSan = CLI.sanitizePathEntries(
+    [' /usr/bin', '"/usr/local/bin"', '/usr/bin ', ' "/bin"', '/bin'].join(':'),
+    { platform: 'linux', releaseRoot: '/opt/rel', cwd: '/work/repo' }
+  );
+  assert.deepStrictEqual(posSan.entries, ['/usr/bin ', '/bin']);
+  assert.ok(posSan.dropped.includes(' /usr/bin'));
+  assert.ok(posSan.dropped.includes('"/usr/local/bin"'));
+  assert.ok(posSan.dropped.includes(' "/bin"'));
+
+  // 2. `--uninstall` cannot be combined with `--check` or `--preflight`.
+  for (const combo of [['install', '--check', '--uninstall'], ['install', '--uninstall', '--preflight']]) {
+    const p = CLI.parseCliArgs(combo, 'linux');
+    assert.strictEqual(p.code, 2);
+    assert.match(p.error, /--uninstall cannot be combined/);
+  }
+
+  // 3. `extraCwd` (`doctor --repo=<dir>`) refuses shells and host CLIs resolving into `targetRepo` even when `cwd` differs.
+  const base = realTemp('jbmem-cliextra-');
+  const fakeRel = path.join(base, 'release');
+  const workCwd = path.join(base, 'work-cwd');
+  const targetRepo = path.join(base, 'target-repo');
+  const goodBin = path.join(base, 'good-bin');
+  for (const d of [fakeRel, workCwd, targetRepo, goodBin]) fs.mkdirSync(d, { recursive: true });
+  const bashCand = path.join(goodBin, WIN ? 'pwsh.exe' : 'bash');
+  const codexCand = path.join(goodBin, WIN ? 'codex.exe' : 'codex');
+  fs.writeFileSync(bashCand, 'probe', { mode: 0o755 });
+  fs.writeFileSync(codexCand, 'probe', { mode: 0o755 });
+  const origReal = fs.realpathSync.native;
+  try {
+    fs.realpathSync.native = (p) => {
+      const rp = path.resolve(p);
+      if (rp === path.resolve(bashCand) || p === '/usr/bin/bash' || p === '/bin/bash') {
+        return path.join(targetRepo, path.basename(bashCand));
+      }
+      if (rp === path.resolve(codexCand)) return path.join(targetRepo, path.basename(codexCand));
+      return origReal(p);
+    };
+    if (WIN) {
+      const rPsOk = CLI.resolveWindowsPowerShell({ entries: [goodBin], platform: 'win32', env: { SystemRoot: targetRepo }, releaseRoot: fakeRel, cwd: workCwd });
+      assert.strictEqual(path.resolve(rPsOk.exe), path.resolve(path.join(targetRepo, 'pwsh.exe')));
+      const rPs = CLI.resolveWindowsPowerShell({ entries: [goodBin], platform: 'win32', env: { SystemRoot: targetRepo }, releaseRoot: fakeRel, cwd: workCwd, extraCwd: targetRepo });
+      assert.strictEqual(rPs.exe, '');
+    } else {
+      const rBashOk = CLI.resolvePosixBash({ entries: [goodBin], platform: process.platform, releaseRoot: fakeRel, cwd: workCwd });
+      assert.strictEqual(path.resolve(rBashOk), path.resolve(path.join(targetRepo, 'bash')));
+      const rBash = CLI.resolvePosixBash({ entries: [goodBin], platform: process.platform, releaseRoot: fakeRel, cwd: workCwd, extraCwd: targetRepo });
+      assert.strictEqual(rBash, '');
+    }
+    const rHostOk = CLI.resolveHostClis({ entries: [goodBin], platform: process.platform, releaseRoot: fakeRel, cwd: workCwd });
+    assert.strictEqual(path.resolve(rHostOk.codex), path.resolve(path.join(targetRepo, path.basename(codexCand))));
+    const rHost = CLI.resolveHostClis({ entries: [goodBin], platform: process.platform, releaseRoot: fakeRel, cwd: workCwd, extraCwd: targetRepo });
+    assert.strictEqual(rHost.codex, undefined);
+  } finally {
+    fs.realpathSync.native = origReal;
+  }
+
+  // 4. `walkLocalPathNoFollow` and startup/verifyReleaseFolder refuse network symlinks on release files or cwd before calling `realpathSync.native` or `statSync`.
+  const origLstat = fs.lstatSync;
+  const origReadlink = fs.readlinkSync;
+  const fakeUncLink = path.join(base, 'fake-unc-link');
+  try {
+    fs.lstatSync = (p, ...rest) => {
+      if (path.resolve(String(p)) === path.resolve(fakeUncLink)) {
+        return { isSymbolicLink: () => true, isFile: () => false, isDirectory: () => false };
+      }
+      return origLstat(p, ...rest);
+    };
+    fs.readlinkSync = (p, ...rest) => {
+      if (path.resolve(String(p)) === path.resolve(fakeUncLink)) {
+        return WIN ? '\\\\127.0.0.1\\jbmem-refused-share\\target' : '//127.0.0.1/jbmem-refused-share/target';
+      }
+      return origReadlink(p, ...rest);
+    };
+    fs.realpathSync.native = (p) => {
+      if (path.resolve(String(p)).startsWith(path.resolve(fakeUncLink))) {
+        throw new Error('REALPATH_CALLED_BEFORE_LINK_CHECK');
+      }
+      return origReal(p);
+    };
+    assert.strictEqual(CLI.walkLocalPathNoFollow(path.join(fakeUncLink, 'sub')), '');
+  } finally {
+    fs.lstatSync = origLstat;
+    fs.readlinkSync = origReadlink;
+    fs.realpathSync.native = origReal;
+  }
+
+  // `walkLocalPathNoFollow('/tmp/fake-unc-link/../sub', 'linux')` refuses before collapsing `..`,
+  // and `resolveTargetRepo` refuses an EACCES intermediate component without calling `statSync` or `realpathSync.native`.
+  try {
+    fs.lstatSync = (p, ...rest) => {
+      if (String(p) === '/tmp/fake-unc-link') {
+        return { isSymbolicLink: () => true, isFile: () => false, isDirectory: () => false };
+      }
+      if (String(p) === '/tmp') {
+        return { isSymbolicLink: () => false, isFile: () => false, isDirectory: () => true };
+      }
+      if (path.resolve(String(p)) === path.resolve(path.join(base, 'eacces-seg'))) {
+        throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+      }
+      return origLstat(p, ...rest);
+    };
+    fs.readlinkSync = (p, ...rest) => {
+      if (String(p) === '/tmp/fake-unc-link') return '//127.0.0.1/jbmem-refused-share/target';
+      return origReadlink(p, ...rest);
+    };
+    assert.strictEqual(CLI.walkLocalPathNoFollow('/tmp/fake-unc-link/../sub', 'linux'), '');
+    const origStat = fs.statSync;
+    try {
+      const lockedRepo = path.join(base, 'eacces-seg', 'repo');
+      fs.statSync = (p, ...a) => {
+        if (path.resolve(String(p)).startsWith(path.resolve(path.join(base, 'eacces-seg')))) {
+          throw new Error('STAT_CALLED_AFTER_EACCES');
+        }
+        return origStat(p, ...a);
+      };
+      let errMsg = '';
+      const resolvedLocked = CLI.resolveTargetRepo(lockedRepo, 'doctor', { write: (s) => { errMsg += s; } });
+      assert.strictEqual(resolvedLocked, '');
+      assert.match(errMsg, /could not be verified as local/);
+      if (!WIN) {
+        let errSymDotDot = '';
+        const resolvedSymDotDot = CLI.resolveTargetRepo(`/tmp/fake-unc-link/../${path.basename(targetRepo)}`, 'doctor', { write: (s) => { errSymDotDot += s; } });
+        assert.strictEqual(resolvedSymDotDot, '');
+        assert.match(errSymDotDot, /could not be verified as local/);
+      }
+    } finally {
+      fs.statSync = origStat;
+    }
+  } finally {
+    fs.lstatSync = origLstat;
+    fs.readlinkSync = origReadlink;
+  }
+
+  // Missing subfolder under a mapped network drive (`Z:\missing-bin` or `/net-mnt/missing-bin` whose existing parent realpath is UNC/`//*`) is dropped from PATH.
+  try {
+    const netMountRoot = WIN ? 'Z:\\' : '/net-mnt';
+    const netMissingBin = WIN ? 'Z:\\missing-bin' : '/net-mnt/missing-bin';
+    fs.lstatSync = (p, ...rest) => {
+      if (String(p) === netMountRoot) return { isSymbolicLink: () => false, isFile: () => false, isDirectory: () => true };
+      if (String(p) === netMissingBin) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+      return origLstat(p, ...rest);
+    };
+    fs.realpathSync.native = (p) => {
+      if (String(p) === netMountRoot) return WIN ? '\\\\?\\UNC\\127.0.0.1\\jbmem-refused-share\\' : '//127.0.0.1/jbmem-refused-share';
+      if (String(p) === netMissingBin) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+      return origReal(p);
+    };
+    assert.strictEqual(CLI.walkLocalPathNoFollow(netMissingBin), '');
+    const sanMappedMissing = CLI.sanitizePathEntries([netMissingBin, goodBin].join(path.delimiter), {
+      platform: process.platform,
+      releaseRoot: fakeRel,
+      cwd: workCwd,
+    });
+    assert.deepStrictEqual(sanMappedMissing.entries, [goodBin]);
+  } finally {
+    fs.lstatSync = origLstat;
+    fs.realpathSync.native = origReal;
+  }
+
+  const spyPreload = path.join(base, 'spy-nofol.js');
+  fs.writeFileSync(
+    spyPreload,
+    [
+      "'use strict';",
+      "const fs = require('fs');",
+      "const path = require('path');",
+      'const badPath = path.resolve(process.env.JBMEM_SPY_BAD_PATH || "");',
+      'const uncTarget = process.platform === "win32" ? "\\\\\\\\127.0.0.1\\\\jbmem-refused-share\\\\x" : "//127.0.0.1/jbmem-refused-share/x";',
+      'const origLstat = fs.lstatSync.bind(fs);',
+      'const origReadlink = fs.readlinkSync.bind(fs);',
+      'const origStat = fs.statSync.bind(fs);',
+      'const origExists = fs.existsSync.bind(fs);',
+      'const origRealNative = fs.realpathSync.native.bind(fs.realpathSync);',
+      'const isBad = (p) => { try { const r = path.resolve(String(p)); return r === badPath || r.startsWith(badPath + path.sep); } catch { return false; } };',
+      'fs.lstatSync = function (p, ...a) {',
+      '  if (path.resolve(String(p)) === badPath) return { isSymbolicLink: () => true, isFile: () => false, isDirectory: () => false };',
+      '  return origLstat(p, ...a);',
+      '};',
+      'fs.readlinkSync = function (p, ...a) {',
+      '  if (path.resolve(String(p)) === badPath) return uncTarget;',
+      '  return origReadlink(p, ...a);',
+      '};',
+      'for (const [fnName, origFn, holder] of [["statSync", origStat, fs], ["existsSync", origExists, fs], ["native", origRealNative, fs.realpathSync]]) {',
+      '  holder[fnName] = function (p, ...a) {',
+      '    if (isBad(p)) { process.stderr.write("FOLLOWED_BEFORE_LSTAT:" + fnName + ":" + p + "\\n"); process.exit(86); }',
+      '    return origFn(p, ...a);',
+      '  };',
+      '}',
+    ].join('\n')
+  );
+  for (const badTarget of [path.join(REPO_TOP_P03, 'install.sh'), workCwd, process.execPath]) {
+    const rNoFol = spawnSync(process.execPath, ['--require', spyPreload, CLI_JS_P03, 'doctor', '--codex'], {
+      cwd: workCwd,
+      env: cleanP03Env({ JBMEM_SPY_BAD_PATH: badTarget }),
+      encoding: 'utf8',
+      windowsHide: true,
+    });
+    assert.strictEqual(rNoFol.status, 1, `badTarget=${badTarget}: status=${rNoFol.status} out=${rNoFol.stdout} err=${rNoFol.stderr}`);
+    assert.doesNotMatch(rNoFol.stderr, /FOLLOWED_BEFORE_LSTAT:/);
   }
 });

@@ -45,16 +45,19 @@ if not defined TM_DRV (
   echo trailmark: SystemRoot is invalid. 1>&2
   exit /b 1
 )
-set "TM_CMD=%SystemRoot%\System32\cmd.exe"
-set "TM_PS=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
-if not exist "%TM_CMD%" (
+set "TM_SR_CLEAN="
+call :tm_verify_sysroot_cmd
+if errorlevel 1 (
   echo trailmark: SystemRoot is invalid. 1>&2
   exit /b 1
 )
-if not exist "%TM_PS%" (
+call :tm_verify_sysroot_ps
+if errorlevel 1 (
   echo trailmark: WindowsPowerShell is missing under SystemRoot. 1>&2
   exit /b 1
 )
+set "TM_CMD=%TM_SR_CLEAN%\System32\cmd.exe"
+set "TM_PS=%TM_SR_CLEAN%\System32\WindowsPowerShell\v1.0\powershell.exe"
 set "TM_SELF="
 set "TM_PS1="
 set "TM_CLI="
@@ -63,16 +66,18 @@ if not defined TM_SELF (
   echo trailmark: trailmark.cmd is missing from this release folder. 1>&2
   exit /b 1
 )
-if not exist "%TM_SELF%" (
+set "TM_W_TARGET=%TM_SELF%"
+set "TM_W_EXP=-"
+call :tm_check_exists_type
+if errorlevel 1 (
   echo trailmark: trailmark.cmd is missing from this release folder. 1>&2
   exit /b 1
 )
-if not exist "%TM_PS1%" (
+set "TM_W_TARGET=%TM_PS1%"
+set "TM_W_EXP=-"
+call :tm_check_exists_type
+if errorlevel 1 (
   echo trailmark: install.ps1 is missing from this release folder. 1>&2
-  exit /b 1
-)
-if not exist "%TM_CLI%" (
-  echo trailmark: tools\trailmark-cli.js is missing from this release folder. 1>&2
   exit /b 1
 )
 set "ComSpec=%TM_CMD%"
@@ -96,6 +101,10 @@ if not "%TM_RC:~1024%"=="" (
 )
 if not "%TM_RAW:"=Y%"=="%TM_RC%" (
   echo trailmark: could not verify resolved node.exe path. 1>&2
+  exit /b 1
+)
+if "%TM_RAW:~0,15%"=="TM_REL_MISSING:" (
+  echo trailmark: tools\trailmark-cli.js is missing from this release folder. 1>&2
   exit /b 1
 )
 if not "%TM_RAW:~0,11%"=="TM_NODE_OK:" (
@@ -142,4 +151,84 @@ exit /b %ERRORLEVEL%
 set "TM_SELF=%~dp0trailmark.cmd"
 set "TM_PS1=%~dp0install.ps1"
 set "TM_CLI=%~dp0tools\trailmark-cli.js"
+exit /b 0
+
+:tm_verify_sysroot_cmd
+set "TM_W_ACC=%SystemRoot:~0,2%"
+set "TM_W_REST=%SystemRoot:~3%"
+set "TM_W_SEG="
+:tm_sr_ch
+if not defined TM_W_REST goto :tm_sr_end
+set "TM_W_C=%TM_W_REST:~0,1%"
+set "TM_W_REST=%TM_W_REST:~1%"
+if "%TM_W_C%"=="*" exit /b 1
+if "%TM_W_C%"=="?" exit /b 1
+if "%TM_W_C%"==":" exit /b 1
+if "%TM_W_C%"=="\" (
+  if defined TM_W_SEG (
+    call :tm_sr_step || exit /b 1
+  )
+  goto :tm_sr_ch
+)
+set "TM_W_SEG=%TM_W_SEG%%TM_W_C%"
+goto :tm_sr_ch
+:tm_sr_end
+if defined TM_W_SEG (
+  call :tm_sr_step || exit /b 1
+)
+if /i "%TM_W_ACC%"=="%SystemRoot:~0,2%" exit /b 1
+set "TM_SR_CLEAN=%TM_W_ACC%"
+set "TM_W_TARGET=%TM_SR_CLEAN%\System32"
+set "TM_W_EXP=d"
+call :tm_check_attr || exit /b 1
+set "TM_W_TARGET=%TM_SR_CLEAN%\System32\cmd.exe"
+set "TM_W_EXP=-"
+call :tm_check_attr || exit /b 1
+exit /b 0
+
+:tm_verify_sysroot_ps
+set "TM_W_TARGET=%TM_SR_CLEAN%\System32\WindowsPowerShell"
+set "TM_W_EXP=d"
+call :tm_check_attr || exit /b 1
+set "TM_W_TARGET=%TM_SR_CLEAN%\System32\WindowsPowerShell\v1.0"
+set "TM_W_EXP=d"
+call :tm_check_attr || exit /b 1
+set "TM_W_TARGET=%TM_SR_CLEAN%\System32\WindowsPowerShell\v1.0\powershell.exe"
+set "TM_W_EXP=-"
+call :tm_check_attr || exit /b 1
+exit /b 0
+
+:tm_sr_step
+if "%TM_W_SEG%"=="." exit /b 1
+if "%TM_W_SEG%"==".." exit /b 1
+if "%TM_W_SEG:~-1%"=="." exit /b 1
+if "%TM_W_SEG:~-1%"==" " exit /b 1
+set "TM_W_ACC=%TM_W_ACC%\%TM_W_SEG%"
+set "TM_W_SEG="
+set "TM_W_TARGET=%TM_W_ACC%"
+set "TM_W_EXP=d"
+call :tm_check_attr || exit /b 1
+exit /b 0
+
+:tm_check_attr
+set "TM_W_QC=%TM_W_TARGET:"=X%"
+if not defined TM_W_QC exit /b 1
+if not "%TM_W_TARGET:"=Y%"=="%TM_W_QC%" exit /b 1
+if not "%TM_W_TARGET:?=%"=="%TM_W_TARGET%" exit /b 1
+set "TM_W_AT="
+for %%A in ("%TM_W_TARGET%") do set "TM_W_AT=%%~aA"
+if not defined TM_W_AT exit /b 1
+if /i "%TM_W_AT:~8,1%"=="l" exit /b 1
+if /i not "%TM_W_AT:~0,1%"=="%TM_W_EXP%" exit /b 1
+exit /b 0
+
+:tm_check_exists_type
+set "TM_W_QC=%TM_W_TARGET:"=X%"
+if not defined TM_W_QC exit /b 1
+if not "%TM_W_TARGET:"=Y%"=="%TM_W_QC%" exit /b 1
+if not "%TM_W_TARGET:?=%"=="%TM_W_TARGET%" exit /b 1
+set "TM_W_AT="
+for %%A in ("%TM_W_TARGET%") do set "TM_W_AT=%%~aA"
+if not defined TM_W_AT exit /b 1
+if /i not "%TM_W_AT:~0,1%"=="%TM_W_EXP%" exit /b 1
 exit /b 0
