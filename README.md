@@ -158,7 +158,7 @@ Installed straight from GitHub, no installer runs. `/trailmark:memory-setup` the
 | macOS, Linux | `./trailmark install` (or `./install.sh`), adding for example `--codex --antigravity` |
 | Windows | `.\trailmark.cmd install`, or double-click `install.cmd` (neither needs PowerShell 7). Or, with PowerShell 7 installed ("What you need" above says how to get it), `pwsh -NoProfile -ExecutionPolicy Bypass -File install.ps1`, adding for example `-Codex -Antigravity` |
 
-`--check` (`-Check` with `install.ps1`) runs the installer checks without changing anything, and `"<release folder>/trailmark" doctor` (`& "<release folder>\trailmark.cmd" doctor` in PowerShell), run inside a repo, checks the release folder, host tools, sandbox and that repo's memory folder (`--json` prints a JSON report). For Codex, part of the install happens in the ChatGPT app (Codex, step 3, below). For a repo you use without Claude Code, the installer prints the `trailmark init` and `init --force` commands that set it up (Quick start, below).
+`--check` (`-Check` with `install.ps1`) runs the installer checks without changing anything, and `"<release folder>/trailmark" doctor` (`& "<release folder>\trailmark.cmd" doctor` in PowerShell), run inside a repo, checks the release folder, host tools, sandbox and that repo's memory folder, reporting whether the repo is set up (`--json` prints a JSON report). For Codex, part of the install happens in the ChatGPT app (Codex, step 3, below). For a repo you use without Claude Code, the installer prints the `trailmark init` and `init --force` commands that set it up (Quick start, below).
 
 ### Claude Code
 
@@ -219,7 +219,7 @@ Run `node tools/migrate-from-jb-memory.js --dry-run` from the release folder (or
 
 | Step | Claude Code | Codex | Antigravity |
 |---|---|---|---|
-| **1. Set up a repo** | `/trailmark:memory-setup` | `/trailmark:memory-setup` in Claude Code, or run `"<release folder>/trailmark" init` (`& "<release folder>\trailmark.cmd" init` in PowerShell) in a terminal outside Codex ([MANUAL.md](MANUAL.md), section 8, step 6) | `/trailmark:memory-setup` in Claude Code, or run `"<release folder>/trailmark" init` (`& "<release folder>\trailmark.cmd" init` in PowerShell) in a terminal outside Antigravity ([MANUAL.md](MANUAL.md), section 17) |
+| **1. Set up a repo** | `/trailmark:memory-setup` | `/trailmark:memory-setup` in Claude Code, or run `"<release folder>/trailmark" init` (`& "<release folder>\trailmark.cmd" init` in PowerShell) from the repo's top folder in a terminal outside Codex ([MANUAL.md](MANUAL.md), section 8, step 6) | `/trailmark:memory-setup` in Claude Code, or run `"<release folder>/trailmark" init` (`& "<release folder>\trailmark.cmd" init` in PowerShell) from the repo's top folder in a terminal outside Antigravity ([MANUAL.md](MANUAL.md), section 17) |
 | **2. Verify session start** | A new session shows `[trailmark] handoff ..., sandbox on` | In a new chat, ask the agent to run `tm-memory-setup` (Codex shows `[trailmark]` only for a warning) | In a new conversation, run `/tm-memory-setup` |
 | **3. Save a checkpoint** | `/trailmark:checkpoint` | Ask the agent to run `tm-checkpoint`, and approve its write outside the workspace | `/tm-checkpoint`, and approve the terminal sandbox prompt |
 | **4. Wrap up a session** | `/trailmark:session-end` | Ask the agent to run `tm-session-end` | `/tm-session-end` |
