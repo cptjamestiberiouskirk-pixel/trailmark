@@ -856,6 +856,130 @@ test('ship: a key-signed comment verifies only for its own repo, PR, head and na
     assert.notEqual(wrongNs, 0);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+// Q177: the workflow's "Check signed approvals" step, run in JS on real ssh-keygen signatures. Each
+// candidate's message and signature go through `ssh-keygen -Y verify -f <signers> -I owner -n
+// trailmark-ship`, and the head goes into shipVerified when one verifies. A plain key stands in for the
+// security key, so the touch-flag check is off here (requireSk: false); "ship: a security-key signature
+// counts only with the touch flag set" covers it. The owner key is in the signers file, the other is not.
+function withShipKeys(t, fn) {
+  if (spawnSync('ssh-keygen', ['-?']).error) return t.skip('ssh-keygen is not installed');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jbmem-q177-'));
+  try {
+    const keygen = (name) => {
+      const key = path.join(dir, name);
+      assert.equal(spawnSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', name, '-f', key]).status, 0);
+      return key;
+    };
+    const owner = keygen('owner');
+    const other = keygen('other');
+    const signers = path.join(dir, 'signers');
+    fs.writeFileSync(signers, `owner namespaces="trailmark-ship" ${fs.readFileSync(owner + '.pub', 'utf8')}`);
+    let n = 0;
+    const sign = (key, text, ns = 'trailmark-ship') => {
+      const m = path.join(dir, `m${++n}`);
+      fs.writeFileSync(m, text);
+      assert.equal(spawnSync('ssh-keygen', ['-Y', 'sign', '-f', key, '-n', ns, m]).status, 0);
+      return fs.readFileSync(m + '.sig', 'utf8').trim();
+    };
+    const comment = (user, sig, sha = H) => ({ user, body: `/ship ${sha}\n\n\`\`\`\n${sig}\n\`\`\`\n` });
+    const verified = (d) => {
+      const ok = g.shipCandidates(d, { requireSk: false }).some((x) => {
+        const s = path.join(dir, `s${++n}`);
+        fs.writeFileSync(s, x.sig);
+        return spawnSync('ssh-keygen', ['-Y', 'verify', '-f', signers, '-I', 'owner', '-n', 'trailmark-ship', '-s', s],
+          { input: x.msg }).status === 0;
+      });
+      return ok ? [d.head] : [];
+    };
+    // The gate on high-tier PR o/r#7 at head H, with these comments.
+    const gate = (comments, o = {}) => {
+      const d = base({ tier: { tier: 'high' }, repo: 'o/r', pr: 7, comments, signersValid: true, ...o });
+      return g.decide({ ...d, shipVerified: verified(d) }, rules);
+    };
+    fn({ owner, other, sign, comment, gate, good: (key = owner) => sign(key, g.shipMessage('o/r', 7, H)) });
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+// One byte of the signature itself changed (the last field of the SSHSIG blob), so it still parses.
+const tamper = (armored) => {
+  const buf = Buffer.from(armored.replace(/-----(BEGIN|END) SSH SIGNATURE-----/g, '').replace(/\s+/g, ''), 'base64');
+  buf[buf.length - 1] ^= 1;
+  return `-----BEGIN SSH SIGNATURE-----\n${buf.toString('base64').match(/.{1,70}/g).join('\n')}\n-----END SSH SIGNATURE-----`;
+};
+const SHIP_NEEDED = /high tier: needs the owner's signed \/ship/;
+test('ship (Q177 round 4): only the owner\'s login posts a /ship that counts; the owner\'s valid signature posted by another login is refused (security-1, RS-G-replay)', (t) => withShipKeys(t, (k) => {
+  // Control: the owner's own signed /ship passes.
+  assert.equal(k.gate([k.comment('jim', k.good())]).state, 'success');
+  // The replay: the owner deleted their /ship to withdraw it, and another login posts the saved body.
+  // The signature is real and names this repo, PR and head, so only the poster check stops it.
+  for (const user of ['jim-bot', 'eve', null]) {
+    const r = k.gate([k.comment(user, k.good())]);
+    assert.equal(r.state, 'failure', `${user}: a copy of the owner's signed /ship`);
+    assert.match(r.reasons.join('\n'), SHIP_NEEDED, `${user}: a copy of the owner's signed /ship`);
+  }
+  // From the owner's login, the signature still decides.
+  for (const [why, c] of [['no signature', { user: 'jim', body: `/ship ${H}` }],
+    ['a signature changed by one byte', k.comment('jim', tamper(k.good()))],
+    ['a key not in dev/ship-signers', k.comment('jim', k.good(k.other))],
+    ['another namespace', k.comment('jim', k.sign(k.owner, g.shipMessage('o/r', 7, H), 'git'))]]) {
+    const r = k.gate([c]);
+    assert.equal(r.state, 'failure', why);
+    assert.match(r.reasons.join('\n'), SHIP_NEEDED, why);
+  }
+  // A signers file that fails signersOk stops a valid one too.
+  assert.equal(k.gate([k.comment('jim', k.good())], { signersValid: false }).state, 'failure');
+}));
+test('ship (Q177): the owner\'s valid signature for another repo, PR or head does not pass, even from the owner\'s login', (t) => withShipKeys(t, (k) => {
+  assert.equal(k.gate([k.comment('jim', k.good())]).state, 'success');
+  for (const [why, msg] of [['repo', g.shipMessage('o/x', 7, H)], ['PR', g.shipMessage('o/r', 8, H)],
+    ['head', g.shipMessage('o/r', 7, H2)], ['text', `${g.shipMessage('o/r', 7, H)}and more\n`]]) {
+    const r = k.gate([k.comment('jim', k.sign(k.owner, msg))]);
+    assert.equal(r.state, 'failure', `signed for another ${why}`);
+    assert.match(r.reasons.join('\n'), SHIP_NEEDED, `signed for another ${why}`);
+  }
+  // A /ship that names the older head it was signed for, on a PR now at H.
+  assert.equal(k.gate([k.comment('jim', k.sign(k.owner, g.shipMessage('o/r', 7, H2)), H2)]).state, 'failure', 'older head');
+}));
+test('ship (Q177): the owner\'s own signed /ship passes as before, and the same comment from another login never passes', (t) => withShipKeys(t, (k) => {
+  const cases = [['valid', k.good(), 'success'], ['no signature', null, 'failure'], ['changed byte', tamper(k.good()), 'failure'],
+    ['key not listed', k.good(k.other), 'failure'], ['other head', k.sign(k.owner, g.shipMessage('o/r', 7, H2)), 'failure']];
+  for (const [why, sig, want] of cases) {
+    const c = (user) => (sig ? k.comment(user, sig) : { user, body: `/ship ${H}` });
+    assert.equal(k.gate([c('jim')]).state, want, `owner: ${why}`);
+    assert.equal(k.gate([c('jim-bot')]).state, 'failure', `another login: ${why}`);
+  }
+  // Others' unsigned, forged or copied /ship comments around the owner's do not stop it,
+  // and the copies alone do not pass.
+  const spam = [{ user: 'eve', body: `/ship ${H}` }, k.comment('eve', k.good(k.other)), k.comment('eve', tamper(k.good())),
+    k.comment('eve', k.good())];
+  assert.equal(k.gate([...spam, k.comment('jim', k.good()), ...spam]).state, 'success');
+  assert.equal(k.gate(spam).state, 'failure');
+}));
+test('decide (Q177): a signed /ship does not make another login\'s reply an answer; only the owner\'s login answers a finding', () => {
+  // The user dropped decision D1 on 2026-12-08 (Codex P2 on PR 192): the signature approves the
+  // head, not every later answer to a finding.
+  const why = 'not a problem: the caller checks the length first';
+  const d = (o, replies, sha = H2) => g.decide(base({ threads: [thread(true, replies, sha)], ...o }), rules);
+  const NO_REPLY = /1 finding resolved with no reply from the owner/;
+  const HOLD = /1 finding marked fixed on the commit it was raised on/;
+  const signed = { signersValid: true, shipVerified: [H] };
+  for (const o of [signed, { tier: { tier: 'high' }, ...signed }, {}, { signersValid: true, shipVerified: [H2] }]) {
+    for (const author of ['jim-bot', 'eve', null]) {
+      // Another login's reason does not answer the finding, signed head or not.
+      assert.match(d(o, [{ author, body: why }]).reasons.join('\n'), NO_REPLY, `${author} ${JSON.stringify(o)}`);
+      // Nor does its "fixed in": no answer, and no hold of its own.
+      const r = d(o, [{ author, body: 'fixed in 1234567' }], H).reasons.join('\n');
+      assert.match(r, NO_REPLY, `fixed in, ${author}`);
+      assert.doesNotMatch(r, HOLD, `fixed in, ${author}`);
+      // The owner's "fixed in" on the raised head holds, and another login's reason does not lift it.
+      assert.match(d(o, [{ author: 'jim', body: 'FIXED IN 1234567' }, { author, body: 'looks good to me now' }], H).reasons.join('\n'), HOLD);
+    }
+    // The owner's own reply counts, in any case of the login, as before.
+    assert.doesNotMatch(d(o, [{ author: 'jim', body: why }]).reasons.join('\n'), NO_REPLY, JSON.stringify(o));
+    assert.doesNotMatch(d(o, [{ author: 'JIM', body: why }]).reasons.join('\n'), NO_REPLY, JSON.stringify(o));
+  }
+  assert.equal(d(signed, [{ author: 'jim', body: why }]).state, 'success');
+  assert.equal(d({}, [{ author: 'jim', body: why }]).state, 'success');
+});
 test('sign-ship.sh: signs with ~/.ssh/trailmark_ship_yk unless a key file is named as the third argument (Q148)', (t) => {
   if (spawnSync('bash', ['-c', 'true'], { timeout: 20000 }).status !== 0) return t.skip('bash is needed');
   const sh = (p) => p.replace(/\\/g, '/');

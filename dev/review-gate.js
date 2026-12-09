@@ -165,7 +165,10 @@ function sections(body) {
 // apart. An approval is "/ship <full sha>" plus an SSH signature over
 // shipMessage(), made with a security key that needs the owner's touch. The
 // workflow checks each signature with ssh-keygen against main's
-// dev/ship-signers and passes the shas that verified as shipVerified.
+// dev/ship-signers and passes the shas that verified as shipVerified. Only a
+// comment from the owner's login is a candidate: the signed message holds no
+// time and no poster, so a copy of a /ship the owner deleted would otherwise
+// still pass (Q177 round 4, the user's decision of 2026-12-09).
 const SHIP_NS = 'trailmark-ship';
 const shipMessage = (repo, pr, sha) => `trailmark ship ${repo} pr=${pr} sha=${sha}\n`;
 function shipParts(body) {
@@ -287,7 +290,9 @@ function decide(d, rules) {
   const open = threads.filter((t) => !t.isResolved);
   if (open.length) reasons.push(`${open.length} open finding${open.length > 1 ? 's' : ''}`);
   // Only the owner's login answers a finding (sessions act through it too);
-  // on a public repo anyone else can reply.
+  // on a public repo anyone else can reply. A signed /ship on the head does not
+  // change that: it approves the code, not every later answer to a finding
+  // (Q177: the user dropped decision D1 on 2026-12-08).
   const human = (t) => (t.replies || []).filter((r) => String(r.author).toLowerCase() === String(d.owner).toLowerCase() && String(r.body).trim().length >= 10);
   const bare = threads.filter((t) => t.isResolved && human(t).length === 0);
   if (bare.length) reasons.push(`${bare.length} finding${bare.length > 1 ? 's' : ''} resolved with no reply from the owner`);

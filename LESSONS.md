@@ -42,6 +42,20 @@ Format:
 - Rule going forward: Read numeric config defaults from `S.DEFAULTS` rather than memory; in negative data-leak tests against search tools that echo the query string, search for a benign keyword stored alongside a distinct canary token and assert absence of the canary token; and when testing `cleanEnv()` stripping of `NODE_OPTIONS` permission flags on a launcher subprocess, include `--permission --allow-fs-read=* --allow-child-process` so the outer Node process starts cleanly while verifying the child still receives zero extra grants.
 - Status: open
 
+## 2026-12-09: Updating `README.md` without auditing `MANUAL.md` and sibling docs left Antigravity absent from main manual sections, and shortening `MANUAL.md` clauses altered `--uninstall` and `search` semantics
+
+- What went wrong: Two documentation gaps surfaced on `docs/surface-recent-features`: (1) the initial pass updated `README.md`, `docs/hero-demo.svg` and `plugins/*/README.md` without auditing `MANUAL.md`, `docs/how-it-works.md`, `SECURITY.md` and `CONTRIBUTING.md`, leaving `MANUAL.md` sections 1 to 15 framed around Claude Code and Codex alone with Antigravity isolated in section 17; and (2) during the `MANUAL.md` rewrite, Round 1 docs review caught `collapseSearchWs` (`store.js:3385-3389, 3469`) collapsing control characters in matched lines to spaces before `visibleName` runs, `install.sh` / `install.ps1` exiting 0 (not 2) when Codex's `config.toml` is missing rather than unreadable, `SHRINK = 0.8` applying only in Claude Code (`agywatch.js` uses `FORGET_BELOW = 0.75`), `applyMarkDone` checking all live non-blank lines rather than list items alone, `trailmark-cli.js:753` checking `.trim() !== ''` on agent env vars, and `MAX_AFTER = 2` allowing post-compaction hand-back while at most two model calls have run.
+- Why: Incremental feature PRs had appended host sections without harmonizing shared tables across `MANUAL.md`, `docs/how-it-works.md`, `SECURITY.md` and `CONTRIBUTING.md`, and rewriting dense paragraphs for readability paraphrased multi-stage conditions (`collapseSearchWs` -> `visibleName`, `missing` vs `! -r` / `$cfgUnread`) before re-checking every branch of the underlying functions.
+- Rule going forward: Whenever syncing documentation for a host or feature set, audit every shipped Markdown file (`README.md`, `MANUAL.md`, `docs/how-it-works.md`, `SECURITY.md`, `CONTRIBUTING.md` and `plugins/*/README.md`) in the same pass, and verify every rewritten clause branch-by-branch against the full pipeline in the code before running `release-check.sh --sums --quick`.
+- Status: open
+
+## 2026-12-09: Shortening `--no-optional-locks` to `--no-locks` in an SVG diagram card produced an invalid git flag
+
+- What went wrong: On PR #193 head `fbda93c`, `auto-review` (`docs-1`) flagged `Hardened git (--no-locks)` in `docs/architecture-flow.svg`, where `--no-optional-locks` had been shortened to fit three lines inside Node 1 (`SessionStart Hook`).
+- Why: Git has `--no-optional-locks` (`plugins/*/scripts/lib/gitbin.js`), not `--no-locks`, so shortening a literal CLI option to save horizontal space turned a valid flag into a non-existent one.
+- Rule going forward: Never abbreviate or rename literal CLI flags, subcommands or option names to fit an SVG card or table column; adjust line breaks, card height or surrounding prose instead, and verify every flag in changed docs and SVGs against the code.
+- Status: open
+
 ## 2026-12-08: macOS BSD `readlink` omits its trailing newline on targets ending in `\n`, and copied Windows system tools trigger Defender ASR `C0033C00`
 
 - What went wrong: On PR #190 head `c2dd6e0`, `ubuntu-latest` and `windows-latest` passed while all three `macos-latest` CI jobs failed `rNlNode` (`entry -> "sub\n"` walked to `sub/node`), and fails-on-parent `4f9b249` runs on Windows triggered Microsoft Defender ASR rule `C0033C00` ("Block use of copied or impersonated system tools", `Id=1121`) when `4f9b249:trailmark.cmd` executed a temp copy of `C:\Windows\System32\cmd.exe` under `fake-win-real\System32\cmd.exe`.

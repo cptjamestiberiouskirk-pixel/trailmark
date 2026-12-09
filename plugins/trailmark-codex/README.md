@@ -10,7 +10,7 @@ It's the Codex copy of [Trailmark](https://github.com/cptjamestiberiouskirk-pixe
 - After a commit or a merged PR, the agent is reminded to bring the note up to date. The hook reads the PowerShell or Bash command (`cd`, `Set-Location`, `git -C`, subshells, heredocs) so each commit is logged from the folder it ran in. Commits no hook saw are found in the reflog at the next checkpoint, resume or compaction and logged as `(found later)`.
 - Before Codex compacts a chat, the branch, `HEAD` and changed tracked files are saved to `snapshots/<session>.md`. The desktop app runs the chat-start hook again after the compaction; whether its text reaches the compacted chat hasn't been checked.
 - When your prompt says you are about to reboot, restart, shut down or close the chat ("pause for reboot", "restarting now"), the agent is asked to run `tm-checkpoint` before the turn ends, and to ignore the request when the word was about something else, such as restarting a server. It reads English only and prompts of up to 2,000 characters, so some phrasings are missed. `"pauseWatch": {"on": false}` in `.jbmem.json` turns it off.
-- Every write names the handoff version it started from. If another chat or session wrote in between, the write is refused with exit code 3, and the agent merges the other session's changes and writes again. A write that leaves out lines added by another session seen since this one started is refused with exit code 4 unless you say they can go.
+- Every write (`write-handoff`, plus the in-place quick patches `mark-done`, `add-decision` and `set-next`) names the handoff version it started from. If another chat or session wrote in between, the write is refused with exit code 3, and the agent merges the other session's changes and writes again. On `write-handoff` and `set-next`, a write that leaves out lines added by another session seen since this one started is refused with exit code 4 unless kept, marked `[done]` or approved with `write-handoff --drop-others` (`mark-done` closes a single item directly into `archive/<YYYY-MM-DD>.md`, and `add-decision` appends to `## Decisions`).
 - A resumed chat is told when another session wrote the handoff since it last saw it, and asked to re-read the note before acting.
 - If you also use Claude Code or Antigravity with Trailmark in the same repo, all three read and write the same note, and so does every linked git worktree of the repo (worktrees of a bare repo each get their own). The note's `Updated:` line names the agent, session and worktree (outside the main checkout) of the last write.
 
@@ -67,7 +67,7 @@ You need Node.js 24.22.1 or later (22.23.4 or 26.12.1 on those release lines), t
 
    On macOS or Linux: `JBMEM_CODEX_INIT=1 node "<release folder>/plugins/trailmark-codex/scripts/trailmark.js" init --force`. Keep the variable to that one command: set permanently, it would let a Codex session set up any repo on its own. `--force` is needed because, with no Claude Code session ever in the repo, the folder comes from Claude Code's naming formula and can't be confirmed. Claude Code uses the same formula, so it finds the same folder if you open the repo there later.
 
-7. **Check it.** Start a new Codex chat in the repo and ask the agent to run the `tm-memory-setup` skill. It runs the sandbox check, finds the memory folder, writes a test note and confirms the session-start note arrived. From a terminal inside the repo, `"<release folder>/trailmark" doctor` (`& "<release folder>\trailmark.cmd" doctor` in PowerShell) runs the read-only release-folder, sandbox and repo checks without starting a chat.
+7. **Check it.** Start a new Codex chat in the repo and run `$tm-memory-setup` (or ask the agent to run the `tm-memory-setup` skill). It runs the sandbox check, finds the memory folder, writes a test note and confirms the session-start note arrived. From a terminal inside the repo, `"<release folder>/trailmark" doctor` (`& "<release folder>\trailmark.cmd" doctor` in PowerShell) runs the read-only release-folder, sandbox and repo checks without starting a chat.
 
 [MANUAL.md](https://github.com/cptjamestiberiouskirk-pixel/trailmark/blob/main/MANUAL.md), section 8, walks through the same install with more detail.
 
@@ -91,14 +91,14 @@ Most of it happens on its own. To run one of these skills, type `$` and its name
 
 | Skill | When to use it |
 |---|---|
-| `tm-checkpoint` | Bring the handoff up to date. Finished items move to an archive word for word |
+| `tm-checkpoint` | Bring the handoff up to date with a full rewrite or an in-place quick patch (`mark-done`, `add-decision`, `set-next`). Finished items move to an archive word for word |
 | `tm-session-end` | Before you stop. It recovers anything the checkpoints missed and asks you to approve the final note |
 | `tm-park` | Save an idea for later without cluttering the handoff |
-| `tm-recall` | Search memory, read archived items, check the size budget, undo this session's last checkpoint |
+| `tm-recall` | Search memory with BM25 and recency ranking (`--scope`, `--since`, `--limit`, `--json`), read archived items, check the size budget, undo this session's last write |
 | `tm-memory-prune` | Shrink what loads in every chat |
 | `tm-memory-setup` | Check that Trailmark works in this repo, or troubleshoot it |
 
-After a long chat compacts, run `tm-recall` if the agent seems to have lost the thread. Whether the app puts the handoff back into a compacted chat hasn't been checked on its own.
+After a long chat compacts, run `$tm-recall` (or ask the agent to run `tm-recall`) if the agent seems to have lost the thread. Whether the app puts the handoff back into a compacted chat hasn't been checked on its own.
 
 For read-only lookups (`tm_handoff`, `tm_search`, `tm_timeline`, `tm_read`) without writing an `incoming-search-*.md` drop file, you can optionally register `node "<release folder>/plugins/trailmark-codex/scripts/trailmark.js" --mcp --repo="<abs repo path>"` as a stdio MCP server ([MANUAL.md](https://github.com/cptjamestiberiouskirk-pixel/trailmark/blob/main/MANUAL.md), section 18; live host registration is untested in a host). No `mcp.json` is shipped, so nothing runs unless you opt in.
 

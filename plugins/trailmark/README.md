@@ -15,7 +15,7 @@ That's what a fresh session receives: the handoff, then the commits made since i
 - **Context watch.** As the session's context nears the point where Claude Code auto-compacts it, Claude is asked to update the note at 85%, 90% and 95% of that point. `"contextWatch": {"on": false}` in `.jbmem.json` turns it off.
 - **Compaction.** Before a compaction, the branch, `HEAD` and changed tracked files are saved to `snapshots/<session>.md`. Right after it, the handoff, commits on `HEAD` since the handoff's `HEAD`, and that snapshot come back into the session.
 - **Pause watch.** When your prompt says you are about to reboot, restart or close the session ("pause for reboot"), Claude is asked to update the note before the turn ends. "restart the server" and "don't reboot" don't match.
-- **Parallel sessions and worktrees.** Every session in the repo, and every linked worktree, shares one note (worktrees of a bare repo each get their own). Every write names the version it started from: if another session wrote in between, the write is refused with exit code 3 and Claude merges. A write that leaves out lines added by another session seen since this one started is refused with exit code 4 unless you say they can go. Read-modify-write updates to `handoff.md` and the state file run under `.jbmem.lock`.
+- **Parallel sessions and worktrees.** Every session in the repo, and every linked worktree, shares one note (worktrees of a bare repo each get their own). Every write (`write-handoff`, plus the in-place quick patches `mark-done`, `add-decision` and `set-next`) names the version it started from: if another session wrote in between, the write is refused with exit code 3 and Claude merges. On `write-handoff` and `set-next`, a write that leaves out lines added by another session seen since this one started is refused with exit code 4 unless kept, marked `[done]` or approved with `write-handoff --drop-others` (`mark-done` closes a single item directly into `archive/<YYYY-MM-DD>.md`, and `add-decision` appends to `## Decisions`). Read-modify-write updates to `handoff.md` and the state file run under `.jbmem.lock`.
 - **Other agents.** If you also use Codex (`trailmark-codex`) or Antigravity (`trailmark-antigravity`) in the same repo, all three read and write the same note. Its `Updated:` line names the agent, session and worktree (outside the main checkout) of the last write.
 
 ## What it doesn't do
@@ -53,10 +53,10 @@ Most of it happens on its own. These are the skills you call:
 
 | Skill | When to use it |
 |---|---|
-| `/trailmark:checkpoint` | Bring the handoff up to date. Finished items move to an archive word for word |
+| `/trailmark:checkpoint` | Bring the handoff up to date with a full rewrite or an in-place quick patch (`mark-done`, `add-decision`, `set-next`). Finished items move to an archive word for word |
 | `/trailmark:session-end` | Before you stop. It recovers anything the checkpoints missed and asks you to approve the final note |
 | `/trailmark:park` | Save an idea for later without cluttering the handoff |
-| `/trailmark:recall` | Search memory, read archived items, check the size budget, undo this session's last checkpoint |
+| `/trailmark:recall` | Search memory with BM25 and recency ranking (`--scope`, `--since`, `--limit`, `--json`), read archived items, check the size budget, undo this session's last write |
 | `/trailmark:memory-prune` | Shrink what loads every session |
 | `/trailmark:memory-setup` | Turn Trailmark on for a repo, or check that its hooks fire |
 
