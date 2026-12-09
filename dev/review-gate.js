@@ -161,11 +161,14 @@ function sections(body) {
   return missing;
 }
 
-// ship: sessions act through the owner's own login, so GitHub can't tell them
-// apart. An approval is "/ship <full sha>" plus an SSH signature over
-// shipMessage(), made with a security key that needs the owner's touch. The
-// workflow checks each signature with ssh-keygen against main's
-// dev/ship-signers and passes the shas that verified as shipVerified.
+// ship: the signature proves the owner approved, not the login that posts it
+// (Q177). Sessions may post through the owner's login or an account of their
+// own, so a /ship from any poster is a candidate. An approval is "/ship <full
+// sha>" plus an SSH signature over shipMessage(), made with a security key that
+// needs the owner's touch. The workflow checks each signature with ssh-keygen
+// against main's dev/ship-signers and passes the shas that verified as
+// shipVerified. The message names the repo, the PR and the head, so a
+// signature made for another one does not verify, whoever posts it.
 const SHIP_NS = 'trailmark-ship';
 const shipMessage = (repo, pr, sha) => `trailmark ship ${repo} pr=${pr} sha=${sha}\n`;
 function shipParts(body) {
@@ -203,13 +206,13 @@ function innerSig(sig) {
   const sk = type.startsWith('sk-');
   return { type, sk, flags: sk && o < sig.length ? sig[o] : null };
 }
-// Owner comments that claim the current head, each with the message to check
-// (built here, never taken from the comment) and its signature.
+// Comments that claim the current head, from any poster, each with the message
+// to check (built here, never taken from the comment) and its signature.
 function shipCandidates(d, { requireSk = true } = {}) {
   const out = [];
   for (const c of d.comments || []) {
     const p = shipParts(c.body);
-    if (!p || p.sha !== d.head || c.user !== d.owner) continue;
+    if (!p || p.sha !== d.head) continue;
     const info = sigInfo(p.sig);
     if (!info || info.ns !== SHIP_NS) continue;
     if (requireSk && !(info.sk && (info.flags & 0x01))) continue;
@@ -286,9 +289,13 @@ function decide(d, rules) {
   }
   const open = threads.filter((t) => !t.isResolved);
   if (open.length) reasons.push(`${open.length} open finding${open.length > 1 ? 's' : ''}`);
-  // Only the owner's login answers a finding (sessions act through it too);
-  // on a public repo anyone else can reply.
-  const human = (t) => (t.replies || []).filter((r) => String(r.author).toLowerCase() === String(d.owner).toLowerCase() && String(r.body).trim().length >= 10);
+  // The owner's login answers a finding. Another login's reply counts only
+  // when the current head has the owner's verified signed /ship (Q177,
+  // decision D1): sessions may reply as an account of their own, and the
+  // signature stays the owner's proof. On a public repo anyone can reply.
+  const signedHead = shipped(d);
+  const human = (t) => (t.replies || []).filter((r) => (signedHead || String(r.author).toLowerCase() === String(d.owner).toLowerCase())
+    && String(r.body).trim().length >= 10);
   const bare = threads.filter((t) => t.isResolved && human(t).length === 0);
   if (bare.length) reasons.push(`${bare.length} finding${bare.length > 1 ? 's' : ''} resolved with no reply from the owner`);
   // "fixed in" on a finding raised on this very head names a fix nobody has
@@ -433,8 +440,9 @@ if (require.main === module) {
     try { text = fs.readFileSync(a, 'utf8'); } catch { fail(`no ${a}`); }
     if (!signersOk(text)) fail(`${a} must hold only security-key keys limited to ${SHIP_NS}`);
   } else if (cmd === 'ship-candidates') {
-    // Writes ship/<n>.msg and ship/<n>.sig for each owner comment that claims
-    // the current head. The message is built here, never taken from the comment.
+    // Writes ship/<n>.msg and ship/<n>.sig for each comment that claims the
+    // current head, whoever posted it. The message is built here, never taken
+    // from the comment.
     // Only security-key signatures made with a touch are written.
     const out = path.join(a, 'ship');
     fs.mkdirSync(out, { recursive: true });
