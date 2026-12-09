@@ -906,46 +906,53 @@ const tamper = (armored) => {
   return `-----BEGIN SSH SIGNATURE-----\n${buf.toString('base64').match(/.{1,70}/g).join('\n')}\n-----END SSH SIGNATURE-----`;
 };
 const SHIP_NEEDED = /high tier: needs the owner's signed \/ship/;
-test('ship (Q177): a /ship from any login counts only when its signature verifies against dev/ship-signers', (t) => withShipKeys(t, (k) => {
-  // Control: the owner's key, posted by a login other than the owner's, passes.
-  assert.equal(k.gate([k.comment('jim-bot', k.good())]).state, 'success');
-  for (const user of ['jim-bot', 'eve']) {
-    for (const [why, c] of [['no signature', { user, body: `/ship ${H}` }],
-      ['a signature changed by one byte', k.comment(user, tamper(k.good()))],
-      ['a key not in dev/ship-signers', k.comment(user, k.good(k.other))],
-      ['another namespace', k.comment(user, k.sign(k.owner, g.shipMessage('o/r', 7, H), 'git'))]]) {
-      const r = k.gate([c]);
-      assert.equal(r.state, 'failure', `${user}, ${why}`);
-      assert.match(r.reasons.join('\n'), SHIP_NEEDED, `${user}, ${why}`);
-    }
+test('ship (Q177 round 4): only the owner\'s login posts a /ship that counts; the owner\'s valid signature posted by another login is refused (security-1, RS-G-replay)', (t) => withShipKeys(t, (k) => {
+  // Control: the owner's own signed /ship passes.
+  assert.equal(k.gate([k.comment('jim', k.good())]).state, 'success');
+  // The replay: the owner deleted their /ship to withdraw it, and another login posts the saved body.
+  // The signature is real and names this repo, PR and head, so only the poster check stops it.
+  for (const user of ['jim-bot', 'eve', null]) {
+    const r = k.gate([k.comment(user, k.good())]);
+    assert.equal(r.state, 'failure', `${user}: a copy of the owner's signed /ship`);
+    assert.match(r.reasons.join('\n'), SHIP_NEEDED, `${user}: a copy of the owner's signed /ship`);
+  }
+  // From the owner's login, the signature still decides.
+  for (const [why, c] of [['no signature', { user: 'jim', body: `/ship ${H}` }],
+    ['a signature changed by one byte', k.comment('jim', tamper(k.good()))],
+    ['a key not in dev/ship-signers', k.comment('jim', k.good(k.other))],
+    ['another namespace', k.comment('jim', k.sign(k.owner, g.shipMessage('o/r', 7, H), 'git'))]]) {
+    const r = k.gate([c]);
+    assert.equal(r.state, 'failure', why);
+    assert.match(r.reasons.join('\n'), SHIP_NEEDED, why);
   }
   // A signers file that fails signersOk stops a valid one too.
-  assert.equal(k.gate([k.comment('jim-bot', k.good())], { signersValid: false }).state, 'failure');
+  assert.equal(k.gate([k.comment('jim', k.good())], { signersValid: false }).state, 'failure');
 }));
-test('ship (Q177): the owner\'s valid signature for another repo, PR or head does not pass, whoever posts it', (t) => withShipKeys(t, (k) => {
-  assert.equal(k.gate([k.comment('jim-bot', k.good())]).state, 'success');
-  for (const user of ['jim', 'jim-bot']) {
-    for (const [why, msg] of [['repo', g.shipMessage('o/x', 7, H)], ['PR', g.shipMessage('o/r', 8, H)],
-      ['head', g.shipMessage('o/r', 7, H2)], ['text', `${g.shipMessage('o/r', 7, H)}and more\n`]]) {
-      const r = k.gate([k.comment(user, k.sign(k.owner, msg))]);
-      assert.equal(r.state, 'failure', `${user}: signed for another ${why}`);
-      assert.match(r.reasons.join('\n'), SHIP_NEEDED, `${user}: signed for another ${why}`);
-    }
-    // A /ship that names the older head it was signed for, on a PR now at H.
-    assert.equal(k.gate([k.comment(user, k.sign(k.owner, g.shipMessage('o/r', 7, H2)), H2)]).state, 'failure', `${user}: older head`);
+test('ship (Q177): the owner\'s valid signature for another repo, PR or head does not pass, even from the owner\'s login', (t) => withShipKeys(t, (k) => {
+  assert.equal(k.gate([k.comment('jim', k.good())]).state, 'success');
+  for (const [why, msg] of [['repo', g.shipMessage('o/x', 7, H)], ['PR', g.shipMessage('o/r', 8, H)],
+    ['head', g.shipMessage('o/r', 7, H2)], ['text', `${g.shipMessage('o/r', 7, H)}and more\n`]]) {
+    const r = k.gate([k.comment('jim', k.sign(k.owner, msg))]);
+    assert.equal(r.state, 'failure', `signed for another ${why}`);
+    assert.match(r.reasons.join('\n'), SHIP_NEEDED, `signed for another ${why}`);
   }
+  // A /ship that names the older head it was signed for, on a PR now at H.
+  assert.equal(k.gate([k.comment('jim', k.sign(k.owner, g.shipMessage('o/r', 7, H2)), H2)]).state, 'failure', 'older head');
 }));
-test('ship (Q177): the owner\'s own signed /ship passes as before, and a comment is judged the same whoever posts it', (t) => withShipKeys(t, (k) => {
+test('ship (Q177): the owner\'s own signed /ship passes as before, and the same comment from another login never passes', (t) => withShipKeys(t, (k) => {
   const cases = [['valid', k.good(), 'success'], ['no signature', null, 'failure'], ['changed byte', tamper(k.good()), 'failure'],
     ['key not listed', k.good(k.other), 'failure'], ['other head', k.sign(k.owner, g.shipMessage('o/r', 7, H2)), 'failure']];
   for (const [why, sig, want] of cases) {
     const c = (user) => (sig ? k.comment(user, sig) : { user, body: `/ship ${H}` });
     assert.equal(k.gate([c('jim')]).state, want, `owner: ${why}`);
-    assert.equal(k.gate([c('jim-bot')]).state, want, `another login: ${why}`);
+    assert.equal(k.gate([c('jim-bot')]).state, 'failure', `another login: ${why}`);
   }
-  // Others' unsigned or forged /ship comments around the owner's do not stop it.
-  const spam = [{ user: 'eve', body: `/ship ${H}` }, k.comment('eve', k.good(k.other)), k.comment('eve', tamper(k.good()))];
+  // Others' unsigned, forged or copied /ship comments around the owner's do not stop it,
+  // and the copies alone do not pass.
+  const spam = [{ user: 'eve', body: `/ship ${H}` }, k.comment('eve', k.good(k.other)), k.comment('eve', tamper(k.good())),
+    k.comment('eve', k.good())];
   assert.equal(k.gate([...spam, k.comment('jim', k.good()), ...spam]).state, 'success');
+  assert.equal(k.gate(spam).state, 'failure');
 }));
 test('decide (Q177): a signed /ship does not make another login\'s reply an answer; only the owner\'s login answers a finding', () => {
   // The user dropped decision D1 on 2026-12-08 (Codex P2 on PR 192): the signature approves the
@@ -1260,10 +1267,9 @@ test('decide: gaps the round-1 mutations showed', () => {
   const v = Buffer.alloc(4); v.writeUInt32BE(1);
   const blob = Buffer.concat([Buffer.from('SSHSIG'), v, str(Buffer.from('pub')), str(Buffer.from('trailmark-ship')), str(Buffer.from('')), str(Buffer.from('sha512')), str(inner)]);
   const sig = `-----BEGIN SSH SIGNATURE-----\n${blob.toString('base64').match(/.{1,70}/g).join('\n')}\n-----END SSH SIGNATURE-----`;
-  // Since Q177 a /ship from any login is a candidate: the signature decides, checked against main's dev/ship-signers.
   const by = (user) => g.shipCandidates({ head: H, owner: 'jim', repo: 'o/r', pr: 1, comments: [{ user, body: `/ship ${H}\n${sig}` }] }).length;
   assert.equal(by('jim'), 1);
-  assert.equal(by('eve'), 1);
+  assert.equal(by('eve'), 0);
   assert.equal(g.decide(base({ draft: true }), rules).state, 'failure');
   // The posted count is of threads on this head only.
   assert.ok(g.decide(base({ botComments: [round(H, 1)], threads: [thread(false, [], H2)] }), rules).reasons.some((r) => /round says 1/.test(r)));
