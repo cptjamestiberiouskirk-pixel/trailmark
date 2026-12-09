@@ -14,6 +14,20 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
+## 2026-12-09: `ChildProcess` `'exit'` destroys `proc.stdin` asynchronously and precedes `ProcessWrap` `'close'`
+
+- What went wrong: On the second `--only '\(P1-2\)'` run (`20261209-135409-10976`, `17/18` pass), the `orphanCheck` sub-case passed in `trailmark` and `trailmark-codex` (`6.4 s`) but timed out in `trailmark-antigravity` (`timed out waiting for MCP stdout line`), and two `handoff-checks.test.js` suites emitted `WARN ... open at exit: ProcessWrap`.
+- Why: When `process.kill(proc.pid, 'SIGKILL')` kills the launcher, Node's `ChildProcess` `onexit` cleanup destroys `proc.stdin` asynchronously; if `stdin` closes before a post-kill `proc.stdin.write()` runs, the inherited child receives EOF immediately and closes `stdout`, leaving a `nextLine()` promise without a `stdout` `'close'` listener waiting on its timer. In addition, awaiting `proc.once('exit')` instead of `proc.once('close')` returns before libuv closes `stderr` and unrefs `ProcessWrap`.
+- Rule going forward: In async `child_process.spawn` tests, wire `stdout.on('close')` to settle pending line readers immediately, close `proc.stdin.end()` after `SIGKILL` of a parent launcher rather than racing `proc.stdin.write()` against `ChildProcess` `onexit` teardown, and await `proc.once('close')` on every spawned child so inherited stdio handles (`stdout` and `stderr`) and `ProcessWrap` are fully closed before the test returns.
+- Status: open
+
+## 2026-12-09: First P1-2 `--only` run hit `notesKeepDays` written from memory, `tm_search` query echo matching the canary secret, and bare `--allow-fs-write=*` in `NODE_OPTIONS`
+
+- What went wrong: On the first `--only '\(P1-2\)'` run (`20261209-135134-10722`, `9/18` pass), three test assertions failed across all three copies: (1) the `tm_timeline` missing-commit check matched `/pruned after 14 days/` instead of `DEFAULTS.notesKeepDays` (`90 days`); (2) the junction-link negative check passed `'TOP_SECRET_OUTSIDE_MEMORY_778899'` itself as `tm_search`'s `query`, so `query: "TOP_SECRET_OUTSIDE_MEMORY_778899" (0 matches)` echoed the query string and tripped `assert.doesNotMatch(stdout, /TOP_SECRET_OUTSIDE_MEMORY_778899/)`; and (3) `NODE_OPTIONS: '--allow-fs-write=*'` without `--permission` caused Node 26 `pre_execution.js` to abort the outer launcher with `ERR_MISSING_OPTION: --permission is required` before `cleanEnv()` ran.
+- Why: `14 days` (the `.jbmem-state.json` session retention) was written from memory instead of reading `S.DEFAULTS.notesKeepDays`; `tm_search` prints the sanitized query header even on 0 matches; and Node parses `NODE_OPTIONS` for the outer launcher process before user JavaScript executes.
+- Rule going forward: Read numeric config defaults from `S.DEFAULTS` rather than memory; in negative data-leak tests against search tools that echo the query string, search for a benign keyword stored alongside a distinct canary token and assert absence of the canary token; and when testing `cleanEnv()` stripping of `NODE_OPTIONS` permission flags on a launcher subprocess, include `--permission --allow-fs-read=* --allow-child-process` so the outer Node process starts cleanly while verifying the child still receives zero extra grants.
+- Status: open
+
 ## 2026-12-08: macOS BSD `readlink` omits its trailing newline on targets ending in `\n`, and copied Windows system tools trigger Defender ASR `C0033C00`
 
 - What went wrong: On PR #190 head `c2dd6e0`, `ubuntu-latest` and `windows-latest` passed while all three `macos-latest` CI jobs failed `rNlNode` (`entry -> "sub\n"` walked to `sub/node`), and fails-on-parent `4f9b249` runs on Windows triggered Microsoft Defender ASR rule `C0033C00` ("Block use of copied or impersonated system tools", `Id=1121`) when `4f9b249:trailmark.cmd` executed a temp copy of `C:\Windows\System32\cmd.exe` under `fake-win-real\System32\cmd.exe`.

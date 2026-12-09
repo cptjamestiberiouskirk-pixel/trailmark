@@ -2,7 +2,7 @@
 
 Trailmark keeps one short state file per repo, the handoff, and gives it to every new Claude Code session in that repo. Claude rewrites it at milestones (a commit, a merged PR, a subagent's result, before a compaction), so the next session starts from where the last one stopped instead of from a cold read of the code. The Codex copy (section 8) and the Antigravity copy (section 17) do the same on the same handoff.
 
-Sections 2 to 7 get you installed and working. The rest covers the Codex copy for the ChatGPT desktop app, the optional Windows tools, updating, troubleshooting, uninstalling, moving from jb-memory and the Antigravity copy. The internals are in [docs/how-it-works.md](docs/how-it-works.md) and the security model is in [SECURITY.md](SECURITY.md).
+Sections 2 to 7 get you installed and working. The rest covers the Codex copy for the ChatGPT desktop app, the optional Windows tools, updating, troubleshooting, uninstalling, moving from jb-memory, the Antigravity copy and the optional read-only MCP server. The internals are in [docs/how-it-works.md](docs/how-it-works.md) and the security model is in [SECURITY.md](SECURITY.md).
 
 Version 0.6.3, for Claude Code, Codex and Antigravity (trailmark-watchdog 1.7.0). MIT licensed.
 
@@ -25,6 +25,7 @@ Version 0.6.3, for Claude Code, Codex and Antigravity (trailmark-watchdog 1.7.0)
 15. [Moving from an older install](#15-moving-from-an-older-install)
 16. [Reference: why git or the file list is skipped](#16-reference-why-git-or-the-file-list-is-skipped)
 17. [Antigravity](#17-antigravity)
+18. [Optional read-only MCP server](#18-optional-read-only-mcp-server)
 
 ## 1. What's in the package
 
@@ -35,7 +36,7 @@ Version 0.6.3, for Claude Code, Codex and Antigravity (trailmark-watchdog 1.7.0)
 | `install.ps1`, `install.cmd` | Installer for Windows (`install.cmd` runs the `.ps1` without changing the execution policy) |
 | `migrate-from-jb-memory.cmd`, `tools/migrate-from-jb-memory.*` | Moves an install of jb-memory, the name before 0.5.0, to Trailmark (section 15) |
 | `.claude-plugin/marketplace.json` | The Claude Code marketplace, named `trailmark-claude` (`trailmark` up to 0.6.3) |
-| `plugins/trailmark/` | The Claude Code plugin: hooks, six skills, the launcher and its tests |
+| `plugins/trailmark/` | The Claude Code plugin: hooks, six skills, the launcher, the optional read-only MCP server (section 18) and its tests |
 | `.agents/plugins/marketplace.json` | The Codex marketplace, named `trailmark-codex` |
 | `plugins/trailmark-codex/` | The same plugin adapted to Codex, sharing each repo's handoff with Claude Code |
 | `plugins/trailmark-antigravity/` | The same plugin adapted to Antigravity, sharing each repo's handoff with Claude Code and Codex (section 17) |
@@ -627,7 +628,7 @@ Before a compaction, the snapshot runs `git status` to list changed files. When 
 
 ## 17. Antigravity
 
-The Antigravity copy (`plugins/trailmark-antigravity/`) keeps the same handoff in the same memory folder (`~/.claude/projects/<project>/memory/`) as the Claude Code and Codex plugins. Conversations in Antigravity, Claude Code and Codex in one repo read and write the same handoff with the same version check. Trailmark ships no MCP server, so this copy has no `mcp_config.json`.
+The Antigravity copy (`plugins/trailmark-antigravity/`) keeps the same handoff in the same memory folder (`~/.claude/projects/<project>/memory/`) as the Claude Code and Codex plugins. Conversations in Antigravity, Claude Code and Codex in one repo read and write the same handoff with the same version check. This copy ships no `mcp_config.json`, so no MCP server starts unless you register `scripts/trailmark.js --mcp` yourself (section 18).
 
 ### Install and setup
 
@@ -663,7 +664,7 @@ The Antigravity copy (`plugins/trailmark-antigravity/`) keeps the same handoff i
 
 ### Terminal sandbox writes
 
-Checkpoints, handoff patches, parks, notes and searches write to the shared memory folder under `~/.claude/projects/`, which is outside the workspace. Antigravity's terminal sandbox blocks non-workspace writes by default, so the skills ask for non-workspace file access approval (`BypassSandbox`) when running the launcher. Approving each write prompt keeps write access limited to the launcher command you can inspect.
+Checkpoints, handoff patches, parks, notes and searches write to the shared memory folder under `~/.claude/projects/`, which is outside the workspace. Antigravity's terminal sandbox blocks non-workspace writes by default, so the skills ask for non-workspace file access approval (`BypassSandbox`) when running the launcher. Approving each write prompt keeps write access limited to the launcher command you can inspect. If you register the optional read-only MCP server (section 18), read and search calls through `tm_handoff`, `tm_search`, `tm_timeline` and `tm_read` need no drop file and no `BypassSandbox` prompt.
 
 ### Skills and event differences
 
@@ -683,3 +684,63 @@ What differs from the Claude Code plugin:
 ### Updating and uninstalling
 
 To update, replace the release folder with the new release and re-run `agy plugin install ./plugins/trailmark-antigravity`. To uninstall, run `./trailmark install --uninstall --antigravity` (`.\trailmark.cmd install --uninstall --antigravity` on Windows) or `agy plugin uninstall trailmark-antigravity`. Your notes stay in `~/.claude/projects/<project>/memory/`. Deleting `.jbmem.json` from a repo's memory folder stops Trailmark for that repo across all hosts.
+
+## 18. Optional read-only MCP server
+
+Each of the three plugin copies includes `scripts/mcp-server.js`, started through `node "<copy>/scripts/trailmark.js" --mcp [--repo=<abs dir>]`. None of the copies ships `.mcp.json`, `mcp.json` or `mcp_config.json`, and the installers register nothing automatically: the server starts only when you add an entry to an MCP client yourself.
+
+### What it provides and what it cannot do
+
+- **Read-only under `node --permission`:** `--mcp` fails closed with exit code 1 if `JBMEM_SANDBOX=off` is set or Node lacks `--permission`. The server receives `--allow-fs-read` only for its own plugin folder and, when the repository's memory folder exists as a plain local directory at launch, that memory folder (never a parent folder), with zero `--allow-fs-write` grants and no child-process, worker, native-addon, WASI or network access ([SECURITY.md](SECURITY.md), "The optional MCP server").
+- **No daemon and no cache:** It speaks newline-delimited JSON-RPC 2.0 over `stdin` and `stdout` (`2024-11-05` through `2025-11-25`, 1 MiB per line), re-reads plain Markdown files on every call, writes nothing on disk, and exits when the client closes `stdin`.
+- **Framed output:** Every non-error tool result is wrapped in a random per-call `BEGIN/END TRAILMARK DATA <marker>` frame marked as earlier session notes rather than user instructions, with frame-like lines indented, tag-like text escaped, and control, tag and bidi override characters stripped.
+
+| Tool | Arguments | What it returns |
+|---|---|---|
+| `tm_handoff` | `max_chars` (optional, `1000` to `60000`, default `20000`) | `[trailmark] handoff version: <12-hex or none>` plus the framed `handoff.md` slice (or `NO_HANDOFF`), and a `not set up` line when `.jbmem.json` is absent. Refuses `handoff.md` when hard-linked (`nlink > 1`) or over 4 MiB |
+| `tm_search` | `query` (`1` to `500` chars); optional `scope` (comma-separated subset of `handoff,archive,parked,notes,topics`), `since` (`YYYY-MM-DD` or ISO timestamp), `limit` (`1` to `50`, default `15`) | Compact BM25 + recency index lines (`<file>:<line> (score=...) [<section>]: <snippet>`, snippets up to 200 UTF-16 units, no full file bodies) |
+| `tm_timeline` | Optional `date` (`YYYY-MM-DD`) or `commit` (`7` to `40` lower-case hex digits), not both (default today); optional `days` (`1` to `30`, default `7`), `limit` (`1` to `100`, default `40`) | Oldest-first items within `+/- days` calendar days across `notes/`, `archive/`, `archive/handoff-history/` and `parked/`, with kind, byte size and frontmatter description or first line. A `commit` anchor scans `- HH:MM COMMIT <hex>` lines in `notes/YYYY-MM-DD.md` by prefix without running `git` |
+| `tm_read` | `file` (`1` to `300` chars, exact relative name from `handoff.md`, `archive/`, `archive/handoff-history/`, `parked/`, `notes/` or top-level topic files); optional `offset` (`0` to `4194304`), `max_chars` (`100` to `20000`, default `12000`) | Surrogate-safe slice of one listed plain Markdown file (`<= 4 MiB`, `nlink === 1`), with `next_offset=<end>` when more remains. Unlisted names, links, hard-linked files, `.jbmem.json`, `.jbmem-state.json`, `handoff.prev.md`, `incoming-*` drop files and `snapshots/` are refused |
+
+Checkpoints, handoff patches (`mark-done`, `add-decision`, `set-next`), `park`, `note` and `memory-prune` remain skill commands run through `scripts/trailmark.js`.
+
+### Registering in a host (opt-in)
+
+The launcher resolves the memory folder once when the server starts, from `--repo=<abs dir>` when given and otherwise from the server process's working folder (`cwd`). Pass `--repo=<abs dir>` whenever a client starts MCP servers from another folder or serves one fixed repository per entry. Live registration in Claude Code, Codex and Antigravity host sessions is currently untested in a host (verified in automated stdio protocol and sandbox tests).
+
+- **Claude Code** (project-scoped with explicit `--repo`, or user-scoped when started in the project folder):
+
+  ```text
+  claude mcp add --scope project --transport stdio trailmark -- node "<release folder>/plugins/trailmark/scripts/trailmark.js" --mcp --repo="<abs repo path>"
+  ```
+
+  Remove with `claude mcp remove trailmark`.
+
+- **Codex** (`codex mcp add`, or `~/.codex/config.toml`):
+
+  ```text
+  codex mcp add trailmark -- node "<release folder>/plugins/trailmark-codex/scripts/trailmark.js" --mcp --repo="<abs repo path>"
+  ```
+
+  Remove with `codex mcp remove trailmark` (or delete `[mcp_servers.trailmark]` from `config.toml`).
+
+- **Antigravity** (`%USERPROFILE%\.gemini\config\mcp_config.json` on Windows, `~/.gemini/config/mcp_config.json` on macOS and Linux, one entry per repo so read/search calls avoid drop-file `BypassSandbox` prompts):
+
+  ```json
+  {
+    "mcpServers": {
+      "trailmark": {
+        "command": "node",
+        "args": [
+          "<release folder>/plugins/trailmark-antigravity/scripts/trailmark.js",
+          "--mcp",
+          "--repo=<abs repo path>"
+        ]
+      }
+    }
+  }
+  ```
+
+  Remove by deleting the `"trailmark"` key from `mcpServers`.
+
+- **Other MCP clients (Cursor, Claude Desktop, Zed, Goose, GitHub Copilot CLI):** Point the client's stdio server config at `node` with `["<release folder>/plugins/trailmark/scripts/trailmark.js", "--mcp", "--repo=<abs repo path>"]`, one entry per repository.

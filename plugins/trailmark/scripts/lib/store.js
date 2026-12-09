@@ -4480,5 +4480,5 @@ module.exports = { addCommitDirs, MAX_COMMIT_DIRS, MAX_SWEPT, addMemoryRoot, pla
   writeHandoff, PATCH_CMDS, PATCH_SECTIONS, handoffSections, verifyPatchedHandoff, cleanEvidenceLine, cleanDecisionText, cleanNextLines, applyMarkDone, applyAddDecision, applySetNext, stampUpdated, undoHandoff, measureHandoff, rotate,
   note, lastNote, loggedCommitShas, recordCommitStart, readCommitStart, cleanAgent, markCommitDone, openCommitStart, concurrentCommitStarts, park, listDir, search, SEARCH_SCOPES, parseSearchSince, stemSearchToken, topicFiles,
   checkCommitFacts, commitLine, knownCommits, rememberCommits, logFoundCommits, KEEP_SHAS,
-  measure, pruneReport, archiveFile, buildInjection, shortNote,
+  measure, pruneReport, archiveFile, buildInjection, shortNote, framed, frameMarker,
 };

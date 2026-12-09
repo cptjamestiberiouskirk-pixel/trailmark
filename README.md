@@ -34,7 +34,7 @@ Background-observer memory plugins hook into tool calls across a session and run
 | Area | Typical background-observer plugins | Trailmark |
 |---|---|---|
 | **What is stored** | Continuous stream of tool calls summarized by a background model into a database or vector store | One `handoff.md` per repo in `~/.claude/projects/<project>/memory/` (120 lines / 7,000 characters and `SessionStart` injection under 8,500 characters by default), with `[done]` items moved verbatim to `archive/<YYYY-MM-DD>.md` |
-| **Background processes** | Long-lived worker daemon or local server, often with database or embedding sidecars | No daemon or local server. Each hook or skill runs a short-lived Node.js command and exits |
+| **Background processes** | Long-lived worker daemon or local server, often with database or embedding sidecars | No background daemon or listening port. Hooks and skills run short-lived Node.js commands and exit; the optional `--mcp` stdio server runs only as a read-only `node --permission` child of an MCP client while that client keeps `stdin` open |
 | **Runtime dependencies** | External npm packages, secondary runtimes or embedding models | Zero npm dependencies: the hooks and writer use Node.js built-in modules only, plus optional `git` |
 | **Extra model cost** | Separate observer model calls on tool batches and session summaries | Zero background model calls. Hooks record git and session facts directly; only the active session authors checkpoints or quick patches (`write-handoff`, `mark-done`, `add-decision`, `set-next`) |
 | **Network and telemetry** | Observer model calls, plus optional cloud sync or telemetry | Zero network requests or telemetry (`handoff-checks.test.js` checks that no script loads a network module or calls `fetch`), and no promotional messages in hook output |
@@ -200,7 +200,7 @@ The [Codex copy's README](plugins/trailmark-codex/README.md) and [MANUAL.md](MAN
 
 3. On Windows, set `NoDefaultCurrentDirectoryInExePath` ([MANUAL.md](MANUAL.md), section 9) and restart Antigravity.
 
-The [Antigravity copy's README](plugins/trailmark-antigravity/README.md) and [MANUAL.md](MANUAL.md), section 17, cover the install, repo setup and differences in full. Trailmark ships no MCP server, so this plugin has no `mcp_config.json`.
+The [Antigravity copy's README](plugins/trailmark-antigravity/README.md) and [MANUAL.md](MANUAL.md), section 17, cover the install, repo setup and differences in full. This plugin ships no `mcp_config.json`, so no MCP server starts unless you register `scripts/trailmark.js --mcp` yourself ([MANUAL.md](MANUAL.md), section 18).
 
 ### Moving from jb-memory
 
@@ -290,7 +290,7 @@ All three copies read and write the same `handoff.md` inside `~/.claude/projects
 | **Memory writes** | Sandboxed writer (`node --permission`) | Sandboxed writer (`node --permission`), plus approval per write unless memory folder is a writable root | Sandboxed writer (`node --permission`), plus Antigravity terminal sandbox approval (`BypassSandbox`) |
 
 - See the [Codex copy's README](plugins/trailmark-codex/README.md) for every difference and what has been tested.
-- Trailmark has no MCP server, so the Antigravity copy ships no `mcp_config.json`. The [Antigravity copy's README](plugins/trailmark-antigravity/README.md) covers its details.
+- None of the three copies ships a plugin MCP config (`.mcp.json`, `mcp.json` or `mcp_config.json`); each copy's launcher supports an opt-in read-only stdio MCP server via `node "<copy>/scripts/trailmark.js" --mcp [--repo=<abs dir>]` ([MANUAL.md](MANUAL.md), section 18). The [Antigravity copy's README](plugins/trailmark-antigravity/README.md) covers its details.
 
 ## Optional: the Windows watchdog
 
@@ -300,7 +300,7 @@ All three copies read and write the same `handoff.md` inside `~/.claude/projects
 
 | Document | Contents |
 |---|---|
-| [MANUAL.md](MANUAL.md) | Installing by hand, setup, every setting, Codex, Antigravity, the watchdog, troubleshooting, uninstalling, moving from jb-memory |
+| [MANUAL.md](MANUAL.md) | Installing by hand, setup, every setting, Codex, Antigravity, the optional read-only MCP server, the watchdog, troubleshooting, uninstalling, moving from jb-memory |
 | [docs/how-it-works.md](docs/how-it-works.md) | Each hook in detail, how commits are traced, parallel sessions, the sandbox, the size budget, exactly what is read and written |
 | [Codex README](plugins/trailmark-codex/README.md), [Antigravity README](plugins/trailmark-antigravity/README.md) | Each copy's install, its hooks, how it differs from the Claude Code plugin and what has been tested |
 | [SECURITY.md](SECURITY.md) | The threat model, known limits, and how to report a vulnerability |

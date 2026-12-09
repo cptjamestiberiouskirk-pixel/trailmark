@@ -100,6 +100,8 @@ Most of it happens on its own. To run one of these skills, type `$` and its name
 
 After a long chat compacts, run `tm-recall` if the agent seems to have lost the thread. Whether the app puts the handoff back into a compacted chat hasn't been checked on its own.
 
+For read-only lookups (`tm_handoff`, `tm_search`, `tm_timeline`, `tm_read`) without writing an `incoming-search-*.md` drop file, you can optionally register `node "<release folder>/plugins/trailmark-codex/scripts/trailmark.js" --mcp --repo="<abs repo path>"` as a stdio MCP server ([MANUAL.md](https://github.com/cptjamestiberiouskirk-pixel/trailmark/blob/main/MANUAL.md), section 18; live host registration is untested in a host). No `mcp.json` is shipped, so nothing runs unless you opt in.
+
 ## Your data
 
 The note lives in Claude Code's memory folder for the repo, under `~/.claude/projects/`, the same folder the Claude Code plugin and the Antigravity copy use, so all three share it and its `.jbmem.json`. Every linked worktree of the repo uses that folder too, while a separate clone or a worktree of a bare repo gets its own. The handoff, the archive, parked ideas and the daily log work as in the Claude Code plugin: the log keeps events (chat starts, commits, merges, compactions, refused handoff writes) and no prompt or reply text, each day's file is deleted after 90 days (`"notesKeepDays"`), and `"notes": false` in `.jbmem.json` turns it off.

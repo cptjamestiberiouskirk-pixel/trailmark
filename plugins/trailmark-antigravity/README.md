@@ -2,7 +2,7 @@
 
 `trailmark-antigravity` gives Antigravity a memory for each project. Each repo gets a short handoff note on where the work stands, what to do next, the decisions behind it and the questions still open. The agent is reminded to refresh it after commits and PR merges, and every new conversation starts with it, so you don't have to explain the project again or dig back through old conversations.
 
-It is the Antigravity copy of [Trailmark](https://github.com/cptjamestiberiouskirk-pixel/trailmark). Trailmark ships no MCP server, so this plugin has no `mcp_config.json`. It also ships no `agents/`, `commands/` or `rules/` folders.
+It is the Antigravity copy of [Trailmark](https://github.com/cptjamestiberiouskirk-pixel/trailmark). This plugin ships no `mcp_config.json`, so no MCP server starts unless you register `scripts/trailmark.js --mcp` yourself ([MANUAL.md](https://github.com/cptjamestiberiouskirk-pixel/trailmark/blob/main/MANUAL.md), section 18). It also ships no `agents/`, `commands/` or `rules/` folders.
 
 ## What it does
 
@@ -17,7 +17,7 @@ It is the Antigravity copy of [Trailmark](https://github.com/cptjamestiberiouski
 
 ## What it doesn't do
 
-It runs no background model, makes no network requests and sends no telemetry. There is no MCP server and no `mcp_config.json`. Each hook starts a small launcher that runs git with hardened settings and passes writes to a sandboxed script running under Node's permission model (`node --permission`), which lets it write only in the repo's memory folder and start no programs.
+It runs no background model, makes no network requests and sends no telemetry. No `mcp_config.json` is bundled; `scripts/mcp-server.js` runs only if you opt in by registering `scripts/trailmark.js --mcp`, under `node --permission` with read-only grants and zero write access. Each hook starts a small launcher that runs git with hardened settings and passes writes to a sandboxed script running under Node's permission model (`node --permission`), which lets it write only in the repo's memory folder and start no programs.
 
 Queued milestone reminders and the `PreInvocation` once-per-input marker are stored inside the repo's memory folder through the sandboxed writer (`memory.js` and `store.js`). Unlike the Codex copy, this copy does not write `payload-shapes.log` or `tool-result-dump.txt` to `PLUGIN_DATA`.
 
@@ -93,6 +93,8 @@ Most of it happens on its own. Antigravity exposes each skill as `/<skill-name>`
 | `tm-recall` | Search memory, read archived items, check the size budget, undo this session's last checkpoint |
 | `tm-memory-prune` | Shrink what loads in every conversation |
 | `tm-memory-setup` | Check that Trailmark works in this repo, or troubleshoot it |
+
+For read-only lookups (`tm_handoff`, `tm_search`, `tm_timeline`, `tm_read`) that avoid writing an `incoming-search-*.md` drop file and avoid `BypassSandbox` terminal prompts, you can optionally register `node` with `["<release folder>/plugins/trailmark-antigravity/scripts/trailmark.js", "--mcp", "--repo=<abs repo path>"]` in `%USERPROFILE%\.gemini\config\mcp_config.json` ([MANUAL.md](https://github.com/cptjamestiberiouskirk-pixel/trailmark/blob/main/MANUAL.md), section 18; live host registration is untested in a host).
 
 ## Your data
 
