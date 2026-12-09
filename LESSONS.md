@@ -14,6 +14,13 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
+## 2026-12-09: Shortening `--no-optional-locks` to `--no-locks` in an SVG diagram card produced an invalid git flag
+
+- What went wrong: On PR #193 head `fbda93c`, `auto-review` (`docs-1`) flagged `Hardened git (--no-locks)` in `docs/architecture-flow.svg`, where `--no-optional-locks` had been shortened to fit three lines inside Node 1 (`SessionStart Hook`).
+- Why: Git has `--no-optional-locks` (`plugins/*/scripts/lib/gitbin.js`), not `--no-locks`, so shortening a literal CLI option to save horizontal space turned a valid flag into a non-existent one.
+- Rule going forward: Never abbreviate or rename literal CLI flags, subcommands or option names to fit an SVG card or table column; adjust line breaks, card height or surrounding prose instead, and verify every flag in changed docs and SVGs against the code.
+- Status: open
+
 ## 2026-12-08: macOS BSD `readlink` omits its trailing newline on targets ending in `\n`, and copied Windows system tools trigger Defender ASR `C0033C00`
 
 - What went wrong: On PR #190 head `c2dd6e0`, `ubuntu-latest` and `windows-latest` passed while all three `macos-latest` CI jobs failed `rNlNode` (`entry -> "sub\n"` walked to `sub/node`), and fails-on-parent `4f9b249` runs on Windows triggered Microsoft Defender ASR rule `C0033C00` ("Block use of copied or impersonated system tools", `Id=1121`) when `4f9b249:trailmark.cmd` executed a temp copy of `C:\Windows\System32\cmd.exe` under `fake-win-real\System32\cmd.exe`.

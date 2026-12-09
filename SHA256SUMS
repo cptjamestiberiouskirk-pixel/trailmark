@@ -18,9 +18,9 @@ f31f76ba74260381fad218d7927387f314690a76a5a8dac8fbf4f269a3d7216a *./CHANGELOG.md
 33bf274efbf20ea2037db83e2a0bc90e5db47a3cdeb0ab573ec921f60ae95d8f *./CONTRIBUTING.md
 2d172f3f7cebcf8c0ffd6db4720e86ce14fd91a6b152e07dc6102eb3c2f6ffc4 *./LICENSE
 007746514ccb46cfad03f8d715e85ab4347435da55f7d2a05b2485ba16492c49 *./MANUAL.md
-7328a40687ee17ab9efd0299f217b933ed302d8e818f121b050b80bebcc7483a *./README.md
+db2df5df07bc5b9e4f63daa4067c3510845f86066b8345e9c45e1f59cf80c429 *./README.md
 46912d17948512991cdf94b0133e3786cd8a9b161b27c79b457dec743d9f5789 *./SECURITY.md
-b8457d25089fec28fd1fbba7caa2239db6f3233ad2ca19205a551be0795b0508 *./docs/architecture-flow.svg
+1c6a8ecb8d733028ef1fa06a735319e5ed3d6122c4796d0cf557451e1cdf11e6 *./docs/architecture-flow.svg
 e131aea550a2941b959490c7c6e970f5c9337374e6f72ccc9736e09487879795 *./docs/badges/agent-antigravity.svg
 2928c9f3e07547d4322fbb7f04cf0d69adbafe859a8b18781afccf6dfb3f9e48 *./docs/badges/agent-claude-code.svg
 6c9c59ae0fa234dd61cc83212bd3b02bda0a06b214e4804d86ad6e2035235d35 *./docs/badges/agent-codex.svg
@@ -28,10 +28,10 @@ e131aea550a2941b959490c7c6e970f5c9337374e6f72ccc9736e09487879795 *./docs/badges/
 335cee88ba346188a9b95da7f5cabaff524b4ce9eac1f4749ffd364ca025390a *./docs/hero-demo.svg
 f5b6746a9a3952e9cc38024581312e1f8cd1da72c3118439d7235021b6807e9c *./docs/how-it-works.md
 26c4530a1d20d6623bf9c7215b1bfa110c0865880cf6d80141141b4b31a52f92 *./docs/icon-animated.svg
-87bb1a1b2e413d9c40e3ae81d0dd566d4747487c173a9877985cb6c08afe27af *./docs/screen-1-collaboration.svg
+f4d5978e5ba44950fb446393ba062fad5f7c594ce8dd5b024794254f61d4a42b *./docs/screen-1-collaboration.svg
 c526710fc64e660d1153bfa6b2cb3ad476acfe69c996f7e9c110fda24c72efad *./docs/screen-2-compaction.svg
 587578d66fa83a1c7dc922e08506c356dbc8e86ae4b1d5a289a4f443863944f6 *./docs/screen-3-session-and-watches.svg
-802e888c128a522b3d1c38aaed2c729f944a366cc752582f7dbfc135ee80df30 *./docs/screen-4-lifecycle-and-security.svg
+9d287f04fd924b8fa10e86efa2ab3b47b6d07a4861b4996a504b9c504096c64f *./docs/screen-4-lifecycle-and-security.svg
 37e828833001d5fa7c5b2c0aec53b4f2781828b3b3c0174606f6c82f12e01193 *./install.cmd
 2b280c32df63bb6642bd752161e96d9db977aa1f7ae39687614b3b33a95b6f86 *./install.ps1
 2d8f3acf460fdae0c89786c84eb3bccc3a9401c31d9715de672da7438a2606bc *./install.sh

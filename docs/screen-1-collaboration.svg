@@ -146,7 +146,7 @@
       <rect width="122" height="17" rx="4" fill="#3B1219" stroke="#F87171" stroke-width="1"/>
       <text class="mono" x="61" y="11.8" text-anchor="middle" fill="#FECACA" font-size="8.5" font-weight="700">REFUSED: EXIT CODE 3</text>
     </g>
-    <text class="mono" x="142" y="48" fill="#94A3B8" font-size="8.1">B wrote 0d93a6e1c552 after A read 4be21c0f9a7d</text>
+    <text class="mono" x="142" y="48" fill="#94A3B8" font-size="7.9">write-handoff &amp; quick patches check --base=&lt;12-hex&gt;</text>
     <rect x="12" y="58" width="394" height="122" rx="8" fill="#060A13" stroke="#182742" stroke-width="1"/>
     <text class="mono" x="22" y="72.0" fill="#7C8AA5" font-size="8.1" font-weight="400">$ node &quot;&lt;launcher&gt;&quot; write-handoff --base=4be21c0f9a7d --session=&lt;id&gt; ...</text>
     <rect x="18" y="75.5" width="332" height="12.3" rx="3.5" fill="#3B1219"/><text class="mono" x="22" y="84.6" fill="#FECACA" font-size="8.1" font-weight="400">REFUSED: the handoff changed after you read it (read 4be21c0f9a7d,</text>
@@ -170,7 +170,7 @@
       <rect width="122" height="17" rx="4" fill="#3B1D0A" stroke="#FBBF24" stroke-width="1"/>
       <text class="mono" x="61" y="11.8" text-anchor="middle" fill="#FDE68A" font-size="8.5" font-weight="700">REFUSED: EXIT CODE 4</text>
     </g>
-    <text class="mono" x="142" y="48" fill="#94A3B8" font-size="8.1">Draft on latest base omits session 7c3e91aa's line</text>
+    <text class="mono" x="142" y="48" fill="#94A3B8" font-size="7.9">write-handoff &amp; set-next guard other sessions' lines</text>
     <rect x="12" y="58" width="394" height="102" rx="8" fill="#060A13" stroke="#182742" stroke-width="1"/>
     <text class="mono" x="22" y="72.0" fill="#7C8AA5" font-size="8.1" font-weight="400">$ node &quot;&lt;launcher&gt;&quot; write-handoff --base=0d93a6e1c552 --session=&lt;id&gt; ...</text>
     <rect x="18" y="75.5" width="323" height="12.3" rx="3.5" fill="#3B1219"/><text class="mono" x="22" y="84.6" fill="#FECACA" font-size="8.1" font-weight="400">REFUSED: this write leaves out 1 line written by another session</text>
