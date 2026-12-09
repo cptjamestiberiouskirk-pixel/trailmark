@@ -17190,6 +17190,27 @@ test('mcp: JSON-RPC 2.0 protocol, version negotiation, batching, 1 MiB LF/CRLF b
   assert.strictEqual(parsedOut[6].error.code, -32600);
   assert.deepStrictEqual(parsedOut[7], { jsonrpc: '2.0', id: 'after-over', result: {} });
 
+  assert.strictEqual(MCP_MOD_P12.TOOLS[3].inputSchema.properties.offset.maximum, 4 * 1024 * 1024);
+  const okBatch64 = Array.from({ length: 64 }, (_, i) => ({ jsonrpc: '2.0', id: `ok64-${i}`, method: 'ping' }));
+  const overBatch65 = Array.from({ length: 65 }, (_, i) => ({ jsonrpc: '2.0', id: `ov65-${i}`, method: 'ping' }));
+  const hugeBatch9200 = Array.from({ length: 9200 }, (_, i) => ({
+    jsonrpc: '2.0', id: i, method: 'tools/call', params: { name: 'tm_handoff', arguments: { max_chars: 60000 } },
+  }));
+  fs.writeFileSync(path.join(s.memdir, 'handoff.md'), '"'.repeat(30000) + '\n');
+  const rBatchBounds = runMcpSessionP12(s, [
+    JSON.stringify(okBatch64),
+    JSON.stringify(overBatch65),
+    JSON.stringify(hugeBatch9200),
+    JSON.stringify({ jsonrpc: '2.0', id: 'after-batch-cap', method: 'ping' }),
+  ].join('\n') + '\n');
+  assert.strictEqual(rBatchBounds.status, 0, rBatchBounds.stderr);
+  const batchBoundLines = rBatchBounds.stdout.trim().split('\n').map((l) => JSON.parse(l));
+  assert.strictEqual(batchBoundLines.length, 4);
+  assert.strictEqual(Array.isArray(batchBoundLines[0]) && batchBoundLines[0].length, 64);
+  assert.strictEqual(batchBoundLines[1].error.code, -32600);
+  assert.strictEqual(batchBoundLines[2].error.code, -32600);
+  assert.deepStrictEqual(batchBoundLines[3], { jsonrpc: '2.0', id: 'after-batch-cap', result: {} });
+
   // Oversized line at EOF with no trailing newline still emits -32600 and exits 0.
   const eofOver = runMcpSessionP12(s, 'x'.repeat(maxLine + 10));
   assert.strictEqual(eofOver.status, 0, eofOver.stderr);
@@ -17235,9 +17256,13 @@ test('mcp: tm_handoff, tm_search, tm_timeline, and tm_read across set-up, not-se
 
   // Populate notes (including DST-spanning dates 2026-10-29 and 2026-11-05), archive, handoff-history, parked, and NFD topic file.
   fs.mkdirSync(path.join(s.memdir, 'notes'), { recursive: true });
+  fs.writeFileSync(path.join(s.memdir, 'notes', '2026-10-28.md'), '# 2026-10-28\n- 08:00 outside -8d window\n');
   fs.writeFileSync(path.join(s.memdir, 'notes', '2026-10-29.md'), '# 2026-10-29\n- 09:15 COMMIT a1b2c3d4 dst anchor commit\n');
   fs.writeFileSync(path.join(s.memdir, 'notes', '2026-11-05.md'), '# 2026-11-05\n- 11:30 session note after fall-back dst\n');
+  fs.writeFileSync(path.join(s.memdir, 'notes', '2026-11-13.md'), '# 2026-11-13\n- 08:00 outside +8d window\n');
   fs.mkdirSync(path.join(s.memdir, 'archive', 'handoff-history'), { recursive: true });
+  fs.mkdirSync(path.join(s.memdir, 'archive', 'files'), { recursive: true });
+  fs.writeFileSync(path.join(s.memdir, 'archive', 'files', 'archived-topic.md'), '# Archived topic\narchivedsubneedle content.\n');
   fs.writeFileSync(path.join(s.memdir, 'archive', '2026-11-02.md'), '---\ndescription: November archive summary\n---\n- [done] shipped item\n');
   fs.writeFileSync(path.join(s.memdir, 'archive', 'handoff-history', 'handoff-20261104-101500.md'), '# Old handoff\n- snapshot body\n');
   assert.strictEqual(s.jbm(['park', '--slug=mcp-idea'], '---\ndescription: Progressive disclosure idea\n---\nFull parked details for bm25uniquebeta and pagination ' + 'z'.repeat(260) + '\n').status, 0);
@@ -17271,8 +17296,35 @@ test('mcp: tm_handoff, tm_search, tm_timeline, and tm_read across set-up, not-se
     assert.strictEqual(callTool('tm_search', badSearch).error.code, -32602, JSON.stringify(badSearch));
   }
 
-  // 4. tm_timeline: date window across DST fall-back (2026-11-05 +/- 7d must include 2026-10-29!), commit prefix match (short, exact, full 40-hex, unknown), and validation.
+  for (const okSearch of [
+    { query: 'q'.repeat(500), limit: 1 },
+    { query: 'archivedsubneedle', scope: 'archive', limit: 50 },
+  ]) {
+    assert.strictEqual(callTool('tm_search', okSearch).result.isError, false, JSON.stringify(okSearch));
+  }
+  assert.match(parseFramedP12(callTool('tm_search', { query: 'archivedsubneedle' }).result.content[0].text).inner, /archive\/files\/archived-topic\.md/);
+  const rdArchTopic = callTool('tm_read', { file: 'archive/files/archived-topic.md', offset: 0, max_chars: 100 }).result;
+  assert.strictEqual(rdArchTopic.isError, false);
+  assert.match(parseFramedP12(rdArchTopic.content[0].text).inner, /archivedsubneedle/);
+  assert.strictEqual(callTool('tm_read', { file: 'archive/files/archived-topic.md', offset: 4194304, max_chars: 20000 }).result.isError, false);
+
+  for (const badRead of [
+    {},
+    { file: '' },
+    { file: 'x'.repeat(301) },
+    { file: 'handoff.md', offset: -1 },
+    { file: 'handoff.md', offset: 4194305 },
+    { file: 'handoff.md', max_chars: 99 },
+    { file: 'handoff.md', max_chars: 20001 },
+  ]) {
+    assert.strictEqual(callTool('tm_read', badRead).error.code, -32602, JSON.stringify(badRead));
+  }
+
+  // 4. tm_timeline: date window across DST fall-back (2026-11-05 +/- 7d must include 2026-10-29 and exclude 2026-10-28 / 2026-11-13!), commit prefix match, leap-year and boundary neighbors.
   const tlDst = parseFramedP12(callTool('tm_timeline', { date: '2026-11-05', days: 7, limit: 10 }).result.content[0].text).inner;
+  assert.doesNotMatch(tlDst, /2026-10-28|2026-11-13/);
+  assert.strictEqual(callTool('tm_timeline', { date: '2024-02-29', days: 1, limit: 1 }).result.isError, false);
+  assert.strictEqual(callTool('tm_timeline', { date: '2026-11-05', days: 30, limit: 100 }).result.isError, false);
   assert.match(tlDst, /2026-10-29 {2}\[note\] {2}notes\/2026-10-29\.md/);
   assert.match(tlDst, /2026-11-02 {2}\[archive\] {2}archive\/2026-11-02\.md \(\d+ B\) -- November archive summary/);
   assert.match(tlDst, /2026-11-04 {2}\[history\] {2}archive\/handoff-history\/handoff-20261104-101500\.md/);
@@ -17437,11 +17489,15 @@ test('mcp: symlink, junction, hard-link (nlink > 1), allowlist, and outside-gran
 
   s.write('# Handoff: clean\n\n## Current state\n- clean state\n');
   assert.strictEqual(s.jbm(['park', '--slug=clean-idea'], '---\ndescription: clean parked\n---\nbody\n').status, 0);
-  fs.writeFileSync(path.join(s.memdir, 'incoming-search.md'), 'drop file secret\n');
+  fs.writeFileSync(path.join(s.memdir, 'incoming-search.md'), 'drop file secret dropsecretkeyword\n');
+  fs.writeFileSync(path.join(s.memdir, 'Incoming-search.md'), 'mixed case drop secret dropsecretkeyword\n');
+  fs.writeFileSync(path.join(s.memdir, 'Handoff.prev.md'), 'mixed case prev secret dropsecretkeyword\n');
+  fs.writeFileSync(path.join(s.memdir, 'Precompact.md'), 'mixed case precompact secret dropsecretkeyword\n');
+  fs.writeFileSync(path.join(s.memdir, 'MEMORY.MD'), 'upper memory index dropsecretkeyword\n');
   fs.mkdirSync(path.join(s.memdir, 'snapshots'), { recursive: true });
-  fs.writeFileSync(path.join(s.memdir, 'snapshots', `${SA}.md`), 'snapshot internal\n');
+  fs.writeFileSync(path.join(s.memdir, 'snapshots', `${SA}.md`), 'snapshot internal dropsecretkeyword\n');
 
-  // 1. Allowlist refusal on traversal, absolute, reserved, state, config, drop, snapshots, NUL, and unlisted names.
+  // 1. Allowlist refusal on traversal, absolute, reserved (any case), state, config, drop (any case), snapshots, NUL, and unlisted names.
   const badFiles = [
     '../secret.md',
     outsideSecret,
@@ -17450,7 +17506,12 @@ test('mcp: symlink, junction, hard-link (nlink > 1), allowlist, and outside-gran
     '.jbmem-state.json',
     '.jbmem.json',
     'handoff.prev.md',
+    'Handoff.prev.md',
+    'Precompact.md',
+    'MEMORY.md',
+    'MEMORY.MD',
     'incoming-search.md',
+    'Incoming-search.md',
     'incoming-handoff.md',
     `snapshots/${SA}.md`,
     `handoff.md${String.fromCharCode(0)}`,
@@ -17470,7 +17531,38 @@ test('mcp: symlink, junction, hard-link (nlink > 1), allowlist, and outside-gran
   assert.strictEqual(allowAns.length, badFiles.length);
   for (let i = 0; i < allowAns.length; i++) {
     assert.strictEqual(allowAns[i].result.isError, true, badFiles[i]);
-    assert.doesNotMatch(allowAns[i].result.content[0].text, /TOP_SECRET_OUTSIDE|drop file secret|snapshot internal/);
+    assert.doesNotMatch(allowAns[i].result.content[0].text, /TOP_SECRET_OUTSIDE|drop file secret|mixed case|upper memory|snapshot internal/);
+  }
+  const rUnscopedInternal = runMcpSessionP12(s, JSON.stringify({ jsonrpc: '2.0', id: 99, method: 'tools/call', params: { name: 'tm_search', arguments: { query: 'dropsecretkeyword' } } }) + '\n');
+  assert.strictEqual(rUnscopedInternal.status, 0, rUnscopedInternal.stderr);
+  const unscopedTxt = parseFramedP12(JSON.parse(rUnscopedInternal.stdout.trim()).result.content[0].text).inner;
+  assert.match(unscopedTxt, /\(0 matches\)/, unscopedTxt);
+
+  // Metadata-only enumeration check: an oversized (> 4 MiB) file in parked/ is never read into memory while reading handoff.md or running tm_timeline, and tm_read refuses parked/oversize.md cleanly.
+  const oversizePath = path.join(s.memdir, 'parked', 'oversize.md');
+  fs.writeFileSync(oversizePath, 'x'.repeat(4 * 1024 * 1024 + 8192));
+  const origReadSync = fs.readSync;
+  let totalOversizeBytes = 0;
+  try {
+    fs.readSync = function (fd, buf, offset, length, position) {
+      const n = origReadSync.call(this, fd, buf, offset, length, position);
+      if (n > 0) totalOversizeBytes += n;
+      return n;
+    };
+    const hOk = MCP_MOD_P12.handleMessage(s.memdir, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'tm_read', arguments: { file: 'handoff.md' } } });
+    assert.strictEqual(hOk.result.isError, false);
+    assert.ok(totalOversizeBytes < 65536, `expected metadata-only listing without >4MiB reads, got ${totalOversizeBytes}`);
+    totalOversizeBytes = 0;
+    const hOver = MCP_MOD_P12.handleMessage(s.memdir, { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'tm_read', arguments: { file: 'parked/oversize.md' } } });
+    assert.strictEqual(hOver.result.isError, true);
+    assert.strictEqual(totalOversizeBytes, 0, 'oversize file rejected at fstatSync before reading bytes');
+    const tlOver = MCP_MOD_P12.handleMessage(s.memdir, { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'tm_timeline', arguments: { days: 5 } } });
+    assert.strictEqual(tlOver.result.isError, false);
+    assert.doesNotMatch(tlOver.result.content[0].text, /oversize\.md/);
+    assert.ok(totalOversizeBytes < 65536, `tm_timeline must not read >4MiB file, got ${totalOversizeBytes}`);
+  } finally {
+    fs.readSync = origReadSync;
+    fs.unlinkSync(oversizePath);
   }
 
   // 2. Read-only guarantee: memory-folder snapshot (names, sizes, mtimeNs, ino) is unchanged across all 4 tools.
@@ -17627,24 +17719,25 @@ test('mcp: symlink, junction, hard-link (nlink > 1), allowlist, and outside-gran
       const st = origLstat(p, opts);
       if (opts && opts.bigint && path.resolve(String(p)) === path.resolve(stubFile)) {
         lstatCallsOnStub += 1;
-        if (lstatCallsOnStub >= 3) {
+        if (lstatCallsOnStub >= 2) {
           return Object.assign(Object.create(Object.getPrototypeOf(st)), st, { nlink: 2n });
         }
       }
       return st;
     };
     assert.deepStrictEqual(MCP_MOD_P12.readSingleLink(s.memdir, 'parked/clean-idea.md'), { state: 'hard-linked' });
-    assert.strictEqual(lstatCallsOnStub, 3);
+    assert.strictEqual(lstatCallsOnStub, 2);
   } finally {
     fs.lstatSync = origLstat;
   }
 
-  // 5. Folder link (junction on Windows, symlink on POSIX) for rootDir, non-MEMORY_SUBS subfolder, archive/ and memory/ itself, plus file symlinks when available.
+  // 5. Folder link (junction on Windows, symlink on POSIX) for rootDir, non-MEMORY_SUBS subfolder (slash and backslash), archive/ and memory/ itself, plus file symlinks when available.
   const linkedRoot = path.join(s.base, 'linked-root');
   fs.symlinkSync(outsideDir, linkedRoot, WIN ? 'junction' : 'dir');
   assert.deepStrictEqual(MCP_MOD_P12.readSingleLink(linkedRoot, '2026-12-09.md'), { state: 'not-plain' });
   fs.symlinkSync(outsideDir, path.join(s.memdir, 'customsub'), WIN ? 'junction' : 'dir');
   assert.deepStrictEqual(MCP_MOD_P12.readSingleLink(s.memdir, 'customsub/2026-12-09.md'), { state: 'not-plain' });
+  assert.deepStrictEqual(MCP_MOD_P12.readSingleLink(s.memdir, 'customsub\\2026-12-09.md'), { state: 'not-plain' });
   fs.rmSync(path.join(s.memdir, 'customsub'), { recursive: true, force: true });
   fs.rmSync(path.join(s.memdir, 'archive'), { recursive: true, force: true });
   fs.symlinkSync(outsideDir, path.join(s.memdir, 'archive'), WIN ? 'junction' : 'dir');
@@ -17728,13 +17821,62 @@ test('mcp: fail-closed without sandbox, 5 s idle ping lifecycle, clean EOF drain
     "if (process.env.JBMEM_LAUNCHED === '1') { process.stderr.write('LEAKED_NODE_OPTIONS_TO_CHILD\\n'); process.exit(99); }\n"
   );
   const snap0 = snapshotDirP12(s.memdir);
-  const rCleanNode = runMcpSessionP12(s, '{"jsonrpc":"2.0","id":1,"method":"ping"}\n', {
-    env: { NODE_OPTIONS: `--require ${JSON.stringify(leakPreload)}` },
+  const envBatch = [
+    { jsonrpc: '2.0', id: 1, method: 'ping' },
+    { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'tm_read', arguments: { file: 'big-drain.md', max_chars: 100 } } },
+  ];
+  const rCleanNode = runMcpSessionP12(s, JSON.stringify(envBatch) + '\n', {
+    env: {
+      NODE_OPTIONS: `--require ${JSON.stringify(leakPreload)}`,
+      jbmem_sandbox: 'on_case_collision_stripped',
+      jbmem_dir_missing: '1',
+      JBMEM_CLI_INIT: '1',
+      JBMEM_CUSTOM_INHERITED: '1',
+    },
   });
   assert.strictEqual(rCleanNode.status, 0, rCleanNode.stderr);
   assert.doesNotMatch(rCleanNode.stderr, /LEAKED_NODE_OPTIONS_TO_CHILD/);
-  assert.deepStrictEqual(JSON.parse(rCleanNode.stdout.trim()), { jsonrpc: '2.0', id: 1, result: {} });
+  const cleanAns = JSON.parse(rCleanNode.stdout.trim());
+  assert.deepStrictEqual(cleanAns[0], { jsonrpc: '2.0', id: 1, result: {} });
+  assert.strictEqual(cleanAns[1].result.isError, false, cleanAns[1].result.content[0].text);
   assert.deepStrictEqual(snapshotDirP12(s.memdir), snap0);
+
+  // Verify exact child spawn env keys in mcpMode: zero NODE_* and zero inherited or mixed-case JBMEM_* keys leak into mcp-server.js.
+  const envSpyPreload = path.join(s.base, 'env-spy-preload.js');
+  fs.writeFileSync(
+    envSpyPreload,
+    [
+      "'use strict';",
+      "if (process.env.JBMEM_LAUNCHED !== '1') {",
+      "  const cp = require('child_process');",
+      "  const origSpawn = cp.spawn;",
+      "  cp.spawn = function (cmd, args, opts) {",
+      "    const keys = Object.keys((opts && opts.env) || {}).filter((k) => /^(?:node|jbmem)_/i.test(k)).sort();",
+      "    process.stderr.write('MCP_CHILD_ENV_KEYS=' + JSON.stringify(keys) + '\\n');",
+      "    return origSpawn.apply(this, arguments);",
+      "  };",
+      "}",
+      '',
+    ].join('\n')
+  );
+  const rEnvSpy = spawnSync(process.execPath, ['--require', envSpyPreload, JBM, '--mcp', `--repo=${s.repo}`], {
+    cwd: s.repo,
+    env: cleanP12Env({
+      CLAUDE_CONFIG_DIR: s.cfg,
+      jbmem_sandbox: 'on_case_variant',
+      JBMEM_CLI_INIT: '1',
+      JBMEM_CUSTOM_INHERITED: '1',
+      JBMEM_SHOW_GRANTS: '1',
+    }),
+    input: '{"jsonrpc":"2.0","id":1,"method":"ping"}\n',
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  assert.strictEqual(rEnvSpy.status, 0, rEnvSpy.stderr);
+  assert.match(
+    rEnvSpy.stderr,
+    /MCP_CHILD_ENV_KEYS=\["JBMEM_DIR","JBMEM_LAUNCHED","JBMEM_METHOD","JBMEM_ROOT","JBMEM_SANDBOX"\]/
+  );
 
   // Helper to drive an async stdio child line by line.
   const startLive = (repoDir, cfgDir) => {
@@ -17799,6 +17941,15 @@ test('mcp: fail-closed without sandbox, 5 s idle ping lifecycle, clean EOF drain
   try {
     live.proc.stdin.write('{"jsonrpc":"2.0","id":"p-start","method":"ping"}\n');
     assert.deepStrictEqual(JSON.parse(await live.nextLine()), { jsonrpc: '2.0', id: 'p-start', result: {} });
+    const exact1MLive = `{"jsonrpc":"2.0","id":"${'m'.repeat(1024 * 1024 - 41)}","method":"ping"}`;
+    assert.strictEqual(Buffer.byteLength(exact1MLive, 'utf8'), 1024 * 1024);
+    live.proc.stdin.write(exact1MLive.slice(0, 400000));
+    live.proc.stdin.write(exact1MLive.slice(400000, 900000));
+    live.proc.stdin.write(exact1MLive.slice(900000) + '\r');
+    live.proc.stdin.write('\n');
+    const chunkedAns = JSON.parse(await live.nextLine());
+    assert.deepStrictEqual(chunkedAns.result, {});
+    assert.strictEqual(chunkedAns.id.length, 1024 * 1024 - 41);
     await new Promise((r) => setTimeout(r, 5050));
     live.proc.stdin.write('{"jsonrpc":"2.0","id":"p-after-5s","method":"ping"}\n');
     assert.deepStrictEqual(JSON.parse(await live.nextLine()), { jsonrpc: '2.0', id: 'p-after-5s', result: {} });

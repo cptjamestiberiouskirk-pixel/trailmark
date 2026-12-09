@@ -94,7 +94,7 @@ Most of it happens on its own. Antigravity exposes each skill as `/<skill-name>`
 | `tm-memory-prune` | Shrink what loads in every conversation |
 | `tm-memory-setup` | Check that Trailmark works in this repo, or troubleshoot it |
 
-For read-only lookups (`tm_handoff`, `tm_search`, `tm_timeline`, `tm_read`) that avoid writing an `incoming-search-*.md` drop file and avoid `BypassSandbox` terminal prompts, you can optionally register `node` with `["<release folder>/plugins/trailmark-antigravity/scripts/trailmark.js", "--mcp", "--repo=<abs repo path>"]` in `%USERPROFILE%\.gemini\config\mcp_config.json` ([MANUAL.md](https://github.com/cptjamestiberiouskirk-pixel/trailmark/blob/main/MANUAL.md), section 18; live host registration is untested in a host).
+For read-only lookups (`tm_handoff`, `tm_search`, `tm_timeline`, `tm_read`) that avoid writing an `incoming-search-*.md` drop file and avoid `BypassSandbox` terminal prompts, you can optionally register `node` with `["<release folder>/plugins/trailmark-antigravity/scripts/trailmark.js", "--mcp", "--repo=<abs repo path>"]` in `%USERPROFILE%\.gemini\config\mcp_config.json` on Windows or `~/.gemini/config/mcp_config.json` on macOS and Linux ([MANUAL.md](https://github.com/cptjamestiberiouskirk-pixel/trailmark/blob/main/MANUAL.md), section 18; live host registration is untested in a host).
 
 ## Your data
 

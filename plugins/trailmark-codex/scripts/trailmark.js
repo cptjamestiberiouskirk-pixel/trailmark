@@ -1363,14 +1363,14 @@ function mcpMode(args) {
     process.stderr.write('trailmark --mcp: memory folder could not be verified as local.\n');
     process.exit(1);
   }
-  let dirMissing = true;
+  let dirMissing = true, realMem = '';
   try {
     const mst = fs.lstatSync(loc.dir);
     if (mst.isSymbolicLink() || !mst.isDirectory()) {
       process.stderr.write('trailmark --mcp: memory folder is a link or not a folder.\n');
       process.exit(1);
     }
-    const realMem = fs.realpathSync.native(loc.dir);
+    realMem = fs.realpathSync.native(loc.dir);
     if (!realMem || isMcpNetPath(realMem)) {
       process.stderr.write('trailmark --mcp: memory folder resolves to a network path.\n');
       process.exit(1);
@@ -1389,20 +1389,24 @@ function mcpMode(args) {
   }
   const reads = dirMissing ? [PLUGIN_ROOT] : [PLUGIN_ROOT, loc.dir];
   const writes = [];
-  if (reads.some(p => path.resolve(p).includes('*'))) {
+  const grantPaths = dirMissing ? [...reads, ...writes, realPlug] : [...reads, ...writes, realPlug, realMem];
+  if (grantPaths.some(p => path.resolve(p).includes('*'))) {
     process.stderr.write('trailmark --mcp: a folder it would grant has * in its path, which the sandbox reads as a wildcard; nothing was run.\n');
     process.exit(1);
   }
-  const env = Object.assign(cleanEnv(), {
+  const showGrants = process.env.JBMEM_SHOW_GRANTS === '1';
+  const baseEnv = {};
+  for (const [k, v] of Object.entries(process.env)) if (!/^(?:NODE|JBMEM)_/i.test(k)) baseEnv[k] = v;
+  const env = Object.assign(baseEnv, {
     JBMEM_DIR: loc.dir,
     JBMEM_LAUNCHED: '1',
     JBMEM_METHOD: loc.method,
     JBMEM_ROOT: loc.root,
     JBMEM_SANDBOX: 'on',
   });
-  if (dirMissing) env.JBMEM_DIR_MISSING = '1'; else delete env.JBMEM_DIR_MISSING;
+  if (dirMissing) env.JBMEM_DIR_MISSING = '1';
   const nodeArgs = [...permissionFlags({ reads, writes }), path.join(SCRIPTS, 'mcp-server.js')];
-  if (process.env.JBMEM_SHOW_GRANTS === '1') {
+  if (showGrants) {
     process.stderr.write(`trailmark grants: read=${reads.map(r => path.resolve(r)).join('|')} write=${writes.map(w => path.resolve(w)).join('|')}\n`);
   }
   const child = spawn(process.execPath, nodeArgs, {
