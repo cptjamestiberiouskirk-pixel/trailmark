@@ -140,8 +140,12 @@ function toolSearch(dir, rawArgs) {
     if (!since) throw badParams('since takes YYYY-MM-DD or an ISO timestamp');
   }
   const missing = process.env.JBMEM_DIR_MISSING === '1' || !plainDir(dir);
-  const rawHits = missing ? [] : S.search(dir, a.query, { limit: Math.min(50, limit + 8), scopes, since });
-  const hits = rawHits.filter(h => h.file.includes('/') || h.file === S.HANDOFF || (!RESERVED_LC.has(h.file.toLowerCase()) && !h.file.toLowerCase().startsWith(DROP_PFX))).slice(0, limit);
+  let hits = [];
+  if (!missing) {
+    const origRd = fs.readdirSync, rootKey = path.resolve(dir);
+    fs.readdirSync = (p, opts) => path.resolve(String(p)) !== rootKey ? origRd.call(fs, p, opts) : origRd.call(fs, p, opts).filter(e => { const n = typeof e === 'string' ? e : e.name, lc = n.toLowerCase(); return n === S.HANDOFF || (!RESERVED_LC.has(lc) && !lc.startsWith(DROP_PFX)); });
+    try { hits = S.search(dir, a.query, { limit, scopes, since }); } finally { fs.readdirSync = origRd; }
+  }
   const lines = [`query: "${shown(S.oneLine(a.query, 200))}" (${hits.length} match${hits.length === 1 ? '' : 'es'})`];
   if (missing) lines.push('[trailmark] not set up: memory folder does not exist yet.');
   for (const h of hits) lines.push(`${shown(h.file)}:${h.line} (score=${h.score})${h.section ? ` [${shown(h.section, 120)}]` : ''}: ${shown(h.text, 1600)}`);

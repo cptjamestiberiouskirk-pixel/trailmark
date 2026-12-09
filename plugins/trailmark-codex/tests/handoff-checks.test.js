@@ -17487,15 +17487,17 @@ test('mcp: symlink, junction, hard-link (nlink > 1), allowlist, and outside-gran
   const outsideSecret = path.join(outsideDir, '2026-12-09.md');
   fs.writeFileSync(outsideSecret, 'outsidebenignkeyword TOP_SECRET_OUTSIDE_MEMORY_778899\n');
 
-  s.write('# Handoff: clean\n\n## Current state\n- clean state\n');
+  s.write('# Handoff: clean\n\n## Current state\n- clean state starvationneedle\n');
   assert.strictEqual(s.jbm(['park', '--slug=clean-idea'], '---\ndescription: clean parked\n---\nbody\n').status, 0);
+  fs.rmSync(path.join(s.memdir, 'handoff.prev.md'), { force: true });
+  const spamNeedles = 'starvationneedle\n'.repeat(30);
   fs.writeFileSync(path.join(s.memdir, 'incoming-search.md'), 'drop file secret dropsecretkeyword\n');
-  fs.writeFileSync(path.join(s.memdir, 'Incoming-search.md'), 'mixed case drop secret dropsecretkeyword\n');
-  fs.writeFileSync(path.join(s.memdir, 'Handoff.prev.md'), 'mixed case prev secret dropsecretkeyword\n');
-  fs.writeFileSync(path.join(s.memdir, 'Precompact.md'), 'mixed case precompact secret dropsecretkeyword\n');
-  fs.writeFileSync(path.join(s.memdir, 'MEMORY.MD'), 'upper memory index dropsecretkeyword\n');
+  fs.writeFileSync(path.join(s.memdir, 'Incoming-park.md'), 'mixed case drop secret dropsecretkeyword\n' + spamNeedles);
+  fs.writeFileSync(path.join(s.memdir, 'Handoff.prev.md'), 'mixed case prev secret dropsecretkeyword\n' + spamNeedles);
+  fs.writeFileSync(path.join(s.memdir, 'Precompact.md'), 'mixed case precompact secret dropsecretkeyword\n' + spamNeedles);
+  fs.writeFileSync(path.join(s.memdir, 'Memory.md'), 'mixed memory index dropsecretkeyword\n' + spamNeedles);
   fs.mkdirSync(path.join(s.memdir, 'snapshots'), { recursive: true });
-  fs.writeFileSync(path.join(s.memdir, 'snapshots', `${SA}.md`), 'snapshot internal dropsecretkeyword\n');
+  fs.writeFileSync(path.join(s.memdir, 'snapshots', `${SA}.md`), 'snapshot internal dropsecretkeyword\n' + spamNeedles);
 
   // 1. Allowlist refusal on traversal, absolute, reserved (any case), state, config, drop (any case), snapshots, NUL, and unlisted names.
   const badFiles = [
@@ -17509,9 +17511,11 @@ test('mcp: symlink, junction, hard-link (nlink > 1), allowlist, and outside-gran
     'Handoff.prev.md',
     'Precompact.md',
     'MEMORY.md',
+    'Memory.md',
+    'memory.md',
     'MEMORY.MD',
     'incoming-search.md',
-    'Incoming-search.md',
+    'Incoming-park.md',
     'incoming-handoff.md',
     `snapshots/${SA}.md`,
     `handoff.md${String.fromCharCode(0)}`,
@@ -17531,36 +17535,71 @@ test('mcp: symlink, junction, hard-link (nlink > 1), allowlist, and outside-gran
   assert.strictEqual(allowAns.length, badFiles.length);
   for (let i = 0; i < allowAns.length; i++) {
     assert.strictEqual(allowAns[i].result.isError, true, badFiles[i]);
-    assert.doesNotMatch(allowAns[i].result.content[0].text, /TOP_SECRET_OUTSIDE|drop file secret|mixed case|upper memory|snapshot internal/);
+    assert.doesNotMatch(allowAns[i].result.content[0].text, /TOP_SECRET_OUTSIDE|drop file secret|mixed case|mixed memory|snapshot internal/);
   }
-  const rUnscopedInternal = runMcpSessionP12(s, JSON.stringify({ jsonrpc: '2.0', id: 99, method: 'tools/call', params: { name: 'tm_search', arguments: { query: 'dropsecretkeyword' } } }) + '\n');
+  const rUnscopedInternal = runMcpSessionP12(s, JSON.stringify([
+    { jsonrpc: '2.0', id: 98, method: 'tools/call', params: { name: 'tm_search', arguments: { query: 'dropsecretkeyword' } } },
+    { jsonrpc: '2.0', id: 99, method: 'tools/call', params: { name: 'tm_search', arguments: { query: 'starvationneedle', limit: 1 } } },
+  ]) + '\n');
   assert.strictEqual(rUnscopedInternal.status, 0, rUnscopedInternal.stderr);
-  const unscopedTxt = parseFramedP12(JSON.parse(rUnscopedInternal.stdout.trim()).result.content[0].text).inner;
+  const unscopedPair = JSON.parse(rUnscopedInternal.stdout.trim());
+  const unscopedTxt = parseFramedP12(unscopedPair[0].result.content[0].text).inner;
   assert.match(unscopedTxt, /\(0 matches\)/, unscopedTxt);
+  const noStarveTxt = parseFramedP12(unscopedPair[1].result.content[0].text).inner;
+  assert.match(noStarveTxt, /\(1 match\)\nhandoff\.md:\d+/, noStarveTxt);
 
-  // Metadata-only enumeration check: an oversized (> 4 MiB) file in parked/ is never read into memory while reading handoff.md or running tm_timeline, and tm_read refuses parked/oversize.md cleanly.
+  // Metadata-only enumeration check: an oversized (> 4 MiB) file in parked/ is never opened while reading handoff.md or out-of-window tm_timeline, and never has its bytes read on tm_read('parked/oversize.md') or in-window tm_timeline.
   const oversizePath = path.join(s.memdir, 'parked', 'oversize.md');
+  const oversizeResolved = path.resolve(oversizePath);
   fs.writeFileSync(oversizePath, 'x'.repeat(4 * 1024 * 1024 + 8192));
+  const origOpenSync = fs.openSync;
+  const origCloseSync = fs.closeSync;
+  const origReadFileSync = fs.readFileSync;
   const origReadSync = fs.readSync;
-  let totalOversizeBytes = 0;
+  let openedOversize = 0, totalOversizeBytes = 0;
+  const oversizeFds = new Set();
   try {
+    fs.openSync = function (p, ...rest) {
+      const hit = typeof p === 'string' && path.resolve(p) === oversizeResolved;
+      if (hit) openedOversize += 1;
+      const fd = origOpenSync.call(this, p, ...rest);
+      if (hit) oversizeFds.add(fd);
+      return fd;
+    };
+    fs.closeSync = function (fd) {
+      oversizeFds.delete(fd);
+      return origCloseSync.call(this, fd);
+    };
+    fs.readFileSync = function (fdOrPath, ...rest) {
+      const res = origReadFileSync.call(this, fdOrPath, ...rest);
+      if ((typeof fdOrPath === 'number' && oversizeFds.has(fdOrPath)) || (typeof fdOrPath === 'string' && path.resolve(fdOrPath) === oversizeResolved)) {
+        totalOversizeBytes += typeof res === 'string' ? Buffer.byteLength(res, 'utf8') : res.length;
+      }
+      return res;
+    };
     fs.readSync = function (fd, buf, offset, length, position) {
       const n = origReadSync.call(this, fd, buf, offset, length, position);
-      if (n > 0) totalOversizeBytes += n;
+      if (n > 0 && oversizeFds.has(fd)) totalOversizeBytes += n;
       return n;
     };
     const hOk = MCP_MOD_P12.handleMessage(s.memdir, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'tm_read', arguments: { file: 'handoff.md' } } });
     assert.strictEqual(hOk.result.isError, false);
-    assert.ok(totalOversizeBytes < 65536, `expected metadata-only listing without >4MiB reads, got ${totalOversizeBytes}`);
-    totalOversizeBytes = 0;
-    const hOver = MCP_MOD_P12.handleMessage(s.memdir, { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'tm_read', arguments: { file: 'parked/oversize.md' } } });
+    assert.strictEqual(openedOversize, 0, 'listAllowedFiles must not open parked/oversize.md');
+    assert.strictEqual(totalOversizeBytes, 0);
+    const tlOutWindow = MCP_MOD_P12.handleMessage(s.memdir, { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'tm_timeline', arguments: { date: '2020-01-01', days: 1 } } });
+    assert.strictEqual(tlOutWindow.result.isError, false);
+    assert.strictEqual(openedOversize, 0, 'out-of-window tm_timeline must not open parked/oversize.md');
+    const hOver = MCP_MOD_P12.handleMessage(s.memdir, { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'tm_read', arguments: { file: 'parked/oversize.md' } } });
     assert.strictEqual(hOver.result.isError, true);
     assert.strictEqual(totalOversizeBytes, 0, 'oversize file rejected at fstatSync before reading bytes');
-    const tlOver = MCP_MOD_P12.handleMessage(s.memdir, { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'tm_timeline', arguments: { days: 5 } } });
+    const tlOver = MCP_MOD_P12.handleMessage(s.memdir, { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'tm_timeline', arguments: { days: 5 } } });
     assert.strictEqual(tlOver.result.isError, false);
     assert.doesNotMatch(tlOver.result.content[0].text, /oversize\.md/);
-    assert.ok(totalOversizeBytes < 65536, `tm_timeline must not read >4MiB file, got ${totalOversizeBytes}`);
+    assert.strictEqual(totalOversizeBytes, 0, 'in-window tm_timeline rejects oversize file at fstatSync before reading bytes');
   } finally {
+    fs.openSync = origOpenSync;
+    fs.closeSync = origCloseSync;
+    fs.readFileSync = origReadFileSync;
     fs.readSync = origReadSync;
     fs.unlinkSync(oversizePath);
   }

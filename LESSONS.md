@@ -14,10 +14,17 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
+## 2026-12-09: Tracking open numeric descriptors in a test `Set` without hooking `fs.closeSync` misattributed bytes from a recycled `fd`
+
+- What went wrong: On `--only '\(P1-2\)'` run `20261209-161037-25975` (`15/18` pass), Test 5's `parked/oversize.md` check failed at `in-window tm_timeline rejects oversize file at fstatSync before reading bytes` with `302 !== 0`.
+- Why: `readSingleLink` opened `parked/oversize.md` (`oversizeFds.add(fd)`), rejected it at `fstatSync` with 0 bytes read, and closed `fd` in `finally`; when `tm_timeline` next opened `notes/<today>.md` (`302` bytes), the OS recycled the same numeric `fd`, which was still in `oversizeFds` because `fs.closeSync` was not wrapped.
+- Rule going forward: Any test spy that records numeric file descriptors from `fs.openSync` in a `Set` must also wrap `fs.closeSync` (and restore it in `finally`) to remove closed descriptors immediately before the OS recycles the descriptor number.
+- Status: open
+
 ## 2026-12-09: Reusing `store.listDir` and `store.topicFiles` for an allowlist read oversized files before byte/link checks, and 1-copy mutations were masked by a 3-copy byte-identity test
 
 - What went wrong: In P1-2 Round 1, `listAllowedFiles` and `toolTimeline` in `mcp-server.js` delegated directory enumeration to `store.listDir` and `store.topicFiles`: `store.listDir` read every `.md` file in full (`max = 0`, no `nlink > 1` check) to parse frontmatter before `readSingleLink` or date filtering ran, and `store.topicFiles` matched `RESERVED` and `incoming-*` case-sensitively. Separately, three behavioral mutants (`M08a`, `M08b`, `M11`) in an early mutation pass modified only 1 of the 3 `mcp-server.js` copies and were caught by Test 1's `Buffer.compare` byte-identity check (`1 failed of 6`) instead of their behavioral test.
-- Why: Helpers written for trusted internal CLI listing (`listDir`, `topicFiles`) open file contents eagerly and assume canonical lowercase names, whereas an MCP allowlist needs metadata-only (`readdirSync` + `lstatSync`) case-insensitive filtering; and mutating 1 copy of a file pinned for 3-copy byte identity lets `Buffer.compare` mask a surviving behavioral mutant.
+- Why: Helpers written for trusted internal CLI listing (`listDir`, `topicFiles`) open file contents eagerly and assume exact canonical casing (`RESERVED` holds `MEMORY.md` and `MEMORY.md.prev`), whereas an MCP allowlist needs metadata-only (`readdirSync` + `lstatSync`) case-insensitive filtering; and mutating 1 copy of a file pinned for 3-copy byte identity lets `Buffer.compare` mask a surviving behavioral mutant.
 - Rule going forward: Enumerate untrusted file allowlists with `readdirSync` and `lstatSync` metadata only (checking case-insensitive reserved names, byte caps, and `nlink` before reading any file bytes); and when running behavioral mutation tests on files pinned for multi-copy byte identity, apply each behavioral mutant across all copies and assert `1 failed of 1` on the targeted behavioral test.
 - Status: open
 
