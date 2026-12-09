@@ -59,7 +59,7 @@ scripts/lib/plainfile.js
 tests/handoff-checks.test.js
 ```
 
-The other files differ on purpose. Host-specific code is in `scripts/lib/host.js`, which the Codex and Antigravity copies each have, and in the lines of their `scripts/trailmark.js` marked "Codex:" or "Antigravity:". `scripts/lib/transcript.js`, the hooks file (`hooks/hooks.json`, or `hooks.json` at the plugin root in the Antigravity copy), the skills (`skills/<name>` in the Claude Code copy, `skills/tm-<name>` in the other two) and the test files other than `tests/handoff-checks.test.js` differ more. There are smaller differences in `hook-session-start.js`, `hook-commit-start.js` (Claude Code and Codex copies only), `hook-pause-watch.js`, `memory.js`, `lib/paths.js` and `lib/store.js`. When you change one of these, check whether the other copies need the same change.
+The other files differ on purpose. Host-specific code lives in `scripts/lib/host.js` (Codex and Antigravity copies), `scripts/hook-context-watch.js` and `scripts/lib/contextwatch.js` (Claude Code copy), `scripts/hook-queue-reminder.js` and `scripts/lib/agywatch.js` (Antigravity copy), and the lines of `scripts/trailmark.js` marked `"Codex:"` or `"Antigravity:"`. `scripts/lib/transcript.js`, the hooks manifest (`hooks/hooks.json`, or `hooks.json` at the plugin root in the Antigravity copy), the skills (`skills/<name>` in the Claude Code copy, `skills/tm-<name>` in the other two) and the test files other than `tests/handoff-checks.test.js` differ more. Smaller host adjustments appear in `hook-session-start.js`, `hook-commit-start.js` (Claude Code and Codex copies only), `hook-pause-watch.js`, `memory.js`, `lib/paths.js` and `lib/store.js`. When you change one of these, check whether the other copies need the corresponding change.
 
 ## Sending a change
 
@@ -80,4 +80,4 @@ The other files differ on purpose. Host-specific code is in `scripts/lib/host.js
 
 Write plainly, in short sentences. Say what something does and what it doesn't. When a behavior was seen only on one platform or one version, say which.
 
-Other files point at MANUAL.md by section number (sections 3, 8, 9, 10, 11, 14, 15 and 16) and at SECURITY.md's "Known limits", so keep those numbers and headings when you edit, or update the references too.
+Other files point at MANUAL.md by section number (sections 3, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 and 17) and at SECURITY.md's "Known limits", so keep those numbers and headings when you edit, or update the references too.
