@@ -183,7 +183,7 @@
     <rect width="418" height="76" rx="11" fill="url(#s1Card)" stroke="#059669" stroke-width="1.2"/>
     <rect x="1" y="1" width="416" height="3.5" rx="2" fill="#34D399"/>
     <line x1="10" y1="30" x2="408" y2="30" stroke="#1B2C49" stroke-width="1"/>
-    <text class="ui" x="12" y="20" fill="#F1F5F9" font-size="11.2" font-weight="700">Step 3: Atomic save or quick patch</text>
+    <text class="ui" x="12" y="20" fill="#F1F5F9" font-size="11.2" font-weight="700">Step 3: Merged atomic save</text>
     
 
     <g class="badge-saved" transform="translate(310, 7)">
@@ -192,7 +192,7 @@
     </g>
     <rect x="12" y="35" width="394" height="35" rx="8" fill="#060A13" stroke="#182742" stroke-width="1"/>
     <text class="mono" x="22" y="49.0" fill="#34D399" font-size="8.1" font-weight="400">handoff saved: 34 lines, 2918 chars (~730 tokens). Prev: handoff.prev.md.</text>
-    <text class="mono" x="22" y="61.2" fill="#93C5FD" font-size="8.1" font-weight="400">Quick patches: mark-done (-&gt; archive/) | add-decision | set-next</text>
+    <text class="mono" x="22" y="61.2" fill="#93C5FD" font-size="8.1" font-weight="400">[trailmark] handoff version: c4e07d19a2b8 (next: --base=c4e07d19a2b8)</text>
   </g>
 
   <!-- Footer -->
