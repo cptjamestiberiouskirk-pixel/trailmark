@@ -33,6 +33,8 @@ Once per run, on Linux with Node 24, a "Repository checks" step:
 - checks that `tools/migrate-from-jb-memory.js` parses and that its `--help` runs;
 - compares the files the plugin copies share word for word (see below).
 
+The root release CLI wrappers (`./trailmark` and `trailmark.cmd`, invoking `tools/trailmark-cli.js` for `install`, `init` and `doctor`) are covered in `tests/handoff-checks.test.js` across all three copies.
+
 The scripts in `tools/windows` that call the model (`test-trailmark-roundtrip.ps1`, `test-trailmark-sessions.ps1`, `verify-trailmark-hooks.ps1`) check the hooks end to end with a real Claude Code. They use `claude -p` and your own account, so they aren't part of CI. MANUAL.md, section 11, lists every script and what it changes.
 
 ## The plugin copies

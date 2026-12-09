@@ -30,6 +30,7 @@ Version 0.6.3, for Claude Code, Codex and Antigravity (trailmark-watchdog 1.7.0)
 
 | Path | What it is |
 |---|---|
+| `trailmark`, `trailmark.cmd`, `tools/trailmark-cli.js` | Release-folder command-line wrapper for `install`, `init` and `doctor` (sections 3, 4 and 13) |
 | `install.sh` | Installer for macOS and Linux |
 | `install.ps1`, `install.cmd` | Installer for Windows (`install.cmd` runs the `.ps1` without changing the execution policy) |
 | `migrate-from-jb-memory.cmd`, `tools/migrate-from-jb-memory.*` | Moves an install of jb-memory, the name before 0.5.0, to Trailmark (section 15) |
@@ -52,8 +53,8 @@ Version 0.6.3, for Claude Code, Codex and Antigravity (trailmark-watchdog 1.7.0)
 | Node.js | 22.23.4, 24.22.1 or 26.12.1, or later in the same line | Every hook runs `node`. Older releases miss two fixes to the permission model the sandbox relies on, and the installer refuses them unless you pass `--allow-old-node` / `-AllowOldNode`. Lines before 22, and odd-numbered lines before 26, are refused the same way, since they get no security releases |
 | Claude Code | 2.1.304 or later (the oldest tested) | The hooks use the `args` and `if` options, which 2.1.42 ignores. Versions between the two are untested. The installer warns on an older one. The installers need the `claude` command only when they install for Claude Code (section 3) |
 | git | Any current release | Optional. Without it nothing breaks, but no commits are logged and the handoff's `Updated:` line has no branch or HEAD |
-| Windows | Windows 10 or 11. PowerShell 7 (`pwsh`) for the commands this manual gives | PowerShell 7 isn't part of Windows: `winget install --id Microsoft.PowerShell --source winget` installs it next to Windows PowerShell 5.1, which stays. Every `pwsh` command in this manual needs it. `install.cmd` and the other `.cmd` files need nothing extra, since they start the built-in Windows PowerShell 5.1. trailmark-watchdog is the exception: it needs 5.1, which its scheduled scans run under, so its commands in section 10 use `powershell.exe` and need no PowerShell 7 |
-| macOS, Linux | bash | The plugin's tests run in CI on Linux, macOS and Windows. The installer is tested on Linux |
+| Windows | Windows 10 or 11. PowerShell 7 (`pwsh`) for the commands this manual gives | PowerShell 7 isn't part of Windows: `winget install --id Microsoft.PowerShell --source winget` installs it next to Windows PowerShell 5.1, which stays. Every `pwsh` command in this manual needs it. `install.cmd`, `trailmark.cmd` and the other `.cmd` files need nothing extra, since they start the built-in Windows PowerShell 5.1 (`trailmark.cmd` uses `pwsh` for `install` and `doctor` when it is on PATH, and falls back to 5.1). trailmark-watchdog is the exception: it needs 5.1, which its scheduled scans run under, so its commands in section 10 use `powershell.exe` and need no PowerShell 7 |
+| macOS, Linux | bash | The plugin's tests run in CI on Linux, macOS and Windows. `trailmark install` and `trailmark doctor` start `install.sh` with `bash`; `./trailmark` and `./install.sh` themselves run under `/bin/sh`. The installer is tested on Linux |
 | Codex copy | The ChatGPT desktop app with Codex mode, and the Codex CLI for the marketplace command (the installer warns and leaves that step out without it) | Tested with the desktop app on Windows. macOS and Linux are untested there, though CI runs the copy's own tests on all three |
 | Antigravity copy | Antigravity IDE or the Antigravity CLI (`agy`) | The installer needs `agy` when it installs for Antigravity, and runs `agy plugin install` (section 17) |
 
@@ -73,20 +74,24 @@ macOS or Linux, in a terminal:
 
 ```bash
 cd ~/tools/trailmark
-./install.sh
+./trailmark install
 ```
 
-Windows: double-click `install.cmd`, which needs nothing extra. Or run this, which needs PowerShell 7 (section 2 says how to get it):
+(`./install.sh` runs the installer directly.)
+
+Windows: in a terminal in `%USERPROFILE%\tools\trailmark`, run `.\trailmark.cmd install`, or double-click `install.cmd` (neither needs PowerShell 7). Or run `install.ps1` directly, which needs PowerShell 7 (section 2 says how to get it):
 
 ```powershell
 pwsh -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\tools\trailmark\install.ps1"
 ```
 
-The installer downloads nothing and changes no file in the release folder. It stops at the first problem and says what to do. When it's done, set up each repo you want covered (section 4). When it didn't install for Claude Code, it prints the `init --force` command for a repo used only from Codex or Antigravity (section 8, step 6, and section 17, step 4).
+The release-folder CLI (`./trailmark` on macOS and Linux, `.\trailmark.cmd` on Windows, both running `tools/trailmark-cli.js`) gives one command shape across platforms for `install`, `init` (section 4) and `doctor` (section 13). Before running `install`, `init` or `doctor`, it sets `NoDefaultCurrentDirectoryInExePath=1` and filters `PATH` down to absolute local folders excluding the release folder (and its subfolders) and the current working folder itself.
+
+The installer downloads nothing and changes no file in the release folder. It stops at the first problem and says what to do. When it's done, set up each repo you want covered (section 4). When it didn't install for Claude Code, it prints the `trailmark init` and `init --force` commands for a repo used only from Codex or Antigravity (section 8, step 6, and section 17, step 4).
 
 It works through these steps in order:
 
-1. It leaves PATH entries that aren't absolute folders (`.`, an empty entry, a relative or drive-relative folder) out of its own run, and says so. Then it checks Node against the security floors and looks for git and for the command of each tool it installs for (`claude`, `codex`, `agy`).
+1. It leaves PATH entries that aren't absolute local folders (`.`, an empty entry, a relative or drive-relative folder, a network path or a folder linked to one; `install.sh` also leaves the working folder out, and on Windows `install.ps1` keeps existing verified-local folders only) out of its own run (`install.sh` also refuses a slashless `$0` such as `bash install.sh` without `./`, and stops if no absolute local PATH folder remains), and warns when it drops relative entries (or empty, `//` network and network-linked entries in `install.sh`). Then it checks Node against the security floors and looks for git and for the command of each tool it installs for (`claude`, `codex`, `agy`).
 2. It refuses a release folder that someone else could change, and a release that holds links. The exact rules are under "Folder permissions" below.
 3. On Windows, it checks `NoDefaultCurrentDirectoryInExePath` (section 9).
 4. It runs the sandbox check of each copy it installs.
@@ -97,18 +102,19 @@ It works through these steps in order:
 
 Options:
 
-| install.sh | install.ps1 | Effect |
-|---|---|---|
-| `--check` | `-Check` | Run the checks only; change nothing |
-| `--claude` | `-Claude` | Install for Claude Code. Naming any tool installs for the named ones only; with none named, the installer picks each one whose command is on PATH |
-| `--codex` | `-Codex` | Install for Codex: add the Codex marketplace (section 8) |
-| `--antigravity` | `-Antigravity` | Install for Antigravity (section 17) |
-| `--preflight` | `-Preflight` | The same checks, with jb-memory not counted as another copy. With no tool named, for Claude Code only. The migration script (section 15) runs this before it removes anything |
-| (none) | `-Watchdog` | Also install trailmark-watchdog (section 10) |
-| (none) | `-SetNoCwdLookup` | Set `NoDefaultCurrentDirectoryInExePath=1` for your user |
-| `--allow-old-node` | `-AllowOldNode` | Continue on a Node below the security floor |
-| `--repoint` | `-Repoint` | Let an existing `trailmark-claude` marketplace that points elsewhere point here, or move `trailmark@trailmark` installed from another folder or from GitHub to this folder |
-| `--uninstall` | `-Uninstall` | Uninstall for the named tools, or for each one found (section 14) |
+| trailmark install | install.sh | install.ps1 | Effect |
+|---|---|---|---|
+| `--check` | `--check` | `-Check` | Run the checks only; change nothing |
+| (`trailmark doctor`) | `--doctor` | `-Doctor` | Run the checks for `trailmark doctor`; an already-installed Antigravity copy counts as ok |
+| `--claude` | `--claude` | `-Claude` | Install for Claude Code. Naming any tool installs for the named ones only; with none named, the installer picks each one whose command is on PATH |
+| `--codex` | `--codex` | `-Codex` | Install for Codex: add the Codex marketplace (section 8) |
+| `--antigravity` | `--antigravity` | `-Antigravity` | Install for Antigravity (section 17) |
+| `--preflight` | `--preflight` | `-Preflight` | The same checks, with jb-memory not counted as another copy. With no tool named, for Claude Code only. The migration script (section 15) runs this before it removes anything |
+| `--watchdog` (Windows only) | (none) | `-Watchdog` | Also install trailmark-watchdog (section 10) |
+| `--set-no-cwd-lookup` (Windows only) | (none) | `-SetNoCwdLookup` | Set `NoDefaultCurrentDirectoryInExePath=1` for your user |
+| `--allow-old-node` | `--allow-old-node` | `-AllowOldNode` | Continue on a Node below the security floor |
+| `--repoint` | `--repoint` | `-Repoint` | Let an existing `trailmark-claude` marketplace that points elsewhere point here, or move `trailmark@trailmark` installed from another folder or from GitHub to this folder |
+| `--uninstall` | `--uninstall` | `-Uninstall` | Uninstall for the named tools, or for each one found (section 14) |
 
 Exit codes:
 
@@ -116,7 +122,7 @@ Exit codes:
 |---|---|
 | 0 | Done |
 | 1 | Stopped at a failed check. The FAIL line says why |
-| 2 | `install.sh` was given an option it doesn't know. From `--uninstall` / `-Uninstall`, a step failed for a reason other than already being gone, `claude` or `agy` (not `codex`) wasn't on PATH for a tool it uninstalls for, or trailmark-codex is still installed in the ChatGPT app (its marketplace is kept until you uninstall it there), or Codex's `config.toml` can't be read or found (`install.sh` with `HOME` and `CODEX_HOME` both unset) |
+| 2 | `trailmark` or `install.sh` was given an option or command it doesn't know (including `--watchdog` or `--set-no-cwd-lookup` on macOS and Linux, or `--repo` given without a path or more than once), or `--uninstall` / `-Uninstall` was combined with `--check` / `-Check`, `--doctor` / `-Doctor` or `--preflight` / `-Preflight` (in `trailmark install`, `install.sh` or `install.ps1`). From `--uninstall` / `-Uninstall`, a step failed for a reason other than already being gone, `claude`, `agy` or (for Antigravity uninstall) a local `node` outside the release folder (not `codex`) wasn't on PATH for a tool it uninstalls for, or trailmark-codex is still installed in the ChatGPT app (its marketplace is kept until you uninstall it there), or Codex's `config.toml` can't be read, verified as a local plain file or found (`HOME` and `CODEX_HOME` unset on macOS and Linux; `USERPROFILE` and `CODEX_HOME` unset on Windows) |
 | 3 | From `install.ps1`: Trailmark was installed but trailmark-watchdog wasn't. The watchdog installer's output says why |
 
 #### Folder permissions
@@ -170,7 +176,7 @@ Trailmark does nothing in a repo until it is set up there. In each repo you want
 2. The skill checks Node, runs the sandbox check and finds Claude Code's memory folder for the repo (`~/.claude/projects/<key>/memory`). It asks whether the repo is public, which turns on extra checks before anything is promoted into committed files. Then it creates `.jbmem.json`, a starting `handoff.md` and the folders it uses.
 3. Start a new session (or run `/clear`). A status line starting `[trailmark]` should appear, ending with `sandbox on`. Check the terminal and the desktop app separately: a working terminal says nothing about the desktop app.
 
-For Codex, a repo set up this way needs no second setup: both copies use the same memory folder. A repo you use only from Codex is set up by hand (section 8, step 6), and the `tm-memory-setup` skill checks it (section 8, step 7). The same holds for Antigravity: a repo already set up in Claude Code works right away, and an Antigravity-only repo is set up by hand with `JBMEM_ANTIGRAVITY_INIT=1` (section 17).
+For Codex, a repo set up this way needs no second setup: both copies use the same memory folder. A repo you use only from Codex is set up from a terminal outside Codex with `"<release folder>/trailmark" init` (`& "<release folder>\trailmark.cmd" init` in PowerShell) or `JBMEM_CODEX_INIT=1` (section 8, step 6), and the `tm-memory-setup` skill checks it (section 8, step 7). The same holds for Antigravity: a repo already set up in Claude Code works right away, and an Antigravity-only repo is set up from a terminal outside Antigravity with `"<release folder>/trailmark" init` (`& "<release folder>\trailmark.cmd" init` in PowerShell) or `JBMEM_ANTIGRAVITY_INIT=1` (section 17). `trailmark init` defaults to the current working folder (`--repo=<dir>` names another folder; on Windows PowerShell, `cd` into the repo rather than passing `--repo=` to `trailmark.cmd`) and requires an interactive terminal (TTY on standard input and output) where you type the repo folder's name to confirm, or `JBMEM_CLI_INIT=1` for non-interactive setup scripts outside an agent session (`--public` marks a public repo, `--allow-old-node` continues below the Node security floor, and `--force` is needed with `JBMEM_CLI_INIT=1` when Claude Code has never opened the repo); it refuses whenever an agent session variable (`CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT`, `CODEX_SANDBOX`, `CODEX_SANDBOX_NETWORK_DISABLED`, `CODEX_THREAD_ID`, `ANTIGRAVITY_AGENT`, `ANTIGRAVITY_CONVERSATION_ID`) is set to a non-whitespace value.
 
 To stop using Trailmark in a repo, delete `.jbmem.json` from its memory folder. The hooks of every copy go quiet and the files stay where they are.
 
@@ -299,6 +305,7 @@ Environment variables:
 |---|---|
 | `JBMEM_SANDBOX=off` | Runs without Node's permission model. Set it in the `env` block of `~/.claude/settings.json` only if the sandbox check fails and you accept the risk. Every session start then warns. `"sandbox": false` in `.jbmem.json` is ignored on purpose |
 | `JBMEM_CODEX_SHELL=bash` | Codex copy: read commands as bash on Windows (for an agent running in Git Bash or WSL) |
+| `JBMEM_CLI_INIT=1` | Release-folder CLI (`trailmark init`): allow non-interactive `init` without a TTY prompt, for your own setup scripts outside an agent session (add `--force` when Claude Code has not opened the repo yet). Refused when an agent session variable is set to a non-whitespace value; set it for that one command only, never permanently |
 | `JBMEM_CODEX_INIT=1` | Codex copy: allow `init`, for a repo used only from Codex. Set it for that one command (section 8, step 6), never permanently |
 | `JBMEM_SHAPES=off` | Codex copy: stop the payload-shape log |
 | `JBMEM_ANTIGRAVITY_INIT=1` | Antigravity copy: allow `init`, for a repo used only from Antigravity. Set it for that one command (section 17), never permanently |
@@ -307,12 +314,18 @@ Environment variables:
 
 The Codex copy keeps the same handoff in the same folder as the Claude Code plugin. A Codex chat and a Claude Code session in one repo read and write one handoff, with the same version check. A repo you also use in Claude Code is set up from Claude Code (section 4). A repo you use only from Codex is set up by hand, in step 6 below.
 
-1. Add the marketplace from the release folder (section 3 says where to keep it). `./install.sh --codex` or `install.ps1 -Codex` adds it, with or without Claude Code. By hand: `codex plugin marketplace add <release folder>`.
+1. Add the marketplace from the release folder (section 3 says where to keep it). `./trailmark install --codex` (`.\trailmark.cmd install --codex` on Windows), `./install.sh --codex` or `install.ps1 -Codex` adds it, with or without Claude Code. By hand: `codex plugin marketplace add <release folder>`.
 2. Restart the ChatGPT desktop app, open Plugins, choose the `trailmark-codex` marketplace and install `trailmark-codex`. Newer Codex CLIs can install it instead with `codex plugin add trailmark-codex@trailmark-codex`. With Codex 0.169 on Windows, the app (after a restart) and `codex exec` ran the hooks of the Codex copy installed that way.
 3. Review and trust the hooks when the app asks. Each should read `node -e "...PLUGIN_ROOT..." trailmark --hook <name>`. Codex asks again after any change to them. If the app doesn't ask, open its Settings, then Hooks configuration, and trust each hook there.
 4. Checkpoints and handoff patches write outside the workspace, so Codex's sandbox refuses the first try and the skill asks you to approve the write. Parking an idea, a note and a search do the same: each command that takes text first saves it in a drop file in the memory folder. That is the safer default. `plugins/trailmark-codex/README.md`, step 3, explains how to skip the prompts with a writable root and what that costs.
 5. On Windows, set `NoDefaultCurrentDirectoryInExePath` (section 9), then restart the app once more so Codex's commands get it.
-6. Set the repo up, if Claude Code hasn't. For a repo used only from Codex, run this yourself in a terminal outside Codex, from the repo's top folder (add `--public` for a public repo):
+6. Set the repo up, if Claude Code hasn't. For a repo used only from Codex, run the release CLI yourself in a terminal outside Codex, from the repo's top folder (add `--public` for a public repo), and type the repo folder's name when asked:
+
+   ```powershell
+   & "<release folder>\trailmark.cmd" init
+   ```
+
+   On macOS or Linux: `"<release folder>/trailmark" init`. Or run `init --force` directly with the Codex copy's launcher:
 
    ```powershell
    $env:JBMEM_CODEX_INIT = '1'
@@ -322,7 +335,7 @@ The Codex copy keeps the same handoff in the same folder as the Claude Code plug
 
    On macOS or Linux: `JBMEM_CODEX_INIT=1 node "<release folder>/plugins/trailmark-codex/scripts/trailmark.js" init --force`.
 
-   The variable is for that one command only. Set permanently, it would let a Codex session set up any repo on its own. `--force` is needed because, with no Claude Code session ever in the repo, the folder comes from Claude Code's naming formula and can't be confirmed. Claude Code uses the same formula, so it finds the same folder if you open the repo there later.
+   The variable is for that one command only. Set permanently, it would let a Codex session set up any repo on its own. `--force` is needed with the launcher (and with `JBMEM_CLI_INIT=1`) because, with no Claude Code session ever in the repo, the folder comes from Claude Code's naming formula and can't be confirmed; interactive `trailmark init` notes `formula-unverified` and passes `--force` once you type the repo folder's name. Claude Code uses the same formula, so it finds the same folder if you open the repo there later.
 7. Start a new Codex chat in the repo and ask it to run the `tm-memory-setup` skill.
 
 The Codex skills are named `tm-checkpoint`, `tm-recall`, `tm-park`, `tm-session-end`, `tm-memory-prune` and `tm-memory-setup`. To run one, type `$` and its name in a chat (`$tm-checkpoint`), or ask the agent to run it by name. They have no `/` command in Codex.
@@ -339,7 +352,7 @@ Every hook starts `node` by name. On Windows, cmd.exe and Node's own child_proce
 [Environment]::SetEnvironmentVariable('NoDefaultCurrentDirectoryInExePath', '1', 'User')
 ```
 
-`install.ps1 -SetNoCwdLookup` does the same. It applies to programs started afterwards, so restart Claude Code, the desktop app, the ChatGPT app and Antigravity. To undo it, set the value to `$null` the same way.
+`install.ps1 -SetNoCwdLookup` (or `.\trailmark.cmd install --set-no-cwd-lookup`) does the same. It applies to programs started afterwards, so restart Claude Code, the desktop app, the ChatGPT app and Antigravity. To undo it, set the value to `$null` the same way.
 
 With the setting on Windows 11, Claude Code in the terminal and in the desktop app runs the installed Node (tested). `tools\windows\test-node-lookup.ps1` shows which lookups use the working folder on your PC. Separately from the setting, session start warns if the Node running Trailmark sits in the session's folder or repo, and Trailmark runs git by full path.
 
@@ -357,7 +370,7 @@ It is a separate, opt-in tool. Neither plugin installs or starts it, and nothing
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<release folder>\tools\windows\install-trailmark-watchdog.ps1"
 ```
 
-You can also run `install.ps1 -Watchdog`, or double-click `tools\windows\install-trailmark-watchdog.cmd`.
+You can also run `install.ps1 -Watchdog` (or `.\trailmark.cmd install --watchdog`), or double-click `tools\windows\install-trailmark-watchdog.cmd`.
 
 The commands in this section use Windows PowerShell 5.1 (`powershell.exe`) on purpose. The scheduled scans run under 5.1, and a scan under another PowerShell version than the one that accepted is reported, because the two can read some values differently. The watchdog's installer stops when 5.1 isn't there.
 
@@ -425,6 +438,8 @@ The test scripts that call the model use `claude -p`, which uses your Claude Cod
 
 ## 13. Troubleshooting
 
+From inside a repo (`--repo=<dir>` names another folder; on Windows PowerShell, `cd` into the repo rather than passing `--repo=` to `trailmark.cmd`), `"<release folder>/trailmark" doctor` (`& "<release folder>\trailmark.cmd" doctor` in PowerShell) runs the release-folder and host checks (`install.sh --doctor` / `install.ps1 -Doctor`), `--sandbox-check`, `dir` and `status` in one read-only pass. It reports whether the repo is set up (`dir` and `status` exit 0 when not set up yet) and exits non-zero if any check fails (`--json` prints one JSON report; `--claude`, `--codex` and `--antigravity` scope the installer check to those tools, `--allow-old-node` treats an older Node as a warning in the installer and sandbox checks, and `--repoint` allows marketplace path differences in the installer check).
+
 | Symptom | Likely cause | Fix |
 |---|---|---|
 | No `[trailmark]` line at session start | The repo isn't set up; the plugin isn't enabled; Node isn't on PATH for that app; Claude Code is too old | Run `/trailmark:memory-setup`; check `claude plugin list`; run `node --version` in a new terminal; update Claude Code |
@@ -458,7 +473,7 @@ The test scripts that call the model use `claude -p`, which uses your Claude Cod
 ## 14. Uninstall
 
 1. For Codex, uninstall trailmark-codex in the ChatGPT app first. The app shows a plugin only through its marketplace, so the marketplace has to outlive the plugin.
-2. Run `./install.sh --uninstall` or `install.ps1 -Uninstall`. It uninstalls for each tool it finds, or for each one you name (`--claude`, `--codex`, `--antigravity`). For Claude Code it runs `claude plugin uninstall trailmark@trailmark-claude` and `claude plugin marketplace remove trailmark-claude`, then the same for `trailmark@trailmark` and `trailmark`, the names up to 0.6.3; for Antigravity, `agy plugin uninstall trailmark-antigravity`. While Codex's `config.toml` still lists trailmark-codex, it keeps the `trailmark-codex` marketplace and says so; run it again after step 1 to remove that too.
+2. Run `./trailmark install --uninstall` (`.\trailmark.cmd install --uninstall` on Windows), or `./install.sh --uninstall` / `install.ps1 -Uninstall`. It uninstalls for each tool it finds, or for each one you name (`--claude`, `--codex`, `--antigravity`). For Claude Code it runs `claude plugin uninstall trailmark@trailmark-claude` and `claude plugin marketplace remove trailmark-claude`, then the same for `trailmark@trailmark` and `trailmark`, the names up to 0.6.3; for Antigravity, `agy plugin uninstall trailmark-antigravity`. While Codex's `config.toml` still lists trailmark-codex, it keeps the `trailmark-codex` marketplace and says so; run it again after step 1 to remove that too.
 3. If you installed trailmark-watchdog, run `install-trailmark-watchdog.ps1 -Uninstall`. It stays until you do.
 4. For Antigravity, step 2 does it. By hand, run `agy plugin uninstall trailmark-antigravity` (section 17).
 
@@ -623,11 +638,17 @@ The Antigravity copy (`plugins/trailmark-antigravity/`) keeps the same handoff i
    agy plugin install ./plugins/trailmark-antigravity
    ```
 
-   Or run the installer with `--antigravity` / `-Antigravity` (section 3), which needs neither Claude Code nor Codex and runs this install after its checks.
+   Or run `./trailmark install --antigravity` (`.\trailmark.cmd install --antigravity` on Windows, or `./install.sh --antigravity` / `install.ps1 -Antigravity`, section 3), which needs neither Claude Code nor Codex and runs this install after its checks.
 
    You can check the plugin statically before installing with `agy plugin validate --strict ./plugins/trailmark-antigravity`. On Windows, `agy plugin install` (1.5.19) sometimes stops with `Access is denied` while it renames a folder under `~/.gemini/config/plugins/.install-<id>/`. Remove the leftover folder and run the install again: in pwsh, `Remove-Item -Recurse -Force ~/.gemini/config/plugins/.install-*`.
 3. On Windows, set `NoDefaultCurrentDirectoryInExePath=1` for your user (section 9) and restart Antigravity so new processes pick it up.
-4. Set the repo up, if Claude Code has not already done it. For a repo used only from Antigravity, run this yourself in a terminal outside Antigravity, from the repo's top folder (add `--public` for a public repo):
+4. Set the repo up, if Claude Code has not already done it. For a repo used only from Antigravity, run the release CLI yourself in a terminal outside Antigravity, from the repo's top folder (add `--public` for a public repo), and type the repo folder's name when asked:
+
+   ```powershell
+   & "<release folder>\trailmark.cmd" init
+   ```
+
+   On macOS or Linux: `"<release folder>/trailmark" init`. Or run `init --force` directly with the Antigravity copy's launcher:
 
    ```powershell
    $env:JBMEM_ANTIGRAVITY_INIT = '1'
@@ -637,7 +658,7 @@ The Antigravity copy (`plugins/trailmark-antigravity/`) keeps the same handoff i
 
    On macOS or Linux: `JBMEM_ANTIGRAVITY_INIT=1 node "<release folder>/plugins/trailmark-antigravity/scripts/trailmark.js" init --force`.
 
-   Keep `JBMEM_ANTIGRAVITY_INIT=1` to that one command. Set permanently, it would let an Antigravity conversation set up any repo on its own. `--force` is needed because, with no Claude Code session ever in the repo, the folder path comes from Claude Code's naming formula and can't be confirmed. Claude Code uses the same formula, so it finds the same folder if you open the repo there later.
+   Keep `JBMEM_ANTIGRAVITY_INIT=1` to that one command. Set permanently, it would let an Antigravity conversation set up any repo on its own. `--force` is needed with the launcher (and with `JBMEM_CLI_INIT=1`) because, with no Claude Code session ever in the repo, the folder path comes from Claude Code's naming formula and can't be confirmed; interactive `trailmark init` notes `formula-unverified` and passes `--force` once you type the repo folder's name. Claude Code uses the same formula, so it finds the same folder if you open the repo there later.
 5. Start a new Antigravity conversation in the repo and run `/tm-memory-setup` (or ask the agent to run the `tm-memory-setup` skill). It runs the sandbox check, confirms the memory folder and verifies that the session-start banner (`[trailmark] Antigravity copy of trailmark.`) arrived.
 
 ### Terminal sandbox writes
@@ -661,4 +682,4 @@ What differs from the Claude Code plugin:
 
 ### Updating and uninstalling
 
-To update, replace the release folder with the new release and re-run `agy plugin install ./plugins/trailmark-antigravity`. To uninstall, run `agy plugin uninstall trailmark-antigravity`. Your notes stay in `~/.claude/projects/<project>/memory/`. Deleting `.jbmem.json` from a repo's memory folder stops Trailmark for that repo across all hosts.
+To update, replace the release folder with the new release and re-run `agy plugin install ./plugins/trailmark-antigravity`. To uninstall, run `./trailmark install --uninstall --antigravity` (`.\trailmark.cmd install --uninstall --antigravity` on Windows) or `agy plugin uninstall trailmark-antigravity`. Your notes stay in `~/.claude/projects/<project>/memory/`. Deleting `.jbmem.json` from a repo's memory folder stops Trailmark for that repo across all hosts.

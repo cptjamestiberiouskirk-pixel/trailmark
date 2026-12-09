@@ -125,8 +125,8 @@ Install these yourself first. The installers check for them and stop or warn, as
 | The ChatGPT desktop app with Codex mode | The Codex copy | Tested with the app on Windows. With the app on macOS and Linux it is untested, though CI runs the copy's own tests on all three | Doesn't check |
 | The Codex CLI (`codex`) | The Codex copy, to add its marketplace | | With `--codex` (`-Codex`): warns and leaves that step out |
 | Antigravity (the IDE or the `agy` CLI) | The Antigravity copy | The installer runs `agy plugin install` for it; by hand, `agy plugin install ./plugins/trailmark-antigravity`, run from the release folder, installs it | When it installs for Antigravity: stops without the `agy` command |
-| bash | `install.sh` on macOS and Linux | It uses `getent` and `getfacl` for its permission checks when they are there. Neither is required | Can't run without it |
-| PowerShell 7 (`pwsh`) | On Windows, the typed commands for `install.ps1` and the optional scripts in `tools/windows` | Not part of Windows: `winget install --id Microsoft.PowerShell --source winget` installs it next to Windows PowerShell 5.1, which stays. Every `pwsh` command in these docs needs it. Double-clicking `install.cmd` needs nothing extra, since it starts the built-in Windows PowerShell 5.1. The optional watchdog needs 5.1, so its commands use `powershell.exe` | Doesn't check which PowerShell runs it |
+| bash | `trailmark install` and `trailmark doctor` on macOS and Linux (`./trailmark` and `./install.sh` themselves run under `/bin/sh`) | `install.sh` also uses `getent` and `getfacl` for its permission checks when they are there; neither is required | `trailmark install` and `trailmark doctor` stop without `bash`; `./install.sh` runs under `/bin/sh` |
+| PowerShell 7 (`pwsh`) | On Windows, the typed commands for `install.ps1` and the optional scripts in `tools/windows` | Not part of Windows: `winget install --id Microsoft.PowerShell --source winget` installs it next to Windows PowerShell 5.1, which stays. Every `pwsh` command in these docs needs it. `.\trailmark.cmd` and double-clicking `install.cmd` need nothing extra, since they start the built-in Windows PowerShell 5.1 (`trailmark.cmd` uses `pwsh` for `install` and `doctor` when it is on PATH, and falls back to 5.1). The optional watchdog needs 5.1, so its commands use `powershell.exe` | Doesn't check which PowerShell runs it |
 
 Trailmark itself needs nothing else: no WSL, no Windows Sandbox and no other package. Its skills run their commands in the shell Claude Code, Codex or Antigravity already uses.
 
@@ -146,19 +146,19 @@ Installed straight from GitHub, no installer runs. `/trailmark:memory-setup` the
 | Host | Source | Install command | Guide |
 |---|---|---|---|
 | **Claude Code** | GitHub marketplace or release zip | `claude plugin marketplace add cptjamestiberiouskirk-pixel/trailmark` then `claude plugin install trailmark@trailmark-claude` | [Below](#claude-code), [MANUAL.md](MANUAL.md) section 3 |
-| **Codex** | Downloaded release zip | `codex plugin marketplace add <release folder>` then install in the ChatGPT app (or `codex plugin add`) | [Below](#codex), [MANUAL.md](MANUAL.md) section 8 |
-| **Antigravity** | Downloaded release zip | `agy plugin install ./plugins/trailmark-antigravity` from the release folder | [Below](#antigravity), [MANUAL.md](MANUAL.md) section 17 |
+| **Codex** | Downloaded release zip | `./trailmark install --codex` (`.\trailmark.cmd install --codex` on Windows), or `codex plugin marketplace add <release folder>`, then install in the ChatGPT app (or `codex plugin add`) | [Below](#codex), [MANUAL.md](MANUAL.md) section 8 |
+| **Antigravity** | Downloaded release zip | `./trailmark install --antigravity` (`.\trailmark.cmd install --antigravity` on Windows), or `agy plugin install ./plugins/trailmark-antigravity` from the release folder | [Below](#antigravity), [MANUAL.md](MANUAL.md) section 17 |
 
 ### With the installer
 
-[Download a release](https://github.com/cptjamestiberiouskirk-pixel/trailmark/releases), check it against its `.sha256` file, unzip it somewhere permanent that only you can write to, and run the installer from that folder. It installs Trailmark for each tool whose command it finds on PATH: `claude` (Claude Code), `codex` (Codex) and `agy` (Antigravity). To install for some of them only, name them: `--claude`, `--codex`, `--antigravity` (`-Claude`, `-Codex`, `-Antigravity` on Windows). No tool needs another one: `--antigravity` alone needs neither Claude Code nor Codex. The installer checks Node and git, and proves the sandbox works on your machine for each copy before it installs anything.
+[Download a release](https://github.com/cptjamestiberiouskirk-pixel/trailmark/releases), check it against its `.sha256` file, unzip it somewhere permanent that only you can write to, and run `./trailmark install` (`.\trailmark.cmd install` on Windows) or the installer script from that folder. It installs Trailmark for each tool whose command it finds on PATH: `claude` (Claude Code), `codex` (Codex) and `agy` (Antigravity). To install for some of them only, name them: `--claude`, `--codex`, `--antigravity` (`-Claude`, `-Codex`, `-Antigravity` with `install.ps1` or `install.cmd`). No tool needs another one: `--antigravity` alone needs neither Claude Code nor Codex. The installer checks Node and git, and proves the sandbox works on your machine for each copy before it installs anything.
 
 | Platform | Command |
 |---|---|
-| macOS, Linux | `./install.sh`, or for example `./install.sh --codex --antigravity` |
-| Windows | double-click `install.cmd`, which needs nothing extra and installs for each tool found. Or, with PowerShell 7 installed ("What you need" above says how to get it), `pwsh -NoProfile -ExecutionPolicy Bypass -File install.ps1`, adding for example `-Codex -Antigravity` |
+| macOS, Linux | `./trailmark install` (or `./install.sh`), adding for example `--codex --antigravity` |
+| Windows | `.\trailmark.cmd install`, or double-click `install.cmd` (neither needs PowerShell 7). Or, with PowerShell 7 installed ("What you need" above says how to get it), `pwsh -NoProfile -ExecutionPolicy Bypass -File install.ps1`, adding for example `-Codex -Antigravity` |
 
-`--check` (`-Check` on Windows) runs the checks without changing anything. For Codex, part of the install happens in the ChatGPT app (Codex, step 3, below). For a repo you use without Claude Code, the installer prints the `init --force` command that sets it up (Quick start, below).
+`--check` (`-Check` with `install.ps1`) runs the installer checks without changing anything, and `"<release folder>/trailmark" doctor` (`& "<release folder>\trailmark.cmd" doctor` in PowerShell), run inside a repo, checks the release folder, host tools, sandbox and that repo's memory folder, reporting whether the repo is set up (`--json` prints a JSON report). For Codex, part of the install happens in the ChatGPT app (Codex, step 3, below). For a repo you use without Claude Code, the installer prints the `trailmark init` and `init --force` commands that set it up (Quick start, below).
 
 ### Claude Code
 
@@ -171,14 +171,14 @@ claude plugin install trailmark@trailmark-claude
 
 Up to 0.6.3 the id was `trailmark@trailmark`: [MANUAL.md](MANUAL.md) section 3 says how to move to the new one.
 
-Or run the installer (above) with `--claude` (`-Claude` on Windows). With no tool named it installs for every tool it finds, Codex and Antigravity included.
+Or run `./trailmark install --claude` (`.\trailmark.cmd install --claude` on Windows, or `./install.sh --claude` / `install.ps1 -Claude`). With no tool named it installs for every tool it finds, Codex and Antigravity included.
 
 ### Codex
 
 Part of the install happens in the app, so there is no single command for it.
 
 1. [Download a release](https://github.com/cptjamestiberiouskirk-pixel/trailmark/releases), check it against its `.sha256` file, and unzip it somewhere permanent that only you can write to.
-2. Add the Codex marketplace: run the installer with `--codex` (`-Codex` on Windows, also through `install.cmd`), which needs neither Claude Code nor Antigravity. Or add it by hand:
+2. Add the Codex marketplace: from the release folder, run `./trailmark install --codex` (`.\trailmark.cmd install --codex` on Windows, or `./install.sh --codex` / `install.ps1 -Codex`, also through `install.cmd`), which needs neither Claude Code nor Antigravity. Or add it by hand:
 
    ```text
    codex plugin marketplace add <release folder>
@@ -192,7 +192,7 @@ The [Codex copy's README](plugins/trailmark-codex/README.md) and [MANUAL.md](MAN
 ### Antigravity
 
 1. [Download a release](https://github.com/cptjamestiberiouskirk-pixel/trailmark/releases), check it against its `.sha256` file, and unzip it somewhere permanent that only you can write to.
-2. Run the installer with `--antigravity` (`-Antigravity` on Windows), which needs neither Claude Code nor Codex. Or, from the release folder, install the plugin by hand:
+2. From the release folder, run `./trailmark install --antigravity` (`.\trailmark.cmd install --antigravity` on Windows, or `./install.sh --antigravity` / `install.ps1 -Antigravity`), which needs neither Claude Code nor Codex. Or, from the release folder, install the plugin by hand:
 
    ```text
    agy plugin install ./plugins/trailmark-antigravity
@@ -219,7 +219,7 @@ Run `node tools/migrate-from-jb-memory.js --dry-run` from the release folder (or
 
 | Step | Claude Code | Codex | Antigravity |
 |---|---|---|---|
-| **1. Set up a repo** | `/trailmark:memory-setup` | `/trailmark:memory-setup` in Claude Code, or run `init` in a terminal ([MANUAL.md](MANUAL.md), section 8, step 6) | `/trailmark:memory-setup` in Claude Code, or run `init --force` with `JBMEM_ANTIGRAVITY_INIT=1` ([MANUAL.md](MANUAL.md), section 17) |
+| **1. Set up a repo** | `/trailmark:memory-setup` | `/trailmark:memory-setup` in Claude Code, or run `"<release folder>/trailmark" init` (`& "<release folder>\trailmark.cmd" init` in PowerShell) from the repo's top folder in a terminal outside Codex ([MANUAL.md](MANUAL.md), section 8, step 6) | `/trailmark:memory-setup` in Claude Code, or run `"<release folder>/trailmark" init` (`& "<release folder>\trailmark.cmd" init` in PowerShell) from the repo's top folder in a terminal outside Antigravity ([MANUAL.md](MANUAL.md), section 17) |
 | **2. Verify session start** | A new session shows `[trailmark] handoff ..., sandbox on` | In a new chat, ask the agent to run `tm-memory-setup` (Codex shows `[trailmark]` only for a warning) | In a new conversation, run `/tm-memory-setup` |
 | **3. Save a checkpoint** | `/trailmark:checkpoint` | Ask the agent to run `tm-checkpoint`, and approve its write outside the workspace | `/tm-checkpoint`, and approve the terminal sandbox prompt |
 | **4. Wrap up a session** | `/trailmark:session-end` | Ask the agent to run `tm-session-end` | `/tm-session-end` |
@@ -235,13 +235,13 @@ Run `node tools/migrate-from-jb-memory.js --dry-run` from the release folder (or
 
 **In Codex:**
 
-1. Set the repo up. If you also use Claude Code in it, run `/trailmark:memory-setup` there. For a repo you use only from Codex, run the `init` command in [MANUAL.md](MANUAL.md), section 8, step 6, yourself in a terminal.
+1. Set the repo up. If you also use Claude Code in it, run `/trailmark:memory-setup` there. For a repo you use only from Codex, run `"<release folder>/trailmark" init` (`& "<release folder>\trailmark.cmd" init` in PowerShell) from the repo's top folder in a terminal outside Codex and type the repo folder's name when asked, or run the `JBMEM_CODEX_INIT=1` `init --force` command in [MANUAL.md](MANUAL.md), section 8, step 6.
 2. Start a new Codex chat in the repo and ask the agent to run the `tm-memory-setup` skill. It runs the sandbox check and confirms the chat got the handoff. Codex shows a `[trailmark]` message only when there is a warning, so don't wait for a status line.
 3. Work as usual. Ask the agent to run `tm-checkpoint` whenever you want the note brought up to date, and `tm-session-end` before you stop. Codex asks you to approve each checkpoint's write, since the note lives outside the workspace. Parking an idea, a note and a search ask too: each first saves its text in a file there.
 
 **In Antigravity:**
 
-1. Set the repo up. If you also use Claude Code in it, run `/trailmark:memory-setup` there. For a repo you use only from Antigravity, run `init --force` with `JBMEM_ANTIGRAVITY_INIT=1` in a terminal ([MANUAL.md](MANUAL.md), section 17).
+1. Set the repo up. If you also use Claude Code in it, run `/trailmark:memory-setup` there. For a repo you use only from Antigravity, run `"<release folder>/trailmark" init` (`& "<release folder>\trailmark.cmd" init` in PowerShell) from the repo's top folder in a terminal outside Antigravity and type the repo folder's name when asked, or run `init --force` with `JBMEM_ANTIGRAVITY_INIT=1` ([MANUAL.md](MANUAL.md), section 17).
 2. Start a new Antigravity conversation in the repo and run `/tm-memory-setup`. It runs the sandbox check and confirms the session-start note arrived.
 3. Work as usual. Run `/tm-checkpoint` whenever you want the note brought up to date, and `/tm-session-end` before you stop. Each write to the shared memory folder is outside the workspace, so Antigravity's terminal sandbox asks you to approve it.
 
@@ -318,6 +318,7 @@ Questions and bug reports go to [GitHub issues](https://github.com/cptjamestiber
 | `plugins/trailmark-antigravity/` | The Antigravity copy (`hooks.json` at its root) |
 | `docs/` | `how-it-works.md`, the animated emblem (`icon-animated.svg`), hero terminal (`hero-demo.svg`), four feature screens (`screen-1..4-*.svg`), architecture diagram (`architecture-flow.svg`) and local badges (`badges/`) |
 | `tools/windows/` | `trailmark-watchdog` and the Windows diagnostic scripts |
+| `trailmark`, `trailmark.cmd`, `tools/trailmark-cli.js` | The release-folder CLI (`install`, `init` and `doctor`) |
 | `tools/install-check.js`, `install.*` | The installers |
 | `migrate-from-jb-memory.cmd`, `tools/migrate-from-jb-memory.*` | Moves a jb-memory install to Trailmark |
 | `.claude-plugin/`, `.agents/plugins/` | The Claude Code and Codex marketplace files |
