@@ -907,7 +907,7 @@ const tamper = (armored) => {
 };
 const SHIP_NEEDED = /high tier: needs the owner's signed \/ship/;
 test('ship (Q177): a /ship from any login counts only when its signature verifies against dev/ship-signers', (t) => withShipKeys(t, (k) => {
-  // Control: the owner's key, posted by another login (a session's own account), passes.
+  // Control: the owner's key, posted by a login other than the owner's, passes.
   assert.equal(k.gate([k.comment('jim-bot', k.good())]).state, 'success');
   for (const user of ['jim-bot', 'eve']) {
     for (const [why, c] of [['no signature', { user, body: `/ship ${H}` }],
