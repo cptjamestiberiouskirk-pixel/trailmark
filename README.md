@@ -4,7 +4,7 @@
 
 # Trailmark
 
-**Shared per-project memory for Claude Code, Codex, and Antigravity. Sessions and worktrees share one version-checked handoff without stepping on each other, and checkpoints keep state current across restarts and compactions (see [Host differences](#host-differences)).**
+**Shared per-project memory for Claude Code, Codex and Antigravity. Parallel sessions and linked worktrees share one version-checked `handoff.md` with full checkpoints, in-place quick patches and BM25 `recall` search. Writes run through a zero-daemon `node --permission` writer, with a release-folder `trailmark` CLI for install, setup and health checks (see [Host differences](#host-differences)).**
 
 [![tests](https://github.com/cptjamestiberiouskirk-pixel/trailmark/actions/workflows/tests.yml/badge.svg)](https://github.com/cptjamestiberiouskirk-pixel/trailmark/actions/workflows/tests.yml)
 [![License: MIT](docs/badges/license-mit.svg)](LICENSE)
@@ -17,15 +17,15 @@
 </div>
 
 <div align="center">
-  <img src="docs/hero-demo.svg" alt="Animated terminal walkthrough of Trailmark 0.6.3: SessionStart prints the handoff status and sandbox state, two sessions checkpoint against the same handoff.md, a stale write is refused with exit code 3, a write that leaves out the other session's line is refused with exit code 4, and the merged write is saved with a new version" width="880">
-  <p><em>Two sessions sharing one <code>handoff.md</code>: version check (exit code 3), per-session line guard (exit code 4), and atomic save.</em></p>
+  <img src="docs/hero-demo.svg" alt="Animated terminal walkthrough of Trailmark: SessionStart prints the handoff status and sandbox state, two sessions checkpoint against the same handoff.md, a stale write is refused with exit code 3, a write that leaves out the other session's line is refused with exit code 4, the merged write is saved with a new version, and mark-done closes item 1 in place into the daily archive" width="880">
+  <p><em>Two sessions sharing one <code>handoff.md</code>: version check (exit code 3), per-session line guard (exit code 4), atomic save, and in-place <code>mark-done</code> quick patch.</em></p>
 </div>
 
 ## Why
 
 A new Claude Code, Codex or Antigravity session starts cold. After a `/clear`, a restart or a compaction you explain the project again, or the agent rereads the code and sometimes redoes a fix that was already committed. And when you run more than one session or agent in the same repo at once, one agent has no safe way to see what the other just changed without overwriting its notes.
 
-Claude Code's own memory keeps stable facts about a project. Trailmark adds the live state register that changes from session to session: what was just done, what comes next, the decisions behind it and the questions still open. Hooks remind the agent to update the note at milestones and before reboots (and before auto-compaction in Claude Code), version and line guards keep parallel sessions from clobbering each other, and every session starts with the note checked against recent git commits.
+Claude Code's own memory keeps stable facts about a project. Trailmark adds the live state register that changes from session to session: what was just done, what comes next, the decisions behind it and the questions still open. Hooks remind the agent to update the note at milestones and before reboots (and before compaction in Claude Code and Antigravity), version and line guards keep parallel sessions from clobbering each other, and every session starts with the note checked against recent git commits.
 
 ## How Trailmark differs from background-observer memory plugins
 
@@ -57,6 +57,11 @@ Each screen below marks which hosts support each part. [Host differences](#host-
 - **Peer and resume awareness:** A fresh session is told which other sessions were active in the repo in the last 3 hours. When you resume a session after another session updated `handoff.md`, Trailmark tells the resumed session who wrote it and asks it to re-read the note before acting.
 - **Version check (exit code 3):** `handoff` prints a 12-hex SHA-256 version, and every write (`write-handoff`, plus the quick patch commands `mark-done`, `add-decision` and `set-next`) must pass `--base=<version>`. If another session wrote in between, the command refuses with exit code 3 and prints the other session's `+` / `-` changes plus the current text so the writer merges instead of overwriting.
 - **Per-session line guard (exit code 4):** Even on the latest version, `write-handoff` or `set-next` refuses with exit code 4 if it drops lines added by another session seen since this one started, listing each missing line behind its writer's session ID until kept or marked `[done]` (`write-handoff --drop-others` archives them first when you ask for it, and `mark-done` closes an item directly into `archive/`). Shared files are updated atomically under `.jbmem.lock` (with lock age capped by the monotonic clock if the system clock moves).
+- **Structured quick patches (`mark-done`, `add-decision`, `set-next`):** When a single item closed, one decision landed or `Next actions` changed (outside compaction recovery and session end), `checkpoint` can patch an existing `handoff.md` in place with `--base=<version>` instead of rewriting the whole file.
+  - `mark-done --base=<version> --item=<n>` (`--section=next|state|deliverables|decisions|risks`, default `next`, plus optional single-line `--evidence`) moves the item verbatim to `archive/<YYYY-MM-DD>.md`.
+  - `add-decision --base=<version> --by=user|proposed` adds a `[user YYYY-MM-DD]` or `[proposed]` entry under `## Decisions` (creating the section if missing, or exiting unchanged if already present).
+  - `set-next --base=<version>` replaces `## Next actions` (creating it if missing) while enforcing per-session line ownership (exit code 4).
+  - Handoffs with non-flat Markdown in the touched section or in `[done]` blocks refuse the patch and fall back to a full `write-handoff`. Saved quick patches update `version`, `handoff.prev.md` and `archive/handoff-history/` without advancing `lastWrite` or running the reflog sweep.
 
 ### 2. Context-window awareness and compaction recovery
 
@@ -89,7 +94,12 @@ Each screen below marks which hosts support each part. [Host differences](#host-
 </div>
 
 - **Hard size budgets with transparent cuts:** `handoff.md` targets 120 lines / 7,000 characters and the `SessionStart` injection stays under 8,500 characters (inside Claude Code's 10,000-character hook limit and Codex/Antigravity's 9,000-character inline caps). If the note runs long, the cut line lists the omitted section headings and the full file path.
-- **Archive, park, recall and undo:** Saving a handoff moves `- [done] ...` items verbatim to `archive/<YYYY-MM-DD>.md` (never injected, zero per-session token cost). `park` saves side ideas to `parked/` (only the count loads at start), `recall` searches the handoff, archives, parked ideas, topic files and 90-day event logs with BM25 and recency ranking (plus optional `--scope`, `--since`, `--limit` and `--json` flags), `memory-prune` trims stale entries, and `undo-handoff` restores `handoff.prev.md` (only for the session that wrote the current version, while keeping the last 20 copies in `archive/handoff-history/`).
+- **Archive, park, prune and undo:** Saving a handoff moves `- [done] ...` items verbatim to `archive/<YYYY-MM-DD>.md` (never injected, zero per-session token cost). `park` saves side ideas to `parked/` (only the count loads at start), `memory-prune` trims stale or duplicate entries, and `undo-handoff` restores `handoff.prev.md` (only for the session that wrote the current version, while keeping the last 20 copies in `archive/handoff-history/`).
+- **Ranked BM25 and recency search (`recall`):** `recall` runs `search` across `handoff.md`, `MEMORY.md`, topic files, `archive/`, `parked/` and 90-day `notes/` by default (skipping `handoff.prev.md`, `archive/handoff-history/` and Trailmark's own `incoming-*` drop files), ranking hits by BM25 and recency. Optional flags filter by `--scope=handoff,archive,parked,notes,topics`, `--since=<YYYY-MM-DD|ISO timestamp>`, `--limit=<1..200>` and `--json`, and matched lines are printed as data with control characters collapsed to spaces and invisible characters shown as `<U+...>`.
+- **Unified release-folder CLI (`./trailmark` and `.\trailmark.cmd`):** In a downloaded release folder, `./trailmark` (macOS and Linux, `/bin/sh`) and `.\trailmark.cmd` (Windows) invoke `tools/trailmark-cli.js`:
+  - `trailmark install` installs or uninstalls (`--uninstall`) per tool (`--claude`, `--codex`, `--antigravity`) or for every tool found on `PATH`, with `--check`, `--preflight`, `--repoint` and `--allow-old-node` (plus `--watchdog` and `--set-no-cwd-lookup` on Windows).
+  - `trailmark init` (`--repo=<dir>`, `--public`, `--force`, `--allow-old-node`) sets up a repository in a terminal outside an agent session after you type the repository folder's name to confirm (or non-interactively with `JBMEM_CLI_INIT=1`, adding `--force` when Claude Code has not opened the repo yet).
+  - `trailmark doctor` (`--repo=<dir>`, `--claude`, `--codex`, `--antigravity`, `--repoint`, `--allow-old-node`, `--json`) runs read-only release-folder, host, `--sandbox-check` and repository memory-folder checks.
 - **Sandboxed writes and hardened git:** Nothing happens in a repo until you opt in there. Trailmark runs no background model, makes no network requests and sends no telemetry. `scripts/trailmark.js` runs git by full path without a shell (`--no-optional-locks`, repo hooks/filters/transports/pagers/signing off, network-share `.git` paths refused), frames injected text between random per-session markers, and runs the writer under `node --permission` so it can write only in `~/.claude/projects/<project>/memory/` and start no programs. [SECURITY.md](SECURITY.md) has the full model and its limits.
 
 ## Architecture
@@ -220,9 +230,9 @@ Run `node tools/migrate-from-jb-memory.js --dry-run` from the release folder (or
 | Step | Claude Code | Codex | Antigravity |
 |---|---|---|---|
 | **1. Set up a repo** | `/trailmark:memory-setup` | `/trailmark:memory-setup` in Claude Code, or run `"<release folder>/trailmark" init` (`& "<release folder>\trailmark.cmd" init` in PowerShell) from the repo's top folder in a terminal outside Codex ([MANUAL.md](MANUAL.md), section 8, step 6) | `/trailmark:memory-setup` in Claude Code, or run `"<release folder>/trailmark" init` (`& "<release folder>\trailmark.cmd" init` in PowerShell) from the repo's top folder in a terminal outside Antigravity ([MANUAL.md](MANUAL.md), section 17) |
-| **2. Verify session start** | A new session shows `[trailmark] handoff ..., sandbox on` | In a new chat, ask the agent to run `tm-memory-setup` (Codex shows `[trailmark]` only for a warning) | In a new conversation, run `/tm-memory-setup` |
-| **3. Save a checkpoint** | `/trailmark:checkpoint` | Ask the agent to run `tm-checkpoint`, and approve its write outside the workspace | `/tm-checkpoint`, and approve the terminal sandbox prompt |
-| **4. Wrap up a session** | `/trailmark:session-end` | Ask the agent to run `tm-session-end` | `/tm-session-end` |
+| **2. Verify session start** | A new session shows `[trailmark] handoff ..., sandbox on` | In a new chat, run `$tm-memory-setup` or ask the agent to run `tm-memory-setup` (Codex shows `[trailmark]` only for a warning) | In a new conversation, run `/tm-memory-setup` |
+| **3. Save a checkpoint** | `/trailmark:checkpoint` | Run `$tm-checkpoint` (or ask the agent to run `tm-checkpoint`), and approve its write outside the workspace | `/tm-checkpoint`, and approve the terminal sandbox prompt |
+| **4. Wrap up a session** | `/trailmark:session-end` | Run `$tm-session-end` (or ask the agent to run `tm-session-end`) | `/tm-session-end` |
 
 <details>
 <summary><strong>Steps for each tool</strong></summary>
@@ -236,8 +246,8 @@ Run `node tools/migrate-from-jb-memory.js --dry-run` from the release folder (or
 **In Codex:**
 
 1. Set the repo up. If you also use Claude Code in it, run `/trailmark:memory-setup` there. For a repo you use only from Codex, run `"<release folder>/trailmark" init` (`& "<release folder>\trailmark.cmd" init` in PowerShell) from the repo's top folder in a terminal outside Codex and type the repo folder's name when asked, or run the `JBMEM_CODEX_INIT=1` `init --force` command in [MANUAL.md](MANUAL.md), section 8, step 6.
-2. Start a new Codex chat in the repo and ask the agent to run the `tm-memory-setup` skill. It runs the sandbox check and confirms the chat got the handoff. Codex shows a `[trailmark]` message only when there is a warning, so don't wait for a status line.
-3. Work as usual. Ask the agent to run `tm-checkpoint` whenever you want the note brought up to date, and `tm-session-end` before you stop. Codex asks you to approve each checkpoint's write, since the note lives outside the workspace. Parking an idea, a note and a search ask too: each first saves its text in a file there.
+2. Start a new Codex chat in the repo and run `$tm-memory-setup` (or ask the agent to run the `tm-memory-setup` skill). It runs the sandbox check and confirms the chat got the handoff. Codex shows a `[trailmark]` message only when there is a warning, so don't wait for a status line.
+3. Work as usual. Run `$tm-checkpoint` (or ask the agent to run `tm-checkpoint`) whenever you want the note brought up to date, and `$tm-session-end` before you stop. Codex asks you to approve each checkpoint's write, since the note lives outside the workspace. Parking an idea, a note and a search ask too: each first saves its text in a file there.
 
 **In Antigravity:**
 
@@ -253,12 +263,12 @@ Most of the work happens in hooks. These are the skills you call, under each hos
 
 | Skill | Claude Code | Codex (`$` and the name, or ask the agent) | Antigravity | What it does |
 |---|---|---|---|---|
-| Checkpoint | `/trailmark:checkpoint` | `tm-checkpoint` | `/tm-checkpoint` | Rewrites `handoff.md` from the version it read. Finished `[done]` items move verbatim to the day's archive, and commits no hook logged are added to `notes/` as `(found later)` |
-| Session end | `/trailmark:session-end` | `tm-session-end` | `/tm-session-end` | Recovers what the checkpoints missed, shows you the final note to approve, archives finished items and reports memory size |
-| Park | `/trailmark:park` | `tm-park` | `/tm-park` | Saves a side idea to `parked/`. Only the count loads at session start |
-| Recall | `/trailmark:recall` | `tm-recall` | `/tm-recall` | Searches the handoff, archives, parked ideas, topic files and the 90-day log (BM25 + recency ranking, with `--scope`, `--since`, `--limit` and `--json`), checks the size budget, and undoes the last checkpoint when this session wrote it |
-| Memory prune | `/trailmark:memory-prune` | `tm-memory-prune` | `/tm-memory-prune` | Finds stale, duplicate or finished entries and proposes archiving or deleting them, or moving a stable rule into `.claude/rules`, `.agents/rules` or `AGENTS.md` (only with your approval) |
-| Memory setup | `/trailmark:memory-setup` | `tm-memory-setup` | `/tm-memory-setup` | In Claude Code, turns Trailmark on for the repo. In all three, runs the sandbox check and confirms the hooks work |
+| Checkpoint | `/trailmark:checkpoint` | `$tm-checkpoint` | `/tm-checkpoint` | Updates `handoff.md` from the version it read: a full `write-handoff` rewrite (moving `[done]` items verbatim to the day's archive and logging unhooked commits in `notes/` as `(found later)`) or an in-place quick patch (`mark-done`, `add-decision`, `set-next`) when a single item, decision or `Next actions` list changed |
+| Session end | `/trailmark:session-end` | `$tm-session-end` | `/tm-session-end` | Recovers what the checkpoints missed, shows you the final note to approve, archives finished items and reports memory size |
+| Park | `/trailmark:park` | `$tm-park` | `/tm-park` | Saves a side idea to `parked/`. Only the count loads at session start |
+| Recall | `/trailmark:recall` | `$tm-recall` | `/tm-recall` | Searches memory files (`handoff.md`, `MEMORY.md`, topic files, archives, parked ideas and the 90-day log, with BM25 + recency ranking and `--scope`, `--since`, `--limit`, `--json`), checks the size budget, and undoes the last write when this session wrote it |
+| Memory prune | `/trailmark:memory-prune` | `$tm-memory-prune` | `/tm-memory-prune` | Finds stale, duplicate or finished entries and proposes archiving or deleting them, or moving a stable rule into `.claude/rules`, `.agents/rules` or `AGENTS.md` (only with your approval) |
+| Memory setup | `/trailmark:memory-setup` | `$tm-memory-setup` | `/tm-memory-setup` | In Claude Code, turns Trailmark on for the repo. In all three, runs the sandbox check and confirms the hooks work |
 
 In Claude Code, type the full `/trailmark:` name: Claude Code's own `/rewind` also answers to `checkpoint`. Codex and Antigravity ask you to approve each write to the memory folder, since it is outside the workspace (unless the folder is configured as a `writable_roots` entry in Codex).
 
@@ -281,6 +291,9 @@ All three copies read and write the same `handoff.md` inside `~/.claude/projects
 |---|---|---|---|
 | **Skill names** | `/trailmark:checkpoint`, `session-end`, `park`, `recall`, `memory-prune`, `memory-setup` | `tm-checkpoint`, `tm-session-end`, `tm-park`, `tm-recall`, `tm-memory-prune`, `tm-memory-setup` (`$` and the name, or ask the agent) | `tm-checkpoint`, `tm-session-end`, `tm-park`, `tm-recall`, `tm-memory-prune`, `tm-memory-setup` (`/tm-...`) |
 | **Shared handoff, version check (exit 3) & line guard (exit 4)** | Yes | Yes | Yes |
+| **Quick patches (`mark-done`, `add-decision`, `set-next`)** | Yes (heredoc in Bash, or drop file with `--from` in PowerShell; bare `mark-done` needs no input) | Yes (drop file with `--from`; bare `mark-done` needs no file) | Yes (drop file with `--from`; bare `mark-done` needs no file) |
+| **BM25 + recency search (`recall`)** | Yes (`--scope`, `--since`, `--limit`, `--json`) | Yes (`--scope`, `--since`, `--limit`, `--json`) | Yes (`--scope`, `--since`, `--limit`, `--json`) |
+| **Release-folder CLI (`trailmark install`, `init`, `doctor`)** | Optional (also installs directly from GitHub marketplace); `doctor` checks release folder, sandbox and repo | `install --codex`, `init` (for Codex-only repos) and `doctor` | `install --antigravity`, `init` (for Antigravity-only repos) and `doctor` |
 | **Commits since the handoff & active-session list at start** | Yes | Yes | Yes |
 | **Milestone reminders** | Commits, PR merges and subagent results (`PostToolUse`, with `PreToolUse` start-folder record) | Commits and PR merges (`PostToolUse`, with `PreToolUse` start-folder record; no subagent reminder) | Commits and PR merges, queued on `PostToolUse` and injected on the next `PreInvocation` (no `PreToolUse` hook and no subagent reminder) |
 | **Pause / reboot watch** | `UserPromptSubmit`, with a `[trailmark]` line shown to you | `UserPromptSubmit`, asks the agent with no message shown (tested in `codex exec`; desktop app not yet checked) | `PreInvocation`, checked once per new input |

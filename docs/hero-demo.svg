@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="880" height="532" viewBox="0 0 880 532" role="img" aria-labelledby="title desc" xml:space="preserve">
-<title id="title">trailmark 0.6.3: two sessions, one handoff.md</title>
-<desc id="desc">Animated terminal session. Claude Code session A starts with the line [trailmark] handoff 2 h old, about 900 tokens injected, sandbox on, and reads the handoff at version 3f9a1c07b2e4. Codex session B checkpoints first, so A's write is refused with exit code 3, listing B's added line. A's merged draft leaves out B's line, so the next write is refused with exit code 4, naming B's session. A keeps the line, and the third write is saved with a new version.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="626" viewBox="0 0 880 626" role="img" aria-labelledby="title desc" xml:space="preserve">
+<title id="title">trailmark: shared handoff.md, guards &amp; quick patches</title>
+<desc id="desc">Animated terminal session. Claude Code session A starts with the line [trailmark] handoff 2 h old, about 900 tokens injected, sandbox on, and reads the handoff at version 3f9a1c07b2e4. Codex session B checkpoints first, so A's write is refused with exit code 3, listing B's added line. A's merged draft leaves out B's line, so the next write is refused with exit code 4, naming B's session. A keeps the line, and the third write is saved with version c4e07d19a2b8. Later, A runs mark-done --base=c4e07d19a2b8 --item=1, archiving item 1 verbatim to archive/2026-11-30.md with new version 51a9e304d7c2.</desc>
 <style>
 text{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono","DejaVu Sans Mono",monospace;font-size:11.6px;white-space:pre;font-variant-ligatures:none}
 .title{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;font-size:12px;font-weight:500;fill:#94a3b8}
@@ -10,45 +10,51 @@ text{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono","D
 .cover{opacity:0}
 @keyframes blink{0%,49%{opacity:1}50%,100%{opacity:0}}
 .cursor{animation:blink 1.1s step-end infinite}
-@keyframes r0{0%,1.657%{opacity:0}2.134%,97.000%{opacity:1}100%{opacity:0}}.r0{animation:r0 15s linear infinite}
-@keyframes r1{0%,1.657%{opacity:0}2.134%,97.000%{opacity:1}100%{opacity:0}}.r1{animation:r1 15s linear infinite}
-@keyframes r2{0%,6.123%{opacity:0}6.600%,97.000%{opacity:1}100%{opacity:0}}.r2{animation:r2 15s linear infinite}
-@keyframes c2{0%,6.123%{opacity:0;transform:translateX(0)}6.133%{opacity:1;transform:translateX(0);animation-timing-function:steps(57,end)}12.262%,13.729%{opacity:1;transform:translateX(387.60px)}13.996%,100%{opacity:0;transform:translateX(387.60px)}}.c2{animation:c2 15s linear infinite}
-@keyframes r3{0%,14.252%{opacity:0}14.729%,97.000%{opacity:1}100%{opacity:0}}.r3{animation:r3 15s linear infinite}
-@keyframes r4{0%,14.652%{opacity:0}15.129%,97.000%{opacity:1}100%{opacity:0}}.r4{animation:r4 15s linear infinite}
-@keyframes r5{0%,20.186%{opacity:0}20.663%,97.000%{opacity:1}100%{opacity:0}}.r5{animation:r5 15s linear infinite}
-@keyframes r6{0%,21.919%{opacity:0}22.396%,97.000%{opacity:1}100%{opacity:0}}.r6{animation:r6 15s linear infinite}
-@keyframes c6{0%,21.919%{opacity:0;transform:translateX(0)}21.929%{opacity:1;transform:translateX(0);animation-timing-function:steps(119,end)}30.929%,32.396%{opacity:1;transform:translateX(809.20px)}32.662%,100%{opacity:0;transform:translateX(809.20px)}}.c6{animation:c6 15s linear infinite}
-@keyframes r7{0%,32.919%{opacity:0}33.396%,97.000%{opacity:1}100%{opacity:0}}.r7{animation:r7 15s linear infinite}
-@keyframes r8{0%,33.319%{opacity:0}33.796%,97.000%{opacity:1}100%{opacity:0}}.r8{animation:r8 15s linear infinite}
-@keyframes r9{0%,33.719%{opacity:0}34.196%,97.000%{opacity:1}100%{opacity:0}}.r9{animation:r9 15s linear infinite}
-@keyframes r10{0%,34.119%{opacity:0}34.596%,97.000%{opacity:1}100%{opacity:0}}.r10{animation:r10 15s linear infinite}
-@keyframes r11{0%,34.519%{opacity:0}34.996%,97.000%{opacity:1}100%{opacity:0}}.r11{animation:r11 15s linear infinite}
-@keyframes r12{0%,34.919%{opacity:0}35.396%,97.000%{opacity:1}100%{opacity:0}}.r12{animation:r12 15s linear infinite}
-@keyframes r13{0%,40.452%{opacity:0}40.929%,97.000%{opacity:1}100%{opacity:0}}.r13{animation:r13 15s linear infinite}
-@keyframes r14{0%,42.186%{opacity:0}42.663%,97.000%{opacity:1}100%{opacity:0}}.r14{animation:r14 15s linear infinite}
-@keyframes c14{0%,42.186%{opacity:0;transform:translateX(0)}42.196%{opacity:1;transform:translateX(0);animation-timing-function:steps(119,end)}51.196%,52.662%{opacity:1;transform:translateX(809.20px)}52.929%,100%{opacity:0;transform:translateX(809.20px)}}.c14{animation:c14 15s linear infinite}
-@keyframes r15{0%,53.186%{opacity:0}53.663%,97.000%{opacity:1}100%{opacity:0}}.r15{animation:r15 15s linear infinite}
-@keyframes r16{0%,53.586%{opacity:0}54.063%,97.000%{opacity:1}100%{opacity:0}}.r16{animation:r16 15s linear infinite}
-@keyframes r17{0%,53.986%{opacity:0}54.463%,97.000%{opacity:1}100%{opacity:0}}.r17{animation:r17 15s linear infinite}
-@keyframes r18{0%,54.386%{opacity:0}54.863%,97.000%{opacity:1}100%{opacity:0}}.r18{animation:r18 15s linear infinite}
-@keyframes r19{0%,54.786%{opacity:0}55.263%,97.000%{opacity:1}100%{opacity:0}}.r19{animation:r19 15s linear infinite}
-@keyframes r20{0%,60.319%{opacity:0}60.796%,97.000%{opacity:1}100%{opacity:0}}.r20{animation:r20 15s linear infinite}
-@keyframes r21{0%,62.052%{opacity:0}62.529%,97.000%{opacity:1}100%{opacity:0}}.r21{animation:r21 15s linear infinite}
-@keyframes c21{0%,62.052%{opacity:0;transform:translateX(0)}62.062%{opacity:1;transform:translateX(0);animation-timing-function:steps(119,end)}71.062%,72.529%{opacity:1;transform:translateX(809.20px)}72.796%,100%{opacity:0;transform:translateX(809.20px)}}.c21{animation:c21 15s linear infinite}
-@keyframes r22{0%,73.052%{opacity:0}73.529%,97.000%{opacity:1}100%{opacity:0}}.r22{animation:r22 15s linear infinite}
-@keyframes r23{0%,73.452%{opacity:0}73.929%,97.000%{opacity:1}100%{opacity:0}}.r23{animation:r23 15s linear infinite}
-@keyframes r24{0%,76.186%{opacity:0}76.663%,97.000%{opacity:1}100%{opacity:0}}.r24{animation:r24 15s linear infinite}
-@keyframes prog{0%{transform:scaleX(0);opacity:0.65}97.000%{transform:scaleX(1);opacity:0.65}100%{transform:scaleX(1);opacity:0}}.prog-fill{transform-origin:14px 527px;animation:prog 15s linear infinite}
+@keyframes r0{0%,1.387%{opacity:0}1.788%,97.486%{opacity:1}100%{opacity:0}}.r0{animation:r0 17.9s linear infinite}
+@keyframes r1{0%,1.387%{opacity:0}1.788%,97.486%{opacity:1}100%{opacity:0}}.r1{animation:r1 17.9s linear infinite}
+@keyframes r2{0%,5.130%{opacity:0}5.531%,97.486%{opacity:1}100%{opacity:0}}.r2{animation:r2 17.9s linear infinite}
+@keyframes c2{0%,5.130%{opacity:0;transform:translateX(0)}5.140%{opacity:1;transform:translateX(0);animation-timing-function:steps(57,end)}10.276%,11.505%{opacity:1;transform:translateX(387.60px)}11.728%,100%{opacity:0;transform:translateX(387.60px)}}.c2{animation:c2 17.9s linear infinite}
+@keyframes r3{0%,11.942%{opacity:0}12.343%,97.486%{opacity:1}100%{opacity:0}}.r3{animation:r3 17.9s linear infinite}
+@keyframes r4{0%,12.277%{opacity:0}12.678%,97.486%{opacity:1}100%{opacity:0}}.r4{animation:r4 17.9s linear infinite}
+@keyframes r5{0%,16.914%{opacity:0}17.315%,97.486%{opacity:1}100%{opacity:0}}.r5{animation:r5 17.9s linear infinite}
+@keyframes r6{0%,18.366%{opacity:0}18.767%,97.486%{opacity:1}100%{opacity:0}}.r6{animation:r6 17.9s linear infinite}
+@keyframes c6{0%,18.366%{opacity:0;transform:translateX(0)}18.376%{opacity:1;transform:translateX(0);animation-timing-function:steps(119,end)}25.918%,27.147%{opacity:1;transform:translateX(809.20px)}27.371%,100%{opacity:0;transform:translateX(809.20px)}}.c6{animation:c6 17.9s linear infinite}
+@keyframes r7{0%,27.584%{opacity:0}27.985%,97.486%{opacity:1}100%{opacity:0}}.r7{animation:r7 17.9s linear infinite}
+@keyframes r8{0%,27.919%{opacity:0}28.320%,97.486%{opacity:1}100%{opacity:0}}.r8{animation:r8 17.9s linear infinite}
+@keyframes r9{0%,28.255%{opacity:0}28.656%,97.486%{opacity:1}100%{opacity:0}}.r9{animation:r9 17.9s linear infinite}
+@keyframes r10{0%,28.590%{opacity:0}28.991%,97.486%{opacity:1}100%{opacity:0}}.r10{animation:r10 17.9s linear infinite}
+@keyframes r11{0%,28.925%{opacity:0}29.326%,97.486%{opacity:1}100%{opacity:0}}.r11{animation:r11 17.9s linear infinite}
+@keyframes r12{0%,29.260%{opacity:0}29.661%,97.486%{opacity:1}100%{opacity:0}}.r12{animation:r12 17.9s linear infinite}
+@keyframes r13{0%,33.897%{opacity:0}34.298%,97.486%{opacity:1}100%{opacity:0}}.r13{animation:r13 17.9s linear infinite}
+@keyframes r14{0%,35.350%{opacity:0}35.751%,97.486%{opacity:1}100%{opacity:0}}.r14{animation:r14 17.9s linear infinite}
+@keyframes c14{0%,35.350%{opacity:0;transform:translateX(0)}35.360%{opacity:1;transform:translateX(0);animation-timing-function:steps(119,end)}42.901%,44.130%{opacity:1;transform:translateX(809.20px)}44.354%,100%{opacity:0;transform:translateX(809.20px)}}.c14{animation:c14 17.9s linear infinite}
+@keyframes r15{0%,44.567%{opacity:0}44.968%,97.486%{opacity:1}100%{opacity:0}}.r15{animation:r15 17.9s linear infinite}
+@keyframes r16{0%,44.903%{opacity:0}45.304%,97.486%{opacity:1}100%{opacity:0}}.r16{animation:r16 17.9s linear infinite}
+@keyframes r17{0%,45.238%{opacity:0}45.639%,97.486%{opacity:1}100%{opacity:0}}.r17{animation:r17 17.9s linear infinite}
+@keyframes r18{0%,45.573%{opacity:0}45.974%,97.486%{opacity:1}100%{opacity:0}}.r18{animation:r18 17.9s linear infinite}
+@keyframes r19{0%,45.908%{opacity:0}46.309%,97.486%{opacity:1}100%{opacity:0}}.r19{animation:r19 17.9s linear infinite}
+@keyframes r20{0%,50.545%{opacity:0}50.946%,97.486%{opacity:1}100%{opacity:0}}.r20{animation:r20 17.9s linear infinite}
+@keyframes r21{0%,51.998%{opacity:0}52.399%,97.486%{opacity:1}100%{opacity:0}}.r21{animation:r21 17.9s linear infinite}
+@keyframes c21{0%,51.998%{opacity:0;transform:translateX(0)}52.008%{opacity:1;transform:translateX(0);animation-timing-function:steps(119,end)}59.549%,60.779%{opacity:1;transform:translateX(809.20px)}61.002%,100%{opacity:0;transform:translateX(809.20px)}}.c21{animation:c21 17.9s linear infinite}
+@keyframes r22{0%,61.215%{opacity:0}61.616%,97.486%{opacity:1}100%{opacity:0}}.r22{animation:r22 17.9s linear infinite}
+@keyframes r23{0%,61.551%{opacity:0}61.952%,97.486%{opacity:1}100%{opacity:0}}.r23{animation:r23 17.9s linear infinite}
+@keyframes r24{0%,66.188%{opacity:0}66.589%,97.486%{opacity:1}100%{opacity:0}}.r24{animation:r24 17.9s linear infinite}
+@keyframes r25{0%,67.640%{opacity:0}68.041%,97.486%{opacity:1}100%{opacity:0}}.r25{animation:r25 17.9s linear infinite}
+@keyframes c25{0%,67.640%{opacity:0;transform:translateX(0)}67.650%{opacity:1;transform:translateX(0);animation-timing-function:steps(113,end)}75.192%,76.421%{opacity:1;transform:translateX(768.40px)}76.644%,100%{opacity:0;transform:translateX(768.40px)}}.c25{animation:c25 17.9s linear infinite}
+@keyframes r26{0%,76.858%{opacity:0}77.259%,97.486%{opacity:1}100%{opacity:0}}.r26{animation:r26 17.9s linear infinite}
+@keyframes r27{0%,77.193%{opacity:0}77.594%,97.486%{opacity:1}100%{opacity:0}}.r27{animation:r27 17.9s linear infinite}
+@keyframes r28{0%,77.528%{opacity:0}77.929%,97.486%{opacity:1}100%{opacity:0}}.r28{animation:r28 17.9s linear infinite}
+@keyframes r29{0%,79.819%{opacity:0}80.220%,97.486%{opacity:1}100%{opacity:0}}.r29{animation:r29 17.9s linear infinite}
+@keyframes prog{0%{transform:scaleX(0);opacity:0.65}97.486%{transform:scaleX(1);opacity:0.65}100%{transform:scaleX(1);opacity:0}}.prog-fill{transform-origin:14px 621px;animation:prog 17.9s linear infinite}
 @media (prefers-reduced-motion: reduce) { .anim-step, .cursor { animation: none !important; opacity: 1 !important; } .cover, .prog-wrap { animation: none !important; display: none !important; } }
 </style>
-<rect x="0.5" y="0.5" width="879" height="531" rx="10" fill="#0b1120" stroke="#1e293b"/>
+<rect x="0.5" y="0.5" width="879" height="625" rx="10" fill="#0b1120" stroke="#1e293b"/>
 <path d="M0.5 36V10.5A10 10 0 0 1 10.5 0.5H869.5A10 10 0 0 1 879.5 10.5V36Z" fill="#0f172a"/>
 <line x1="0.5" y1="36" x2="879.5" y2="36" stroke="#1e293b"/>
 <circle cx="20" cy="18" r="5.5" fill="#ef4444" fill-opacity="0.85"/>
 <circle cx="38" cy="18" r="5.5" fill="#f59e0b" fill-opacity="0.85"/>
 <circle cx="56" cy="18" r="5.5" fill="#22c55e" fill-opacity="0.85"/>
-<text class="title" x="440" y="22" text-anchor="middle">trailmark 0.6.3: two sessions, one handoff.md</text>
+<text class="title" x="440" y="22" text-anchor="middle">trailmark: shared handoff.md, guards &amp; quick patches</text>
 <rect x="739" y="8" width="127" height="20" rx="5" fill="#172033" stroke="#2b3b54"/>
 <text class="badge" x="802.5" y="21.5" text-anchor="middle">node --permission</text>
 <g class="anim-step r0"><text class="dim" x="18.00" y="63.60" textLength="482.80" lengthAdjust="spacingAndGlyphs"># Claude Code session A starts in the repo. The SessionStart hook says:</text></g>
@@ -79,9 +85,15 @@ text{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono","D
 <g class="cover c21"><rect x="31.60" y="440.50" width="848.40" height="17.5" fill="#0b1120"/><rect x="31.60" y="442.00" width="6.80" height="14.00" fill="#e2e8f0"/></g>
 <g class="anim-step r22"><text class="green" x="18.00" y="469.60" textLength="625.60" lengthAdjust="spacingAndGlyphs">handoff saved: 41 lines, 2804 chars (~701 tokens). Previous version kept as handoff.prev.md.</text></g>
 <g class="anim-step r23"><text class="blue" x="18.00" y="487.10" textLength="74.80" lengthAdjust="spacingAndGlyphs">[trailmark]</text><text class="text" x="99.60" y="487.10" textLength="591.60" lengthAdjust="spacingAndGlyphs">handoff version: c4e07d19a2b8 (this session's next write goes with --base=c4e07d19a2b8)</text></g>
-<g class="anim-step r24"><text class="prompt" x="18.00" y="507.60" textLength="6.80" lengthAdjust="spacingAndGlyphs">$</text><rect class="cursor" x="31.60" y="497.50" width="6.80" height="14.00" fill="#e2e8f0"/></g>
+<g class="anim-step r24"><text class="dim" x="18.00" y="511.60" textLength="455.60" lengthAdjust="spacingAndGlyphs"># Later, A closes item 1 in place without rewriting the whole note:</text></g>
+<g class="anim-step r25"><text class="prompt" x="18.00" y="529.10" textLength="6.80" lengthAdjust="spacingAndGlyphs">$</text><text class="cmd" x="31.60" y="529.10" textLength="768.40" lengthAdjust="spacingAndGlyphs">node &quot;${CLAUDE_PLUGIN_ROOT}/scripts/trailmark.js&quot; mark-done --base=c4e07d19a2b8 --item=1 --session=&lt;session-uuid&gt;</text></g>
+<g class="cover c25"><rect x="31.60" y="517.50" width="848.40" height="17.5" fill="#0b1120"/><rect x="31.60" y="519.00" width="6.80" height="14.00" fill="#e2e8f0"/></g>
+<g class="anim-step r26"><text class="green" x="18.00" y="546.60" textLength="720.80" lengthAdjust="spacingAndGlyphs">handoff updated (mark-done): 40 lines, 2748 chars (~687 tokens). Previous version kept as handoff.prev.md.</text></g>
+<g class="anim-step r27"><text class="text" x="18.00" y="564.10" textLength="598.40" lengthAdjust="spacingAndGlyphs">[done] items: 1 archived verbatim to archive/2026-11-30.md; they are out of the handoff.</text></g>
+<g class="anim-step r28"><text class="blue" x="18.00" y="581.60" textLength="74.80" lengthAdjust="spacingAndGlyphs">[trailmark]</text><text class="text" x="99.60" y="581.60" textLength="591.60" lengthAdjust="spacingAndGlyphs">handoff version: 51a9e304d7c2 (this session's next write goes with --base=51a9e304d7c2)</text></g>
+<g class="anim-step r29"><text class="prompt" x="18.00" y="602.10" textLength="6.80" lengthAdjust="spacingAndGlyphs">$</text><rect class="cursor" x="31.60" y="592.00" width="6.80" height="14.00" fill="#e2e8f0"/></g>
 <g class="prog-wrap">
-  <rect x="14" y="527" width="852" height="2" rx="1" fill="#162033"/>
-  <rect class="prog-fill" x="14" y="527" width="852" height="2" rx="1" fill="#34d399"/>
+  <rect x="14" y="621" width="852" height="2" rx="1" fill="#162033"/>
+  <rect class="prog-fill" x="14" y="621" width="852" height="2" rx="1" fill="#34d399"/>
 </g>
 </svg>

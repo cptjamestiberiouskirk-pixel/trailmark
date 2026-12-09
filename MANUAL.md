@@ -1,10 +1,10 @@
 # Trailmark manual
 
-Trailmark keeps one short state file per repo, the handoff, and gives it to every new Claude Code session in that repo. Claude rewrites it at milestones (a commit, a merged PR, a subagent's result, before a compaction), so the next session starts from where the last one stopped instead of from a cold read of the code. The Codex copy (section 8) and the Antigravity copy (section 17) do the same on the same handoff.
+Trailmark keeps one short state file per repository (`handoff.md`) and injects it at the start of every session in Claude Code, Codex and Antigravity. As you work, hooks track commits, pull request merges, approaching compactions and shutdown prompts, and remind the active agent to update the note through full checkpoints or single-item quick patches. All three agents and every linked git worktree of a repository read and write the same file under version and line-ownership guards, so sessions can run side by side or hand work off across tools without overwriting each other.
 
-Sections 2 to 7 get you installed and working. The rest covers the Codex copy for the ChatGPT desktop app, the optional Windows tools, updating, troubleshooting, uninstalling, moving from jb-memory and the Antigravity copy. The internals are in [docs/how-it-works.md](docs/how-it-works.md) and the security model is in [SECURITY.md](SECURITY.md).
+Sections 2 to 7 cover requirements, installation, repository setup, daily commands, the handoff format and configuration across all three hosts. Section 8 covers Codex-specific setup in the ChatGPT desktop app, sections 9 to 11 cover the Windows `PATH` lookup setting, optional watchdog and diagnostic scripts, sections 12 to 16 cover updating, troubleshooting, uninstalling, migrating from jb-memory and git skip reasons, and section 17 covers Antigravity-specific setup and hook behavior. Internals live in [docs/how-it-works.md](docs/how-it-works.md) and the threat model lives in [SECURITY.md](SECURITY.md).
 
-Version 0.6.3, for Claude Code, Codex and Antigravity (trailmark-watchdog 1.7.0). MIT licensed.
+Covers Claude Code, Codex and Antigravity (with optional trailmark-watchdog 1.7.0 on Windows). MIT licensed.
 
 ## Contents
 
@@ -37,7 +37,7 @@ Version 0.6.3, for Claude Code, Codex and Antigravity (trailmark-watchdog 1.7.0)
 | `.claude-plugin/marketplace.json` | The Claude Code marketplace, named `trailmark-claude` (`trailmark` up to 0.6.3) |
 | `plugins/trailmark/` | The Claude Code plugin: hooks, six skills, the launcher and its tests |
 | `.agents/plugins/marketplace.json` | The Codex marketplace, named `trailmark-codex` |
-| `plugins/trailmark-codex/` | The same plugin adapted to Codex, sharing each repo's handoff with Claude Code |
+| `plugins/trailmark-codex/` | The same plugin adapted to Codex, sharing each repo's handoff with Claude Code and Antigravity (section 8) |
 | `plugins/trailmark-antigravity/` | The same plugin adapted to Antigravity, sharing each repo's handoff with Claude Code and Codex (section 17) |
 | `tools/windows/` | trailmark-watchdog, its installer and test, and the diagnostic scripts |
 | `tools/install-check.js` | Small checks the installers run |
@@ -60,45 +60,45 @@ Version 0.6.3, for Claude Code, Codex and Antigravity (trailmark-watchdog 1.7.0)
 
 You install these yourself. The installers check for them and install none (section 3 says which check stops the install and which only warns).
 
-"The sandbox" in this manual is Node's permission model (`node --permission`), a part of Node.js. It is not the Windows Sandbox feature, it works the same on Windows, macOS and Linux, and it needs nothing installed besides Node. "Codex's sandbox" (section 8) is a different thing: Codex's own limit on where the agent may write.
+"The sandbox" in this manual is Node's permission model (`node --permission`), built into Node.js on Windows, macOS and Linux. It is not the Windows Sandbox feature and needs nothing installed besides Node. Two hosts also run their own command sandboxes: "Codex's sandbox" (section 8) and "Antigravity's terminal sandbox" (section 17) restrict where agent shell commands may write, so writes to the shared memory folder outside the workspace ask for your approval.
 
 ## 3. Install
 
-First put the release folder somewhere permanent that only you can write to, such as `~/tools/trailmark` or `%USERPROFILE%\tools\trailmark`. Claude Code loads the plugin from that folder in place. Moving or deleting it later breaks the install, and anyone who can write to it can change what the hooks run.
+Put the extracted release folder somewhere permanent that only you can write to, such as `~/tools/trailmark` or `%USERPROFILE%\tools\trailmark`. Claude Code loads `plugins/trailmark` from that folder in place, Codex registers the folder as a local marketplace and caches `trailmark-codex` under `~/.codex/plugins/cache/`, and Antigravity copies `plugins/trailmark-antigravity` into `~/.gemini/config/plugins/trailmark-antigravity`. Moving or deleting the release folder breaks Claude Code's in-place load and Codex's marketplace path, and anyone who can write to that folder can change what runs.
 
-The installer installs Trailmark for each tool whose command it finds on PATH: `claude` (Claude Code), `codex` (Codex) and `agy` (Antigravity). Name tools with `--claude`, `--codex` and `--antigravity` (`-Claude`, `-Codex`, `-Antigravity`) to install for those only. No tool needs another one. For Codex, the rest of the install happens in the ChatGPT app (section 8). The sections "By hand" and "From a git host" below are for the Claude Code plugin.
+The installer sets up Trailmark for each tool whose CLI it finds on `PATH`: `claude` (Claude Code), `codex` (Codex) and `agy` (Antigravity). Pass `--claude`, `--codex` or `--antigravity` (`-Claude`, `-Codex`, `-Antigravity` in `install.ps1`) to install for specific tools only. No tool requires another one. For Codex, finish installing the plugin inside the ChatGPT app (section 8).
 
 ### With the installer
 
-macOS or Linux, in a terminal:
+macOS or Linux:
 
 ```bash
 cd ~/tools/trailmark
 ./trailmark install
 ```
 
-(`./install.sh` runs the installer directly.)
+(`./install.sh` runs the installer script directly.)
 
-Windows: in a terminal in `%USERPROFILE%\tools\trailmark`, run `.\trailmark.cmd install`, or double-click `install.cmd` (neither needs PowerShell 7). Or run `install.ps1` directly, which needs PowerShell 7 (section 2 says how to get it):
+Windows: in `%USERPROFILE%\tools\trailmark`, run `.\trailmark.cmd install`, or double-click `install.cmd` (neither needs PowerShell 7). To run `install.ps1` directly in PowerShell 7 (section 2):
 
 ```powershell
 pwsh -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\tools\trailmark\install.ps1"
 ```
 
-The release-folder CLI (`./trailmark` on macOS and Linux, `.\trailmark.cmd` on Windows, both running `tools/trailmark-cli.js`) gives one command shape across platforms for `install`, `init` (section 4) and `doctor` (section 13). Before running `install`, `init` or `doctor`, it sets `NoDefaultCurrentDirectoryInExePath=1` and filters `PATH` down to absolute local folders excluding the release folder (and its subfolders) and the current working folder itself.
+The release-folder CLI (`./trailmark` on macOS and Linux, `.\trailmark.cmd` on Windows, both running `tools/trailmark-cli.js`) provides one command across platforms for `install`, `init` (section 4) and `doctor` (section 13). Before starting a subcommand, it sets `NoDefaultCurrentDirectoryInExePath=1` and strips `PATH` down to verified local absolute directories, excluding the release folder (and its subfolders) and the current working folder itself.
 
-The installer downloads nothing and changes no file in the release folder. It stops at the first problem and says what to do. When it's done, set up each repo you want covered (section 4). When it didn't install for Claude Code, it prints the `trailmark init` and `init --force` commands for a repo used only from Codex or Antigravity (section 8, step 6, and section 17, step 4).
+The installer downloads nothing and edits no file inside the release folder. It stops at the first failed check and prints what to fix. Afterwards, enable Trailmark in each repository you want covered (section 4). When Claude Code was not installed, the installer prints the `trailmark init` and `init --force` commands for repositories used only with Codex or Antigravity (section 8, step 6, and section 17, step 4).
 
-It works through these steps in order:
+The installer runs these steps in order:
 
-1. It leaves PATH entries that aren't absolute local folders (`.`, an empty entry, a relative or drive-relative folder, a network path or a folder linked to one; `install.sh` also leaves the working folder out, and on Windows `install.ps1` keeps existing verified-local folders only) out of its own run (`install.sh` also refuses a slashless `$0` such as `bash install.sh` without `./`, and stops if no absolute local PATH folder remains), and warns when it drops relative entries (or empty, `//` network and network-linked entries in `install.sh`). Then it checks Node against the security floors and looks for git and for the command of each tool it installs for (`claude`, `codex`, `agy`).
-2. It refuses a release folder that someone else could change, and a release that holds links. The exact rules are under "Folder permissions" below.
-3. On Windows, it checks `NoDefaultCurrentDirectoryInExePath` (section 9).
-4. It runs the sandbox check of each copy it installs.
-5. For Claude Code, it refuses while jb-memory, the name before 0.5.0, is installed at any scope. It also refuses if Trailmark is already installed from another marketplace, or if a marketplace named `trailmark-claude` points at another folder. Two copies would each run every hook.
-6. For Claude Code, it runs `claude plugin validate` (part of `--check` and `--preflight` too), then `claude plugin marketplace add <folder>` and `claude plugin install trailmark@trailmark-claude` (user scope). When `trailmark@trailmark`, the id up to 0.6.3, is installed at user scope, it moves it first: it uninstalls the old id, removes the `trailmark` marketplace (unless another plugin you have comes from it), installs the new id from this folder, turns it off if the old one was off, and deletes the old copy Claude Code leaves in its plugin cache (only folders Claude Code marked unused). When the old id came from another folder or from GitHub, it stops instead, unless you run it with `--repoint`. If a step fails partway, run the installer again to finish. Memory folders are not touched.
-7. For Codex, it runs `codex plugin marketplace add <folder>` and prints the steps left for you in the ChatGPT app. When `codex` isn't on PATH it warns and finishes without that step.
-8. For Antigravity, it runs `agy plugin validate --strict` (part of `--check` too). When that check fails, `agy plugin list --json` fails or can't be read, or trailmark-antigravity is already installed, it stops if you named `--antigravity`; if `agy` was only found on PATH, it warns, leaves Antigravity as it is and goes on with the other tools. It never installs over a copy that is there: the FAIL or WARN line gives the update command (section 12). Then it runs `agy plugin install <folder>/plugins/trailmark-antigravity`. When every tool found was left out this way, it stops with nothing installed (exit code 1, with `--check` too).
+1. **Sanitize `PATH` and check tools.** It drops `PATH` entries that are not absolute local directories (`.`, empty entries, relative or drive-relative paths, and network paths or links to them; `install.sh` also drops the working folder, refuses a slashless `$0` such as `bash install.sh` without `./`, and stops if no absolute local `PATH` directory remains; on Windows `install.ps1` keeps existing verified-local folders only). It warns when relative entries are dropped (or empty, `//` network and network-linked entries in `install.sh`), checks the Node version against the security floor, and looks up `git` plus the CLI for each selected host (`claude`, `codex`, `agy`).
+2. **Verify release-folder ownership and links.** It refuses a release folder that another account could modify or that contains symbolic links or junctions ("Folder permissions" below).
+3. **Check Windows CWD lookup.** On Windows, it checks `NoDefaultCurrentDirectoryInExePath` (section 9).
+4. **Verify Node's permission model.** It runs `--sandbox-check` for each plugin copy being installed.
+5. **Check existing Claude Code installs.** For Claude Code, it refuses while `jb-memory` (the name before 0.5.0) is installed at any scope, when Trailmark is already installed from another marketplace, or when `trailmark-claude` points at a different folder.
+6. **Install for Claude Code.** It runs `claude plugin validate` (also run during `--check` and `--preflight`), `claude plugin marketplace add <folder>` and `claude plugin install trailmark@trailmark-claude` at user scope. If `trailmark@trailmark` (the ID up to 0.6.3) is installed from this folder at user scope, it migrates it automatically: uninstalls the old ID, removes the `trailmark` marketplace unless another plugin uses it, installs `trailmark@trailmark-claude`, preserves its enabled/disabled state, and removes orphaned `plugins/cache/trailmark/trailmark` directories that Claude Code marked unused. If the old ID came from another folder or GitHub, it stops unless `--repoint` is passed. Re-running finishes an interrupted migration; memory folders are untouched.
+7. **Add the Codex marketplace.** For Codex, it runs `codex plugin marketplace add <folder>` and prints the remaining ChatGPT app steps (or warns and skips if `codex` is not on `PATH`).
+8. **Install for Antigravity.** For Antigravity, it runs `agy plugin validate --strict` (also run during `--check`). If validation fails, `agy plugin list --json` fails or cannot be parsed, or `trailmark-antigravity` is already installed, it stops when `--antigravity` was passed explicitly; when `agy` was only auto-detected on `PATH`, it warns, skips Antigravity and continues with the remaining tools. It never overwrites an existing Antigravity install, printing the update command instead (section 12). Otherwise it runs `agy plugin install <folder>/plugins/trailmark-antigravity`. If every auto-detected tool was skipped, it exits with code 1 (`--check` included).
 
 Options:
 
@@ -122,7 +122,7 @@ Exit codes:
 |---|---|
 | 0 | Done |
 | 1 | Stopped at a failed check. The FAIL line says why |
-| 2 | `trailmark` or `install.sh` was given an option or command it doesn't know (including `--watchdog` or `--set-no-cwd-lookup` on macOS and Linux, or `--repo` given without a path or more than once), or `--uninstall` / `-Uninstall` was combined with `--check` / `-Check`, `--doctor` / `-Doctor` or `--preflight` / `-Preflight` (in `trailmark install`, `install.sh` or `install.ps1`). From `--uninstall` / `-Uninstall`, a step failed for a reason other than already being gone, `claude`, `agy` or (for Antigravity uninstall) a local `node` outside the release folder (not `codex`) wasn't on PATH for a tool it uninstalls for, or trailmark-codex is still installed in the ChatGPT app (its marketplace is kept until you uninstall it there), or Codex's `config.toml` can't be read, verified as a local plain file or found (`HOME` and `CODEX_HOME` unset on macOS and Linux; `USERPROFILE` and `CODEX_HOME` unset on Windows) |
+| 2 | Invalid usage or a failed `--uninstall` step. Usage errors include an unknown subcommand or flag (such as `--watchdog` or `--set-no-cwd-lookup` on macOS and Linux, or `--repo` missing a path or passed twice), or combining `--uninstall` / `-Uninstall` with `--check` / `-Check`, `--doctor` / `-Doctor` or `--preflight` / `-Preflight`. During `--uninstall` / `-Uninstall`, exit 2 also occurs if a removal command fails for a reason other than already being absent; if `claude`, `agy` or (for Antigravity uninstall) a local `node` outside the release folder is missing from `PATH` (missing `codex` only warns, while an unsafe `codex` link on `PATH` in `install.sh` exits 2); if `trailmark-codex` is still installed in the ChatGPT app (its marketplace is kept until you remove it there); or if Codex's `config.toml` cannot be read or verified as a local plain file, or its location is unknown (`HOME` and `CODEX_HOME` unset on macOS/Linux; `USERPROFILE` and `CODEX_HOME` unset on Windows) |
 | 3 | From `install.ps1`: Trailmark was installed but trailmark-watchdog wasn't. The watchdog installer's output says why |
 
 #### Folder permissions
@@ -135,6 +135,10 @@ On Windows, only you, Administrators, SYSTEM, TrustedInstaller and CREATOR OWNER
 
 ### By hand
 
+From the release folder, you can validate and install each host copy directly.
+
+**Claude Code:**
+
 ```text
 node plugins/trailmark/scripts/trailmark.js --sandbox-check
 claude plugin validate <release folder>
@@ -142,20 +146,32 @@ claude plugin marketplace add <release folder>
 claude plugin install trailmark@trailmark-claude
 ```
 
-User scope, the default, covers the terminal, the desktop app's local sessions and VS Code, since they read the same settings. `claude plugin list` should show `trailmark@trailmark-claude`, enabled, read from `<release folder>/plugins/trailmark`.
+User scope (the default) covers the terminal, the desktop app's local sessions and VS Code, since they share the same settings. `claude plugin list` should list `trailmark@trailmark-claude` as enabled from `<release folder>/plugins/trailmark`.
 
-### From a git host
+**Codex:** run `node plugins/trailmark-codex/scripts/trailmark.js --sandbox-check` and `codex plugin marketplace add <release folder>`, then complete the ChatGPT app steps in section 8.
 
-Claude Code can also install straight from GitHub, without a local folder:
+**Antigravity:**
+
+```text
+node plugins/trailmark-antigravity/scripts/trailmark.js --sandbox-check
+agy plugin validate --strict ./plugins/trailmark-antigravity
+agy plugin install ./plugins/trailmark-antigravity
+```
+
+See section 17 for Windows notes and repository setup.
+
+### From a git host (Claude Code only)
+
+Claude Code can also install straight from GitHub without a local release folder:
 
 ```text
 claude plugin marketplace add cptjamestiberiouskirk-pixel/trailmark
 claude plugin install trailmark@trailmark-claude
 ```
 
-Claude Code then installs a copy into its plugin cache instead of reading a folder in place, and `claude plugin marketplace update trailmark-claude` fetches new versions. The installers, trailmark-watchdog and the diagnostic scripts assume a local folder, so with a hosted marketplace you use the plugin alone.
+Claude Code then caches a copy instead of loading a folder in place, and `claude plugin marketplace update trailmark-claude` pulls updates. The release-folder CLI (`trailmark`), installers, `trailmark-watchdog` and Windows diagnostic scripts require a downloaded release folder, and both Codex (section 8) and Antigravity (section 17) install from a downloaded release folder.
 
-Up to 0.6.3 the id was `trailmark@trailmark`. To move an install from GitHub to the new id:
+Up to 0.6.3 the Claude Code plugin ID was `trailmark@trailmark`. To move a GitHub install to the new ID:
 
 ```text
 claude plugin uninstall trailmark@trailmark
@@ -164,70 +180,81 @@ claude plugin marketplace add cptjamestiberiouskirk-pixel/trailmark
 claude plugin install trailmark@trailmark-claude
 ```
 
-Leave out the second command if another plugin you have comes from the `trailmark` marketplace. If the old one was turned off, run `claude plugin disable trailmark@trailmark-claude` after that. With an install from a release folder, Claude Code keeps the old copy in `plugins/cache/trailmark/trailmark` under its config folder (`~/.claude` unless `CLAUDE_CONFIG_DIR` is set), and Trailmark names it as another copy at each session start until you delete that folder. A move from GitHub hasn't been tested; if that folder is there afterwards, delete it the same way.
-
-The Codex copy hasn't been tested from a git host. Add its marketplace from a release folder (section 8).
+Skip the second command if another plugin comes from the `trailmark` marketplace, and run `claude plugin disable trailmark@trailmark-claude` afterwards if the old plugin was disabled. When migrating a local release-folder install by hand, delete any leftover `plugins/cache/trailmark/trailmark` folder under `~/.claude` (or `CLAUDE_CONFIG_DIR`) so session start does not warn about a duplicate cached copy. (A GitHub-hosted move has not been tested; remove that cache folder if it remains.)
 
 ## 4. Set up a repo
 
-Trailmark does nothing in a repo until it is set up there. In each repo you want covered:
+Trailmark stays inactive in a repository until you opt that repository in. All three copies share the same memory folder (`~/.claude/projects/<key>/memory`), so setting a repository up once enables it for Claude Code, Codex and Antigravity together, as well as every linked git worktree of that repository. (Worktrees of a bare repository have no shared main checkout and therefore get separate memory folders.)
 
-1. Start Claude Code at the repo's top folder and run `/trailmark:memory-setup`.
-2. The skill checks Node, runs the sandbox check and finds Claude Code's memory folder for the repo (`~/.claude/projects/<key>/memory`). It asks whether the repo is public, which turns on extra checks before anything is promoted into committed files. Then it creates `.jbmem.json`, a starting `handoff.md` and the folders it uses.
-3. Start a new session (or run `/clear`). A status line starting `[trailmark]` should appear, ending with `sandbox on`. Check the terminal and the desktop app separately: a working terminal says nothing about the desktop app.
+### Repositories used with Claude Code
 
-For Codex, a repo set up this way needs no second setup: both copies use the same memory folder. A repo you use only from Codex is set up from a terminal outside Codex with `"<release folder>/trailmark" init` (`& "<release folder>\trailmark.cmd" init` in PowerShell) or `JBMEM_CODEX_INIT=1` (section 8, step 6), and the `tm-memory-setup` skill checks it (section 8, step 7). The same holds for Antigravity: a repo already set up in Claude Code works right away, and an Antigravity-only repo is set up from a terminal outside Antigravity with `"<release folder>/trailmark" init` (`& "<release folder>\trailmark.cmd" init` in PowerShell) or `JBMEM_ANTIGRAVITY_INIT=1` (section 17). `trailmark init` defaults to the current working folder (`--repo=<dir>` names another folder; on Windows PowerShell, `cd` into the repo rather than passing `--repo=` to `trailmark.cmd`) and requires an interactive terminal (TTY on standard input and output) where you type the repo folder's name to confirm, or `JBMEM_CLI_INIT=1` for non-interactive setup scripts outside an agent session (`--public` marks a public repo, `--allow-old-node` continues below the Node security floor, and `--force` is needed with `JBMEM_CLI_INIT=1` when Claude Code has never opened the repo); it refuses whenever an agent session variable (`CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT`, `CODEX_SANDBOX`, `CODEX_SANDBOX_NETWORK_DISABLED`, `CODEX_THREAD_ID`, `ANTIGRAVITY_AGENT`, `ANTIGRAVITY_CONVERSATION_ID`) is set to a non-whitespace value.
+1. Open Claude Code at the repository root and run `/trailmark:memory-setup`.
+2. The skill checks Node, runs `--sandbox-check`, resolves `~/.claude/projects/<key>/memory`, asks whether the repository is public (enabling extra checks before `memory-prune` promotes rules into tracked files), and creates `.jbmem.json`, `handoff.md` and the memory subfolders.
+3. Start a new session (or run `/clear`) and confirm the `[trailmark] ... sandbox on` status line appears. Test the terminal and the Claude desktop app separately if you use both. If you also use Codex or Antigravity in that repository, no second `init` is needed.
 
-To stop using Trailmark in a repo, delete `.jbmem.json` from its memory folder. The hooks of every copy go quiet and the files stay where they are.
+### Repositories used only with Codex or Antigravity
 
-Every worktree of a repo shares one memory folder, so they share one handoff. Worktrees of a bare repo are the exception. With no main checkout to share through, each has its own.
+Open a standalone terminal outside the agent at the repository's top folder and run `trailmark init`:
+
+- **macOS or Linux:** `"<release folder>/trailmark" init` (or `"<release folder>/trailmark" init --repo=<dir>` from elsewhere)
+- **Windows PowerShell:** `cd` to the repository root first, then run `& "<release folder>\trailmark.cmd" init` (do not pass `--repo=` to `trailmark.cmd` from PowerShell)
+
+Add `--public` for a public repository, or `--allow-old-node` to continue below the Node security floor. `trailmark init` requires an interactive terminal (TTY on standard input and output) where you type the repository folder's name to confirm. For non-interactive setup scripts outside an agent session, set `JBMEM_CLI_INIT=1` for that single command and pass `--force` when Claude Code has never opened the repository. You can also invoke the host copy's launcher directly with `JBMEM_CODEX_INIT=1` (section 8, step 6) or `JBMEM_ANTIGRAVITY_INIT=1` (section 17, step 4). `trailmark init` refuses to run whenever an agent session environment variable is set to a non-whitespace value (`CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT`, `CODEX_SANDBOX`, `CODEX_SANDBOX_NETWORK_DISABLED`, `CODEX_THREAD_ID`, `ANTIGRAVITY_AGENT` or `ANTIGRAVITY_CONVERSATION_ID`).
+
+Then verify the setup inside your host: run `$tm-memory-setup` in a new Codex chat (section 8, step 7), run `/tm-memory-setup` in a new Antigravity conversation (section 17, step 5), or run `"<release folder>/trailmark" doctor` (`& "<release folder>\trailmark.cmd" doctor` in PowerShell) from a terminal inside the repository (section 13).
+
+### Turning Trailmark off for a repo
+
+Delete `.jbmem.json` from the repository's memory folder. Every copy's hooks stop acting in that repository while your existing `handoff.md`, `archive/`, `parked/` and `notes/` files remain intact.
 
 ## 5. Day to day
 
-Most of it happens on its own.
+Hooks handle most state tracking automatically once a repository is set up:
 
-| When | What Trailmark does |
-|---|---|
-| Session start, `/clear`, after a compaction | Injects the handoff (within its budget) as notes from earlier sessions, and shows `[trailmark] ...` with a token estimate. The extras it adds are listed below |
-| Resumed session | One line with the handoff's age, and a request to re-read it if another session wrote it since |
-| `git commit` through the Bash or PowerShell tool | Logs each commit it made, in whichever folder it ran, and reminds Claude to checkpoint |
-| `gh pr merge` | Logs the merge and reminds Claude to checkpoint |
-| A subagent finishes | Reminds Claude to checkpoint if the result changed the state |
-| Before a compaction | Saves a snapshot of git state for that session |
-| The context nears auto-compaction (Claude Code, and Antigravity: section 17) | Asks the agent to checkpoint before the session is compacted, and shows `[trailmark] Context about ...` to you |
-| Your prompt says you are about to reboot, restart, shut down or close the session | Asks Claude to checkpoint before the turn ends, and shows `[trailmark] Your prompt may say you are about to stop ...` to you (in Codex, asks the agent and shows you no message) |
+| Event | Claude Code | Codex | Antigravity |
+|---|---|---|---|
+| **New session / chat / conversation** | Injects budget-capped `handoff.md`, commits since `HEAD` and 3-hour peers; shows `[trailmark] ...` status line | Same injection; `[trailmark]` message shown only on warnings | Same injection with `[trailmark] Antigravity copy of trailmark.` banner; warnings sent in `metadata.user_markdown` |
+| **Resumed session** | Injects handoff age (and asks to re-read if another session wrote since); sweeps unlogged commits | Same | Same if Antigravity reports a resume (not yet verified in a live host) |
+| **`git commit` or `gh pr merge`** | Logs commits from the folder they ran in (`PreToolUse` + `PostToolUse` / `PostToolUseFailure`) and throttles checkpoint reminders | Logs commits and merges (`PreToolUse` + `PostToolUse`) and throttles reminders | `PostToolUse` on `run_command` logs commits/merges and queues a reminder for the next `PreInvocation` |
+| **Subagent finishes** | Throttled checkpoint reminder (`Agent` / `Task`) | Not available | Not available |
+| **Context nears compaction** | `PostToolUse` / `UserPromptSubmit` asks at 85%, 90% and 95% of auto-compaction | Not available | `PreInvocation` asks at 85%, 90% and 95% for models with a known or learned compaction point |
+| **Before compaction (`PreCompact`)** | Writes git branch, `HEAD` and tracked status to `snapshots/<session>.md` | Same | No `PreCompact` hook |
+| **After compaction** | `SessionStart` re-injects `handoff.md`, commits since `HEAD` and session snapshot | Desktop app runs `SessionStart` (chat delivery unverified; run `$tm-recall` if needed) | `PreInvocation` hands back `handoff.md` and commits since `HEAD` on the next model call (or while at most two model calls have run since compaction) |
+| **Pause, reboot or shutdown prompt** | `UserPromptSubmit` asks for a checkpoint and shows `[trailmark] Your prompt may say you are about to stop ...` | `UserPromptSubmit` asks the agent silently | `PreInvocation` checks `lastUserInput` once per new input and asks the agent |
 
-After the handoff, session start also lists the commits made on HEAD since the handoff was written, and names any next step one of them may already cover. After a compaction it adds that session's snapshot. It names other sessions active in the repo in the last 3 hours, and warns if a second repo maps to the same memory folder.
+At session start, Trailmark compares the newest 10 commits on `HEAD` since the handoff's recorded `HEAD` against `## Next actions` and flags items sharing two or more words with a commit, so the agent verifies completed work instead of redoing it. It also lists other sessions active in the repository within the last 3 hours and warns if two different repositories map to the same memory folder key.
 
-The reminders are rate-limited (20 minutes apart by default), and Claude may skip one when nothing material changed.
+Milestone reminders are rate-limited (`hints.minMinutesBetween`, 20 minutes by default) and suppressed when this session checkpointed within `hints.freshCheckpointMinutes` (3 minutes by default).
 
-The context watch is not: it is the last chance before the compaction summarizes the session. It asks at 85% of the point where Claude Code compacts, then at 90% and 95% only if no checkpoint was written since. It starts over after a compaction, and when the window grows past any it has asked in and the context reaches a step of the bigger one. Section 7 has its settings.
+The context watch is not rate-limited because it guards the window right before compaction summarizes the conversation. In Claude Code and Antigravity, it asks at 85% of the compaction point, then at 90% and 95% only if this session has not written the handoff since the first request. It resets after a compaction, when context falls below 75% of the compaction point (or shrinks by a fifth in Claude Code), or once context reaches a step of a larger compaction point. Section 7 covers `contextWatch` settings.
 
-The pause watch is not rate-limited either. When your prompt says you are about to reboot, restart, shut down or close the session ("pause for reboot", "restarting now", "closing this session"), Claude is asked to checkpoint before the turn ends, and to ignore the request when the word was about something else, such as restarting a server. It reads English only, and only a prompt of up to 2,000 characters; a word list decides, so some phrasings are missed, and then you can run `/trailmark:checkpoint` yourself. It stays silent when this session wrote the handoff within `hints.freshCheckpointMinutes`. Nothing of your prompt is saved or passed on. Section 7 has its setting.
+The pause watch is also unthrottled (except when a checkpoint was saved within `hints.freshCheckpointMinutes`). English clauses up to 2,000 characters such as `"pause for reboot"`, `"restarting now"` or `"closing this session"` ask the agent to checkpoint before ending the turn, whereas `"restart the server"`, `"don't reboot"` and backticked or quoted text are ignored. Raw prompt text never enters the sandboxed hook. Section 7 covers `pauseWatch.on`.
 
-You call the skills by their full names:
+### Skills across hosts
 
-| Skill | When to use it |
-|---|---|
-| `/trailmark:checkpoint` | Any time you want the handoff brought up to date (a full rewrite, or a quick `mark-done`, `add-decision` or `set-next` patch when only one item, decision or next-action list changed). Done items are archived word for word |
-| `/trailmark:session-end` | Before you stop for the day. It recovers anything the checkpoints missed from the transcript and asks you to approve the final handoff |
-| `/trailmark:park` | Save one idea for later without cluttering the handoff |
-| `/trailmark:recall` | Search memory (BM25 + recency, with `--scope`, `--since`, `--limit` and `--json`), read archived items, measure the budget, undo the last checkpoint |
-| `/trailmark:memory-prune` | Shrink what loads every session: archive, dedupe, promote stable facts to path-scoped `.claude/rules` files |
-| `/trailmark:memory-setup` | Set a repo up, or re-check one |
+| Claude Code | Codex (`$` + name, or ask by name) | Antigravity | When to use it |
+|---|---|---|---|
+| `/trailmark:checkpoint` | `$tm-checkpoint` | `/tm-checkpoint` | Update `handoff.md` via a full `write-handoff` rewrite or a quick patch (`mark-done`, `add-decision`, `set-next`); archives `[done]` items verbatim |
+| `/trailmark:session-end` | `$tm-session-end` | `/tm-session-end` | Recover anything missed since the last checkpoint, review and approve the final handoff, archive `[done]` items and check memory size |
+| `/trailmark:park` | `$tm-park` | `/tm-park` | Save a side idea to `parked/` without adding per-session token cost (only the parked count loads at start) |
+| `/trailmark:recall` | `$tm-recall` | `/tm-recall` | Search memory with BM25 + recency ranking (`--scope`, `--since`, `--limit`, `--json`), inspect archives, measure budgets or undo this session's last write |
+| `/trailmark:memory-prune` | `$tm-memory-prune` | `/tm-memory-prune` | Archive or remove stale/duplicate entries, or promote stable rules to `.claude/rules`, `.agents/rules` or `AGENTS.md` with your approval |
+| `/trailmark:memory-setup` | `$tm-memory-setup` | `/tm-memory-setup` | Enable Trailmark for a repository (Claude Code), or run `--sandbox-check` and verify hook delivery (all three hosts) |
 
-Type the full name. Claude Code's own `/rewind` answers to `checkpoint`, so `/checkpoint` alone opens that instead.
+In Claude Code, always include the `/trailmark:` prefix because `/checkpoint` is an alias for Claude Code's built-in `/rewind`. In Codex and Antigravity, writes to `~/.claude/projects/<key>/memory/` target a folder outside the workspace, so each checkpoint, quick patch, park, note or search prompts for write approval (section 8, step 4, and section 17).
 
-This section describes Claude Code. In Codex the same things happen at a new chat, a commit, a PR merge and a compaction, with these differences:
+### Quick patches and ranked search
 
-- There is no reminder after a subagent's result, and no context watch.
-- The pause watch asks the agent to run `tm-checkpoint` and shows you no message.
-- The `[trailmark]` message at a chat's start is shown only when it holds a warning.
-- The skills have other names, which you run with `$` and the name, or by asking the agent (section 8).
+- **In-place quick patches (`mark-done`, `add-decision`, `set-next`):** When a single item closed, one decision landed or `## Next actions` changed (outside compaction recovery and session end), the checkpoint skill can patch an existing `handoff.md` with `--base=<12-hex version>` instead of rewriting the entire file.
+  - `mark-done --base=<version> --item=<n>` (`--section=next|state|deliverables|decisions|risks`, default `next`, plus optional single-line `--evidence`) marks the item `[done]` and moves it verbatim to `archive/<YYYY-MM-DD>.md`, removing the section heading if no other live content remains.
+  - `add-decision --base=<version> --by=user|proposed` appends `- [user YYYY-MM-DD] <text>` or `- [proposed] <text>` under `## Decisions` (creating the section if absent, or exiting unchanged if that decision text is already present).
+  - `set-next --base=<version>` replaces `## Next actions` (creating it if absent) while enforcing per-session line ownership (exit code 4).
+  - If the touched section or any `[done]` block uses nested or non-flat Markdown outside the accepted top-level subset, the patch exits 1 and asks for a full `write-handoff`. Saved quick patches update `version`, `handoff.prev.md` and `archive/handoff-history/`, while `lastWrite` (`transcript --since=checkpoint` and reminder throttling) and the reflog commit sweep stay tied to full `write-handoff` checkpoints.
+- **BM25 + recency memory search (`search`, used by `recall` and `park`):** By default, `search` scans `handoff.md`, `MEMORY.md`, topic files, `archive/`, `parked/` and 90-day `notes/` (skipping `handoff.prev.md`, `archive/handoff-history/` and Trailmark's own `incoming-*` drop files), matching exact words, English suffix stems, 4+-character prefixes and literal substrings while folding active ATX section headings into line matches. Hits are ranked by BM25 plus exact-phrase and 30-day recency boosts. Optional flags restrict `--scope=handoff,archive,parked,notes,topics`, `--since=<YYYY-MM-DD|ISO timestamp>`, `--limit=<1..200>` (default 40) and `--json`, and output escapes tag-like markup, collapses control characters in matched lines to spaces, and renders invisible characters (and any control characters in file names) as `<U+...>`.
 
-The Codex copy's README has the full list under "How it differs from the Claude Code plugin".
+### Parallel sessions
 
-Several sessions can work in one repo at once. Every handoff write or quick patch (`mark-done`, `add-decision`, `set-next`) names the version it started from, and a write based on an older version is refused. The skill then merges the other session's changes and runs again, so neither session can silently undo the other's checkpoint. A `write-handoff` or `set-next` that leaves out lines another session added is refused too (`write-handoff --drop-others` copies them to the archive when you tell the agent they can go, and `mark-done` closes a finished item directly into the archive).
+Multiple sessions across Claude Code, Codex, Antigravity and linked git worktrees can work in one repository concurrently. Every `write-handoff` and quick patch passes `--base=<version>`; if another session wrote in the meantime, the writer refuses with exit code 3 and prints the other session's `+` / `-` diff plus the current handoff so the caller merges and retries. On `write-handoff` and `set-next`, dropping a line added by another session active since this session started is refused with exit code 4 until the line is kept, closed as `[done]` (or via `mark-done`), or explicitly archived with `write-handoff --drop-others`.
 
 ## 6. The handoff
 
@@ -267,12 +294,18 @@ Test and build results are written only from output seen in that session, with t
 
 ### Changing the conventions
 
-The skills are plain text in `plugins/trailmark/skills/*/SKILL.md`. Edits there take effect at the next session start, and trailmark-watchdog (if installed) reports them like any other change. The Codex copy's skills are in `plugins/trailmark-codex/skills/tm-*/SKILL.md`, but Codex runs its own cached copy of the plugin (section 8), and how an edit in the release folder reaches that copy hasn't been checked. Two settings are better made in the repo's `CLAUDE.md` (or `AGENTS.md` for Codex), so the skills stay as shipped:
+The skill instructions are plain Markdown files:
 
-- A model policy. The checkpoint skill adds a `-- model:` note to a next action only when the repo or you set a policy, for example "Planning and review: Opus at high effort. Executing a written plan: Sonnet."
-- A different provenance tag, such as your name in place of `user`. Say so in `CLAUDE.md` and keep it the same across sessions. The recall skill treats either form as a decision.
+- **Claude Code:** `plugins/trailmark/skills/*/SKILL.md` (loaded in place at the next session start; `trailmark-watchdog` reports edits if installed).
+- **Codex:** `plugins/trailmark-codex/skills/tm-*/SKILL.md` (Codex runs its cached copy under `~/.codex/plugins/cache/`, section 8; how release-folder edits reach that cache without an upgrade has not been checked).
+- **Antigravity:** `plugins/trailmark-antigravity/skills/tm-*/SKILL.md` (Antigravity runs its installed copy under `~/.gemini/config/plugins/trailmark-antigravity`; re-run `agy plugin install ./plugins/trailmark-antigravity` from the release folder to apply edits).
 
-Keep the evidence labels unless you have a reason to drop them. They let the next session tell what was checked from what was assumed.
+Two project preferences belong in the repository's own instruction files (`CLAUDE.md`, `AGENTS.md` or `.agents/rules/`) so the plugin skills can stay unmodified:
+
+- **A model policy.** The checkpoint skill adds a `-- model:` note to a next action only when the repository or you set a policy, for example `"Planning and review: Opus at high effort. Executing a written plan: Sonnet."`
+- **A custom provenance tag,** such as your name in place of `user`. Declare it in `CLAUDE.md` or `AGENTS.md` and keep it consistent across sessions. The recall skill treats either form as a confirmed decision.
+
+Keep the `CONFIRMED` / `INFERRED` / `HYPOTHESIZED` evidence labels unless you have a specific reason to drop them; they let the next session separate verified facts from open assumptions.
 
 ## 7. Configuration
 
@@ -282,7 +315,7 @@ Keep the evidence labels unless you have a reason to drop them. They let the nex
 |---|---|---|---|
 | `budgets.handoffChars` | 7000 | 500 to 100000 | Handoff size limit in characters |
 | `budgets.handoffLines` | 120 | 10 to 5000 | Handoff size limit in lines |
-| `budgets.injectChars` | 8500 | 2000 to 9500 (8500 in the Codex copy) | Most the session-start injection may hold. Claude Code cuts hook output over 10,000 characters; Codex moves hook output past about 2,500 tokens (roughly 10,000 characters) to a file, so the Codex copy caps all its hook output at 9,000 characters |
+| `budgets.injectChars` | 8500 | 2000 to 9500 (2000 to 8500 in the Codex and Antigravity copies) | Maximum characters in the `SessionStart` injection. Claude Code truncates hook output past 10,000 characters; Codex moves hook output past ~2,500 tokens (~10,000 characters) to a file, and both the Codex and Antigravity copies cap hook output at 9,000 characters |
 | `budgets.memoryMdLines` | 150 | 10 to 1000 | Warning level for Claude Code's own MEMORY.md |
 | `budgets.memoryMdBytes` | 20000 | 1000 to 200000 | Same, in bytes |
 | `hints.minMinutesBetween` | 20 | 0 to 1440 | Least time between checkpoint reminders |
@@ -293,11 +326,11 @@ Keep the evidence labels unless you have a reason to drop them. They let the nex
 | `notesKeepDays` | 90 | 1 to 3650 | Days a daily log file is kept. Older ones are deleted when a new day's log starts |
 | `contextWatch.on` | true | true or false | `false` turns the context watch's checkpoint requests off (Claude Code and Antigravity). In Antigravity the handoff is still handed back after a compaction |
 | `contextWatch.steps` | `[85, 90, 95]` | One to three whole numbers, each 80 to 99 | When the agent is asked to checkpoint, in percent of the point where the session is compacted |
-| `contextWatch.reserve` | 33000 | 20000 to 50000 | How many tokens below its window Claude Code compacts. 33000 is what transcripts showed with 400k and 1M windows; Claude Code doesn't document it |
+| `contextWatch.reserve` | 33000 | 20000 to 50000 | Claude Code only: how many tokens below its window Claude Code compacts. 33000 is what transcripts showed with 400k and 1M windows; Claude Code doesn't document it |
 | `contextWatch.points` | `{}` | Model names, each to a whole number from 100000 to 2000000 (up to 20 names) | Antigravity only: the compaction point of a model, in tokens. Built in: `gemini-4-carbon-medium` at 510000. A model with neither gets its point from how far it ran before the conversation's latest compaction, when the watch sees that compaction within two model calls of it and the model call before it in the transcript's last 8 MB (100000 to 2000000 tokens), and until then has no requests |
 | `pauseWatch.on` | true | true or false | `false` turns the pause watch off, in all copies |
 
-To find that point, the context watch takes the window from `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, then from the `env` block of a settings file, then from `modelSettings.<model>.autoCompactWindow` or `autoCompactWindow`. The settings files are Claude Code's `settings.json` and the project's `.claude/settings.json` and `.claude/settings.local.json`; a later one wins. Without any of these it uses the model's own window, as its name in the transcript shows it: 1M for a model that has one, and 200k for others or with `CLAUDE_CODE_DISABLE_1M_CONTEXT=1`. The window is never more than the model's own. A request bigger than that proves a bigger window (a 1M context chosen with `[1m]`, which transcripts don't record), and the cap is dropped. Compaction comes `reserve` tokens below the window, or at `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` percent of it when that is earlier.
+In Claude Code, to find the compaction point, the context watch reads the window from `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, then from the `env` block of a settings file, then from `modelSettings.<model>.autoCompactWindow` or `autoCompactWindow`. The settings files checked are Claude Code's user `settings.json` and the project's `.claude/settings.json` and `.claude/settings.local.json`, with later files overriding earlier ones. Without any of those, it uses the model's default window from its transcript name: 1M for models that support 1M (unless `CLAUDE_CODE_DISABLE_1M_CONTEXT=1` is set) and 200k otherwise, dropping the cap if a recorded request already exceeds 200k (for example `[1m]`, which transcripts do not label). Compaction is estimated at `reserve` tokens below that window, or at `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` percent of it when earlier.
 
 Environment variables:
 
@@ -305,6 +338,7 @@ Environment variables:
 |---|---|
 | `JBMEM_SANDBOX=off` | Runs without Node's permission model. Set it in the `env` block of `~/.claude/settings.json` only if the sandbox check fails and you accept the risk. Every session start then warns. `"sandbox": false` in `.jbmem.json` is ignored on purpose |
 | `JBMEM_CODEX_SHELL=bash` | Codex copy: read commands as bash on Windows (for an agent running in Git Bash or WSL) |
+| `JBMEM_ANTIGRAVITY_SHELL=bash` | Antigravity copy: read `run_command` strings as bash on Windows (or `powershell` on macOS and Linux) |
 | `JBMEM_CLI_INIT=1` | Release-folder CLI (`trailmark init`): allow non-interactive `init` without a TTY prompt, for your own setup scripts outside an agent session (add `--force` when Claude Code has not opened the repo yet). Refused when an agent session variable is set to a non-whitespace value; set it for that one command only, never permanently |
 | `JBMEM_CODEX_INIT=1` | Codex copy: allow `init`, for a repo used only from Codex. Set it for that one command (section 8, step 6), never permanently |
 | `JBMEM_SHAPES=off` | Codex copy: stop the payload-shape log |
@@ -312,7 +346,7 @@ Environment variables:
 
 ## 8. Codex (ChatGPT desktop app)
 
-The Codex copy keeps the same handoff in the same folder as the Claude Code plugin. A Codex chat and a Claude Code session in one repo read and write one handoff, with the same version check. A repo you also use in Claude Code is set up from Claude Code (section 4). A repo you use only from Codex is set up by hand, in step 6 below.
+The Codex copy shares the same `handoff.md` and `~/.claude/projects/<key>/memory/` folder as the Claude Code and Antigravity copies, with the same version and line-ownership guards. A repository already set up in Claude Code works immediately (section 4); a repository used only in Codex is initialized in step 6 below.
 
 1. Add the marketplace from the release folder (section 3 says where to keep it). `./trailmark install --codex` (`.\trailmark.cmd install --codex` on Windows), `./install.sh --codex` or `install.ps1 -Codex` adds it, with or without Claude Code. By hand: `codex plugin marketplace add <release folder>`.
 2. Restart the ChatGPT desktop app, open Plugins, choose the `trailmark-codex` marketplace and install `trailmark-codex`. Newer Codex CLIs can install it instead with `codex plugin add trailmark-codex@trailmark-codex`. With Codex 0.169 on Windows, the app (after a restart) and `codex exec` ran the hooks of the Codex copy installed that way.
@@ -336,13 +370,13 @@ The Codex copy keeps the same handoff in the same folder as the Claude Code plug
    On macOS or Linux: `JBMEM_CODEX_INIT=1 node "<release folder>/plugins/trailmark-codex/scripts/trailmark.js" init --force`.
 
    The variable is for that one command only. Set permanently, it would let a Codex session set up any repo on its own. `--force` is needed with the launcher (and with `JBMEM_CLI_INIT=1`) because, with no Claude Code session ever in the repo, the folder comes from Claude Code's naming formula and can't be confirmed; interactive `trailmark init` notes `formula-unverified` and passes `--force` once you type the repo folder's name. Claude Code uses the same formula, so it finds the same folder if you open the repo there later.
-7. Start a new Codex chat in the repo and ask it to run the `tm-memory-setup` skill.
+7. Start a new Codex chat in the repo and run `$tm-memory-setup` (or ask the agent to run `tm-memory-setup`).
 
 The Codex skills are named `tm-checkpoint`, `tm-recall`, `tm-park`, `tm-session-end`, `tm-memory-prune` and `tm-memory-setup`. To run one, type `$` and its name in a chat (`$tm-checkpoint`), or ask the agent to run it by name. They have no `/` command in Codex.
 
 Codex installs a copy of the plugin in `~/.codex/plugins/cache/`. After updating the release folder, restart the app and trust the hooks again in its Settings, Hooks configuration (section 12, step 4).
 
-After Codex compacts a long chat, the handoff comes back through the SessionStart hook, which the desktop app runs with source `compact`. Codex's PostCompact hook can't add text to a chat, and the Codex copy doesn't use it. Whether the app puts the SessionStart text into the compacted chat hasn't been checked on its own. If the agent seems to have lost the thread after a compaction, ask it to run `tm-recall`.
+After Codex compacts a long chat, the handoff comes back through the SessionStart hook, which the desktop app runs with source `compact`. Codex's PostCompact hook can't add text to a chat, and the Codex copy doesn't use it. Whether the app puts the SessionStart text into the compacted chat hasn't been checked on its own. If the agent seems to have lost the thread after a compaction, run `$tm-recall` (or ask the agent to run `tm-recall`).
 
 ## 9. Windows: the working-folder lookup
 
@@ -362,7 +396,7 @@ macOS and Linux shells don't search the current folder unless PATH holds `.` or 
 
 trailmark-watchdog watches the release folder for changes and for content that looks malicious, because Claude Code runs the hooks from there at every session start. It also watches what decides which code Claude Code runs outside that folder: copies of Trailmark in Claude Code's plugin cache, and the hooks, helpers, plugins, marketplaces and MCP servers in Claude Code's user settings. It runs as you, with no admin rights, and never changes anything it watches.
 
-It is a separate, opt-in tool. Neither plugin installs or starts it, and nothing in a plugin folder creates a scheduled task. Only the steps below do.
+It is a separate, opt-in tool. None of the three copies installs or starts it, and nothing in a plugin folder creates a scheduled task. Only the steps below do.
 
 ### Install
 
@@ -401,7 +435,7 @@ Updating the release folder (section 12) shows as a set of HIGH changes. That is
 
 ### What it doesn't cover
 
-It doesn't watch repo settings (`.claude/settings*.json` and `.mcp.json` in each repo), what other plugins run, the Codex plugin cache under `~/.codex`, or anything behind a link once you've accepted it. It runs as you, so malware running as you could change it or its known-good list. It adds to Defender and doesn't replace it.
+It doesn't watch repo settings (`.claude/settings*.json` and `.mcp.json` in each repo), what other plugins run, the Codex plugin cache under `~/.codex`, Antigravity's installed plugins folder under `~/.gemini/config/plugins`, or anything behind a link once you've accepted it. It runs as you, so malware running as you could change it or its known-good list. It adds to Defender and doesn't replace it.
 
 ### Details
 
@@ -413,7 +447,7 @@ A file over 64 MB is checked by its first and last 8 MB, its size and its time, 
 
 All of these live in `tools\windows`. Run each with `pwsh -NoProfile -ExecutionPolicy Bypass -File <script>`, which needs PowerShell 7 (section 2 says how to get it). Each writes a `.log` next to itself, which trailmark-watchdog ignores. The read-only ones take `-Repo <path>` and default to the current folder; `trace-handoff-writes.ps1` also needs `-Session <id>`.
 
-The scripts that read or start sessions work on Claude Code sessions. `test-trailmark-watchdog.ps1` also covers the Codex copy's hooks file, and `test-node-lookup.ps1` has an optional Codex step. For Codex chats, the copy's own log shows how its hooks ran (its README, "Checking how the hooks ran").
+The scripts that read or start sessions target Claude Code sessions. `test-trailmark-watchdog.ps1` also checks the Codex copy's hooks file, and `test-node-lookup.ps1` has an optional Codex step. For Codex chats, see `payload-shapes.log` (`plugins/trailmark-codex/README.md`, "Checking how the hooks ran"). None of these PowerShell scripts drives Antigravity conversations; in Antigravity, use `trailmark doctor --antigravity` and `/tm-memory-setup` (section 17).
 
 | Script | Changes anything | Model calls | Use it to |
 |---|---|---|---|
@@ -438,7 +472,12 @@ The test scripts that call the model use `claude -p`, which uses your Claude Cod
 
 ## 13. Troubleshooting
 
-From inside a repo (`--repo=<dir>` names another folder; on Windows PowerShell, `cd` into the repo rather than passing `--repo=` to `trailmark.cmd`), `"<release folder>/trailmark" doctor` (`& "<release folder>\trailmark.cmd" doctor` in PowerShell) runs the release-folder and host checks (`install.sh --doctor` / `install.ps1 -Doctor`), `--sandbox-check`, `dir` and `status` in one read-only pass. It reports whether the repo is set up (`dir` and `status` exit 0 when not set up yet) and exits non-zero if any check fails (`--json` prints one JSON report; `--claude`, `--codex` and `--antigravity` scope the installer check to those tools, `--allow-old-node` treats an older Node as a warning in the installer and sandbox checks, and `--repoint` allows marketplace path differences in the installer check).
+Run `trailmark doctor` from inside a repository to check the release folder, host tools, Node permission model (`--sandbox-check`), memory folder resolution (`dir`) and repository setup (`status`) in one read-only pass:
+
+- **macOS or Linux:** `"<release folder>/trailmark" doctor` (or pass `--repo=<dir>`)
+- **Windows PowerShell:** `cd` into the repository first, then run `& "<release folder>\trailmark.cmd" doctor` (do not pass `--repo=` to `trailmark.cmd` from PowerShell)
+
+`dir` and `status` exit 0 even when a repository is not opted in yet, while `trailmark doctor` exits non-zero if any check fails. Add `--json` for a single JSON report, `--claude`, `--codex` or `--antigravity` to scope the installer check to specific hosts, `--allow-old-node` to treat an older Node release as a warning, or `--repoint` to allow marketplace path differences.
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
@@ -448,7 +487,7 @@ From inside a repo (`--repo=<dir>` names another folder; on Windows PowerShell, 
 | "Sandbox check failed" or "SANDBOX UNAVAILABLE" | Node is too old or was built without the permission model | Install a current Node LTS and rerun the check. Only if that's impossible, set `JBMEM_SANDBOX=off` (section 7) |
 | Warning that Node is older than the security release | Node is below its line's floor | Update Node |
 | Warning about another copy of Trailmark | A stale copy in Claude Code's plugin cache | Remove that folder. If it is jb-memory, Trailmark's name before 0.5.0, move off it as section 15 says. The warning gives a command, `node "<launcher>" --copies --show-names` with the launcher's path filled in, that lists the folders. Without `--show-names`, `--copies` gives only the counts. If that path holds a character a shell would act on (`$`, a backtick, `%`, `!`, a curly double quote, two backslashes in a row), or one Trailmark changes in text it passes on, or is over 1,024 characters, the path isn't filled in and the warning says so |
-| `WARNING: trailmark is installed in a folder whose path holds a character a shell can act on or that trailmark doesn't pass on, or is too long, so its skills' commands may fail or do something else. Install trailmark in a folder with a plain path` at session start (Claude Code copy only) | Trailmark's own install path holds a character a shell would act on (`$`, a backtick, `%`, `!`, a curly double quote, two backslashes in a row), or one Trailmark changes in text it passes on, or is over 1,024 characters. Claude Code fills that path into the skills' commands itself, so they still use it as it is. The warning doesn't change that | Uninstall (section 14), move the release folder to a plain path, and install again (section 3). Installed from a git host, there is no release folder and the path is in Claude Code's plugin cache: install from a release folder with a plain path instead. Your handoffs stay. The Codex copy has no such warning: its session-start note says the path isn't written |
+| `WARNING: trailmark is installed in a folder whose path holds a character a shell can act on or that trailmark doesn't pass on, or is too long, so its skills' commands may fail or do something else. Install trailmark in a folder with a plain path` at session start (Claude Code copy only) | Trailmark's own install path holds a character a shell would act on (`$`, a backtick, `%`, `!`, a curly double quote, two backslashes in a row), or one Trailmark changes in text it passes on, or is over 1,024 characters. Claude Code fills that path into the skills' commands itself, so they still use it as it is. The warning doesn't change that | Uninstall (section 14), move the release folder to a plain path, and install again (section 3). Installed from a git host, there is no release folder and the path is in Claude Code's plugin cache: install from a release folder with a plain path instead. Your handoffs stay. The Codex and Antigravity copies have no such warning: their session-start notes say when the path isn't written |
 | `/checkpoint` opens the rewind menu | Claude Code's `/rewind` has that alias | Use `/trailmark:checkpoint` |
 | A checkpoint write is refused with exit code 3 | Another session wrote the handoff first | Nothing: the skill merges and writes again. Three refusals in a row means two sessions are checkpointing at the same moment |
 | A checkpoint write is refused with exit code 4 | The new text leaves out lines another session added, and that session has been at work since this one started | Nothing: the skill puts the lines back and writes again. If you want them gone, tell Claude: it then writes with `--drop-others`, which copies them to the archive |
@@ -457,7 +496,7 @@ From inside a repo (`--repo=<dir>` names another folder; on Windows PowerShell, 
 | "another trailmark command is using the memory folder" | The lock was busy for over 10 seconds | Wait and retry. The message names what holds it |
 | Warning that the memory folder was first used for another repo | Two repo paths that differ only in punctuation map to one folder name (`C:\a-b` and `C:\a\b` both give `C--a-b`), so they share one handoff | Rename or move one repo so the paths differ in letters or digits. The warning gives `node "<launcher>" dir`, with the launcher's path filled in, which shows the two paths when run in the repo's folder. Once the other path no longer holds a repo, the next session start takes the record over and the warning stops |
 | A list of commits since the handoff, or a note that its HEAD is on another branch | Work was committed after the last checkpoint, or the branch changed | Nothing to fix. It is there so Claude checks the next steps against what was committed before redoing anything. A checkpoint records the new HEAD |
-| Commits aren't logged | git isn't on PATH; the commit ran through a tool other than Bash or PowerShell; a hook didn't fire | On Windows, `check-trailmark-checkpoints.ps1` shows what each session ran next to what was logged |
+| Commits aren't logged | git isn't on PATH; the commit ran through a tool other than Bash, PowerShell or Antigravity's `run_command`; a hook didn't fire | On Windows, `check-trailmark-checkpoints.ps1` shows what each session ran next to what was logged |
 | The installer says Trailmark is installed as another id | An older install from a different marketplace | See section 15 |
 | The installer refuses the folder's permissions | A broad group can write there (a second drive's root often lets Authenticated Users modify it) | Move the folder under your user profile, or fix the permissions (section 3, "Folder permissions") |
 | "git is kept out of this repo (...)" at session start, or `not read (git kept out: ...)` in a snapshot | Something in the repo's `.git` leads to a network path, or the check can't be sure it doesn't. The word in brackets is the reason (section 16; SECURITY.md, "Known limits", lists what the check looks at) | Fix what the reason names (for example a link in `.git` to a network share, or an include more than ten deep), or work in another clone. The handoff still loads; only commit and branch facts are off |
@@ -466,8 +505,14 @@ From inside a repo (`--repo=<dir>` names another folder; on Windows PowerShell, 
 | A checkpoint, handoff patch or park says a line starts with `JBMEM_EOF` | That is the end marker of the heredoc the Claude Code skills pass text in. A line starting with it could end the heredoc early when the handoff is copied forward. The message names the line by its number. The test takes out every character but a tab and printable ASCII first (and an ASCII character with combining marks after it, with the marks), so a line that starts on screen with a curly quote, an accented letter or a character that shows as nothing is refused too | The skill indents the line by two spaces and writes again. `handoff`, session start, the list of lines an exit code 4 refusal prints and the lines an exit code 3 refusal lists show such a line indented, also the part of a line after a U+2028 or U+2029 |
 | Each worktree of a bare repo has its own handoff | Worktrees share a memory folder through a main checkout's `.git`, and a bare repo has none | Nothing to fix. Set up each worktree you use |
 | Codex never shows the handoff | The hooks aren't trusted (they must be trusted again after an update that changes them); the app wasn't restarted | Trust the hooks in the app's Settings, Hooks configuration; restart it |
-| Codex shows no `[trailmark]` line at a chat's start | Nothing, when the chat has the handoff: Codex shows that message as a warning, so the Codex copy sends it only when there is one. When the chat doesn't have the handoff, see the row above | Ask the agent to run `tm-memory-setup`, whose step 4 checks that a new chat gets the handoff |
+| Codex shows no `[trailmark]` line at a chat's start | Nothing, when the chat has the handoff: Codex shows that message as a warning, so the Codex copy sends it only when there is one. When the chat doesn't have the handoff, see the row above | Run `$tm-memory-setup` (or ask the agent to run `tm-memory-setup`), whose step 4 checks that a new chat gets the handoff |
 | Codex asks you to approve every checkpoint, handoff patch, park, note or search | The memory folder is outside the workspace, so Codex's sandbox refuses the write until you approve it (a search writes its words to a file there first) | Nothing to fix. Section 8, step 4, says how to skip the prompts and what that costs |
+| Antigravity never shows the handoff at conversation start | The repo isn't set up; `trailmark-antigravity` isn't installed or is disabled; `node` isn't on `PATH` for Antigravity; or the hook payload had no `workspacePaths` | Run `& "<release folder>\trailmark.cmd" doctor --antigravity` (or `"<release folder>/trailmark" doctor --antigravity`), check `agy plugin list`, set up the repo (section 17, step 4), and run `/tm-memory-setup` in a new conversation |
+| Antigravity asks for terminal sandbox (`BypassSandbox`) or non-workspace file approval on writes | `~/.claude/projects/<project>/memory/` is outside the workspace, so Antigravity blocks writes there until approved | Approve each launcher write prompt so write access stays scoped to that command (section 17) |
+| Antigravity milestone reminder doesn't appear right after a commit or PR merge | Antigravity's `PostToolUse` hook cannot inject steps directly, so it queues the reminder inside the memory folder | Nothing to fix: the next `PreInvocation` model call within 30 minutes drains and injects the queued reminder |
+| `agy plugin install` fails on Windows with `Access is denied` under `.install-<id>` | A leftover staging folder under `~/.gemini/config/plugins/` blocked the rename | In `pwsh`, run `Remove-Item -Recurse -Force ~/.gemini/config/plugins/.install-*` and re-run the install (section 17, step 2) |
+| A quick patch (`mark-done`, `add-decision`, `set-next`) exits 1 asking for a full checkpoint | `handoff.md` does not exist yet, `--item` is out of range or ambiguous, or the touched section or a `[done]` block uses nested or non-flat Markdown outside the accepted flat subset | Nothing is lost: the skill falls back to a full `write-handoff` checkpoint |
+| `trailmark init` refuses to run | Run inside an agent session (`CLAUDECODE`, `CODEX_*` or `ANTIGRAVITY_*` set), run without an interactive TTY and without `JBMEM_CLI_INIT=1`, or the typed folder name didn't match | Open a standalone terminal outside Claude Code, Codex and Antigravity, `cd` to the repo root, run `trailmark init`, and type the exact repo folder name |
 | trailmark-watchdog reports two names that differ only by case | A case-sensitive folder holds both | Remove one. The pair can't be accepted |
 
 ## 14. Uninstall
@@ -485,7 +530,7 @@ Nothing in your repos or memory folders is deleted. Each repo's handoff, archive
 
 ### From jb-memory (before 0.5.0)
 
-Trailmark was called jb-memory up to 0.4.5. The memory folders, handoffs and `.jbmem.json` settings carry over unchanged: they keep their file names, and so do the `JBMEM_*` environment variables. What changes is the plugin, marketplace and skill names, so the move is one uninstall and one install.
+Trailmark was called jb-memory up to 0.4.5 (for Claude Code and Codex; `trailmark-antigravity` arrived after 0.6.3 and needs no migration). The memory folders, handoffs and `.jbmem.json` settings carry over unchanged: they keep their file names, and so do the `JBMEM_*` environment variables. What changes is the plugin, marketplace and skill names, so the move is one uninstall and one install.
 
 #### With the migration script
 
@@ -659,20 +704,20 @@ The Antigravity copy (`plugins/trailmark-antigravity/`) keeps the same handoff i
    On macOS or Linux: `JBMEM_ANTIGRAVITY_INIT=1 node "<release folder>/plugins/trailmark-antigravity/scripts/trailmark.js" init --force`.
 
    Keep `JBMEM_ANTIGRAVITY_INIT=1` to that one command. Set permanently, it would let an Antigravity conversation set up any repo on its own. `--force` is needed with the launcher (and with `JBMEM_CLI_INIT=1`) because, with no Claude Code session ever in the repo, the folder path comes from Claude Code's naming formula and can't be confirmed; interactive `trailmark init` notes `formula-unverified` and passes `--force` once you type the repo folder's name. Claude Code uses the same formula, so it finds the same folder if you open the repo there later.
-5. Start a new Antigravity conversation in the repo and run `/tm-memory-setup` (or ask the agent to run the `tm-memory-setup` skill). It runs the sandbox check, confirms the memory folder and verifies that the session-start banner (`[trailmark] Antigravity copy of trailmark.`) arrived.
+5. Start a new Antigravity conversation in the repo and run `/tm-memory-setup` (or ask the agent to run the `tm-memory-setup` skill). It runs the sandbox check, confirms the memory folder and verifies that the session-start banner (`[trailmark] Antigravity copy of trailmark.`) arrived. From a terminal inside the repo, you can also run `"<release folder>/trailmark" doctor --antigravity` (`& "<release folder>\trailmark.cmd" doctor --antigravity` in PowerShell) for a read-only check without starting a conversation.
 
 ### Terminal sandbox writes
 
-Checkpoints, handoff patches, parks, notes and searches write to the shared memory folder under `~/.claude/projects/`, which is outside the workspace. Antigravity's terminal sandbox blocks non-workspace writes by default, so the skills ask for non-workspace file access approval (`BypassSandbox`) when running the launcher. Approving each write prompt keeps write access limited to the launcher command you can inspect.
+Checkpoints, handoff patches (`mark-done`, `add-decision`, `set-next`), parks, notes and searches write to the shared memory folder under `~/.claude/projects/`, which is outside the workspace (a bare `mark-done` without `--evidence` writes no drop file, but still updates `handoff.md` and `archive/` there). Antigravity's terminal sandbox blocks non-workspace writes by default, so the skills ask for non-workspace file access and `BypassSandbox` approval when running the launcher. Approving each write prompt keeps write access limited to the launcher command you can inspect.
 
 ### Skills and event differences
 
-The Antigravity skills are `tm-checkpoint`, `tm-recall`, `tm-park`, `tm-session-end`, `tm-memory-prune` and `tm-memory-setup`, exposed as `/tm-...`.
+The Antigravity skills are `tm-checkpoint`, `tm-recall`, `tm-park`, `tm-session-end`, `tm-memory-prune` and `tm-memory-setup`, exposed as `/tm-...`. Like the Claude Code and Codex copies, `tm-checkpoint` supports both full `write-handoff` rewrites and in-place quick patches (`mark-done`, `add-decision`, `set-next`), and `tm-recall` uses ranked BM25 + recency `search` (`--scope`, `--since`, `--limit`, `--json`).
 
 What differs from the Claude Code plugin:
 
-- **No `PreCompact` event:** Antigravity has no compaction hook, so no pre-compaction snapshot is saved. The context watch below asks for a checkpoint before a compaction.
-- **No `PreToolUse` hook:** Antigravity's `PreToolUse` requires a `decision` field where `"allow"` auto-approves `run_command`. Because Antigravity starts each `run_command` in a fresh shell, `PostToolUse` reads the start folder from `args.Cwd` (resolved against `workspacePaths[0]` when `args.Cwd` is a local path whose raw and resolved forms are under 4,096 characters, and not a Windows drive-relative path like `C:sub`) or `workspacePaths[0]` when `args.Cwd` is omitted; a network, Windows drive-relative, or `>= 4,096`-character `args.Cwd` leaves the start folder unknown. With neither a `PreToolUse` start time nor `duration_ms`, `PostToolUse` on a command with an empty `error` reads the reflog's no-duration window (11 minutes, or `BASH_MAX_TIMEOUT_MS` plus one minute, at most two hours and one minute; at most one commit per `git commit` in the command, or all of them in a loop, up to 30 per folder), and external commit folders join without a command-start floor so their first sweep starts from `SessionStart` (within 24 hours). When `error` is non-empty, `PostToolUse` logs only commits for which git's `[<branch> <sha>] ` header appears in `error`; any other commit made before the failure in the workspace repo or a repo already in the conversation's commit folders (still reachable from a ref, not amended away, and within 24 hours) is logged as `(found later)` when that conversation runs `tm-checkpoint` or `tm-session-end` (`write-handoff --session`) or resumes at `SessionStart`.
+- **No `PreCompact` event:** Antigravity has no compaction hook, so no pre-compaction snapshot is saved. The context watch below asks for a checkpoint before a compaction and hands the handoff back afterwards.
+- **No `PreToolUse` hook:** Antigravity's `PreToolUse` requires a `decision` field where `"allow"` would auto-approve `run_command`. Because Antigravity starts each `run_command` in a fresh shell, `PostToolUse` resolves the start folder from `args.Cwd` against `workspacePaths[0]` (when `args.Cwd` is local, under 4,096 characters both raw and resolved, and not a Windows drive-relative path such as `C:sub`), or uses `workspacePaths[0]` when `args.Cwd` is omitted; otherwise the start folder is unknown. Without a `PreToolUse` timestamp or `duration_ms`, an empty `error` uses the reflog's no-duration window (11 minutes, or `BASH_MAX_TIMEOUT_MS` plus 1 minute, capped at 2 hours and 1 minute; up to one commit per `git commit` in the command, or all of them in a loop, up to 30 per folder), and external commit folders join without a command-start floor so their first sweep runs from `SessionStart` (within 24 hours). When `error` is non-empty, `PostToolUse` logs only commits whose `[<branch> <sha>] ` git header appears in `error`; any other reachable, unamended commit made in the workspace repo or an already-tracked commit folder within 24 hours is swept as `(found later)` on `write-handoff --session` (`tm-checkpoint` / `tm-session-end`) or on a resumed `SessionStart`.
 - **Context watch on `PreInvocation`:** Before each model call, the launcher reads the end of the conversation's own transcript in Antigravity's `brain` folder: the last call's tokens (input, cache read and output) and about one token per four characters of what came after it. It asks the agent to run `tm-checkpoint` at 85%, 90% and 95% of the model's compaction point, the later steps only if no checkpoint was written since (`contextWatch` in section 7). The point is built in for `gemini-4-carbon-medium` (510,000 tokens, from 12 compactions in local transcripts), set per model in `contextWatch.points`, or else taken from how far the model ran before the conversation's latest compaction; a model with none gets no requests. On the first model call after a compaction, it hands the handoff back once, with the commits since it, as at session start.
 - **Queued milestone reminders:** Antigravity's `PostToolUse` cannot inject steps into the conversation and receives no tool output or exit code (only an optional `error`). After a `git commit` or `gh pr merge` through `run_command`, the hook logs the event and queues the reminder inside the repo's memory folder through sandboxed `memory.js` / `store.js`; the next `PreInvocation` hook drains and injects it. The queue holds a short code for each of trailmark's fixed notes, never the text, so text written into the state file by anything else is never shown to the model. A sandbox refusal during the milestone hook is queued the same way, as a fixed note without its path; its details go to the hook's error output. Each conversation keeps the 6 newest notes, and a note not shown within 30 minutes is dropped. A note queued again is kept once.
 - **Pause watch on `PreInvocation`:** Antigravity has no `UserPromptSubmit` event, so `pause-watch` runs on `PreInvocation`, checking `lastUserInput` at most once per new input.
