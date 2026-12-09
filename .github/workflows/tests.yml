@@ -175,11 +175,12 @@ jobs:
       # the tiers and lenses of dev/risk-tiers.json, dev/review-gate.js,
       # dev/sign-ship.sh and the values auto-review.yml shares with
       # review-evals.yml. Once per run, on the job whose checkout has the
-      # whole history. It reports only (PLAYBOOK "Pushing and CI" step 3)
-      # until a PR's runs have shown it passing; then continue-on-error goes
-      # and it fails the job (RS-G-devtestsci in dev/release-state.md).
+      # whole history. It runs after a failed step, but not in a cancelled
+      # run. It reports only (PLAYBOOK "Pushing and CI" step 3) until a PR's
+      # runs have shown it passing; then continue-on-error goes and it fails
+      # the job (RS-G-devtestsci in dev/release-state.md).
       - name: Gate tests (reports only)
-        if: always() && matrix.os == 'ubuntu-latest' && matrix.node == '24'
+        if: ${{ !cancelled() && matrix.os == 'ubuntu-latest' && matrix.node == '24' }}
         continue-on-error: true
         timeout-minutes: 8
         shell: bash

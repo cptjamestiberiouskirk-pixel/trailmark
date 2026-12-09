@@ -33,7 +33,7 @@ Once per run, on Linux with Node 24, a "Repository checks" step:
 - checks that `tools/migrate-from-jb-memory.js` parses and that its `--help` runs;
 - compares the files the plugin copies share word for word (see below).
 
-The same job also runs the PR gate's own tests, `dev/review-gate.test.js` (the tiers and lenses of `dev/risk-tiers.json`, `dev/tier.js`, `dev/review-gate.js` and `dev/sign-ship.sh`), in a "Gate tests" step. Its checkout has the whole history, which one of those tests reads. For now the step reports without failing the job; a later change makes it fail the job. Locally, run it with `dev/release-check.sh --only dev/review-gate.test.js`.
+The same job also runs the PR gate's own tests, `dev/review-gate.test.js` (the tiers and lenses of `dev/risk-tiers.json`, `dev/tier.js`, `dev/review-gate.js`, `dev/sign-ship.sh`, and the values `auto-review.yml` shares with `review-evals.yml`), in the step "Gate tests (reports only)". Its checkout has the whole history, which one of those tests reads. For now a failing gate test turns that step red and adds an error annotation naming the test, but the job still passes; a later change makes it fail the job. Locally, run it with `dev/release-check.sh --only dev/review-gate.test.js`.
 
 The root release CLI wrappers (`./trailmark` and `trailmark.cmd`, invoking `tools/trailmark-cli.js` for `install`, `init` and `doctor`) are covered in `tests/handoff-checks.test.js` across all three copies.
 
@@ -72,7 +72,7 @@ The other files differ on purpose. Host-specific code is in `scripts/lib/host.js
   git ls-files | grep -v '^SHA256SUMS$' | git check-attr --stdin export-ignore | grep -v ': export-ignore: set$' | sed 's/: export-ignore: .*$//' | sort | sed 's|^|./|' | xargs sha256sum > SHA256SUMS
   ```
 
-  `dev/release-check.sh --sums` does this and then runs every check CI runs, with one summary at the end (`--quick` skips the two long suites). `CLAUDE.md`, `PLAYBOOK.md`, `LESSONS.md` and `dev/` are kept out of the release zip and out of `SHA256SUMS`.
+  `dev/release-check.sh --sums` does this and then runs the checks CI runs, except the gate tests in `dev/` (run those with `--only dev/review-gate.test.js`), with one summary at the end (`--quick` skips the two long suites). `CLAUDE.md`, `PLAYBOOK.md`, `LESSONS.md` and `dev/` are kept out of the release zip and out of `SHA256SUMS`.
 
 - Keep the sandbox rule: the launcher (`scripts/trailmark.js`) writes only the few files SECURITY.md lists, and everything else is written by the script it starts under Node's permission model, inside the repo's memory folder. A new write in the launcher goes on that list. Anything new that reads a path from the memory folder or from command text treats it as untrusted, as SECURITY.md describes.
 
