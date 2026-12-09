@@ -966,6 +966,22 @@ test('decide (Q177, D1): a reply from another login answers a finding only when 
   assert.match(d({ signersValid: true, shipVerified: [H] }, [{ author: 'jim-bot', body: 'fixed in 1234567' }], H).reasons.join('\n'),
     /1 finding marked fixed on the commit it was raised on/);
 });
+test('decide (Q177 round 1): on a signed head another login\'s reply does not lift the owner\'s "fixed in" hold', () => {
+  const signed = { signersValid: true, shipVerified: [H] };
+  const d = (o, replies) => g.decide(base({ threads: [thread(true, replies, H)], ...o }), rules);
+  const fixed = { author: 'jim', body: 'fixed in 1234567' };
+  const HOLD = /1 finding marked fixed on the commit it was raised on/;
+  // The owner's "fixed in" on the raised head, then another login's reason: still held, signed or not.
+  for (const author of ['eve', 'jim-bot', null]) {
+    assert.match(d(signed, [fixed, { author, body: 'looks good to me now' }]).reasons.join('\n'), HOLD, `signed, ${author}`);
+    assert.match(d({}, [fixed, { author, body: 'looks good to me now' }]).reasons.join('\n'), HOLD, `unsigned, ${author}`);
+  }
+  // The owner's own reason lifts it, as before.
+  assert.equal(d(signed, [fixed, { author: 'jim', body: 'and the reason it holds is here' }]).state, 'success');
+  // Another login's "fixed in" holds too; a reason from another login alone is an answer, not a hold.
+  assert.match(d(signed, [{ author: 'jim-bot', body: 'fixed in 1234567' }, { author: 'jim-bot', body: 'the reason it holds is here' }]).reasons.join('\n'), HOLD);
+  assert.equal(d(signed, [{ author: 'jim-bot', body: 'not a problem: the caller checks the length first' }]).state, 'success');
+});
 test('sign-ship.sh: signs with ~/.ssh/trailmark_ship_yk unless a key file is named as the third argument (Q148)', (t) => {
   if (spawnSync('bash', ['-c', 'true'], { timeout: 20000 }).status !== 0) return t.skip('bash is needed');
   const sh = (p) => p.replace(/\\/g, '/');

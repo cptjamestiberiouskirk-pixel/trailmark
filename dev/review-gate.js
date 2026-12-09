@@ -162,8 +162,8 @@ function sections(body) {
 }
 
 // ship: the signature proves the owner approved, not the login that posts it
-// (Q177). Sessions may post through the owner's login or an account of their
-// own, so a /ship from any poster is a candidate. An approval is "/ship <full
+// (Q177). The comment may come from an account other than the owner's, so a
+// /ship from any poster is a candidate. An approval is "/ship <full
 // sha>" plus an SSH signature over shipMessage(), made with a security key that
 // needs the owner's touch. The workflow checks each signature with ssh-keygen
 // against main's dev/ship-signers and passes the shas that verified as
@@ -289,19 +289,25 @@ function decide(d, rules) {
   }
   const open = threads.filter((t) => !t.isResolved);
   if (open.length) reasons.push(`${open.length} open finding${open.length > 1 ? 's' : ''}`);
-  // The owner's login answers a finding. Another login's reply counts only
-  // when the current head has the owner's verified signed /ship (Q177,
-  // decision D1): sessions may reply as an account of their own, and the
-  // signature stays the owner's proof. On a public repo anyone can reply.
+  // The owner's login answers a finding. On a public repo anyone can reply, so
+  // another login's reply counts only when the current head has the owner's
+  // verified signed /ship (Q177, decision D1): the signature, not the login,
+  // is the owner's proof.
   const signedHead = shipped(d);
-  const human = (t) => (t.replies || []).filter((r) => (signedHead || String(r.author).toLowerCase() === String(d.owner).toLowerCase())
-    && String(r.body).trim().length >= 10);
+  const isOwner = (r) => String(r.author).toLowerCase() === String(d.owner).toLowerCase();
+  const fixedIn = (r) => /^\s*fixed in\b/i.test(r.body);
+  const human = (t) => (t.replies || []).filter((r) => (signedHead || isOwner(r)) && String(r.body).trim().length >= 10);
   const bare = threads.filter((t) => t.isResolved && human(t).length === 0);
   if (bare.length) reasons.push(`${bare.length} finding${bare.length > 1 ? 's' : ''} resolved with no reply from the owner`);
   // "fixed in" on a finding raised on this very head names a fix nobody has
-  // reviewed: push it, and the next round checks it.
-  const unpushed = threads.filter((t) => t.isResolved && t.m[2] === d.head && human(t).length > 0
-    && human(t).every((r) => /^\s*fixed in\b/i.test(r.body)));
+  // reviewed: push it, and the next round checks it. The owner's own reason
+  // lifts the hold; another login's reply can add a "fixed in" but not lift
+  // one (Q177 round 1).
+  const unpushed = threads.filter((t) => {
+    if (!t.isResolved || t.m[2] !== d.head) return false;
+    const decisive = human(t).filter((r) => isOwner(r) || fixedIn(r));
+    return decisive.length > 0 && decisive.every(fixedIn);
+  });
   if (unpushed.length) reasons.push(`${unpushed.length} finding${unpushed.length > 1 ? 's' : ''} marked fixed on the commit it was raised on: push the fix`);
   // Past maxRounds with any finding ever posted, the owner decides, even after
   // the threads are resolved: their signed /ship on this head lets it pass.
