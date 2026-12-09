@@ -17525,12 +17525,44 @@ test('mcp: symlink, junction, hard-link (nlink > 1), allowlist, and outside-gran
   const badReqs = badFiles.map((f, idx) => ({
     jsonrpc: '2.0', id: idx + 1, method: 'tools/call', params: { name: 'tm_read', arguments: { file: f } },
   }));
+  const assertMcpGrantsP12 = (res, plugRoot, memDir) => {
+    assert.strictEqual(res.status, 0, res.stderr);
+    assert.strictEqual(res.stderr.trim(), `trailmark grants: read=${path.resolve(plugRoot)}|${path.resolve(memDir)} write=`);
+  };
   const rAllow = runMcpSessionP12(s, JSON.stringify(badReqs) + '\n', { env: { JBMEM_SHOW_GRANTS: '1' } });
-  assert.strictEqual(rAllow.status, 0, rAllow.stderr);
-  const expectedReads = [path.resolve(ROOT), path.resolve(s.memdir)]
-    .sort((a, b) => a.length - b.length)
-    .join('|');
-  assert.strictEqual(rAllow.stderr.trim(), `trailmark grants: read=${expectedReads} write=`);
+  assertMcpGrantsP12(rAllow, ROOT, s.memdir);
+  // JBMEM_SHOW_GRANTS prints [PLUGIN_ROOT, loc.dir] in fixed order whether PLUGIN_ROOT is longer (Linux /tmp) or shorter (Windows/macOS temp) than loc.dir.
+  const shortMem = path.join(s.base, 'm');
+  const longPad = Math.max(8, path.resolve(ROOT).length - path.resolve(s.base).length + 8);
+  const longMem = path.join(s.base, 'mem-' + 'm'.repeat(longPad));
+  const longPlug = path.join(s.base, 'plug-' + 'p'.repeat(24));
+  fs.mkdirSync(shortMem, { recursive: true });
+  fs.mkdirSync(longMem, { recursive: true });
+  fs.cpSync(path.join(ROOT, 'scripts'), path.join(longPlug, 'scripts'), { recursive: true });
+  assert.ok(path.resolve(longPlug).length > path.resolve(shortMem).length);
+  assert.ok(path.resolve(ROOT).length < path.resolve(longMem).length);
+  const cfgShort = path.join(s.base, 'cfg-short');
+  const cfgLong = path.join(s.base, 'cfg-long');
+  fs.mkdirSync(cfgShort, { recursive: true });
+  fs.mkdirSync(cfgLong, { recursive: true });
+  fs.writeFileSync(path.join(cfgShort, 'settings.json'), JSON.stringify({ autoMemoryDirectory: shortMem }));
+  fs.writeFileSync(path.join(cfgLong, 'settings.json'), JSON.stringify({ autoMemoryDirectory: longMem }));
+  const pingGrantLine = '{"jsonrpc":"2.0","id":1,"method":"ping"}\n';
+  assertMcpGrantsP12(
+    runMcpSessionP12(s, pingGrantLine, {
+      launcher: path.join(longPlug, 'scripts', 'trailmark.js'),
+      env: { CLAUDE_CONFIG_DIR: cfgShort, JBMEM_SHOW_GRANTS: '1' },
+    }),
+    longPlug,
+    shortMem
+  );
+  assertMcpGrantsP12(
+    runMcpSessionP12(s, pingGrantLine, {
+      env: { CLAUDE_CONFIG_DIR: cfgLong, JBMEM_SHOW_GRANTS: '1' },
+    }),
+    ROOT,
+    longMem
+  );
   const allowAns = JSON.parse(rAllow.stdout.trim());
   assert.strictEqual(allowAns.length, badFiles.length);
   for (let i = 0; i < allowAns.length; i++) {

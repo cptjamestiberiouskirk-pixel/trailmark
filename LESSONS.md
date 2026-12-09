@@ -14,6 +14,13 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
+## 2026-12-09: Length-sorting `expectedReads` in a `JBMEM_SHOW_GRANTS` test hid behind Windows and macOS temp-folder lengths and failed on Linux `/tmp`
+
+- What went wrong: On PR #195 head `07044cd`, `macos-latest` and `windows-latest` passed while `ubuntu-latest` (Node 22, 24 and 26, run `48418403235`) failed Test 5 (`handoff-checks.test.js:17484`) in `trailmark-codex` and `trailmark-antigravity` at `trailmark grants: read=...`.
+- Why: `permissionFlags` (`trailmark.js:206`) sorts a `reads.slice()` copy by path length when building `--allow-fs-read` CLI flags, leaving `reads` itself in fixed `[PLUGIN_ROOT, loc.dir]` order for `JBMEM_SHOW_GRANTS=1` (`trailmark.js:252, 1092`). Test 5 copied `.sort((a, b) => a.length - b.length)` into `expectedReads`, which happened to match `[ROOT, s.memdir]` whenever the temp memory path was longer than `ROOT` (Windows, macOS `/private/var/folders/...` and Ubuntu `plugins/trailmark` at 55 chars vs 60 chars) and reversed `expectedReads` on Ubuntu for `plugins/trailmark-codex` (61 chars) and `plugins/trailmark-antigravity` (67 chars).
+- Rule going forward: Never sort expected `JBMEM_SHOW_GRANTS` `read=` lists by string length (`trailmark.js` prints `reads` in declaration order while `permissionFlags` sorts a shallow copy); whenever a test compares two filesystem paths whose relative length depends on `os.tmpdir()` vs the checkout path, test both `pathA.length > pathB.length` and `pathA.length < pathB.length` explicitly.
+- Status: open
+
 ## 2026-12-09: Tracking open numeric descriptors in a test `Set` without hooking `fs.closeSync` misattributed bytes from a recycled `fd`
 
 - What went wrong: On `--only '\(P1-2\)'` run `20261209-161037-25975` (`15/18` pass), Test 5's `parked/oversize.md` check failed at `in-window tm_timeline rejects oversize file at fstatSync before reading bytes` with `302 !== 0`.
