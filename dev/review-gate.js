@@ -300,9 +300,9 @@ function decide(d, rules) {
   const bare = threads.filter((t) => t.isResolved && human(t).length === 0);
   if (bare.length) reasons.push(`${bare.length} finding${bare.length > 1 ? 's' : ''} resolved with no reply from the owner`);
   // "fixed in" on a finding raised on this very head names a fix nobody has
-  // reviewed: push it, and the next round checks it. The owner's own reason
-  // lifts the hold; another login's reply can add a "fixed in" but not lift
-  // one (Q177 round 1).
+  // reviewed: push it, and the next round checks it. Only counted replies
+  // (10 characters or more) take part. The owner's own reason lifts the hold;
+  // another login's reply can add a "fixed in" but not lift one (Q177 round 1).
   const unpushed = threads.filter((t) => {
     if (!t.isResolved || t.m[2] !== d.head) return false;
     const decisive = human(t).filter((r) => isOwner(r) || fixedIn(r));

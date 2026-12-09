@@ -976,6 +976,12 @@ test('decide (Q177 round 1): on a signed head another login\'s reply does not li
     assert.match(d(signed, [fixed, { author, body: 'looks good to me now' }]).reasons.join('\n'), HOLD, `signed, ${author}`);
     assert.match(d({}, [fixed, { author, body: 'looks good to me now' }]).reasons.join('\n'), HOLD, `unsigned, ${author}`);
   }
+  // "fixed in" in any case, and the owner's login in any case (round 2 notes).
+  assert.match(d(signed, [{ author: 'jim', body: 'FIXED IN 1234567' }, { author: 'eve', body: 'looks good to me now' }]).reasons.join('\n'), HOLD);
+  assert.match(d(signed, [{ author: 'JIM', body: 'Fixed in 1234567' }, { author: 'eve', body: 'looks good to me now' }]).reasons.join('\n'), HOLD);
+  // A "fixed in" under 10 characters is no counted reply, as on 5a4d936: it holds nothing, and on a
+  // signed head another login's reason answers the finding (D1).
+  assert.equal(d(signed, [{ author: 'jim', body: 'fixed in' }, { author: 'eve', body: 'looks good to me now' }]).state, 'success');
   // The owner's own reason lifts it, as before.
   assert.equal(d(signed, [fixed, { author: 'jim', body: 'and the reason it holds is here' }]).state, 'success');
   // Another login's "fixed in" holds too; a reason from another login alone is an answer, not a hold.
