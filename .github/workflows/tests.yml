@@ -34,6 +34,10 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
+          # The whole history on the one job that runs the gate tests (step
+          # "Gate tests" below: one of them reads each review-evals case's
+          # cause merge); the last commit only on the others.
+          fetch-depth: ${{ matrix.os == 'ubuntu-latest' && matrix.node == '24' && '0' || '1' }}
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: ${{ matrix.node }}
@@ -167,3 +171,19 @@ jobs:
         timeout-minutes: 3
         shell: bash
         run: node .github/test-limits-check.js
+      # The PR gate's own tests: dev/review-gate.test.js checks dev/tier.js,
+      # the tiers and lenses of dev/risk-tiers.json, dev/review-gate.js,
+      # dev/sign-ship.sh and the values auto-review.yml shares with
+      # review-evals.yml. Once per run, on the job whose checkout has the
+      # whole history. It reports only (PLAYBOOK "Pushing and CI" step 3)
+      # until a PR's runs have shown it passing; then continue-on-error goes
+      # and it fails the job (RS-G-devtestsci in dev/release-state.md).
+      - name: Gate tests (reports only)
+        if: always() && matrix.os == 'ubuntu-latest' && matrix.node == '24'
+        continue-on-error: true
+        timeout-minutes: 8
+        shell: bash
+        env:
+          TRAILMARK_TEST_LIMIT_MS: 240000
+          TRAILMARK_TEST_LIMITS: enforce
+        run: bash .github/run-tests.sh tap-gate.txt dev/review-gate.test.js
