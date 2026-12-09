@@ -947,46 +947,31 @@ test('ship (Q177): the owner\'s own signed /ship passes as before, and a comment
   const spam = [{ user: 'eve', body: `/ship ${H}` }, k.comment('eve', k.good(k.other)), k.comment('eve', tamper(k.good()))];
   assert.equal(k.gate([...spam, k.comment('jim', k.good()), ...spam]).state, 'success');
 }));
-test('decide (Q177, D1): a reply from another login answers a finding only when the head has the owner\'s verified signed /ship', () => {
+test('decide (Q177): a signed /ship does not make another login\'s reply an answer; only the owner\'s login answers a finding', () => {
+  // The user dropped decision D1 on 2026-12-08 (Codex P2 on PR 192): the signature approves the
+  // head, not every later answer to a finding.
   const why = 'not a problem: the caller checks the length first';
-  const d = (o, replies = [{ author: 'jim-bot', body: why }], sha = H2) => g.decide(base({ threads: [thread(true, replies, sha)], ...o }), rules);
-  // With the signed /ship verified on this head: it counts, on a low and a high tier PR.
-  assert.equal(d({ signersValid: true, shipVerified: [H] }).state, 'success');
-  assert.equal(d({ tier: { tier: 'high' }, signersValid: true, shipVerified: [H] }).state, 'success');
-  // No signed /ship, one for an older head only, or a signers file that fails: it does not count.
-  for (const o of [{}, { signersValid: true, shipVerified: [] }, { signersValid: true, shipVerified: [H2] },
-    { signersValid: false, shipVerified: [H] }, { shipVerified: [H] }]) {
-    assert.match(d(o).reasons.join('\n'), /1 finding resolved with no reply from the owner/, JSON.stringify(o));
-  }
-  // The owner's own reply counts with no /ship, as before.
-  assert.equal(d({}, [{ author: 'jim', body: why }]).state, 'success');
-  // A reply under 10 characters counts from neither.
-  assert.match(d({ signersValid: true, shipVerified: [H] }, [{ author: 'jim-bot', body: 'ok fine' }]).reasons.join('\n'), /no reply from the owner/);
-  // "fixed in" from another login on a finding raised on this head: push the fix, as for the owner.
-  assert.match(d({ signersValid: true, shipVerified: [H] }, [{ author: 'jim-bot', body: 'fixed in 1234567' }], H).reasons.join('\n'),
-    /1 finding marked fixed on the commit it was raised on/);
-});
-test('decide (Q177 round 1): on a signed head another login\'s reply does not lift the owner\'s "fixed in" hold', () => {
-  const signed = { signersValid: true, shipVerified: [H] };
-  const d = (o, replies) => g.decide(base({ threads: [thread(true, replies, H)], ...o }), rules);
-  const fixed = { author: 'jim', body: 'fixed in 1234567' };
+  const d = (o, replies, sha = H2) => g.decide(base({ threads: [thread(true, replies, sha)], ...o }), rules);
+  const NO_REPLY = /1 finding resolved with no reply from the owner/;
   const HOLD = /1 finding marked fixed on the commit it was raised on/;
-  // The owner's "fixed in" on the raised head, then another login's reason: still held, signed or not.
-  for (const author of ['eve', 'jim-bot', null]) {
-    assert.match(d(signed, [fixed, { author, body: 'looks good to me now' }]).reasons.join('\n'), HOLD, `signed, ${author}`);
-    assert.match(d({}, [fixed, { author, body: 'looks good to me now' }]).reasons.join('\n'), HOLD, `unsigned, ${author}`);
+  const signed = { signersValid: true, shipVerified: [H] };
+  for (const o of [signed, { tier: { tier: 'high' }, ...signed }, {}, { signersValid: true, shipVerified: [H2] }]) {
+    for (const author of ['jim-bot', 'eve', null]) {
+      // Another login's reason does not answer the finding, signed head or not.
+      assert.match(d(o, [{ author, body: why }]).reasons.join('\n'), NO_REPLY, `${author} ${JSON.stringify(o)}`);
+      // Nor does its "fixed in": no answer, and no hold of its own.
+      const r = d(o, [{ author, body: 'fixed in 1234567' }], H).reasons.join('\n');
+      assert.match(r, NO_REPLY, `fixed in, ${author}`);
+      assert.doesNotMatch(r, HOLD, `fixed in, ${author}`);
+      // The owner's "fixed in" on the raised head holds, and another login's reason does not lift it.
+      assert.match(d(o, [{ author: 'jim', body: 'FIXED IN 1234567' }, { author, body: 'looks good to me now' }], H).reasons.join('\n'), HOLD);
+    }
+    // The owner's own reply counts, in any case of the login, as before.
+    assert.doesNotMatch(d(o, [{ author: 'jim', body: why }]).reasons.join('\n'), NO_REPLY, JSON.stringify(o));
+    assert.doesNotMatch(d(o, [{ author: 'JIM', body: why }]).reasons.join('\n'), NO_REPLY, JSON.stringify(o));
   }
-  // "fixed in" in any case, and the owner's login in any case (round 2 notes).
-  assert.match(d(signed, [{ author: 'jim', body: 'FIXED IN 1234567' }, { author: 'eve', body: 'looks good to me now' }]).reasons.join('\n'), HOLD);
-  assert.match(d(signed, [{ author: 'JIM', body: 'Fixed in 1234567' }, { author: 'eve', body: 'looks good to me now' }]).reasons.join('\n'), HOLD);
-  // A "fixed in" under 10 characters is no counted reply, as on 5a4d936: it holds nothing, and on a
-  // signed head another login's reason answers the finding (D1).
-  assert.equal(d(signed, [{ author: 'jim', body: 'fixed in' }, { author: 'eve', body: 'looks good to me now' }]).state, 'success');
-  // The owner's own reason lifts it, as before.
-  assert.equal(d(signed, [fixed, { author: 'jim', body: 'and the reason it holds is here' }]).state, 'success');
-  // Another login's "fixed in" holds too; a reason from another login alone is an answer, not a hold.
-  assert.match(d(signed, [{ author: 'jim-bot', body: 'fixed in 1234567' }, { author: 'jim-bot', body: 'the reason it holds is here' }]).reasons.join('\n'), HOLD);
-  assert.equal(d(signed, [{ author: 'jim-bot', body: 'not a problem: the caller checks the length first' }]).state, 'success');
+  assert.equal(d(signed, [{ author: 'jim', body: why }]).state, 'success');
+  assert.equal(d({}, [{ author: 'jim', body: why }]).state, 'success');
 });
 test('sign-ship.sh: signs with ~/.ssh/trailmark_ship_yk unless a key file is named as the third argument (Q148)', (t) => {
   if (spawnSync('bash', ['-c', 'true'], { timeout: 20000 }).status !== 0) return t.skip('bash is needed');

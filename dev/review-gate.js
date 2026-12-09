@@ -289,25 +289,17 @@ function decide(d, rules) {
   }
   const open = threads.filter((t) => !t.isResolved);
   if (open.length) reasons.push(`${open.length} open finding${open.length > 1 ? 's' : ''}`);
-  // The owner's login answers a finding. On a public repo anyone can reply, so
-  // another login's reply counts only when the current head has the owner's
-  // verified signed /ship (Q177, decision D1): the signature, not the login,
-  // is the owner's proof.
-  const signedHead = shipped(d);
-  const isOwner = (r) => String(r.author).toLowerCase() === String(d.owner).toLowerCase();
-  const fixedIn = (r) => /^\s*fixed in\b/i.test(r.body);
-  const human = (t) => (t.replies || []).filter((r) => (signedHead || isOwner(r)) && String(r.body).trim().length >= 10);
+  // Only the owner's login answers a finding; on a public repo anyone else can
+  // reply. A signed /ship on the head does not change that: it approves the
+  // code, not every later answer to a finding (Q177: the user dropped decision
+  // D1 on 2026-12-08).
+  const human = (t) => (t.replies || []).filter((r) => String(r.author).toLowerCase() === String(d.owner).toLowerCase() && String(r.body).trim().length >= 10);
   const bare = threads.filter((t) => t.isResolved && human(t).length === 0);
   if (bare.length) reasons.push(`${bare.length} finding${bare.length > 1 ? 's' : ''} resolved with no reply from the owner`);
   // "fixed in" on a finding raised on this very head names a fix nobody has
-  // reviewed: push it, and the next round checks it. Only counted replies
-  // (10 characters or more) take part. The owner's own reason lifts the hold;
-  // another login's reply can add a "fixed in" but not lift one (Q177 round 1).
-  const unpushed = threads.filter((t) => {
-    if (!t.isResolved || t.m[2] !== d.head) return false;
-    const decisive = human(t).filter((r) => isOwner(r) || fixedIn(r));
-    return decisive.length > 0 && decisive.every(fixedIn);
-  });
+  // reviewed: push it, and the next round checks it.
+  const unpushed = threads.filter((t) => t.isResolved && t.m[2] === d.head && human(t).length > 0
+    && human(t).every((r) => /^\s*fixed in\b/i.test(r.body)));
   if (unpushed.length) reasons.push(`${unpushed.length} finding${unpushed.length > 1 ? 's' : ''} marked fixed on the commit it was raised on: push the fix`);
   // Past maxRounds with any finding ever posted, the owner decides, even after
   // the threads are resolved: their signed /ship on this head lets it pass.
