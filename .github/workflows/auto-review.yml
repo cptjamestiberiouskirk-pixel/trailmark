@@ -18,7 +18,8 @@ name: auto-review
 #
 # dev/review-evals/run.js and .github/workflows/review-evals.yml run the same
 # reviewer with the same CLI, model and tools; dev/review-gate.test.js checks
-# that the values below match there. CI does not run that test:
+# that the values below match there. tests.yml runs that test once per run
+# (step "Gate tests (reports only)"), and locally
 # dev/release-check.sh --only dev/review-gate.test.js does.
 on:
   pull_request_target:
