@@ -72,7 +72,7 @@ The other files differ on purpose. Host-specific code is in `scripts/lib/host.js
   git ls-files | grep -v '^SHA256SUMS$' | git check-attr --stdin export-ignore | grep -v ': export-ignore: set$' | sed 's/: export-ignore: .*$//' | sort | sed 's|^|./|' | xargs sha256sum > SHA256SUMS
   ```
 
-  `dev/release-check.sh --sums` does this and then runs the checks CI runs, except the gate tests in `dev/` (run those with `--only dev/review-gate.test.js`), with one summary at the end (`--quick` skips the two long suites). `CLAUDE.md`, `PLAYBOOK.md`, `LESSONS.md` and `dev/` are kept out of the release zip and out of `SHA256SUMS`.
+  `dev/release-check.sh --sums` does this and then runs CI's repository checks, sandbox checks and test suites (`--quick` skips the two long suites), with one summary at the end. It does not run CI's gate tests in `dev/` (run those with `--only dev/review-gate.test.js`), its test limits check, or its Windows-only PowerShell parse and watchdog steps. `CLAUDE.md`, `PLAYBOOK.md`, `LESSONS.md` and `dev/` are kept out of the release zip and out of `SHA256SUMS`.
 
 - Keep the sandbox rule: the launcher (`scripts/trailmark.js`) writes only the few files SECURITY.md lists, and everything else is written by the script it starts under Node's permission model, inside the repo's memory folder. A new write in the launcher goes on that list. Anything new that reads a path from the memory folder or from command text treats it as untrusted, as SECURITY.md describes.
 

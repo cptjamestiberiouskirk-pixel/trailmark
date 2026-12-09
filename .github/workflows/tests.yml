@@ -35,8 +35,9 @@ jobs:
         with:
           persist-credentials: false
           # The whole history on the one job that runs the gate tests (step
-          # "Gate tests" below: one of them reads each review-evals case's
-          # cause merge); the last commit only on the others.
+          # "Gate tests (reports only)" below: one of them reads each
+          # review-evals case's cause merge); the last commit only on the
+          # others.
           fetch-depth: ${{ matrix.os == 'ubuntu-latest' && matrix.node == '24' && '0' || '1' }}
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
