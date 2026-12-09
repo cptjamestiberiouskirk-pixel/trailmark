@@ -33,7 +33,7 @@ Once per run, on Linux with Node 24, a "Repository checks" step:
 - checks that `tools/migrate-from-jb-memory.js` parses and that its `--help` runs;
 - compares the files the plugin copies share word for word (see below).
 
-The same job also runs the PR gate's own tests, `dev/review-gate.test.js` (the tiers and lenses of `dev/risk-tiers.json`, `dev/tier.js`, `dev/review-gate.js`, `dev/sign-ship.sh`, and the values `auto-review.yml` shares with `review-evals.yml`), in the step "Gate tests (reports only)". Its checkout has the whole history, which one of those tests reads. For now a failing gate test turns that step red and adds an error annotation naming the test, but the job still passes; a later change makes it fail the job. Locally, run it with `dev/release-check.sh --only dev/review-gate.test.js`.
+The same job also runs the PR gate's own tests, `dev/review-gate.test.js` (the tiers and lenses of `dev/risk-tiers.json`, `dev/tier.js`, `dev/review-gate.js`, `dev/sign-ship.sh`, and the values `auto-review.yml` shares with `review-evals.yml`), in the step "Gate tests (reports only)". Its checkout has the whole history, which one of those tests reads. For now a failing gate test adds error annotations to the job that name the test, but the job and the step's own result still read as passed; a later change makes it fail the job. Locally, run it with `dev/release-check.sh --only dev/review-gate.test.js`.
 
 The root release CLI wrappers (`./trailmark` and `trailmark.cmd`, invoking `tools/trailmark-cli.js` for `install`, `init` and `doctor`) are covered in `tests/handoff-checks.test.js` across all three copies.
 
