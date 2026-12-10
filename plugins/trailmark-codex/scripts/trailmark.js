@@ -1387,6 +1387,42 @@ function mcpMode(args) {
     }
     dirMissing = true;
   }
+  if (!dirMissing) {
+    const statePath = path.join(loc.dir, '.jbmem-state.json');
+    let hasState = false;
+    try {
+      const sst = fs.lstatSync(statePath, { bigint: true });
+      if (sst.isSymbolicLink() || !sst.isFile() || sst.nlink > 1n) {
+        process.stderr.write('trailmark --mcp: memory state file is a link or not a plain file; nothing was run.\n');
+        process.exit(1);
+      }
+      hasState = true;
+    } catch (e) {
+      if (!e || e.code !== 'ENOENT') {
+        process.stderr.write('trailmark --mcp: memory state file could not be inspected; nothing was run.\n');
+        process.exit(1);
+      }
+    }
+    if (hasState) {
+      let parsedState = null;
+      try {
+        const rawState = S.readPlain(statePath, 4 * 1024 * 1024);
+        const obj = JSON.parse(String(rawState).replace(/^\uFEFF/, ''));
+        if (obj && typeof obj === 'object' && !Array.isArray(obj)) parsedState = obj;
+      } catch { parsedState = null; }
+      const recRoot = parsedState && 'repoRoot' in parsedState ? parsedState.repoRoot : '';
+      if (!parsedState || typeof recRoot !== 'string' || (recRoot !== '' && (recRoot.length >= 4096 || !path.isAbsolute(recRoot)))) {
+        process.stderr.write('trailmark --mcp: memory state file could not be verified; nothing was run.\n');
+        process.exit(1);
+      }
+    }
+    const mcpRoot = loc.method === 'CLAUDE_CODE_PROJECT_DIR_NAME' || loc.method === 'autoMemoryDirectory' ? repoRoot(realTarget) : loc.root;
+    const seen = rootSeen({ dir: loc.dir, root: mcpRoot }, realTarget);
+    if (!seen || (seen.same === false && (seen.network === true || seen.exists === true))) {
+      process.stderr.write('trailmark --mcp: memory folder belongs to another live repository; nothing was run.\n');
+      process.exit(1);
+    }
+  }
   const reads = dirMissing ? [PLUGIN_ROOT] : [PLUGIN_ROOT, loc.dir];
   const writes = [];
   const grantPaths = dirMissing ? [...reads, ...writes, realPlug] : [...reads, ...writes, realPlug, realMem];

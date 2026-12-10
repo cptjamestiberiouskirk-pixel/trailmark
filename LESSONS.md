@@ -14,6 +14,13 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
+## 2026-12-09: Headless `trailmark.js --mcp` used `findMemoryDir` without `SessionStart`'s `rootSeen` check on `.jbmem-state.json`
+
+- What went wrong: On PR #195 head `c2367e4`, Codex Security Review (`discussion_r4865590739`) reproduced that registering `trailmark.js --mcp` for a repository whose path normalizes to the same Claude Code project slug as an initialized repository (`.../team-secret` vs `.../team/secret`) accepted the shared memory folder and served the first repository's `handoff.md` and `archive/` over stdio.
+- Why: `findMemoryDir` (`plugins/*/scripts/lib/paths.js:239-242`) resolves existing `~/.claude/projects/<key>/memory` folders by normalized slug (`root.replace(/[^a-zA-Z0-9]/g, '-')`), relying on `SessionStart` (`rootSeen` + `store.checkRepoRoot`) and `memory.js dir` to compare `.jbmem-state.json`'s `repoRoot` and warn when two live repositories collide; a headless MCP server runs no `SessionStart` banner and did not call `rootSeen` before granting `loc.dir`.
+- Rule going forward: Any headless or non-interactive entry point that resolves a repository memory folder through `findMemoryDir` must verify `.jbmem-state.json` (when present) as a single-link plain JSON object and run `rootSeen` (normalizing `repoRoot(realTarget)` under `autoMemoryDirectory` and `CLAUDE_CODE_PROJECT_DIR_NAME` too so subdirectories and linked worktrees match), failing closed with fixed stderr text when `repoRoot` names a network path or another live repository whose `.git` still exists.
+- Status: open
+
 ## 2026-12-09: Length-sorting `expectedReads` in a `JBMEM_SHOW_GRANTS` test hid behind Windows and macOS temp-folder lengths and failed on Linux `/tmp`
 
 - What went wrong: On PR #195 head `07044cd`, `macos-latest` and `windows-latest` passed while `ubuntu-latest` (Node 22, 24 and 26, run `48418403235`) failed Test 5 (`handoff-checks.test.js:17484`) in `trailmark-codex` and `trailmark-antigravity` at `trailmark grants: read=...`.
