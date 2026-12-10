@@ -17,6 +17,7 @@
 //   node trailmark.js --hook <session-start|precompact|commit-start|milestone|context-watch|pause-watch> [kind]   hooks
 //   node trailmark.js --sandbox-check                   self-test of the seat belt
 //   node trailmark.js --copies [--show-names]           count other trailmark copies on disk; --show-names lists them
+//   node trailmark.js --mcp [--repo=<abs dir>]          read-only stdio MCP server under node --permission
 //
 // Escape hatch: JBMEM_SANDBOX=off in the environment (for every session: the
 // env block of Claude Code's settings.json) runs without the permission
@@ -48,7 +49,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const tty = require('tty');
-const { spawnSync } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const { findMemoryDir: findMemoryDirRaw, projectsRoot, samePath, pathKey, repoRoot, configDir } = require('./lib/paths');
 const { nodeAdvice, otherCopies, nodeInside } = require('./lib/health');
 const S = require('./lib/store');
@@ -56,7 +57,7 @@ const S = require('./lib/store');
 // stop at that folder even when it is named like a subfolder (~/notes).
 function findMemoryDir(ctx) { const l = findMemoryDirRaw(ctx); if (l && l.dir) S.addMemoryRoot(l.dir); return l; }
 const { commitsSince, gitFacts, commitFacts, fitCommitFacts, sweepCommits, sameFolder, windowMs, farNetwork } = require('./lib/gitfacts');
-const { localPath, localPathFrom } = require('./lib/gitbin');
+const { localPath, localPathFrom, allSeen } = require('./lib/gitbin');
 // When the launcher's process started, as Node records it: a hook's sandboxed
 // script gets what is left of the host's hook timeout, not a fixed time on top
 // of the launcher's own work, and the hook's git work counts from here too
@@ -935,9 +936,183 @@ function sandboxCheck() {
   process.exit(ok ? 0 : 1);
 }
 
+function isMcpNetPath(p) {
+  const s = String(p || '');
+  if (/^[\\/]\?\?[\\/]/.test(s) || /^[\\/]{2}\?[\\/]UNC[\\/]/i.test(s)) return true;
+  if (/^[\\/]{2}\?[\\/][A-Za-z]:[\\/]/.test(s)) return false;
+  return /^[\\/]{2}/.test(s);
+}
+
+function isMcpAbsLocal(p) {
+  const s = String(p || '');
+  return process.platform === 'win32'
+    ? /^(?:\\\\\?\\)?[A-Za-z]:[\\/]/.test(s)
+    : (s.startsWith('/') && !isMcpNetPath(s));
+}
+
+function walkMcpLocal(p) {
+  if (!isMcpAbsLocal(p)) return '';
+  let w = '';
+  const unseen = allSeen(() => { w = localPath(p); return ''; });
+  return unseen || !w || isMcpNetPath(w) ? '' : w;
+}
+
+function deepestLocalAncestorOk(p) {
+  let cur = p;
+  for (let i = 0; i < 256; i++) {
+    try {
+      const real = fs.realpathSync.native(cur);
+      return Boolean(real) && !isMcpNetPath(real);
+    } catch (e) {
+      if (!e || (e.code !== 'ENOENT' && e.code !== 'ENOTDIR')) return false;
+      const up = path.dirname(cur);
+      if (up === cur) return false;
+      cur = up;
+    }
+  }
+  return false;
+}
+
+// Starts the read-only stdio MCP server under node --permission. Fails closed
+// without the sandbox, grants read-only access to PLUGIN_ROOT and the resolved
+// memory folder (never a parent folder, and zero write grants), never reads
+// stdin itself, and starts an untimed async child so long-lived sessions stay
+// connected.
+function mcpMode(args) {
+  let repoOpt = null;
+  for (const a of args) {
+    if (a.startsWith('--repo=')) {
+      if (repoOpt !== null) {
+        process.stderr.write('trailmark --mcp: --repo was given more than once.\n');
+        process.exit(1);
+      }
+      repoOpt = a.slice('--repo='.length);
+    } else {
+      process.stderr.write('trailmark --mcp: unknown option (allowed: --repo=<abs dir>).\n');
+      process.exit(1);
+    }
+  }
+  const sb = sandboxDecision();
+  if (!sb.on) {
+    process.stderr.write(`trailmark --mcp: refused because the permission sandbox is unavailable (${sb.why}).\n`);
+    process.exit(1);
+  }
+  const walkedPlug = walkMcpLocal(PLUGIN_ROOT);
+  let realPlug = '';
+  try { if (walkedPlug) realPlug = fs.realpathSync.native(walkedPlug); } catch { realPlug = ''; }
+  if (!walkedPlug || !realPlug || isMcpNetPath(realPlug)) {
+    process.stderr.write('trailmark --mcp: plugin folder could not be verified as local.\n');
+    process.exit(1);
+  }
+  let target = '';
+  if (repoOpt !== null) {
+    if (!isMcpAbsLocal(repoOpt)) {
+      process.stderr.write('trailmark --mcp: --repo must name an absolute local folder.\n');
+      process.exit(1);
+    }
+    target = repoOpt;
+  } else {
+    try { target = process.cwd(); } catch { target = ''; }
+    if (!isMcpAbsLocal(target)) {
+      process.stderr.write('trailmark --mcp: working folder could not be verified as local.\n');
+      process.exit(1);
+    }
+  }
+  const walked = walkMcpLocal(target);
+  if (!walked) {
+    process.stderr.write('trailmark --mcp: repository folder could not be verified as local.\n');
+    process.exit(1);
+  }
+  let realTarget = '';
+  try {
+    const tst = fs.lstatSync(walked);
+    if (tst.isSymbolicLink() || !tst.isDirectory()) {
+      process.stderr.write('trailmark --mcp: repository path is not a folder.\n');
+      process.exit(1);
+    }
+    realTarget = fs.realpathSync.native(walked);
+  } catch {
+    process.stderr.write('trailmark --mcp: repository folder does not exist or could not be opened.\n');
+    process.exit(1);
+  }
+  if (!realTarget || isMcpNetPath(realTarget)) {
+    process.stderr.write('trailmark --mcp: repository folder resolves to a network path.\n');
+    process.exit(1);
+  }
+  const loc = findMemoryDir({ cwd: realTarget });
+  const walkedMem = walkMcpLocal(loc && loc.dir);
+  if (!walkedMem) {
+    process.stderr.write('trailmark --mcp: memory folder could not be verified as local.\n');
+    process.exit(1);
+  }
+  let dirMissing = true, realMem = '';
+  try {
+    const mst = fs.lstatSync(loc.dir);
+    if (mst.isSymbolicLink() || !mst.isDirectory()) {
+      process.stderr.write('trailmark --mcp: memory folder is a link or not a folder.\n');
+      process.exit(1);
+    }
+    realMem = fs.realpathSync.native(loc.dir);
+    if (!realMem || isMcpNetPath(realMem)) {
+      process.stderr.write('trailmark --mcp: memory folder resolves to a network path.\n');
+      process.exit(1);
+    }
+    dirMissing = false;
+  } catch (e) {
+    if (!e || (e.code !== 'ENOENT' && e.code !== 'ENOTDIR')) {
+      process.stderr.write('trailmark --mcp: memory folder could not be opened.\n');
+      process.exit(1);
+    }
+    if (!deepestLocalAncestorOk(walkedMem)) {
+      process.stderr.write('trailmark --mcp: memory folder resolves to a network path.\n');
+      process.exit(1);
+    }
+    dirMissing = true;
+  }
+  const reads = dirMissing ? [PLUGIN_ROOT] : [PLUGIN_ROOT, loc.dir];
+  const writes = [];
+  const grantPaths = dirMissing ? [...reads, ...writes, realPlug] : [...reads, ...writes, realPlug, realMem];
+  if (grantPaths.some(p => path.resolve(p).includes('*'))) {
+    process.stderr.write('trailmark --mcp: a folder it would grant has * in its path, which the sandbox reads as a wildcard; nothing was run.\n');
+    process.exit(1);
+  }
+  const showGrants = process.env.JBMEM_SHOW_GRANTS === '1';
+  const baseEnv = {};
+  for (const [k, v] of Object.entries(process.env)) if (!/^(?:NODE|JBMEM)_/i.test(k)) baseEnv[k] = v;
+  const env = Object.assign(baseEnv, {
+    JBMEM_DIR: loc.dir,
+    JBMEM_LAUNCHED: '1',
+    JBMEM_METHOD: loc.method,
+    JBMEM_ROOT: loc.root,
+    JBMEM_SANDBOX: 'on',
+  });
+  if (dirMissing) env.JBMEM_DIR_MISSING = '1';
+  const nodeArgs = [...permissionFlags({ reads, writes }), path.join(SCRIPTS, 'mcp-server.js')];
+  if (showGrants) {
+    process.stderr.write(`trailmark grants: read=${reads.map(r => path.resolve(r)).join('|')} write=${writes.map(w => path.resolve(w)).join('|')}\n`);
+  }
+  const child = spawn(process.execPath, nodeArgs, {
+    cwd: realTarget,
+    env,
+    stdio: 'inherit',
+    windowsHide: true,
+  });
+  const forward = (sig) => { try { child.kill(sig); } catch { /* exited */ } };
+  process.on('SIGINT', () => forward('SIGINT'));
+  process.on('SIGTERM', () => forward('SIGTERM'));
+  child.on('error', (e) => {
+    process.stderr.write(`trailmark --mcp: failed to start server (${(e && e.code) || 'error'}).\n`);
+    process.exitCode = 1;
+  });
+  child.on('exit', (code, sig) => {
+    process.exitCode = code === null ? (sig ? 1 : 0) : code;
+  });
+}
+
 const argv = process.argv.slice(2);
 HOOK_RUN = argv[0] === '--hook' ? String(argv[1] || '') : false;
 if (argv[0] === '--hook') hookMode(argv[1], argv.slice(2));
 else if (argv[0] === '--sandbox-check') sandboxCheck();
 else if (argv[0] === '--copies') listCopies(argv.slice(1).includes('--show-names'));
+else if (argv[0] === '--mcp') mcpMode(argv.slice(1));
 else cliMode(argv);
