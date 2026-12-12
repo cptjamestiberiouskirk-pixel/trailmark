@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 560" width="920" height="560" role="img" aria-labelledby="archTitle archDesc">
   <title id="archTitle">Trailmark Session Lifecycle and Sandboxed Architecture Data Flow</title>
-  <desc id="archDesc">Animated architecture diagram of a Trailmark session across Claude Code, Codex, and Antigravity: SessionStart hook injects framed handoff.md, commits since HEAD, 3-hour peer sessions, and PreCompact snapshot; agent work triggers commit, merge, pause, context, and PreCompact hooks; checkpoint and session-end skills invoke node --permission scripts/memory.js under .jbmem.lock, checking --base version (Exit 3 merge loop) and other sessions' lines (Exit 4 keep or done loop) before saving handoff.md and archiving done items in ~/.claude/projects/.../memory/, feeding the next session.</desc>
+  <desc id="archDesc">Animated architecture diagram of a Trailmark session across Claude Code, Codex, and Antigravity: SessionStart hook injects framed handoff.md, commits since HEAD, 3-hour peer sessions, and PreCompact snapshot; agent work triggers commit, merge, pause, context, and PreCompact hooks; checkpoint and session-end skills invoke node --permission scripts/memory.js under .jbmem.lock, checking --base version (Exit 3 merge loop) and other sessions' lines (Exit 4 keep or done loop) before saving handoff.md and archiving done items in ~/.claude/projects/.../memory/, feeding the next session. A separate box shows the trailmark setup command (install, init, doctor), which runs outside the session.</desc>
   <defs>
     <linearGradient id="afBg" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#080F1D"/>
@@ -121,7 +121,7 @@
     <text class="mono" x="10" y="62" fill="#93C5FD" font-size="8.4">scripts/trailmark.js</text>
     <text class="ui" x="10" y="76" fill="#94A3B8" font-size="9.2">Hardened git lookup</text>
     <text class="mono" x="10" y="90" fill="#64748B" font-size="8.1">--no-optional-locks</text>
-    <text class="mono" x="10" y="104" fill="#6EE7B7" font-size="8.0">CLI: install | init | doctor</text>
+    <text class="mono" x="10" y="104" fill="#6EE7B7" font-size="8.0">no shell, repo hooks off</text>
   </g>
 
   <!-- Arrow 1 -> 2 -->
@@ -133,8 +133,8 @@
   <g transform="translate(230, 58)">
     <rect width="224" height="112" rx="10" fill="url(#afCard)" stroke="#0EA5E9" stroke-width="1.4"/>
     <rect width="224" height="4" rx="2" fill="#38BDF8"/>
-    <rect x="10" y="12" width="108" height="17" rx="4" fill="#0C2A44" stroke="#0369A1" stroke-width="0.9"/>
-    <text class="mono" x="64" y="23.5" text-anchor="middle" fill="#BAE6FD" font-size="8.6" font-weight="700">INJECT (&lt; 8.5K CHARS)</text>
+    <rect x="10" y="12" width="122" height="17" rx="4" fill="#0C2A44" stroke="#0369A1" stroke-width="0.9"/>
+    <text class="mono" x="71" y="23.5" text-anchor="middle" fill="#BAE6FD" font-size="8.6" font-weight="700">INJECT (&lt;= 8.5K CHARS)</text>
     <text class="ui" x="10" y="45" fill="#F8FAFC" font-size="12.2" font-weight="700">Session-Start Note</text>
     <text class="mono" x="10" y="62" fill="#7DD3FC" font-size="8.4">- handoff.md (8-hex nonce frame)</text>
     <text class="mono" x="10" y="76" fill="#CBD5E1" font-size="8.4">- 10 commits since handoff HEAD</text>
@@ -222,7 +222,7 @@
   <!-- NODE PERMISSION SANDBOX BOUNDARY -->
   <rect class="sb-box" x="226" y="224" width="636" height="190" rx="12" fill="#06121C" fill-opacity="0.72" stroke="#10B981" stroke-width="1.6" stroke-dasharray="6 4"/>
   <rect x="240" y="215" width="446" height="18" rx="9" fill="#052E24" stroke="#10B981" stroke-width="1"/>
-  <text class="mono" x="463" y="227" text-anchor="middle" fill="#6EE7B7" font-size="8.4" font-weight="700">SANDBOX BOUNDARY: node --permission (memory/ write-only | 0 child procs | 0 network)</text>
+  <text class="mono" x="463" y="227" text-anchor="middle" fill="#6EE7B7" font-size="8.4" font-weight="700">SANDBOX BOUNDARY: node --permission (writes only in memory/ | 0 child procs)</text>
 
   <!-- Node 6: Writer + Lock -->
   <g transform="translate(244, 244)">
@@ -270,7 +270,7 @@
     <text class="ui" x="46" y="21" text-anchor="middle" fill="#ECFDF5" font-size="11.0" font-weight="700">Save</text>
     <text class="mono" x="46" y="37" text-anchor="middle" fill="#6EE7B7" font-size="8.0">handoff.md</text>
     <text class="mono" x="46" y="50" text-anchor="middle" fill="#A7F3D0" font-size="7.8">[done]-&gt;arch</text>
-    <text class="mono" x="46" y="63" text-anchor="middle" fill="#94A3B8" font-size="7.8">reflog sweep</text>
+    <text class="mono" x="46" y="63" text-anchor="middle" fill="#94A3B8" font-size="7.2">sweep (full save)</text>
   </g>
 
   <!-- Guard 1 NO -> Exit 3 -> Skill -->
@@ -302,6 +302,16 @@
   </g>
 
   <!-- ==================== ROW 3: MEMORY VAULT & FEEDBACK BUS ==================== -->
+
+  <!-- Setup command, outside the session flow -->
+  <g transform="translate(28, 432)">
+    <rect width="176" height="74" rx="10" fill="url(#afCard)" stroke="#64748B" stroke-width="1.2" stroke-dasharray="4 3"/>
+    <rect x="10" y="10" width="90" height="17" rx="4" fill="#0F172A" stroke="#475569" stroke-width="0.9"/>
+    <text class="mono" x="55" y="21.5" text-anchor="middle" fill="#CBD5E1" font-size="8.4" font-weight="700">SETUP COMMAND</text>
+    <text class="mono" x="10" y="43" fill="#93C5FD" font-size="8.4">tools/trailmark-cli.js</text>
+    <text class="mono" x="10" y="57" fill="#6EE7B7" font-size="8.1">install | init | doctor</text>
+    <text class="ui" x="10" y="68" fill="#94A3B8" font-size="8.6">run by you, not by a session</text>
+  </g>
 
   <!-- Save -> Memory Vault -->
   <line x1="804" y1="320" x2="804" y2="430" stroke="#10B981" stroke-width="2.2"/>
