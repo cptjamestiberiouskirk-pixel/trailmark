@@ -370,7 +370,17 @@ Trailmark was called jb-memory before version 0.5.0. To move, quit Claude Code a
 
 ### Updating and uninstalling
 
-[MANUAL.md](MANUAL.md) covers both, for all three hosts: section 12 for updating and section 14 for uninstalling. In short, you update by replacing the release folder's files and reloading each host, and you uninstall with `./trailmark install --uninstall`. Neither one deletes your notes. They stay in the memory folder until you delete them yourself.
+To update, first replace the release folder's files with the new release's files, and keep the folder at the same path. Then do the step for each host you use:
+
+- **Claude Code:** run `/reload-plugins`, or start a new session. Claude Code reads the plugin straight from the release folder, so nothing needs reinstalling. If you are coming from version 0.6.3 or earlier, run the installer once first, because the plugin's id changed after 0.6.3.
+- **Codex:** restart the ChatGPT app, open Plugins and choose Upgrade for trailmark-codex. Until you do, Codex keeps running its own copy of the old version. Then open the app's Settings, then Hooks configuration, and trust each Trailmark hook again. Don't wait for the app to ask you to: it may not.
+- **Antigravity:** run `agy plugin install ./plugins/trailmark-antigravity` again, from the release folder. Antigravity keeps its own copy of the plugin, and this command replaces that copy. The installer doesn't do this step for you.
+
+If you installed the [watchdog](#optional-the-windows-watchdog), it reports the changed files after an update. [MANUAL.md](MANUAL.md), section 12, step 3, says how to check and accept them.
+
+To uninstall, run `./trailmark install --uninstall` from the release folder (`.\trailmark.cmd install --uninstall` on Windows). It uninstalls Trailmark from each host it finds. For Codex, uninstall trailmark-codex in the ChatGPT app first (Plugins), then run the command. If Codex's settings file, `config.toml`, still lists trailmark-codex, the command leaves Codex's marketplace in place and tells you to uninstall the plugin in the app and run the command again. The watchdog has its own uninstall step: [MANUAL.md](MANUAL.md), section 14, step 3.
+
+Neither updating nor uninstalling deletes your notes. They stay in the memory folder until you delete them yourself. [MANUAL.md](MANUAL.md) has the full steps: section 12 for updating and section 14 for uninstalling.
 
 ## Set up a project
 
