@@ -36,7 +36,7 @@ env:
   CLI_VERSION: 2.1.319
   MODEL_REGRESSION: claude-opus-5-5
   MODEL_SECURITY: claude-fable-5-2
-  MODEL_DOCS: claude-sonnet-5-5
+  MODEL_DOCS: claude-opus-5-5
   MODEL_VERIFY: claude-opus-5-5
   VERIFIERS: '2'
   # Reviewers read the workspace only. These may be made stricter, never looser.

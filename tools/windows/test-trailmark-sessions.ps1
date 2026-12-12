@@ -21,14 +21,14 @@
 # merge and write again, keeping the other session's line.
 #
 # Calls to the model: one to create the project folder, one checkpoint session
-# (default Sonnet 5.5). -CliOnly runs Part A only, with no model calls and a
+# (default Opus 5.5). -CliOnly runs Part A only, with no model calls and a
 # private Claude config folder, so it can run anywhere node runs.
 #
 # The throwaway repo (tm-sessions-<time> in the temp folder, so the watchdog
 # stays quiet) and its projects folder are deleted at the end unless you pass
 # -Keep. Log: test-trailmark-sessions.log next to this file.
 
-param([switch]$Keep, [switch]$CliOnly, [string]$Model = 'claude-sonnet-5-5', [ValidateSet('Bash', 'PowerShell')][string]$Tool = 'Bash')
+param([switch]$Keep, [switch]$CliOnly, [string]$Model = 'claude-opus-5-5', [ValidateSet('Bash', 'PowerShell')][string]$Tool = 'Bash')
 
 $ErrorActionPreference = 'Continue'
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
