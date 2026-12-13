@@ -1137,7 +1137,9 @@ test('[PR1-audit] Finding #3: sandboxed Antigravity transcript discovers seconda
         CLAUDE_CONFIG_DIR: claudeCfg,
         ...extraEnv,
       };
-      delete childEnv.ANTIGRAVITY_HOME;
+      if (!Object.prototype.hasOwnProperty.call(extraEnv, 'ANTIGRAVITY_HOME')) {
+        delete childEnv.ANTIGRAVITY_HOME;
+      }
       if (sandboxOff) childEnv.JBMEM_SANDBOX = 'off';
       else delete childEnv.JBMEM_SANDBOX;
       return spawnSync(process.execPath, [AGY_LAUNCHER, ...args], {
@@ -1195,6 +1197,46 @@ test('[PR1-audit] Finding #3: sandboxed Antigravity transcript discovers seconda
     const rForgedStatus = runWithHome(['status'], { extraEnv: forgedEnv });
     assert.equal(rForgedStatus.status, 0, rForgedStatus.stderr);
     assert.doesNotMatch(rForgedStatus.stdout + rForgedStatus.stderr, /CANARY_FORGED_AGY_ROOTS_881122/);
+
+    // plainPath idempotence + Windows \\?\<drive>:\ ANTIGRAVITY_HOME and transcriptPath parity.
+    const TAgy = require('../scripts/lib/transcript');
+    assert.equal(TAgy.plainPath('\\\\?\\UNC\\?\\C:\\x'), '\\\\?\\UNC\\?\\C:\\x');
+    assert.equal(TAgy.plainPath(TAgy.plainPath('\\\\?\\UNC\\?\\C:\\x')), '\\\\?\\UNC\\?\\C:\\x');
+    const noHome = path.join(base, 'no-gemini-home');
+    assert.deepEqual(
+      TAgy.antigravityRoots({ ANTIGRAVITY_HOME: '\\\\?\\C:\\Users\\x\\agy', HOME: noHome, USERPROFILE: noHome }),
+      ['C:\\Users\\x\\agy' + path.sep + 'brain']
+    );
+    if (IS_WIN) {
+      const rWinExtAgy = runWithHome(['transcript', `--session=${convIdSec}`], {
+        extraEnv: { ANTIGRAVITY_HOME: '\\\\?\\' + path.join(tempHome, '.gemini', 'antigravity-work') },
+      });
+      assert.equal(rWinExtAgy.status, 0, rWinExtAgy.stderr);
+      assert.match(rWinExtAgy.stdout, /SECONDARY_PROFILE_TURN_OK/);
+
+      const prevCfgDir = process.env.CLAUDE_CONFIG_DIR;
+      try {
+        process.env.CLAUDE_CONFIG_DIR = claudeCfg;
+        const brainTx = path.join(secLogs, 'transcript.jsonl');
+        const normOk = normalizeAntigravity(
+          { conversationId: convIdSec, workspacePaths: [repo], transcriptPath: '\\\\?\\' + brainTx },
+          'session-start'
+        );
+        assert.equal(normOk.transcript_path, brainTx);
+        const normProj = normalizeAntigravity(
+          {
+            conversationId: convIdSec,
+            workspacePaths: [repo],
+            transcriptPath: '\\\\?\\' + path.join(claudeCfg, 'projects', 'other', 't.jsonl'),
+          },
+          'session-start'
+        );
+        assert.equal(normProj.transcript_path, undefined);
+      } finally {
+        if (prevCfgDir === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+        else process.env.CLAUDE_CONFIG_DIR = prevCfgDir;
+      }
+    }
   } finally {
     fs.rmSync(outsideBase, { recursive: true, force: true });
     fs.rmSync(base, { recursive: true, force: true });

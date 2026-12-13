@@ -130,7 +130,7 @@ const NET_PATH = /^(?:[\\/]{2}|[\\/]\?\?[\\/])/;
 // somewhere else.
 function plainPath(p) {
   if (typeof p !== 'string') return p;
-  if (/^\\\\\?\\UNC[\\/]/i.test(p)) return '\\\\' + p.slice(8);
+  if (/^\\\\\?\\UNC[\\/](?![?.\\/])./i.test(p)) return '\\\\' + p.slice(8);
   if (/^\\\\\?\\[A-Za-z]:[\\/]/.test(p)) return p.slice(4);
   return p;
 }

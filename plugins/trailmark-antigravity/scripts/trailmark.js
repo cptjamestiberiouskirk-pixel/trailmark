@@ -277,8 +277,9 @@ function normalizeAntigravity(p, hookName = '') {
   // so a path there is dropped. This copy's paths.js no longer picks a memory
   // folder from it; the drop keeps another project's transcript out of what
   // session-start records.
-  if (tp && tp.length < 4096 && !NET_PATH.test(tp) && !NET_PATH.test(path.resolve(tp))
-    && !S.inside(path.resolve(projectsRoot()), path.resolve(tp))) out.transcript_path = tp;
+  const rawTp = tp ? require('./lib/transcript').plainPath(tp) : '';
+  if (rawTp && rawTp.length < 4096 && !NET_PATH.test(rawTp) && !NET_PATH.test(path.resolve(rawTp))
+    && !S.inside(path.resolve(projectsRoot()), path.resolve(rawTp))) out.transcript_path = rawTp;
 
   if (typeof p.lastUserInput === 'string') out.lastUserInput = p.lastUserInput.slice(0, 64000);
 
@@ -668,21 +669,22 @@ function cliMode(args) {
   let verifiedAgyRoots;
   if (cmd === 'transcript') {
     verifiedAgyRoots = [];
-    const { antigravityRoots } = require('./lib/transcript');
+    const { antigravityRoots, plainPath } = require('./lib/transcript');
     const pushUnique = (arr, val) => { if (!arr.includes(val)) arr.push(val); };
     for (const r of antigravityRoots()) {
-      if (!r || typeof r !== 'string' || NET_PATH.test(r)) continue;
-      const walkedR = localPath(r);
+      const pr = typeof r === 'string' ? plainPath(r) : '';
+      if (!pr || NET_PATH.test(pr)) continue;
+      const walkedR = localPath(pr);
       if (!walkedR || NET_PATH.test(walkedR)) continue;
       let st;
       let realR;
       try {
-        st = fs.lstatSync(r);
+        st = fs.lstatSync(pr);
         if (st.isSymbolicLink() || !st.isDirectory()) continue;
-        realR = fs.realpathSync.native(r);
+        realR = fs.realpathSync.native(pr);
       } catch { continue; }
       if (!realR || NET_PATH.test(realR)) continue;
-      const resR = path.resolve(r);
+      const resR = path.resolve(pr);
       if (resR.includes('*') || walkedR.includes('*') || realR.includes('*')) continue;
       pushUnique(reads, resR);
       pushUnique(verifiedAgyRoots, resR);

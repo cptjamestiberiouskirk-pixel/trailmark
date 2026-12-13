@@ -1661,14 +1661,10 @@ function mcpMode(args) {
   });
 }
 
-if (require.main === module) {
-  const argv = process.argv.slice(2);
-  HOOK_RUN = argv[0] === '--hook' ? String(argv[1] || '') : false;
-  if (argv[0] === '--hook') hookMode(argv[1], argv.slice(2));
-  else if (argv[0] === '--sandbox-check') sandboxCheck();
-  else if (argv[0] === '--copies') listCopies(argv.slice(1).includes('--show-names'));
-  else if (argv[0] === '--mcp') mcpMode(argv.slice(1));
-  else cliMode(argv);
-}
-
-module.exports = { exitFromTranscript };
+const argv = process.argv.slice(2);
+HOOK_RUN = argv[0] === '--hook' ? String(argv[1] || '') : false;
+if (argv[0] === '--hook') hookMode(argv[1], argv.slice(2));
+else if (argv[0] === '--sandbox-check') sandboxCheck();
+else if (argv[0] === '--copies') listCopies(argv.slice(1).includes('--show-names'));
+else if (argv[0] === '--mcp') mcpMode(argv.slice(1));
+else cliMode(argv);

@@ -125,7 +125,7 @@ function antigravityHome(env = process.env) {
 // drive-relative prefixes).
 function plainPath(p) {
   if (typeof p !== 'string') return p;
-  if (/^\\\\\?\\UNC[\\/]/i.test(p)) return '\\\\' + p.slice(8);
+  if (/^\\\\\?\\UNC[\\/](?![?.\\/])./i.test(p)) return '\\\\' + p.slice(8);
   if (/^\\\\\?\\[A-Za-z]:[\\/]/.test(p)) return p.slice(4);
   return p;
 }
@@ -150,7 +150,7 @@ function antigravityRoots(env = process.env) {
   if (env && env.JBMEM_LAUNCHED === '1') {
     return typeof env.JBMEM_AGY_ROOTS === 'string' ? parseVerifiedRoots(env.JBMEM_AGY_ROOTS) : [];
   }
-  const out = [path.join(antigravityHome(env), 'brain')];
+  const out = [plainPath(path.join(antigravityHome(env), 'brain'))];
   const geminiDir = plainPath(path.join(homeDir(env), '.gemini'));
   if (NET_PATH.test(geminiDir) || NET_PATH.test(path.resolve(geminiDir))) return out;
   if (!process.permission && !localPath(geminiDir)) return out;

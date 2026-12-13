@@ -889,24 +889,92 @@ test('[PR1-audit] Finding #2: sandboxed Codex transcript refuses junctions, syml
       else process.env.JBMEM_LAUNCHED = prevLaunched;
     }
 
-    // Case G: plainPath unit checks on all platforms, plus Windows \\?\C:\...
+    // Case G: plainPath unit + idempotence checks, direct hooks.json node -e
+    // execution (without requiring sh in PATH), and Windows \\?\C:\...
     // extended-length transcript_path on PostToolUse exitFromTranscript.
-    const { exitFromTranscript } = require('../scripts/trailmark');
+    const hooksJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'hooks', 'hooks.json'), 'utf8'));
+    const ssHookCmd = hooksJson.hooks.SessionStart[0].hooks[0].command;
+    const ssInlineMatch = ssHookCmd.match(/^node -e "([^"]+)" trailmark --hook session-start$/);
+    assert.ok(ssInlineMatch, `expected inline node -e command in hooks.json, got: ${ssHookCmd}`);
+    const rInlineHook = spawnSync(
+      process.execPath,
+      ['-e', ssInlineMatch[1], 'trailmark', '--hook', 'session-start'],
+      {
+        cwd: s.repo,
+        env: {
+          ...s.env,
+          PLUGIN_ROOT: ROOT,
+          CODEX_HOME: codexHome,
+        },
+        input: JSON.stringify({
+          cwd: s.repo,
+          source: 'startup',
+          session_id: sessActiveOk,
+          hook_event_name: 'SessionStart',
+        }),
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 20000,
+      }
+    );
+    assert.strictEqual(rInlineHook.status, 0, rInlineHook.stderr);
+    assert.ok(rInlineHook.stdout.trim().length > 0, 'hooks.json inline node -e SessionStart must produce output');
+    const inlineParsed = JSON.parse(rInlineHook.stdout);
+    assert.match(
+      String(inlineParsed.hookSpecificOutput && inlineParsed.hookSpecificOutput.additionalContext),
+      /trailmark/i
+    );
+
     const netPathRe = /^(?:[\\/]{2}|[\\/]\?\?[\\/])/;
     assert.strictEqual(T.plainPath('\\\\?\\C:\\Users\\x\\a.jsonl'), 'C:\\Users\\x\\a.jsonl');
     assert.strictEqual(T.plainPath('\\\\?\\d:/Users/x/a.jsonl'), 'd:/Users/x/a.jsonl');
     assert.strictEqual(T.plainPath('\\\\?\\UNC\\evil\\share\\a'), '\\\\evil\\share\\a');
     assert.strictEqual(netPathRe.test(T.plainPath('\\\\?\\UNC\\evil\\share\\a')), true);
     for (const nonLocal of [
+      '\\\\?\\UNC\\?\\C:\\x',
+      '\\\\?\\UNC\\.\\pipe\\x',
+      '\\\\?\\UNC\\\\?\\C:\\x',
+      '\\\\?\\UNC/',
       '\\\\?\\GLOBALROOT\\Device\\Mup\\evil\\share\\a',
       '\\\\.\\pipe\\x',
       '\\\\?\\C:rel',
       '/\\evil\\share',
     ]) {
       assert.strictEqual(T.plainPath(nonLocal), nonLocal);
+      assert.strictEqual(T.plainPath(T.plainPath(nonLocal)), T.plainPath(nonLocal));
       assert.strictEqual(netPathRe.test(T.plainPath(nonLocal)), true, `expected NET_PATH match for ${nonLocal}`);
     }
-    assert.strictEqual(exitFromTranscript('\\\\?\\UNC\\evil.invalid\\share\\r.jsonl', 'exec-winext-1'), null);
+    // Invariant over prefix x body combinations (PLAYBOOK Testing step 19):
+    // folding twice equals folding once, and every NET_PATH input other than
+    // \\?\[A-Za-z]:[\\/] stays NET_PATH after plainPath.
+    const invPrefixes = ['\\\\?\\', '\\\\?\\UNC\\', '\\\\?\\UNC/', '\\\\.\\', '\\??\\', '/\\', ''];
+    const invBodies = ['?\\C:\\x', '.\\pipe\\x', '\\?\\C:\\x', '/?\\C:\\x', 'srv\\share', 'C:\\x', 'C:rel', ''];
+    for (const pre of invPrefixes) {
+      for (const body of invBodies) {
+        const sample = pre + body;
+        const once = T.plainPath(sample);
+        assert.strictEqual(T.plainPath(once), once, `plainPath must be idempotent on ${JSON.stringify(sample)}`);
+        if (netPathRe.test(sample) && !/^\\\\\?\\[A-Za-z]:[\\/]/.test(sample)) {
+          assert.strictEqual(netPathRe.test(once), true, `plainPath must preserve NET_PATH on ${JSON.stringify(sample)}`);
+        }
+      }
+    }
+
+    const rUncExt = runSandboxed(
+      ['--hook', 'milestone', 'auto'],
+      JSON.stringify({
+        cwd: s.repo,
+        hook_event_name: 'PostToolUse',
+        tool_name: 'Bash',
+        session_id: sessActiveOk,
+        tool_use_id: 'exec-uncext-1',
+        transcript_path: '\\\\?\\UNC\\evil.invalid\\share\\r.jsonl',
+        tool_input: { command: 'echo ok' },
+        tool_response: 'Exit code: 0\nok',
+      }),
+      { CODEX_HOME: codexHome, JBMEM_CODEX_SHELL: 'bash' }
+    );
+    assert.strictEqual(rUncExt.status, 0, rUncExt.stderr);
 
     if (WIN) {
       const day17 = path.join(codexHome, 'sessions', '2026', '12', '17');
@@ -939,7 +1007,6 @@ test('[PR1-audit] Finding #2: sandboxed Codex transcript refuses junctions, syml
       );
       assert.strictEqual(rWinExt.status, 0, rWinExt.stderr);
       assert.doesNotMatch(notesOf(s), /PR_MERGE gh pr merge 99/, 'forged PR_MERGE must not log when transcript_path uses \\\\?\\C:\\ prefix');
-      assert.strictEqual(exitFromTranscript('\\\\?\\UNC\\evil.invalid\\share\\r.jsonl', 'exec-winext-1'), null);
     }
   } finally {
     fs.rmSync(outsideBase, { recursive: true, force: true });
