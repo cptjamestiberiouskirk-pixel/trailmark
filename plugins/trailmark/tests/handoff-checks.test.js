@@ -17890,13 +17890,15 @@ test('mcp: symlink, junction, hard-link (nlink > 1), allowlist, and outside-gran
   fs.mkdirSync(subTeamDash, { recursive: true });
   const wtTeamDash = path.join(s.base, 'team-secret-wt');
   gDash('worktree', 'add', '-q', wtTeamDash);
+  const wtSubTeamDash = path.join(wtTeamDash, 'packages', 'sub');
+  fs.mkdirSync(wtSubTeamDash, { recursive: true });
   const cfgAutoCollide = path.join(s.base, 'cfg-auto-collide');
   fs.mkdirSync(cfgAutoCollide, { recursive: true });
   fs.writeFileSync(path.join(cfgAutoCollide, 'settings.json'), JSON.stringify({ autoMemoryDirectory: collideMem }));
   const shortPdn = 'p12-override-proj';
   const pdnMem = path.join(cfgCollide, 'projects', shortPdn, 'memory');
   fs.cpSync(collideMem, pdnMem, { recursive: true });
-  for (const okTarget of [repoTeamDash, subTeamDash, wtTeamDash]) {
+  for (const okTarget of [repoTeamDash, subTeamDash, wtTeamDash, wtSubTeamDash]) {
     for (const okEnv of [
       { CLAUDE_CONFIG_DIR: cfgCollide },
       { CLAUDE_CONFIG_DIR: cfgAutoCollide },
@@ -17926,10 +17928,10 @@ test('mcp: symlink, junction, hard-link (nlink > 1), allowlist, and outside-gran
   }
   const collideStateFile = path.join(collideMem, '.jbmem-state.json');
   const origCollideState = fs.readFileSync(collideStateFile, 'utf8');
-  // Initializing under autoMemoryDirectory from a linked worktree or subdirectory records wtTeamDash / subTeamDash in .jbmem-state.json: --mcp still accepts all checkouts of repoTeamDash and refuses repoTeamSlash.
-  for (const recordedCheckout of [wtTeamDash, subTeamDash]) {
+  // Initializing from any checkout or 2-level external linked-worktree subfolder records repoRoot in .jbmem-state.json: --mcp accepts all checkouts of repoTeamDash and fails closed for colliding repoTeamSlash.
+  for (const recordedCheckout of [repoTeamDash, subTeamDash, wtTeamDash, wtSubTeamDash]) {
     fs.writeFileSync(collideStateFile, JSON.stringify({ repoRoot: recordedCheckout }));
-    for (const okTarget of [wtTeamDash, repoTeamDash, subTeamDash]) {
+    for (const okTarget of [repoTeamDash, subTeamDash, wtTeamDash, wtSubTeamDash]) {
       const rWtRecOk = runMcpSessionP12(s, '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"tm_handoff","arguments":{}}}\n', {
         args: [`--repo=${okTarget}`],
         cwd: s.base,
@@ -17938,14 +17940,19 @@ test('mcp: symlink, junction, hard-link (nlink > 1), allowlist, and outside-gran
       assert.strictEqual(rWtRecOk.status, 0, `rec=${recordedCheckout} target=${okTarget}: ${rWtRecOk.stderr}`);
       assert.match(rWtRecOk.stdout, /COLLISION_SECRET_HANDOFF_9911/);
     }
-    const rWtRecClash = runMcpSessionP12(s, collideBatch, {
-      args: [`--repo=${repoTeamSlash}`],
-      cwd: s.base,
-      env: { CLAUDE_CONFIG_DIR: cfgAutoCollide },
-    });
-    assert.strictEqual(rWtRecClash.status, 1);
-    assert.strictEqual(rWtRecClash.stdout, '');
-    assert.match(rWtRecClash.stderr, /memory folder belongs to another live repository; nothing was run\./);
+    for (const clashEnv of [
+      { CLAUDE_CONFIG_DIR: cfgCollide },
+      { CLAUDE_CONFIG_DIR: cfgAutoCollide },
+    ]) {
+      const rWtRecClash = runMcpSessionP12(s, collideBatch, {
+        args: [`--repo=${repoTeamSlash}`],
+        cwd: s.base,
+        env: clashEnv,
+      });
+      assert.strictEqual(rWtRecClash.status, 1, `rec=${recordedCheckout}`);
+      assert.strictEqual(rWtRecClash.stdout, '');
+      assert.match(rWtRecClash.stderr, /memory folder belongs to another live repository; nothing was run\./);
+    }
   }
   fs.writeFileSync(collideStateFile, origCollideState);
   // Spoofed .git file / worktree pointer / core.worktree in an unrelated folder cannot impersonate repoTeamDash.
@@ -18049,9 +18056,16 @@ test('mcp: symlink, junction, hard-link (nlink > 1), allowlist, and outside-gran
   assert.strictEqual(rNetRec.stdout, '');
   assert.doesNotMatch(rNetRec.stderr, /attacker|system-reminder/);
   assert.match(rNetRec.stderr, /memory folder belongs to another live repository; nothing was run\./);
-  // Moved repository (recorded local path no longer holds .git), empty repoRoot, or omitted repoRoot is allowed.
+  // Option B moved repository: allowed only when the recorded path no longer exists (ENOENT when deleted/missing, or ENOTDIR when an ancestor segment is a plain file), or when repoRoot is empty/omitted.
+  const deletedOldRepo = path.join(s.base, 'deleted-old-repo');
+  repoAt(deletedOldRepo);
+  fs.rmSync(deletedOldRepo, { recursive: true, force: true });
+  const recPlainFile = path.join(s.base, 'recorded-plain-file.txt');
+  fs.writeFileSync(recPlainFile, 'plain file at recorded path\n');
   for (const okStateObj of [
+    { repoRoot: deletedOldRepo },
     { repoRoot: path.join(s.base, 'moved-away-no-git') },
+    { repoRoot: path.join(recPlainFile, 'moved-under-plain-file') },
     { repoRoot: '' },
     { sessions: {} },
   ]) {
@@ -18063,6 +18077,66 @@ test('mcp: symlink, junction, hard-link (nlink > 1), allowlist, and outside-gran
     });
     assert.strictEqual(rMoved.status, 0, `${JSON.stringify(okStateObj)}: ${rMoved.stderr}`);
   }
+  // Live non-git folders (folder whose .git was removed while staying on disk, or fresh non-git folder) and plain files at recRoot fail closed for any other target folder, while the same live non-git folder itself succeeds.
+  const degitLiveDir = path.join(s.base, 'degit-still-on-disk');
+  repoAt(degitLiveDir);
+  fs.rmSync(path.join(degitLiveDir, '.git'), { recursive: true, force: true });
+  const liveNonGitDir = path.join(s.base, 'live-nongit-project');
+  fs.mkdirSync(liveNonGitDir, { recursive: true });
+  for (const liveRec of [degitLiveDir, liveNonGitDir, recPlainFile]) {
+    fs.writeFileSync(collideStateFile, JSON.stringify({ repoRoot: liveRec }));
+    for (const liveClashEnv of [
+      { CLAUDE_CONFIG_DIR: cfgCollide },
+      { CLAUDE_CONFIG_DIR: cfgAutoCollide },
+    ]) {
+      const rLiveClash = runMcpSessionP12(s, collideBatch, {
+        args: [`--repo=${repoTeamDash}`],
+        cwd: s.base,
+        env: liveClashEnv,
+      });
+      assert.strictEqual(rLiveClash.status, 1, `liveRec=${liveRec}`);
+      assert.strictEqual(rLiveClash.stdout, '');
+      assert.match(rLiveClash.stderr, /memory folder belongs to another live repository; nothing was run\./);
+    }
+  }
+  for (const liveDir of [degitLiveDir, liveNonGitDir]) {
+    fs.writeFileSync(collideStateFile, JSON.stringify({ repoRoot: liveDir }));
+    const rLiveSelf = runMcpSessionP12(s, '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"tm_handoff","arguments":{}}}\n', {
+      args: [`--repo=${liveDir}`],
+      cwd: s.base,
+      env: { CLAUDE_CONFIG_DIR: cfgAutoCollide },
+    });
+    assert.strictEqual(rLiveSelf.status, 0, `${liveDir}: ${rLiveSelf.stderr}`);
+    assert.match(rLiveSelf.stdout, /COLLISION_SECRET_HANDOFF_9911/);
+  }
+  const nonGitDash = path.join(s.base, 'nongit-live');
+  const nonGitSlash = path.join(s.base, 'nongit', 'live');
+  fs.mkdirSync(nonGitDash, { recursive: true });
+  fs.mkdirSync(nonGitSlash, { recursive: true });
+  const nonGitSlug = nonGitDash.replace(/[^a-zA-Z0-9]/g, '-');
+  assert.strictEqual(nonGitSlug, nonGitSlash.replace(/[^a-zA-Z0-9]/g, '-'));
+  fs.mkdirSync(path.join(cfgCollide, 'projects', nonGitSlug), { recursive: true });
+  const initNonGit = spawnSync(process.execPath, [JBM, 'init', '--force'], {
+    cwd: nonGitDash,
+    env: cleanP12Env({ CLAUDE_CONFIG_DIR: cfgCollide }),
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  assert.strictEqual(initNonGit.status, 0, initNonGit.stderr);
+  const rNonGitClash = runMcpSessionP12(s, collideBatch, {
+    args: [`--repo=${nonGitSlash}`],
+    cwd: s.base,
+    env: { CLAUDE_CONFIG_DIR: cfgCollide },
+  });
+  assert.strictEqual(rNonGitClash.status, 1);
+  assert.strictEqual(rNonGitClash.stdout, '');
+  assert.match(rNonGitClash.stderr, /memory folder belongs to another live repository; nothing was run\./);
+  const rNonGitSelf = runMcpSessionP12(s, '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"tm_handoff","arguments":{}}}\n', {
+    args: [`--repo=${nonGitDash}`],
+    cwd: s.base,
+    env: { CLAUDE_CONFIG_DIR: cfgCollide },
+  });
+  assert.strictEqual(rNonGitSelf.status, 0, rNonGitSelf.stderr);
   // Exact boundary neighbors for repoRoot length (4095 vs 4096) and .jbmem-state.json byte size (4 MiB vs 4 MiB + 1).
   const buildSegmentedMissingPath = (exactLen) => {
     let p = path.join(s.base, 'no-such-root');

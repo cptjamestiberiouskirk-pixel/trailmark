@@ -62,7 +62,7 @@ Most of it happens on its own. These are the skills you call:
 
 Type the full name. Claude Code's own `/rewind` also answers to `checkpoint`, so `/checkpoint` alone may open that instead.
 
-For read-only progressive-disclosure lookups (`tm_handoff`, `tm_search`, `tm_timeline`, `tm_read`) in Claude Code or external MCP clients, you can optionally register `node "<release folder>/plugins/trailmark/scripts/trailmark.js" --mcp --repo="<abs repo path>"` as a stdio MCP server ([MANUAL.md](https://github.com/cptjamestiberiouskirk-pixel/trailmark/blob/main/MANUAL.md), section 18; live host registration is untested in a host). No `.mcp.json` is shipped, so nothing runs unless you opt in.
+For read-only lookups (`tm_handoff`, `tm_search`, `tm_timeline`, `tm_read`) in Claude Code or external MCP clients, you can optionally register `node "<release folder>/plugins/trailmark/scripts/trailmark.js" --mcp --repo="<abs repo path>"` as a stdio MCP server ([MANUAL.md](https://github.com/cptjamestiberiouskirk-pixel/trailmark/blob/main/MANUAL.md), section 18; live host registration is untested in a host). No `.mcp.json` is shipped, so nothing runs unless you opt in.
 
 ## Your data
 

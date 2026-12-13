@@ -1135,7 +1135,7 @@ function checkMcpRecordedRoot(recRoot, targetRoot, realTarget) {
   } catch (e) {
     return Boolean(e && (e.code === 'ENOENT' || e.code === 'ENOTDIR'));
   }
-  if (recSt.isSymbolicLink() || !recSt.isDirectory()) return !recSt.isSymbolicLink();
+  if (recSt.isSymbolicLink() || !recSt.isDirectory()) return false;
   let realRec = '';
   try { realRec = fs.realpathSync.native(walkedRec); } catch { return false; }
   if (!realRec || isMcpNetPath(realRec)) return false;
@@ -1151,7 +1151,8 @@ function checkMcpRecordedRoot(recRoot, targetRoot, realTarget) {
   let encRoot = '';
   const unseen = allSeen(() => { encRoot = localRepoRoot(realRec); return ''; });
   if (unseen) return false;
-  if (!encRoot || !S.inside(path.resolve(encRoot), realRec)) return true;
+  if (!encRoot) return false;
+  if (!verifyMcpTargetBelongsToRoot(realRec, encRoot)) return false;
   return sameFolder(encRoot, targetRoot) && verifyMcpTargetBelongsToRoot(realRec, targetRoot);
 }
 
