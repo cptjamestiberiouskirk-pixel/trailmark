@@ -416,13 +416,14 @@ function exitCodeOf(resp) {
 let txExit = ''; // for the shape log: what the transcript lookup found
 
 function exitFromTranscript(tp, id) {
-  if (typeof tp !== 'string' || typeof id !== 'string' || !/^exec-[A-Za-z0-9-]{1,100}$/.test(id)) return null;
-  if (NET_PATH.test(tp)) return null;
+  if (typeof tp !== 'string' || !tp || typeof id !== 'string' || !/^exec-[A-Za-z0-9-]{1,100}$/.test(id)) return null;
   const T = require('./lib/transcript');
-  const file = path.resolve(T.plainPath(tp));
+  const rawTp = T.plainPath(tp);
+  if (NET_PATH.test(rawTp)) return null;
+  const file = path.resolve(rawTp);
   if (!/\.jsonl$/i.test(file)) return null;
   const fold = s => (process.platform === 'win32' ? s.toLowerCase() : s);
-  const rawRoots = T.codexRoots().map(r => path.resolve(r));
+  const rawRoots = T.codexRoots().map(r => T.plainPath(r)).filter(r => r && !NET_PATH.test(r)).map(r => path.resolve(r));
   const prefixOf = r => fold(r) + (r.endsWith(path.sep) ? '' : path.sep);
   // By name first, then resolved one part at a time (a link read as text) so
   // a link above CODEX_HOME to a network path stops before lstatSync opens it.
@@ -993,18 +994,19 @@ function cliMode(args) {
     const pushUnique = (arr, val) => { if (!arr.includes(val)) arr.push(val); };
     for (const role of ['sessions', 'archived']) {
       for (const r of groups[role]) {
-        if (!r || typeof r !== 'string' || NET_PATH.test(r)) continue;
-        const walkedR = localPath(r);
+        const pr = typeof r === 'string' ? require('./lib/transcript').plainPath(r) : '';
+        if (!pr || NET_PATH.test(pr)) continue;
+        const walkedR = localPath(pr);
         if (!walkedR || NET_PATH.test(walkedR)) continue;
         let st;
         let realR;
         try {
-          st = fs.lstatSync(r);
+          st = fs.lstatSync(pr);
           if (st.isSymbolicLink() || !st.isDirectory()) continue;
-          realR = fs.realpathSync.native(r);
+          realR = fs.realpathSync.native(pr);
         } catch { continue; }
         if (!realR || NET_PATH.test(realR)) continue;
-        const resR = path.resolve(r);
+        const resR = path.resolve(pr);
         if (resR.includes('*') || walkedR.includes('*') || realR.includes('*')) continue;
         pushUnique(reads, resR);
         pushUnique(verifiedCodexRoots[role], resR);
@@ -1659,10 +1661,14 @@ function mcpMode(args) {
   });
 }
 
-const argv = process.argv.slice(2);
-HOOK_RUN = argv[0] === '--hook' ? String(argv[1] || '') : false;
-if (argv[0] === '--hook') hookMode(argv[1], argv.slice(2));
-else if (argv[0] === '--sandbox-check') sandboxCheck();
-else if (argv[0] === '--copies') listCopies(argv.slice(1).includes('--show-names'));
-else if (argv[0] === '--mcp') mcpMode(argv.slice(1));
-else cliMode(argv);
+if (require.main === module) {
+  const argv = process.argv.slice(2);
+  HOOK_RUN = argv[0] === '--hook' ? String(argv[1] || '') : false;
+  if (argv[0] === '--hook') hookMode(argv[1], argv.slice(2));
+  else if (argv[0] === '--sandbox-check') sandboxCheck();
+  else if (argv[0] === '--copies') listCopies(argv.slice(1).includes('--show-names'));
+  else if (argv[0] === '--mcp') mcpMode(argv.slice(1));
+  else cliMode(argv);
+}
+
+module.exports = { exitFromTranscript };

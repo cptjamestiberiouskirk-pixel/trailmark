@@ -120,12 +120,13 @@ function antigravityHome(env = process.env) {
   return (env && env.ANTIGRAVITY_HOME) || path.join(homeDir(env), '.gemini', 'antigravity');
 }
 
-// A Windows path without its long-path prefix: \\?\C:\x is C:\x, and
-// \\?\UNC\server\share is \\server\share.
+// A Windows path without its long-path prefix: \\?\C:\x is C:\x and
+// \\?\UNC\srv\share is \\srv\share (so NET_PATH still refuses UNC, device, and
+// drive-relative prefixes).
 function plainPath(p) {
   if (typeof p !== 'string') return p;
-  if (/^\\\\\?\\UNC\\/i.test(p)) return '\\\\' + p.slice(8);
-  if (/^\\\\\?\\[A-Za-z]:/.test(p)) return p.slice(4);
+  if (/^\\\\\?\\UNC[\\/]/i.test(p)) return '\\\\' + p.slice(8);
+  if (/^\\\\\?\\[A-Za-z]:[\\/]/.test(p)) return p.slice(4);
   return p;
 }
 
@@ -135,9 +136,11 @@ function parseVerifiedRoots(raw) {
   if (!Array.isArray(arr)) return [];
   const out = [];
   for (const x of arr) {
-    if (typeof x !== 'string' || !x || !path.isAbsolute(x)) continue;
-    if (NET_PATH.test(x) || NET_PATH.test(path.resolve(x))) continue;
-    const r = path.resolve(x);
+    if (typeof x !== 'string' || !x) continue;
+    const px = plainPath(x);
+    if (!path.isAbsolute(px)) continue;
+    if (NET_PATH.test(px) || NET_PATH.test(path.resolve(px))) continue;
+    const r = path.resolve(px);
     if (!out.some(prev => samePath(prev, r))) out.push(r);
   }
   return out;
@@ -148,7 +151,7 @@ function antigravityRoots(env = process.env) {
     return typeof env.JBMEM_AGY_ROOTS === 'string' ? parseVerifiedRoots(env.JBMEM_AGY_ROOTS) : [];
   }
   const out = [path.join(antigravityHome(env), 'brain')];
-  const geminiDir = path.join(homeDir(env), '.gemini');
+  const geminiDir = plainPath(path.join(homeDir(env), '.gemini'));
   if (NET_PATH.test(geminiDir) || NET_PATH.test(path.resolve(geminiDir))) return out;
   if (!process.permission && !localPath(geminiDir)) return out;
   let dir;
@@ -180,9 +183,11 @@ function antigravityRoots(env = process.env) {
 // brain/<session>) and multi-link files (nlink > 1).
 function plainUnderRoot(root, filePath, platform = process.platform) {
   if (typeof root !== 'string' || !root || typeof filePath !== 'string' || !filePath) return false;
-  if (NET_PATH.test(root) || NET_PATH.test(filePath)) return false;
-  const rootAbs = path.resolve(root);
-  const targetAbs = path.resolve(filePath);
+  const rawRoot = plainPath(root);
+  const rawFile = plainPath(filePath);
+  if (NET_PATH.test(rawRoot) || NET_PATH.test(rawFile)) return false;
+  const rootAbs = path.resolve(rawRoot);
+  const targetAbs = path.resolve(rawFile);
   if (NET_PATH.test(rootAbs) || NET_PATH.test(targetAbs)) return false;
   const fold = s => (platform === 'win32' ? s.toLowerCase() : s);
   const prefix = fold(rootAbs) + (rootAbs.endsWith(path.sep) ? '' : path.sep);
@@ -222,17 +227,23 @@ function findAntigravityTranscript(session, recorded, platform = process.platfor
   session = require('./store').cleanSession(session);
   if (!session) return null;
   const fold = p => (platform === 'win32' ? p.toLowerCase() : p);
-  const roots = antigravityRoots().map(r => path.resolve(r));
+  const roots = antigravityRoots();
   const inSessionRoots = p => roots.some(r => {
     if (!plainUnderRoot(r, p, platform)) return false;
-    const segs = path.relative(r, path.resolve(p)).split(path.sep);
+    const segs = path.relative(path.resolve(plainPath(r)), path.resolve(plainPath(p))).split(path.sep);
     return segs.length >= 2 && fold(segs[0]) === fold(session);
   });
-  if (typeof recorded === 'string' && recorded && !NET_PATH.test(recorded)) {
-    const p = path.resolve(plainPath(recorded));
-    if (/\.jsonl$/i.test(p) && inSessionRoots(p)) return p;
+  if (typeof recorded === 'string' && recorded) {
+    const rawRec = plainPath(recorded);
+    if (!NET_PATH.test(rawRec)) {
+      const p = path.resolve(rawRec);
+      if (/\.jsonl$/i.test(p) && inSessionRoots(p)) return p;
+    }
   }
-  for (const r of roots) {
+  for (const rawR of roots) {
+    const pr = plainPath(rawR);
+    if (!pr || NET_PATH.test(pr)) continue;
+    const r = path.resolve(pr);
     const sr = path.join(r, session);
     for (const name of ['transcript.jsonl', 'transcript_full.jsonl']) {
       const candidate = path.join(sr, '.system_generated', 'logs', name);

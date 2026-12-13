@@ -18656,6 +18656,38 @@ test('[PR1-audit] Finding #1: plugins/*/package.json stops CJS package.json prob
     fs.openSync = origPfOpen;
   }
   assert.strictEqual(pfDiskCalls, 0, 'mixed-slash network prefix must reject before any disk/SMB call');
+
+  if (process.allowedNodeEnvironmentFlags && process.allowedNodeEnvironmentFlags.has('--permission')) {
+    const rootAbs = path.resolve(ROOT);
+    const pfPath = path.join(rootAbs, 'scripts', 'lib', 'plainfile.js');
+    const permArgs = [
+      '--permission',
+      `--allow-fs-read=${rootAbs}`,
+      ...(WIN ? [`--allow-fs-read=${path.join(rootAbs, '*')}`] : []),
+      '-e',
+      [
+        "const assert = require('node:assert');",
+        "const fs = require('fs');",
+        'const PF = require(process.env.PF_MOD);',
+        'assert.ok(Boolean(process.permission), "expected process.permission under --permission");',
+        'let lstats = 0;',
+        'const orig = fs.lstatSync;',
+        'fs.lstatSync = function (...a) { lstats += 1; return orig.apply(this, a); };',
+        "for (const bad of ['/\\\\evil.invalid\\\\share\\\\a.jsonl', '\\\\/evil.invalid/share/a.jsonl']) {",
+        '  assert.throws(() => PF.openPlain(bad, { singleLink: true }), (err) => err && err.code === "ENOTFILE");',
+        '}',
+        'assert.strictEqual(lstats, 0, "expected 0 fs.lstatSync calls under --permission");',
+      ].join('\n'),
+    ];
+    const rPermPf = spawnSync(process.execPath, permArgs, {
+      cwd: s.repo,
+      env: cleanP12Env({ PF_MOD: pfPath }),
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 15000,
+    });
+    assert.strictEqual(rPermPf.status, 0, rPermPf.stderr || rPermPf.stdout);
+  }
 });
 
 test('[PR1-audit] Finding #4a: tm_search enforces nlink === 1 and 1-level allowlist parity with tm_read', async () => {

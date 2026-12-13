@@ -837,8 +837,12 @@ test('[PR1-audit] Finding #2: sandboxed Codex transcript refuses junctions, syml
       isFile: () => false,
     };
     const belowLstats = [];
+    const belowReaddirs = [];
     const origLstat = fs.lstatSync;
     const origReadlink = fs.readlinkSync;
+    const origReaddir = fs.readdirSync;
+    const prevCodexHome = process.env.CODEX_HOME;
+    const prevLaunched = process.env.JBMEM_LAUNCHED;
     try {
       fs.lstatSync = function patchedCodexLstat(target, ...rest) {
         if (typeof target === 'string' && fold(path.resolve(target)) === fold(netLinkCodex)) {
@@ -858,13 +862,84 @@ test('[PR1-audit] Finding #2: sandboxed Codex transcript refuses junctions, syml
         }
         return origReadlink.call(fs, target, ...rest);
       };
+      fs.readdirSync = function patchedCodexReaddir(target, ...rest) {
+        if (isStrictlyInside(target) || (typeof target === 'string' && fold(path.resolve(target)) === fold(netLinkCodex))) {
+          if (isStrictlyInside(target)) belowReaddirs.push(String(target));
+          const err = new Error('unexpected readdirSync on or below network symlink');
+          err.code = 'ENOENT';
+          throw err;
+        }
+        return origReaddir.call(fs, target, ...rest);
+      };
+      process.env.CODEX_HOME = netLinkCodex;
+      delete process.env.JBMEM_LAUNCHED;
       const netSessionsRoot = path.join(netLinkCodex, 'sessions');
       const netRollout = path.join(netSessionsRoot, '2026', '12', '13', `rollout-2026-12-13T10-00-00-${sessActiveOk}.jsonl`);
       assert.strictEqual(T.plainUnderRoot(netSessionsRoot, netRollout), false);
+      assert.strictEqual(T.findCodexTranscript(sessActiveOk), null);
       assert.deepStrictEqual(belowLstats, [], 'expected 0 lstatSync calls strictly below netLinkCodex');
+      assert.deepStrictEqual(belowReaddirs, [], 'expected 0 readdirSync calls strictly below netLinkCodex');
     } finally {
       fs.lstatSync = origLstat;
       fs.readlinkSync = origReadlink;
+      fs.readdirSync = origReaddir;
+      if (prevCodexHome === undefined) delete process.env.CODEX_HOME;
+      else process.env.CODEX_HOME = prevCodexHome;
+      if (prevLaunched === undefined) delete process.env.JBMEM_LAUNCHED;
+      else process.env.JBMEM_LAUNCHED = prevLaunched;
+    }
+
+    // Case G: plainPath unit checks on all platforms, plus Windows \\?\C:\...
+    // extended-length transcript_path on PostToolUse exitFromTranscript.
+    const { exitFromTranscript } = require('../scripts/trailmark');
+    const netPathRe = /^(?:[\\/]{2}|[\\/]\?\?[\\/])/;
+    assert.strictEqual(T.plainPath('\\\\?\\C:\\Users\\x\\a.jsonl'), 'C:\\Users\\x\\a.jsonl');
+    assert.strictEqual(T.plainPath('\\\\?\\d:/Users/x/a.jsonl'), 'd:/Users/x/a.jsonl');
+    assert.strictEqual(T.plainPath('\\\\?\\UNC\\evil\\share\\a'), '\\\\evil\\share\\a');
+    assert.strictEqual(netPathRe.test(T.plainPath('\\\\?\\UNC\\evil\\share\\a')), true);
+    for (const nonLocal of [
+      '\\\\?\\GLOBALROOT\\Device\\Mup\\evil\\share\\a',
+      '\\\\.\\pipe\\x',
+      '\\\\?\\C:rel',
+      '/\\evil\\share',
+    ]) {
+      assert.strictEqual(T.plainPath(nonLocal), nonLocal);
+      assert.strictEqual(netPathRe.test(T.plainPath(nonLocal)), true, `expected NET_PATH match for ${nonLocal}`);
+    }
+    assert.strictEqual(exitFromTranscript('\\\\?\\UNC\\evil.invalid\\share\\r.jsonl', 'exec-winext-1'), null);
+
+    if (WIN) {
+      const day17 = path.join(codexHome, 'sessions', '2026', '12', '17');
+      fs.mkdirSync(day17, { recursive: true });
+      const winExtRoll = path.join(day17, `rollout-2026-12-17T10-00-00-${sessActiveOk}.jsonl`);
+      const winFailedLine = JSON.stringify({
+        timestamp: '2026-12-17T10:03:00Z',
+        type: 'event_msg',
+        payload: {
+          type: 'item_completed',
+          item: { type: 'CommandExecution', id: 'exec-winext-1', process_id: '1', cwd: 'file:///x', status: 'failed', exit_code: 1, aggregated_output: '' },
+        },
+      });
+      fs.writeFileSync(winExtRoll, makeRollout(sessActiveOk, s.repo, 'WIN_EXT_OK', [winFailedLine]));
+      assert.strictEqual(fs.statSync(winExtRoll).nlink, 1);
+
+      const rWinExt = runSandboxed(
+        ['--hook', 'milestone', 'auto'],
+        JSON.stringify({
+          cwd: s.repo,
+          hook_event_name: 'PostToolUse',
+          tool_name: 'Bash',
+          session_id: sessActiveOk,
+          tool_use_id: 'exec-winext-1',
+          transcript_path: '\\\\?\\' + winExtRoll,
+          tool_input: { command: 'gh pr merge 99 --squash' },
+          tool_response: 'Exit code: 0\nMerged pull request #99',
+        }),
+        { CODEX_HOME: codexHome, JBMEM_CODEX_SHELL: 'bash' }
+      );
+      assert.strictEqual(rWinExt.status, 0, rWinExt.stderr);
+      assert.doesNotMatch(notesOf(s), /PR_MERGE gh pr merge 99/, 'forged PR_MERGE must not log when transcript_path uses \\\\?\\C:\\ prefix');
+      assert.strictEqual(exitFromTranscript('\\\\?\\UNC\\evil.invalid\\share\\r.jsonl', 'exec-winext-1'), null);
     }
   } finally {
     fs.rmSync(outsideBase, { recursive: true, force: true });
