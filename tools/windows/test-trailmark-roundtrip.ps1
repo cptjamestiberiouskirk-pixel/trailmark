@@ -14,14 +14,14 @@
 # Session one gets the Skill tool plus node, git status and git log through the
 # pinned shell only; the PowerShell pass also gets the Write tool, because the
 # skill sends the handoff as a file there. Session two gets no tools. Four short calls to the model
-# below (default Sonnet 5.5).
+# below (default Opus 5.5).
 #
 # The throwaway repo (tm-roundtrip-<time> in the temp folder, outside the
 # folder trailmark-watchdog watches) and its %USERPROFILE%\.claude\projects folder
 # are deleted at the end unless you pass -Keep. Log:
 # test-trailmark-roundtrip.log next to this file.
 
-param([switch]$Keep, [string]$Model = 'claude-sonnet-5-5')
+param([switch]$Keep, [string]$Model = 'claude-opus-5-5')
 
 $ErrorActionPreference = 'Continue'
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }

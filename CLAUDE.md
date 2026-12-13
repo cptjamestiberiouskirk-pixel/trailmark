@@ -49,7 +49,7 @@ Every change gets a regression, security and double-check pass, scoped to the ch
 |---|---|
 | Security of the files in "The security row" under this table | Fable (Opus if Fable's safeguards stop it) |
 | Regression and design judgment | Opus |
-| Docs accuracy, style and links | Sonnet |
+| Docs accuracy, style and links | Opus |
 | Tests, checksums, zip | `dev/release-check.sh`, no model |
 
 The security row: a change to any of these files.
