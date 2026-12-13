@@ -814,6 +814,58 @@ test('[PR1-audit] Finding #2: sandboxed Codex transcript refuses junctions, syml
     );
     assert.notStrictEqual(rForged.status, 0);
     assert.doesNotMatch(rForged.stdout + rForged.stderr, /CANARY_CODEX_JUNC_771122/);
+
+    // Case E: JBMEM_SANDBOX=off still refuses junctions and hard links in sessions/.
+    const rJuncOff = jbm(s, ['transcript', `--session=${sessJunc}`], undefined, { CODEX_HOME: codexHome, JBMEM_SANDBOX: 'off' });
+    assert.notStrictEqual(rJuncOff.status, 0, 'junctioned day folder must be refused under JBMEM_SANDBOX=off');
+    assert.doesNotMatch(rJuncOff.stdout + rJuncOff.stderr, /CANARY_CODEX_JUNC_771122/);
+
+    const rHardOff = jbm(s, ['transcript', `--session=${sessHard}`], undefined, { CODEX_HOME: codexHome, JBMEM_SANDBOX: 'off' });
+    assert.notStrictEqual(rHardOff.status, 0, 'hard-linked rollout must be refused under JBMEM_SANDBOX=off');
+    assert.doesNotMatch(rHardOff.stdout + rHardOff.stderr, /CANARY_CODEX_HARDLINK_771122/);
+
+    // Case F: in-process Stage-1 (!process.permission) network-symlink non-traversal check.
+    const T = require('../scripts/lib/transcript');
+    assert.strictEqual(Boolean(process.permission), false);
+    const fold = p => (WIN ? p.toLowerCase() : p);
+    const netLinkCodex = path.resolve(path.join(s.base, 'net-link-codex'));
+    const netLinkPrefix = fold(netLinkCodex) + (netLinkCodex.endsWith(path.sep) ? '' : path.sep);
+    const isStrictlyInside = target => typeof target === 'string' && fold(path.resolve(target)).startsWith(netLinkPrefix);
+    const fakeSymlinkStat = {
+      isSymbolicLink: () => true,
+      isDirectory: () => false,
+      isFile: () => false,
+    };
+    const belowLstats = [];
+    const origLstat = fs.lstatSync;
+    const origReadlink = fs.readlinkSync;
+    try {
+      fs.lstatSync = function patchedCodexLstat(target, ...rest) {
+        if (typeof target === 'string' && fold(path.resolve(target)) === fold(netLinkCodex)) {
+          return fakeSymlinkStat;
+        }
+        if (isStrictlyInside(target)) {
+          belowLstats.push(String(target));
+          const err = new Error('unexpected lstatSync below network symlink');
+          err.code = 'ENOENT';
+          throw err;
+        }
+        return origLstat.call(fs, target, ...rest);
+      };
+      fs.readlinkSync = function patchedCodexReadlink(target, ...rest) {
+        if (typeof target === 'string' && fold(path.resolve(target)) === fold(netLinkCodex)) {
+          return '\\\\evil.invalid\\share\\codex';
+        }
+        return origReadlink.call(fs, target, ...rest);
+      };
+      const netSessionsRoot = path.join(netLinkCodex, 'sessions');
+      const netRollout = path.join(netSessionsRoot, '2026', '12', '13', `rollout-2026-12-13T10-00-00-${sessActiveOk}.jsonl`);
+      assert.strictEqual(T.plainUnderRoot(netSessionsRoot, netRollout), false);
+      assert.deepStrictEqual(belowLstats, [], 'expected 0 lstatSync calls strictly below netLinkCodex');
+    } finally {
+      fs.lstatSync = origLstat;
+      fs.readlinkSync = origReadlink;
+    }
   } finally {
     fs.rmSync(outsideBase, { recursive: true, force: true });
   }

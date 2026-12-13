@@ -13,6 +13,7 @@ const os = require('os');
 const path = require('path');
 const { candidateKeys, projectsRoot, samePath } = require('./paths');
 const { openPlain, plainMtime } = require('./plainfile');
+const { localPath } = require('./gitbin');
 
 // A link on the way from root down to p (root itself not counted) whose
 // target names a network path. Read as text, before anything is looked up
@@ -105,7 +106,7 @@ function findTranscriptForSession(cwd, session, recorded, platform = process.pla
 // <appDataDir>/brain/<conversationId>/.system_generated/logs/transcript.jsonl,
 // where <appDataDir> is ~/.gemini/antigravity (or ANTIGRAVITY_HOME if set).
 // This copy of trailmark reads only those, never Claude Code's.
-const NET_PATH = /^(?:\\\\|\/\/|[\\/]\?\?[\\/])/;
+const NET_PATH = /^(?:[\\/]{2}|[\\/]\?\?[\\/])/;
 
 function homeDir(env = process.env) {
   if (env && env !== process.env) {
@@ -146,11 +147,15 @@ function antigravityRoots(env = process.env) {
   if (env && env.JBMEM_LAUNCHED === '1') {
     return typeof env.JBMEM_AGY_ROOTS === 'string' ? parseVerifiedRoots(env.JBMEM_AGY_ROOTS) : [];
   }
-  const roots = [path.join(antigravityHome(env), 'brain')];
+  const out = [path.join(antigravityHome(env), 'brain')];
   const geminiDir = path.join(homeDir(env), '.gemini');
+  if (NET_PATH.test(geminiDir) || NET_PATH.test(path.resolve(geminiDir))) return out;
+  if (!process.permission && !localPath(geminiDir)) return out;
   let dir;
   const names = [];
   try {
+    const gst = fs.lstatSync(geminiDir);
+    if (gst.isSymbolicLink() || !gst.isDirectory()) return out;
     dir = fs.opendirSync(geminiDir);
     for (let scanned = 0; scanned < 1024; scanned++) {
       const e = dir.readSync();
@@ -162,17 +167,17 @@ function antigravityRoots(env = process.env) {
   }
   names.sort();
   for (const name of names) {
-    if (roots.length >= 32) break;
+    if (out.length >= 32) break;
     const b = path.join(geminiDir, name, 'brain');
-    if (!roots.some(r => samePath(r, b))) roots.push(b);
+    if (!out.some(r => samePath(r, b))) out.push(b);
   }
-  return roots;
+  return out;
 }
 
-// Checks every folder and file segment at and below root with lstatSync,
+// Checks every folder and file segment at and below root with lstatSync
+// (walking root with localPath first when outside node --permission),
 // refusing network prefixes, symbolic links, directory junctions (including
-// brain/<session>) and multi-link files (nlink > 1) without inspecting
-// ancestors above root.
+// brain/<session>) and multi-link files (nlink > 1).
 function plainUnderRoot(root, filePath, platform = process.platform) {
   if (typeof root !== 'string' || !root || typeof filePath !== 'string' || !filePath) return false;
   if (NET_PATH.test(root) || NET_PATH.test(filePath)) return false;
@@ -189,6 +194,7 @@ function plainUnderRoot(root, filePath, platform = process.platform) {
     if (!seg || seg === '.' || seg === '..') return false;
     if (platform === 'win32' && /[ .]$/.test(seg)) return false;
   }
+  if (!process.permission && !localPath(rootAbs)) return false;
   try {
     const rootSt = fs.lstatSync(rootAbs);
     if (rootSt.isSymbolicLink() || !rootSt.isDirectory()) return false;

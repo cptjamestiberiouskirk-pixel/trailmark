@@ -48,7 +48,22 @@ function runNode(script, args, { cwd, env = {}, input } = {}) {
   });
 }
 
-function cleanGitEnv(extraEnv = {}, emptyGitCfg) {
+let defaultEmptyGitCfgDir = '';
+let defaultEmptyGitCfgPath = '';
+function defaultEmptyGitCfg() {
+  if (defaultEmptyGitCfgPath && fs.existsSync(defaultEmptyGitCfgPath)) return defaultEmptyGitCfgPath;
+  defaultEmptyGitCfgDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jbmem-agy-gitcfg-'));
+  defaultEmptyGitCfgPath = path.join(defaultEmptyGitCfgDir, '.gitconfig-empty');
+  fs.writeFileSync(defaultEmptyGitCfgPath, '');
+  return defaultEmptyGitCfgPath;
+}
+process.on('exit', () => {
+  if (defaultEmptyGitCfgDir) {
+    try { fs.rmSync(defaultEmptyGitCfgDir, { recursive: true, force: true }); } catch { /* ignore */ }
+  }
+});
+
+function cleanGitEnv(extraEnv = {}, emptyGitCfg = defaultEmptyGitCfg()) {
   const env = {};
   for (const [k, v] of Object.entries(process.env)) {
     if (/^GIT_CONFIG(?:$|_COUNT$|_PARAMETERS$|_KEY_|_VALUE_)/i.test(k)) continue;
@@ -1012,6 +1027,82 @@ test('[PR1-audit] Finding #2: Antigravity transcript and PreInvocation refuse br
       fs.lstatSync = origLstat;
       if (prevAgyHome === undefined) delete process.env.ANTIGRAVITY_HOME;
       else process.env.ANTIGRAVITY_HOME = prevAgyHome;
+    }
+
+    // Case D: Stage-1 (!process.permission) network-symlink non-traversal check.
+    assert.equal(Boolean(process.permission), false);
+    assert.equal(fs.existsSync(cleanGitEnv().GIT_CONFIG_GLOBAL), true);
+    const netLinkHome = path.resolve(path.join(base, 'net-link-home'));
+    const netLinkPrefix = fold(netLinkHome) + (netLinkHome.endsWith(path.sep) ? '' : path.sep);
+    const isStrictlyInside = (target) => typeof target === 'string' && fold(path.resolve(target)).startsWith(netLinkPrefix);
+    const fakeSymlinkStat = {
+      isSymbolicLink: () => true,
+      isDirectory: () => false,
+      isFile: () => false,
+    };
+    const belowLstats = [];
+    const belowOpendirs = [];
+    const origLstatNet = fs.lstatSync;
+    const origReadlinkNet = fs.readlinkSync;
+    const origOpendirNet = fs.opendirSync;
+    const prevHome = process.env.HOME;
+    const prevUserProfile = process.env.USERPROFILE;
+    const prevAgyHomeNet = process.env.ANTIGRAVITY_HOME;
+    const prevLaunched = process.env.JBMEM_LAUNCHED;
+    try {
+      delete process.env.JBMEM_LAUNCHED;
+      process.env.HOME = netLinkHome;
+      process.env.USERPROFILE = netLinkHome;
+      process.env.ANTIGRAVITY_HOME = path.join(netLinkHome, 'agy');
+      fs.lstatSync = function patchedNetLstat(target, ...rest) {
+        if (typeof target === 'string' && fold(path.resolve(target)) === fold(netLinkHome)) {
+          return fakeSymlinkStat;
+        }
+        if (isStrictlyInside(target)) {
+          belowLstats.push(String(target));
+          const err = new Error('unexpected lstatSync below network symlink');
+          err.code = 'ENOENT';
+          throw err;
+        }
+        return origLstatNet.call(fs, target, ...rest);
+      };
+      fs.readlinkSync = function patchedNetReadlink(target, ...rest) {
+        if (typeof target === 'string' && fold(path.resolve(target)) === fold(netLinkHome)) {
+          return '\\\\evil.invalid\\share\\agy';
+        }
+        return origReadlinkNet.call(fs, target, ...rest);
+      };
+      fs.opendirSync = function patchedNetOpendir(target, ...rest) {
+        if (isStrictlyInside(target)) {
+          belowOpendirs.push(String(target));
+          const err = new Error('unexpected opendirSync below network symlink');
+          err.code = 'ENOENT';
+          throw err;
+        }
+        return origOpendirNet.call(fs, target, ...rest);
+      };
+      const rootsNet = T.antigravityRoots({
+        HOME: netLinkHome,
+        USERPROFILE: netLinkHome,
+        ANTIGRAVITY_HOME: path.join(netLinkHome, 'agy'),
+      });
+      assert.deepEqual(rootsNet, [path.join(netLinkHome, 'agy', 'brain')]);
+      const txNet = T.findAntigravityTranscript(convIdA, path.join(netLinkHome, 'agy', 'brain', convIdA, 'a.jsonl'));
+      assert.equal(txNet, null);
+      assert.deepEqual(belowLstats, [], 'expected 0 lstatSync calls strictly below netLinkHome');
+      assert.deepEqual(belowOpendirs, [], 'expected 0 opendirSync calls strictly below netLinkHome');
+    } finally {
+      fs.lstatSync = origLstatNet;
+      fs.readlinkSync = origReadlinkNet;
+      fs.opendirSync = origOpendirNet;
+      if (prevHome === undefined) delete process.env.HOME;
+      else process.env.HOME = prevHome;
+      if (prevUserProfile === undefined) delete process.env.USERPROFILE;
+      else process.env.USERPROFILE = prevUserProfile;
+      if (prevAgyHomeNet === undefined) delete process.env.ANTIGRAVITY_HOME;
+      else process.env.ANTIGRAVITY_HOME = prevAgyHomeNet;
+      if (prevLaunched === undefined) delete process.env.JBMEM_LAUNCHED;
+      else process.env.JBMEM_LAUNCHED = prevLaunched;
     }
   } finally {
     fs.rmSync(outsideBase, { recursive: true, force: true });

@@ -4446,12 +4446,13 @@ test('git status: checked over the whole worktree, not only below cwd (loop roun
 test('a session on a share: its own share may be looked up from the launcher (loop round 2)', () => {
   // Windows path handling, emulated: the paths below are never reached on disk here.
   const base = realTemp('jbmem-share2-');
+  fs.writeFileSync(path.join(base, 'package.json'), '{"private":true,"type":"commonjs"}\n');
   const emu = path.join(base, 'emu.cjs');
   fs.writeFileSync(emu, "const M = require('module'); const p = require('path'); Object.defineProperty(process, 'platform', { value: 'win32' }); const o = M._load; M._load = function (r) { if (r === 'path' || r === 'node:path') return p.win32; return o.apply(this, arguments); };\n");
   const gb = JSON.stringify(path.join(ROOT, 'scripts', 'lib', 'gitbin.js'));
   const code = `const g = require(${gb}); const c = '\\\\\\\\wsl$\\\\Ubuntu\\\\home\\\\u\\\\repo';
     console.log(JSON.stringify([g.localPath('//wsl$/Ubuntu/home/u/repo'), !!g.localPathFrom(c, '//wsl$/Ubuntu/home/u/repo'), g.localPathFrom(c, '//other/share/x')]));`;
-  const r = spawnSync(process.execPath, ['-r', emu, '-e', code], { encoding: 'utf8' });
+  const r = spawnSync(process.execPath, ['-r', emu, '-e', code], { cwd: base, encoding: 'utf8' });
   assert.deepStrictEqual(JSON.parse(r.stdout), [null, true, null], r.stderr);
   // The launcher checks state-file folders with the session's share allowed.
   for (const f of [path.join(ROOT, 'scripts', 'trailmark.js')]) {
@@ -18634,6 +18635,27 @@ test('[PR1-audit] Finding #1: plugins/*/package.json stops CJS package.json prob
     }
   }
   assert.strictEqual(fs.existsSync(path.join(REPO_TOP_P12, 'package.json')), false, 'repo root must have no package.json');
+
+  const PF = require(path.join(ROOT, 'scripts', 'lib', 'plainfile.js'));
+  const origPfLstat = fs.lstatSync;
+  const origPfOpen = fs.openSync;
+  let pfDiskCalls = 0;
+  try {
+    fs.lstatSync = function (...a) { pfDiskCalls += 1; return origPfLstat.apply(this, a); };
+    fs.openSync = function (...a) { pfDiskCalls += 1; return origPfOpen.apply(this, a); };
+    assert.throws(
+      () => PF.openPlain('/\\evil.invalid\\share\\a.jsonl', { singleLink: true }),
+      (err) => err && err.code === 'ENOTFILE'
+    );
+    assert.throws(
+      () => PF.openPlain('\\/evil.invalid/share/a.jsonl', { singleLink: true }),
+      (err) => err && err.code === 'ENOTFILE'
+    );
+  } finally {
+    fs.lstatSync = origPfLstat;
+    fs.openSync = origPfOpen;
+  }
+  assert.strictEqual(pfDiskCalls, 0, 'mixed-slash network prefix must reject before any disk/SMB call');
 });
 
 test('[PR1-audit] Finding #4a: tm_search enforces nlink === 1 and 1-level allowlist parity with tm_read', async () => {
@@ -18875,6 +18897,9 @@ test('[PR1-audit] Finding #6: repoAt and sandbox isolate GIT_CONFIG, GIT_CONFIG_
     assert.strictEqual(sb.g('status', '--porcelain'), '');
     assert.deepStrictEqual(fs.readdirSync(freshRepo).sort(), ['.git', 'a']);
     assert.deepStrictEqual(fs.readdirSync(sb.repo).sort(), ['.git', 'a']);
+    const customPath = path.join(isoBase, 'custom-global-cfg');
+    fs.writeFileSync(customPath, '');
+    assert.strictEqual(cleanGitEnv({ GIT_CONFIG_GLOBAL: customPath }).GIT_CONFIG_GLOBAL, customPath);
   } finally {
     for (const k of envKeys) {
       if (savedEnv[k] === undefined) delete process.env[k];

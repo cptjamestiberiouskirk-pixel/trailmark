@@ -227,7 +227,7 @@ function hookMemory(payload, cwd, gitTimeoutMs, left) {
   return loc && S.isEnabled(loc.dir) ? loc : null;
 }
 
-const NET_PATH = /^(?:\\\\|\/\/|[\\/]\?\?[\\/])/;
+const NET_PATH = /^(?:[\\/]{2}|[\\/]\?\?[\\/])/;
 
 function defaultEventForHook(hookName) {
   if (hookName === 'session-start') return 'SessionStart';

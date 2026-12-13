@@ -9,7 +9,7 @@ const fs = require('fs');
 const { localPath } = require('./gitbin');
 
 const O_READ = fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0) | (fs.constants.O_NOFOLLOW || 0);
-const NET_PREFIX = /^(?:\\\\|\/\/|\\\?\?\\)/;
+const NET_PREFIX = /^(?:[\\/]{2}|[\\/]\?\?[\\/])/;
 
 function notPlain(file) { const e = new Error(`${file} is a link or not a plain file`); e.code = 'ENOTFILE'; return e; }
 

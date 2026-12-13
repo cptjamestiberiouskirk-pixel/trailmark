@@ -100,6 +100,7 @@ function sandbox() {
   const repo = path.join(base, 'repo');
   const emptyGitCfg = path.join(base, '.gitconfig-empty');
   fs.writeFileSync(emptyGitCfg, '');
+  fs.writeFileSync(path.join(base, 'package.json'), '{"private":true,"type":"commonjs"}\n');
   fs.mkdirSync(repo, { recursive: true });
   const gitEnv = cleanGitEnv({}, emptyGitCfg);
   const g = (...a) => execFileSync('git', gitArgs(a), { cwd: repo, env: gitEnv, stdio: 'ignore' });

@@ -422,15 +422,16 @@ function exitFromTranscript(tp, id) {
   const file = path.resolve(T.plainPath(tp));
   if (!/\.jsonl$/i.test(file)) return null;
   const fold = s => (process.platform === 'win32' ? s.toLowerCase() : s);
-  // By name and downward segment checks first: nothing outside Codex's session
-  // folders, nothing on a network path, and no link or multi-link file is opened.
-  if (NET_PATH.test(file) || !T.codexRoots().some(r => T.plainUnderRoot(r, file))) return null;
-  // Resolved one part at a time, a link read as text: one above CODEX_HOME that
-  // leads to a network path stops here, before anything is looked up through it.
+  const rawRoots = T.codexRoots().map(r => path.resolve(r));
+  const prefixOf = r => fold(r) + (r.endsWith(path.sep) ? '' : path.sep);
+  // By name first, then resolved one part at a time (a link read as text) so
+  // a link above CODEX_HOME to a network path stops before lstatSync opens it.
+  if (NET_PATH.test(file) || !rawRoots.some(r => fold(file).startsWith(prefixOf(r)))) return null;
   const real = localPath(file);
   if (!real) return null;
-  const roots = T.codexRoots().map(r => localPath(path.resolve(r)) || path.resolve(r));
-  if (!roots.some(r => fold(real).startsWith(fold(r) + path.sep))) return null;
+  if (!rawRoots.some(r => T.plainUnderRoot(r, file))) return null;
+  const roots = rawRoots.map(r => localPath(r) || r);
+  if (!roots.some(r => fold(real).startsWith(prefixOf(r)))) return null;
   try {
     const st = fs.lstatSync(real, { bigint: true });
     if (st.isSymbolicLink() || !st.isFile() || st.nlink > 1n) return null;
@@ -471,7 +472,7 @@ function exitFromTranscript(tp, id) {
   return null;
 }
 
-const NET_PATH = /^(?:\\\\|\/\/|[\\/]\?\?[\\/])/;
+const NET_PATH = /^(?:[\\/]{2}|[\\/]\?\?[\\/])/;
 
 function normalizeCodex(p) {
   const out = { ...p };

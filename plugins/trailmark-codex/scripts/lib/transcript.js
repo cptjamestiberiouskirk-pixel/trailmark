@@ -12,6 +12,7 @@ const fs = require('fs');
 const path = require('path');
 const { candidateKeys, projectsRoot, samePath } = require('./paths');
 const { openPlain, plainMtime } = require('./plainfile');
+const { localPath } = require('./gitbin');
 
 // A link on the way from root down to p (root itself not counted) whose
 // target names a network path. Read as text, before anything is looked up
@@ -120,7 +121,7 @@ function codexHome(env = process.env) {
   return (env && env.CODEX_HOME) || path.join(require('os').homedir(), '.codex');
 }
 
-const NET_PATH = /^(?:\\\\|\/\/|[\\/]\?\?[\\/])/;
+const NET_PATH = /^(?:[\\/]{2}|[\\/]\?\?[\\/])/;
 
 // A Windows path without its long-path prefix: \\?\C:\x is C:\x, and
 // \\?\UNC\server\share is \\server\share. Codex hands over some
@@ -165,9 +166,10 @@ function codexRoots(env = process.env) {
   return [...g.sessions, ...g.archived];
 }
 
-// Checks every folder and file segment at and below root with lstatSync,
+// Checks every folder and file segment at and below root with lstatSync
+// (walking root with localPath first when outside node --permission),
 // refusing network prefixes, symbolic links, directory junctions and
-// multi-link files (nlink > 1) without inspecting ancestors above root.
+// multi-link files (nlink > 1).
 function plainUnderRoot(root, filePath, platform = process.platform) {
   if (typeof root !== 'string' || !root || typeof filePath !== 'string' || !filePath) return false;
   if (NET_PATH.test(root) || NET_PATH.test(filePath)) return false;
@@ -184,6 +186,7 @@ function plainUnderRoot(root, filePath, platform = process.platform) {
     if (!seg || seg === '.' || seg === '..') return false;
     if (platform === 'win32' && /[ .]$/.test(seg)) return false;
   }
+  if (!process.permission && !localPath(rootAbs)) return false;
   try {
     const rootSt = fs.lstatSync(rootAbs);
     if (rootSt.isSymbolicLink() || !rootSt.isDirectory()) return false;
