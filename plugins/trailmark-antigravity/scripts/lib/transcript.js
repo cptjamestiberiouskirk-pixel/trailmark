@@ -105,8 +105,18 @@ function findTranscriptForSession(cwd, session, recorded, platform = process.pla
 // <appDataDir>/brain/<conversationId>/.system_generated/logs/transcript.jsonl,
 // where <appDataDir> is ~/.gemini/antigravity (or ANTIGRAVITY_HOME if set).
 // This copy of trailmark reads only those, never Claude Code's.
-function antigravityHome() {
-  return process.env.ANTIGRAVITY_HOME || path.join(os.homedir(), '.gemini', 'antigravity');
+const NET_PATH = /^(?:\\\\|\/\/|[\\/]\?\?[\\/])/;
+
+function homeDir(env = process.env) {
+  if (env && env !== process.env) {
+    const h = process.platform === 'win32' ? (env.USERPROFILE || env.HOME) : env.HOME;
+    if (typeof h === 'string' && h) return h;
+  }
+  return os.homedir();
+}
+
+function antigravityHome(env = process.env) {
+  return (env && env.ANTIGRAVITY_HOME) || path.join(homeDir(env), '.gemini', 'antigravity');
 }
 
 // A Windows path without its long-path prefix: \\?\C:\x is C:\x, and
@@ -118,18 +128,85 @@ function plainPath(p) {
   return p;
 }
 
-function antigravityRoots() {
-  const roots = [path.join(antigravityHome(), 'brain')];
-  const geminiDir = path.join(os.homedir(), '.gemini');
+function parseVerifiedRoots(raw) {
+  let arr;
+  try { arr = JSON.parse(raw); } catch { return []; }
+  if (!Array.isArray(arr)) return [];
+  const out = [];
+  for (const x of arr) {
+    if (typeof x !== 'string' || !x || !path.isAbsolute(x)) continue;
+    if (NET_PATH.test(x) || NET_PATH.test(path.resolve(x))) continue;
+    const r = path.resolve(x);
+    if (!out.some(prev => samePath(prev, r))) out.push(r);
+  }
+  return out;
+}
+
+function antigravityRoots(env = process.env) {
+  if (env && env.JBMEM_LAUNCHED === '1') {
+    return typeof env.JBMEM_AGY_ROOTS === 'string' ? parseVerifiedRoots(env.JBMEM_AGY_ROOTS) : [];
+  }
+  const roots = [path.join(antigravityHome(env), 'brain')];
+  const geminiDir = path.join(homeDir(env), '.gemini');
+  let dir;
+  const names = [];
   try {
-    for (const e of fs.readdirSync(geminiDir, { withFileTypes: true }).slice(0, 50)) {
-      if (e.isDirectory() && /^antigravity/i.test(e.name)) {
-        const b = path.join(geminiDir, e.name, 'brain');
-        if (!roots.some(r => samePath(r, b))) roots.push(b);
+    dir = fs.opendirSync(geminiDir);
+    for (let scanned = 0; scanned < 1024; scanned++) {
+      const e = dir.readSync();
+      if (!e) break;
+      if (e.isDirectory() && /^antigravity/i.test(e.name)) names.push(e.name);
+    }
+  } catch { /* ~/.gemini absent or unreadable */ } finally {
+    if (dir) try { dir.closeSync(); } catch { /* ignore */ }
+  }
+  names.sort();
+  for (const name of names) {
+    if (roots.length >= 32) break;
+    const b = path.join(geminiDir, name, 'brain');
+    if (!roots.some(r => samePath(r, b))) roots.push(b);
+  }
+  return roots;
+}
+
+// Checks every folder and file segment at and below root with lstatSync,
+// refusing network prefixes, symbolic links, directory junctions (including
+// brain/<session>) and multi-link files (nlink > 1) without inspecting
+// ancestors above root.
+function plainUnderRoot(root, filePath, platform = process.platform) {
+  if (typeof root !== 'string' || !root || typeof filePath !== 'string' || !filePath) return false;
+  if (NET_PATH.test(root) || NET_PATH.test(filePath)) return false;
+  const rootAbs = path.resolve(root);
+  const targetAbs = path.resolve(filePath);
+  if (NET_PATH.test(rootAbs) || NET_PATH.test(targetAbs)) return false;
+  const fold = s => (platform === 'win32' ? s.toLowerCase() : s);
+  const prefix = fold(rootAbs) + (rootAbs.endsWith(path.sep) ? '' : path.sep);
+  if (!fold(targetAbs).startsWith(prefix)) return false;
+  const rel = path.relative(rootAbs, targetAbs);
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return false;
+  const segs = rel.split(path.sep);
+  for (const seg of segs) {
+    if (!seg || seg === '.' || seg === '..') return false;
+    if (platform === 'win32' && /[ .]$/.test(seg)) return false;
+  }
+  try {
+    const rootSt = fs.lstatSync(rootAbs);
+    if (rootSt.isSymbolicLink() || !rootSt.isDirectory()) return false;
+    let cur = rootAbs;
+    for (let i = 0; i < segs.length; i++) {
+      cur = path.join(cur, segs[i]);
+      if (i < segs.length - 1) {
+        const st = fs.lstatSync(cur);
+        if (st.isSymbolicLink() || !st.isDirectory()) return false;
+      } else {
+        const st = fs.lstatSync(cur, { bigint: true });
+        if (st.isSymbolicLink() || !st.isFile() || st.nlink > 1n) return false;
       }
     }
-  } catch { /* ~/.gemini absent or unreadable */ }
-  return roots;
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 // The transcript of one Antigravity session: the path the SessionStart hook
@@ -140,25 +217,20 @@ function findAntigravityTranscript(session, recorded, platform = process.platfor
   if (!session) return null;
   const fold = p => (platform === 'win32' ? p.toLowerCase() : p);
   const roots = antigravityRoots().map(r => path.resolve(r));
-  const { localPath } = require('./gitbin');
-  const isFile = p => { try { return fs.lstatSync(p).isFile(); } catch { return false; } };
-  // Inside the session's own brain folder by name and by real path, so a link
-  // cannot lead somewhere else or to another conversation's transcript.
-  const sessionRoots = roots.map(r => path.join(r, session));
-  const realSessionRoots = sessionRoots.map(r => localPath(r) || r);
-  const inSessionRoots = p => {
-    if (!sessionRoots.some(r => fold(p).startsWith(fold(r) + path.sep))) return false;
-    const real = localPath(p);
-    return !!real && realSessionRoots.some(r => fold(real).startsWith(fold(r) + path.sep));
-  };
-  if (typeof recorded === 'string' && recorded) {
+  const inSessionRoots = p => roots.some(r => {
+    if (!plainUnderRoot(r, p, platform)) return false;
+    const segs = path.relative(r, path.resolve(p)).split(path.sep);
+    return segs.length >= 2 && fold(segs[0]) === fold(session);
+  });
+  if (typeof recorded === 'string' && recorded && !NET_PATH.test(recorded)) {
     const p = path.resolve(plainPath(recorded));
-    if (/\.jsonl$/i.test(p) && inSessionRoots(p) && isFile(p)) return p;
+    if (/\.jsonl$/i.test(p) && inSessionRoots(p)) return p;
   }
-  for (const sr of sessionRoots) {
+  for (const r of roots) {
+    const sr = path.join(r, session);
     for (const name of ['transcript.jsonl', 'transcript_full.jsonl']) {
       const candidate = path.join(sr, '.system_generated', 'logs', name);
-      if (inSessionRoots(candidate) && isFile(candidate)) return candidate;
+      if (inSessionRoots(candidate)) return candidate;
     }
   }
   return null;
@@ -234,7 +306,7 @@ function antigravityEntry(o) {
 
 // Calls fn(line) for each line of a file, read in fixed-size chunks.
 function forEachLine(file, fn, { chunk = 1 << 20, maxLine = 32 << 20 } = {}) {
-  const fd = openPlain(file);
+  const fd = openPlain(file, { singleLink: true });
   try {
     const buf = Buffer.alloc(chunk);
     let parts = [];
@@ -310,4 +382,4 @@ function extract(file, { since = 0, maxChars = 20000, tail = false } = {}) {
   };
 }
 
-module.exports = { forEachLine, findTranscript, findTranscriptForSession, findAntigravityTranscript, antigravityHome, antigravityRoots, plainPath, extract, stripWrappers, netLinkBelow };
+module.exports = { forEachLine, findTranscript, findTranscriptForSession, findAntigravityTranscript, antigravityHome, antigravityRoots, plainUnderRoot, plainPath, extract, stripWrappers, netLinkBelow };

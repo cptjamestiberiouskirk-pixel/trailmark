@@ -154,7 +154,7 @@ test('pause watch: the hook takes only a word from its list, and asks unless off
 // commit-folders.test.js): stdin, JBMEM_PAYLOAD and JBMEM_GIT.
 function spyOn(s) {
   const log = path.join(s.base, 'hook-inputs.jsonl');
-  const spy = path.join(s.base, 'hook-input-spy.js');
+  const spy = path.join(s.base, 'hook-input-spy.cjs');
   fs.writeFileSync(spy, `const cp=require('child_process'),fs=require('fs'),path=require('path');const o=cp.spawnSync;cp.spawnSync=function(f,a,opt){const s=(a||[]).find(x=>/hook-[a-z-]+\\.js$/.test(String(x)));if(s){const e=(opt&&opt.env)||{};fs.appendFileSync(${JSON.stringify(log)},JSON.stringify({script:path.basename(String(s)),input:opt&&opt.input!==undefined?String(opt.input):null,payload:typeof e.JBMEM_PAYLOAD==='string'?e.JBMEM_PAYLOAD:null,git:typeof e.JBMEM_GIT==='string'?e.JBMEM_GIT:null})+'\\n')}return o.apply(this,arguments)}`);
   return {
     env: { NODE_OPTIONS: `--require ${spy}` },
@@ -274,7 +274,7 @@ test('pause watch: the script is granted no write, and a cwd that is not a full 
 test('pause watch: a system clock set forward during the hook takes no time from finding the memory folder (RS-T-clockstep)', (t) => {
   const c = setup();
   const roots = path.join(c.s.base, 'step-roots.txt');
-  const stub = path.join(c.s.base, 'step.js');
+  const stub = path.join(c.s.base, 'step.cjs');
   fs.writeFileSync(stub, `const cp = require('child_process');
 const fs = require('fs');
 const real = Date.now;

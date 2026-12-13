@@ -141,11 +141,7 @@ function toolSearch(dir, rawArgs) {
   }
   const missing = process.env.JBMEM_DIR_MISSING === '1' || !plainDir(dir);
   let hits = [];
-  if (!missing) {
-    const origRd = fs.readdirSync, rootKey = path.resolve(dir);
-    fs.readdirSync = (p, opts) => path.resolve(String(p)) !== rootKey ? origRd.call(fs, p, opts) : origRd.call(fs, p, opts).filter(e => { const n = typeof e === 'string' ? e : e.name, lc = n.toLowerCase(); return n === S.HANDOFF || (!RESERVED_LC.has(lc) && !lc.startsWith(DROP_PFX)); });
-    try { hits = S.search(dir, a.query, { limit, scopes, since }); } finally { fs.readdirSync = origRd; }
-  }
+  if (!missing) hits = S.search(dir, a.query, { limit, scopes, since, allowedFiles: listAllowedFiles(dir), singleLink: true });
   const lines = [`query: "${shown(S.oneLine(a.query, 200))}" (${hits.length} match${hits.length === 1 ? '' : 'es'})`];
   if (missing) lines.push('[trailmark] not set up: memory folder does not exist yet.');
   for (const h of hits) lines.push(`${shown(h.file)}:${h.line} (score=${h.score})${h.section ? ` [${shown(h.section, 120)}]` : ''}: ${shown(h.text, 1600)}`);

@@ -139,7 +139,7 @@ test('0.6.0 context watch: below the first step the launcher starts no git and l
   const c = contextWatchSetup();
   c.usage(250000);
   const log = path.join(c.s.base, 'spawned.txt');
-  const spy = path.join(c.s.base, 'spy.js');
+  const spy = path.join(c.s.base, 'spy.cjs');
   fs.writeFileSync(spy, `const cp=require('child_process'),fs=require('fs');for(const k of ['spawnSync','execFileSync','execSync','spawn','execFile','exec']){const o=cp[k];cp[k]=function(...a){fs.appendFileSync(${JSON.stringify(log)},k+' '+a[0]+'\\n');return o.apply(this,a)}}`);
   assert.strictEqual(c.run({}, { NODE_OPTIONS: `--require ${spy}` }), null);
   assert.ok(!fs.existsSync(log), 'no child process: ' + (fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : ''));
@@ -354,7 +354,7 @@ test('context watch: the launcher tells the hook which seenAt it read, and the h
   const seenAt = c.rec().contextWatch.seenAt;
   assert.ok(seenAt > 0);
   const log = path.join(c.s.base, 'facts.jsonl');
-  const spy = path.join(c.s.base, 'facts-spy.js');
+  const spy = path.join(c.s.base, 'facts-spy.cjs');
   fs.writeFileSync(spy, `const cp=require('child_process'),fs=require('fs');const o=cp.spawnSync;cp.spawnSync=function(f,a,opt){if(opt&&opt.env&&opt.env.JBMEM_GIT)fs.appendFileSync(${JSON.stringify(log)},opt.env.JBMEM_GIT+'\\n');return o.apply(this,arguments)};`);
   c.usage(320100);
   c.run({}, { NODE_OPTIONS: `--require ${JSON.stringify(spy)}` });
@@ -413,7 +413,7 @@ test('context watch: finding the memory folder is inside the hook\'s 5 s for git
   let made = 0;
   const hook = (at, by) => {
     const log = path.join(c.s.base, `calls${++made}.txt`);
-    const stub = path.join(c.s.base, `clock${made}.js`);
+    const stub = path.join(c.s.base, `clock${made}.cjs`);
     fs.writeFileSync(stub, `const cp = require('child_process');
 const fs = require('fs');
 const path = require('path');
@@ -473,7 +473,7 @@ cp.spawnSync = function (file, args, opts, ...rest) {
 test('context watch: a system clock set forward during the hook takes no time from finding the memory folder (RS-T-clockstep)', (t) => {
   const c = contextWatchSetup();
   const roots = path.join(c.s.base, 'step-roots.txt');
-  const stub = path.join(c.s.base, 'step.js');
+  const stub = path.join(c.s.base, 'step.cjs');
   fs.writeFileSync(stub, `const cp = require('child_process');
 const fs = require('fs');
 const real = Date.now;

@@ -102,7 +102,7 @@ The handoff lives in Claude Code's shared memory folder for the repo under `~/.c
 
 The daily log in `notes/` records events (conversation starts, commits, merges, refused handoff writes) and no prompt or reply text. Each day's file is deleted after 90 days (`"notesKeepDays"`), and `"notes": false` in `.jbmem.json` turns it off.
 
-Outside the memory folder, the `transcript` command reads only this conversation's own folder under Antigravity's brain folders (`$ANTIGRAVITY_HOME/brain`, default `~/.gemini/antigravity/brain`, and any `~/.gemini/antigravity*/brain`; under the sandbox only `$ANTIGRAVITY_HOME/brain` is found yet), never Claude Code or Codex transcripts. This copy writes no `PLUGIN_DATA` shape log.
+Outside the memory folder, the `transcript` command reads only this conversation's own folder under Antigravity's brain folders (`$ANTIGRAVITY_HOME/brain`, default `~/.gemini/antigravity/brain`, and any `~/.gemini/antigravity*/brain`), never Claude Code or Codex transcripts. This copy writes no `PLUGIN_DATA` shape log.
 
 ## Event gaps and how it differs from the Claude Code plugin
 

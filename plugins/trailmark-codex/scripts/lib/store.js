@@ -874,12 +874,12 @@ function init(dir, { publicRepo = false, repoName = 'this repo', repoRoot = '' }
       try { retryWin(() => fs.unlinkSync(tmp)); } catch { /* best effort */ }
     }
   };
+  if (typeof repoRoot === 'string' && path.isAbsolute(repoRoot)) {
+    updateState(dir, '', (state) => { if (!state.repoRoot) state.repoRoot = repoRoot; });
+  }
   const cfg = { version: 1, publicRepo: !!publicRepo, createdAt: new Date().toISOString() };
   if (createOnce(path.join(dir, MARKER), JSON.stringify(cfg, null, 2) + '\n')) created.push(MARKER);
   if (createOnce(path.join(dir, HANDOFF), handoffSkeleton(repoName))) created.push(HANDOFF);
-  if (typeof repoRoot === 'string' && path.isAbsolute(repoRoot)) {
-    try { updateState(dir, '', (state) => { if (!state.repoRoot) state.repoRoot = repoRoot; }); } catch { /* the first session start records it */ }
-  }
   return created;
 }
 
@@ -3494,6 +3494,80 @@ function searchSnippet(rawLine, rawTruncated, qLit, matchTerms, stemCache) {
   return '...' + safeSlice(clean, targetStart, targetStart + 194).slice + '...';
 }
 
+function plainSearchDir(d) {
+  try {
+    const st = fs.lstatSync(d);
+    return !st.isSymbolicLink() && st.isDirectory();
+  } catch (e) {
+    if (e && e.code === 'ERR_ACCESS_DENIED') throw e;
+    return false;
+  }
+}
+
+function plainSearchParents(dir, parts) {
+  if (!plainSearchDir(dir)) return null;
+  let at = dir;
+  for (let i = 0; i < parts.length - 1; i++) {
+    at = path.join(at, parts[i]);
+    if (!plainSearchDir(at)) return null;
+  }
+  return path.join(at, parts[parts.length - 1]);
+}
+
+function readSearchSingleLink(dir, rel, maxFileBytes) {
+  if (!(maxFileBytes > 0)) return null;
+  const sRel = String(rel);
+  const parts = sRel.includes('\\') ? [] : sRel.split('/');
+  if (!parts.length || parts.some(p => !p || p === '.' || p === '..')) return null;
+  const full = plainSearchParents(dir, parts);
+  if (!full) return null;
+  let l;
+  try { l = fs.lstatSync(full, { bigint: true }); } catch (e) {
+    if (e && e.code === 'ERR_ACCESS_DENIED') throw e;
+    return null;
+  }
+  if (l.isSymbolicLink() || !l.isFile() || l.nlink > 1n || l.size > BigInt(maxFileBytes)) return null;
+  let fd;
+  try { fd = fs.openSync(full, O_READ); } catch (e) {
+    if (e && e.code === 'ERR_ACCESS_DENIED') throw e;
+    return null;
+  }
+  let st, text;
+  try {
+    st = fs.fstatSync(fd, { bigint: true });
+    if (!st.isFile() || st.nlink > 1n || ((l.ino || st.ino) && (st.ino !== l.ino || st.dev !== l.dev)) || st.size > BigInt(maxFileBytes)) {
+      return null;
+    }
+    const bufs = [];
+    let tot = 0, n = 0;
+    do {
+      const b = Buffer.allocUnsafe(Math.min(65536, maxFileBytes + 1 - tot));
+      n = fs.readSync(fd, b, 0, b.length, null);
+      if (n > 0) {
+        tot += n;
+        if (tot > maxFileBytes) return null;
+        bufs.push(b.subarray(0, n));
+      }
+    } while (n > 0);
+    text = Buffer.concat(bufs, tot).toString('utf8');
+  } catch (e) {
+    if (e && e.code === 'ERR_ACCESS_DENIED') throw e;
+    return null;
+  } finally {
+    try { fs.closeSync(fd); } catch { /* ignore */ }
+  }
+  try {
+    const l2 = fs.lstatSync(full, { bigint: true });
+    if (l2.isSymbolicLink() || !l2.isFile() || l2.nlink > 1n || ((l2.ino || st.ino) && (l2.ino !== st.ino || l2.dev !== st.dev)) || l2.size > BigInt(maxFileBytes)) {
+      return null;
+    }
+  } catch (e) {
+    if (e && e.code === 'ERR_ACCESS_DENIED') throw e;
+    return null;
+  }
+  return text;
+}
+
 function search(dir, query, opts = 40) {
   const o = typeof opts === 'number' ? { limit: opts } : (isPlainObject(opts) ? opts : {});
   let limit = 40;
@@ -3513,6 +3587,20 @@ function search(dir, query, opts = 40) {
   if (o.since !== undefined && o.since !== null && o.since !== '') {
     since = isPlainObject(o.since) && Number.isFinite(o.since.ms) ? o.since : parseSearchSince(o.since);
     if (!since) throw new Error('--since takes YYYY-MM-DD or an ISO timestamp (for example 2026-11-01 or 2026-11-01T00:00:00Z)');
+  }
+  const singleLink = Boolean(o.singleLink);
+  let useAllowed = false;
+  let allowedList = null;
+  if (o.allowedFiles !== undefined && o.allowedFiles !== null) {
+    if (!(o.allowedFiles instanceof Set) && !Array.isArray(o.allowedFiles)) return [];
+    useAllowed = true;
+    allowedList = [];
+    for (const f of new Set(o.allowedFiles)) {
+      if (typeof f !== 'string' || !f || f.includes('\\') || !f.endsWith('.md')) continue;
+      const parts = f.split('/');
+      if (parts.some(p => !p || p === '.' || p === '..' || p.startsWith('.'))) continue;
+      allowedList.push(f);
+    }
   }
   const nowMs = Number.isFinite(o.now) ? o.now : Date.now();
   const rawQuery = String(query == null ? '' : query).trim();
@@ -3534,7 +3622,8 @@ function search(dir, query, opts = 40) {
   const activeTokens = hasNonStop ? qTokens.filter(t => !t.stop) : qTokens;
   const minActive = activeTokens.length <= 3 ? activeTokens.length : Math.ceil(activeTokens.length * 0.75);
 
-  const relFiles = walkMd(dir).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  if (useAllowed && !plainSearchDir(dir)) return [];
+  const relFiles = (useAllowed ? allowedList : walkMd(dir)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   const df = new Map();
   for (const qt of qTokens) df.set(qt.raw, 0);
 
@@ -3554,7 +3643,15 @@ function search(dir, query, opts = 40) {
     // drop files, so a query passed through one does not find itself.
     if (rel === HANDOFF_PREV || rel.startsWith('archive/handoff-history/') || DROP_NAME.test(rel)) continue;
     if (!fileMatchesScopes(rel, scopes)) continue;
-    const fullPath = path.join(dir, rel);
+    let fullPath;
+    if (singleLink || useAllowed) {
+      const parts = String(rel).includes('\\') ? [] : String(rel).split('/');
+      if (!parts.length || parts.some(p => !p || p === '.' || p === '..')) continue;
+      fullPath = plainSearchParents(dir, parts);
+      if (!fullPath) continue;
+    } else {
+      fullPath = path.join(dir, rel);
+    }
     const timing = searchFileTiming(fullPath, rel);
     if (!timing) continue;
     if (since) {
@@ -3567,7 +3664,12 @@ function search(dir, query, opts = 40) {
     const maxFileBytes = Math.min(MAX_SEARCH_FILE_BYTES, MAX_SEARCH_TOTAL_BYTES - totalBytesRead);
     if (timing.sizeBytes > maxFileBytes) continue;
     let content;
-    try { content = readPlain(fullPath, maxFileBytes); } catch (e) { if (e && e.code === 'ERR_ACCESS_DENIED') throw e; continue; }
+    if (singleLink) {
+      content = readSearchSingleLink(dir, rel, maxFileBytes);
+      if (content === null) continue;
+    } else {
+      try { content = readPlain(fullPath, maxFileBytes); } catch (e) { if (e && e.code === 'ERR_ACCESS_DENIED') throw e; continue; }
+    }
     filesRead++;
     const actualBytes = Math.max(timing.sizeBytes, Buffer.byteLength(content, 'utf8'));
     totalBytesRead += actualBytes;

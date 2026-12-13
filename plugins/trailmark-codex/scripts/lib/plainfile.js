@@ -9,18 +9,25 @@ const fs = require('fs');
 const { localPath } = require('./gitbin');
 
 const O_READ = fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0) | (fs.constants.O_NOFOLLOW || 0);
+const NET_PREFIX = /^(?:\\\\|\/\/|\\\?\?\\)/;
 
 function notPlain(file) { const e = new Error(`${file} is a link or not a plain file`); e.code = 'ENOTFILE'; return e; }
 
 // A file descriptor for reading, or a thrown error.
-function openPlain(file) {
-  if (!localPath(file)) throw notPlain(file);
+function openPlain(file, opts) {
+  const singleLink = Boolean(opts && opts.singleLink);
+  if (singleLink) {
+    if (NET_PREFIX.test(String(file))) throw notPlain(file);
+    if (!process.permission && !localPath(file)) throw notPlain(file);
+  } else if (!localPath(file)) {
+    throw notPlain(file);
+  }
   const l = fs.lstatSync(file, { bigint: true });
-  if (!l.isFile()) throw notPlain(file);
+  if (l.isSymbolicLink() || !l.isFile() || (singleLink && l.nlink > 1n)) throw notPlain(file);
   const fd = fs.openSync(file, O_READ);
   try {
     const st = fs.fstatSync(fd, { bigint: true });
-    if (!st.isFile() || (l.ino && (st.ino !== l.ino || st.dev !== l.dev))) throw notPlain(file);
+    if (!st.isFile() || (singleLink && st.nlink > 1n) || ((l.ino || (singleLink && st.ino)) && (st.ino !== l.ino || st.dev !== l.dev))) throw notPlain(file);
   } catch (e) { try { fs.closeSync(fd); } catch { /* closed */ } throw e; }
   return fd;
 }

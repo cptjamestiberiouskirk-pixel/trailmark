@@ -397,7 +397,7 @@ test('0.3.3 commits: a commit older than a command can run is not this command\'
   const { s, clone, gClone, hook } = multiFolder();
   // The reflog takes its time from GIT_COMMITTER_DATE, as for a commit made two hours ago.
   const old = new Date(Date.now() - 2 * 3600000).toISOString();
-  execFileSync('git', ['commit', '-q', '--allow-empty', '-m', 'two hours old'], { cwd: clone, env: { ...process.env, GIT_COMMITTER_DATE: old, GIT_AUTHOR_DATE: old } });
+  execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'two hours old'], { cwd: clone, env: require('./helpers.js').cleanGitEnv({ GIT_COMMITTER_DATE: old, GIT_AUTHOR_DATE: old }, path.join(s.base, '.gitconfig-empty')) });
   const r = hook(s.repo, SA, `cd "${clone}" && git commit -q -m nothing || true`);
   assert.strictEqual(r.stdout, '');
   assert.ok(!notesOf(s).includes('two hours old'), notesOf(s));
@@ -492,7 +492,7 @@ test('0.3.3 commits: only commits made while the command ran; a rebase in the sa
   const { s, clone, gClone, head, hook } = multiFolder();
   // The user's own commit a minute ago in the clone, then a command there that commits nothing.
   const ago = new Date(Date.now() - 60000).toISOString();
-  execFileSync('git', ['commit', '-q', '--allow-empty', '-m', 'by hand'], { cwd: clone, env: { ...process.env, GIT_COMMITTER_DATE: ago, GIT_AUTHOR_DATE: ago } });
+  execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'by hand'], { cwd: clone, env: require('./helpers.js').cleanGitEnv({ GIT_COMMITTER_DATE: ago, GIT_AUTHOR_DATE: ago }, path.join(s.base, '.gitconfig-empty')) });
   const r = hook(s.repo, SA, `cd "${clone}" && git commit -q -m x || true`, { end: s.repo, duration_ms: 3000 });
   assert.strictEqual(r.stdout, '');
   assert.ok(!notesOf(s).includes('by hand'), notesOf(s));
@@ -500,7 +500,7 @@ test('0.3.3 commits: only commits made while the command ran; a rebase in the sa
   s.g('commit', '-q', '--allow-empty', '-m', 'upstream');
   gClone('commit', '-q', '--allow-empty', '-m', 'fix');
   const pre = head(clone, true);
-  execFileSync('git', ['pull', '-q', '--rebase', s.repo, 'HEAD'], { cwd: clone, stdio: 'ignore' });
+  execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', 'pull', '-q', '--rebase', s.repo, 'HEAD'], { cwd: clone, env: require('./helpers.js').cleanGitEnv({}, path.join(s.base, '.gitconfig-empty')), stdio: 'ignore' });
   const now = head(clone);
   assert.notStrictEqual(pre.slice(0, now.length), now);
   hook(s.repo, SA, `cd "${clone}" && git commit -q -m fix && git pull -q --rebase`, { end: s.repo });
@@ -758,7 +758,8 @@ test('0.3.3 commits: a hook that starts late still finds the command\'s first co
   assert.ok(commitLines(s).some(l => l.endsWith(`COMMIT ${head(wt)} early commit session=11111111`)), notesOf(s));
   // A commit on one branch, then a new branch from before it and a commit
   // there: the first is still on its branch, so it is logged (not on HEAD).
-  const g = (...a) => execFileSync('git', a, { cwd: clone, encoding: 'utf8' }).trim();
+  const gEnv = require('./helpers.js').cleanGitEnv({}, path.join(s.base, '.gitconfig-empty'));
+  const g = (...a) => execFileSync('git', a[0] === 'commit' ? ['-c', 'user.name=Test', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...a] : a, { cwd: clone, env: gEnv, encoding: 'utf8' }).trim();
   g('commit', '-q', '--allow-empty', '-m', 'fix A on audit');
   const a = g('rev-parse', '--short', 'HEAD');
   g('checkout', '-q', '-b', 'featB', 'HEAD~1');

@@ -116,9 +116,11 @@ function findTranscriptForSession(cwd, session, recorded, platform = process.pla
 // <CODEX_HOME>/sessions/YYYY/MM/DD/rollout-<time>-<session id>.jsonl, and moves
 // old ones to <CODEX_HOME>/archived_sessions. This copy of trailmark reads only
 // those, never Claude Code's: a Claude Code transcript is another session's.
-function codexHome() {
-  return process.env.CODEX_HOME || path.join(require('os').homedir(), '.codex');
+function codexHome(env = process.env) {
+  return (env && env.CODEX_HOME) || path.join(require('os').homedir(), '.codex');
 }
+
+const NET_PATH = /^(?:\\\\|\/\/|[\\/]\?\?[\\/])/;
 
 // A Windows path without its long-path prefix: \\?\C:\x is C:\x, and
 // \\?\UNC\server\share is \\server\share. Codex hands over some
@@ -131,9 +133,75 @@ function plainPath(p) {
   return p;
 }
 
-function codexRoots() {
-  const h = codexHome();
-  return [path.join(h, 'sessions'), path.join(h, 'archived_sessions')];
+function cleanRootList(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (const x of list) {
+    if (typeof x !== 'string' || !x || !path.isAbsolute(x)) continue;
+    if (NET_PATH.test(x) || NET_PATH.test(path.resolve(x))) continue;
+    const r = path.resolve(x);
+    if (!out.some(prev => samePath(prev, r))) out.push(r);
+  }
+  return out;
+}
+
+function codexRootGroups(env = process.env) {
+  if (env && env.JBMEM_LAUNCHED === '1') {
+    if (typeof env.JBMEM_CODEX_ROOTS !== 'string') return { sessions: [], archived: [] };
+    let parsed;
+    try { parsed = JSON.parse(env.JBMEM_CODEX_ROOTS); } catch { return { sessions: [], archived: [] }; }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { sessions: [], archived: [] };
+    return {
+      sessions: cleanRootList(parsed.sessions),
+      archived: cleanRootList(parsed.archived),
+    };
+  }
+  const h = codexHome(env);
+  return { sessions: [path.join(h, 'sessions')], archived: [path.join(h, 'archived_sessions')] };
+}
+
+function codexRoots(env = process.env) {
+  const g = codexRootGroups(env);
+  return [...g.sessions, ...g.archived];
+}
+
+// Checks every folder and file segment at and below root with lstatSync,
+// refusing network prefixes, symbolic links, directory junctions and
+// multi-link files (nlink > 1) without inspecting ancestors above root.
+function plainUnderRoot(root, filePath, platform = process.platform) {
+  if (typeof root !== 'string' || !root || typeof filePath !== 'string' || !filePath) return false;
+  if (NET_PATH.test(root) || NET_PATH.test(filePath)) return false;
+  const rootAbs = path.resolve(root);
+  const targetAbs = path.resolve(filePath);
+  if (NET_PATH.test(rootAbs) || NET_PATH.test(targetAbs)) return false;
+  const fold = s => (platform === 'win32' ? s.toLowerCase() : s);
+  const prefix = fold(rootAbs) + (rootAbs.endsWith(path.sep) ? '' : path.sep);
+  if (!fold(targetAbs).startsWith(prefix)) return false;
+  const rel = path.relative(rootAbs, targetAbs);
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return false;
+  const segs = rel.split(path.sep);
+  for (const seg of segs) {
+    if (!seg || seg === '.' || seg === '..') return false;
+    if (platform === 'win32' && /[ .]$/.test(seg)) return false;
+  }
+  try {
+    const rootSt = fs.lstatSync(rootAbs);
+    if (rootSt.isSymbolicLink() || !rootSt.isDirectory()) return false;
+    let cur = rootAbs;
+    for (let i = 0; i < segs.length; i++) {
+      cur = path.join(cur, segs[i]);
+      if (i < segs.length - 1) {
+        const st = fs.lstatSync(cur);
+        if (st.isSymbolicLink() || !st.isDirectory()) return false;
+      } else {
+        const st = fs.lstatSync(cur, { bigint: true });
+        if (st.isSymbolicLink() || !st.isFile() || st.nlink > 1n) return false;
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 // The transcript of one Codex session: the path the SessionStart hook
@@ -142,46 +210,39 @@ function codexRoots() {
 function findCodexTranscript(session, recorded, platform = process.platform) {
   session = require('./store').cleanSession(session);
   if (!session) return null;
-  const fold = p => (platform === 'win32' ? p.toLowerCase() : p);
-  const roots = codexRoots().map(r => path.resolve(r));
-  const { localPath } = require('./gitbin');
-  const isFile = p => { try { return fs.lstatSync(p).isFile(); } catch { return false; } };
-  // Inside the session folders by name and by real path, so a link there
-  // can't lead somewhere else. Resolved a part at a time with links read as
-  // text, so one to a network path is never followed.
-  const realRoots = roots.map(r => localPath(r) || r);
-  const inRoots = p => {
-    if (!roots.some(r => fold(p).startsWith(fold(r) + path.sep))) return false;
-    const real = localPath(p);
-    return !!real && realRoots.some(r => fold(real).startsWith(fold(r) + path.sep));
-  };
+  const groups = codexRootGroups();
+  const allRoots = [...groups.sessions, ...groups.archived].map(r => path.resolve(r));
+  const inRoots = p => allRoots.some(r => plainUnderRoot(r, p, platform));
   const want = `${session}.jsonl`;
   const match = name => name.toLowerCase().endsWith(want) && /^rollout-/i.test(name);
   // The recorded path is data from the state file, which a session can write:
   // it counts only when its name carries this session's ID, as the search
   // below requires, so it can't lead to another chat's rollout.
-  if (typeof recorded === 'string' && recorded) {
+  if (typeof recorded === 'string' && recorded && !NET_PATH.test(recorded)) {
     const p = path.resolve(plainPath(recorded));
-    if (/\.jsonl$/i.test(p) && match(path.basename(p)) && inRoots(p) && isFile(p)) return p;
+    if (/\.jsonl$/i.test(p) && match(path.basename(p)) && inRoots(p)) return p;
   }
   const subdirs = d => { try { return fs.readdirSync(d, { withFileTypes: true }).filter(e => e.isDirectory() && /^\d+$/.test(e.name)).map(e => e.name).sort().reverse(); } catch { return []; } };
   const days = [];
-  for (const y of subdirs(roots[0]).slice(0, 3)) {
-    for (const m of subdirs(path.join(roots[0], y))) {
-      for (const d of subdirs(path.join(roots[0], y, m))) {
-        days.push(path.join(roots[0], y, m, d));
-        if (days.length >= 31) break;
+  for (const sRoot of groups.sessions.map(r => path.resolve(r))) {
+    let added = 0;
+    for (const y of subdirs(sRoot).slice(0, 3)) {
+      for (const m of subdirs(path.join(sRoot, y))) {
+        for (const d of subdirs(path.join(sRoot, y, m))) {
+          days.push(path.join(sRoot, y, m, d));
+          if (++added >= 31) break;
+        }
+        if (added >= 31) break;
       }
-      if (days.length >= 31) break;
+      if (added >= 31) break;
     }
-    if (days.length >= 31) break;
   }
-  days.push(roots[1]);
+  for (const aRoot of groups.archived.map(r => path.resolve(r))) days.push(aRoot);
   for (const d of days) {
     let names = [];
     try { names = fs.readdirSync(d); } catch { continue; }
     const hit = names.slice(0, 5000).find(match);
-    if (hit && inRoots(path.join(d, hit)) && isFile(path.join(d, hit))) return path.join(d, hit);
+    if (hit && inRoots(path.join(d, hit))) return path.join(d, hit);
   }
   return null;
 }
@@ -284,7 +345,7 @@ function codexEntry(o, hasEvents) {
 // A line longer than maxLine is skipped unread: at that size it is tool
 // output, never a message worth quoting.
 function forEachLine(file, fn, { chunk = 1 << 20, maxLine = 32 << 20 } = {}) {
-  const fd = openPlain(file);
+  const fd = openPlain(file, { singleLink: true });
   try {
     const buf = Buffer.alloc(chunk);
     let parts = [];
@@ -370,4 +431,4 @@ function extract(file, { since = 0, maxChars = 20000, tail = false } = {}) {
   };
 }
 
-module.exports = { forEachLine, findTranscript, findTranscriptForSession, findCodexTranscript, codexHome, codexRoots, plainPath, extract, stripWrappers, netLinkBelow };
+module.exports = { forEachLine, findTranscript, findTranscriptForSession, findCodexTranscript, codexHome, codexRoots, codexRootGroups, plainUnderRoot, plainPath, extract, stripWrappers, netLinkBelow };

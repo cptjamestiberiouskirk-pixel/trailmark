@@ -325,6 +325,19 @@ function runNode(args, { cwd, env, input }) {
   return spawnSync(process.execPath, [LAUNCHER, ...args], { cwd, env: { ...process.env, ...env }, input: input === undefined ? undefined : JSON.stringify(input), encoding: 'utf8', windowsHide: true, timeout: 20000 });
 }
 
+function cleanGitEnv(base, extraEnv = {}) {
+  const emptyGitCfg = path.join(base, '.gitconfig-empty');
+  if (!fs.existsSync(emptyGitCfg)) fs.writeFileSync(emptyGitCfg, '');
+  const env = {};
+  for (const [k, v] of Object.entries(process.env)) {
+    if (/^GIT_CONFIG(?:$|_COUNT$|_PARAMETERS$|_KEY_|_VALUE_)/i.test(k)) continue;
+    env[k] = v;
+  }
+  env.GIT_CONFIG_NOSYSTEM = '1';
+  env.GIT_CONFIG_GLOBAL = emptyGitCfg;
+  return { ...env, ...extraEnv };
+}
+
 test('PreInvocation: a checkpoint request near the point, then the handoff back after the compaction', (t) => {
   const base = tempDir(t, 'jbmem-agycw-hook-');
   const claudeCfg = path.join(base, 'claude-cfg');
@@ -332,7 +345,8 @@ test('PreInvocation: a checkpoint request near the point, then the handoff back 
   const agyHome = path.join(base, 'agy');
   fs.mkdirSync(claudeCfg, { recursive: true });
   fs.mkdirSync(repo, { recursive: true });
-  const git = (...a) => execFileSync('git', a, { cwd: repo, stdio: 'ignore', windowsHide: true, env: { ...process.env, GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't.invalid', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't.invalid' } });
+  const gitEnv = cleanGitEnv(base, { GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't.invalid', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't.invalid' });
+  const git = (...a) => execFileSync('git', a[0] === 'commit' ? ['-c', 'user.name=T', '-c', 'user.email=t.invalid', '-c', 'commit.gpgsign=false', ...a] : a, { cwd: repo, stdio: 'ignore', windowsHide: true, env: gitEnv });
   git('init', '-b', 'main');
   fs.writeFileSync(path.join(repo, 'README.md'), '# t\n');
   git('add', 'README.md');
@@ -391,7 +405,7 @@ test('PreInvocation: a transcriptPath outside the conversation\'s brain folder i
   const agyHome = path.join(base, 'agy');
   fs.mkdirSync(claudeCfg, { recursive: true });
   fs.mkdirSync(repo, { recursive: true });
-  execFileSync('git', ['init', '-b', 'main'], { cwd: repo, stdio: 'ignore', windowsHide: true });
+  execFileSync('git', ['init', '-b', 'main'], { cwd: repo, env: cleanGitEnv(base), stdio: 'ignore', windowsHide: true });
   const env = { CLAUDE_CONFIG_DIR: claudeCfg, ANTIGRAVITY_HOME: agyHome };
   assert.equal(runNode(['init', '--force'], { cwd: repo, env: { ...env, JBMEM_ANTIGRAVITY_INIT: '1' } }).status, 0);
   const sid = '8b1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
@@ -411,7 +425,7 @@ test('PreInvocation: the handoff handed back with a pause note stays inside the 
   const agyHome = path.join(base, 'agy');
   fs.mkdirSync(claudeCfg, { recursive: true });
   fs.mkdirSync(repo, { recursive: true });
-  execFileSync('git', ['init', '-b', 'main'], { cwd: repo, stdio: 'ignore', windowsHide: true });
+  execFileSync('git', ['init', '-b', 'main'], { cwd: repo, env: cleanGitEnv(base), stdio: 'ignore', windowsHide: true });
   const env = { CLAUDE_CONFIG_DIR: claudeCfg, ANTIGRAVITY_HOME: agyHome };
   assert.equal(runNode(['init', '--force'], { cwd: repo, env: { ...env, JBMEM_ANTIGRAVITY_INIT: '1' } }).status, 0);
   const dir = JSON.parse(runNode(['dir', '--json'], { cwd: repo, env }).stdout).dir;

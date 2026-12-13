@@ -9,7 +9,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFileSync, spawnSync } = require('child_process');
-const { realTemp, WIN, POSIX_ONLY, NO_LINKS, ROOT, CLI, sandbox, versionNow,
+const { realTemp, WIN, POSIX_ONLY, NO_LINKS, ROOT, CLI, cleanGitEnv, sandbox, versionNow,
   wh, J, JBM, jbm, SA, SB, SC, stateOf, notesOf, cp } = require('./helpers.js');
 
 // ---------- 0.3.1 ----------
@@ -972,8 +972,8 @@ test('batch O5, RS-T-longwriter: init sets up a memory folder of 300 characters 
   const cfg = path.join(pad, 'cfg');
   const repo = path.join(pad, 'repo');
   fs.mkdirSync(repo, { recursive: true });
-  const g = (...a) => execFileSync('git', a, { cwd: repo, stdio: 'ignore' });
-  g('init', '-q'); g('config', 'user.email', 't@t'); g('config', 'user.name', 't');
+  const g = (...a) => execFileSync('git', a[0] === 'commit' ? ['-c', 'user.name=Test', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...a] : a, { cwd: repo, env: cleanGitEnv(), stdio: 'ignore' });
+  g('init', '-q'); g('config', '--local', 'user.email', 't@t'); g('config', '--local', 'user.name', 't');
   fs.writeFileSync(path.join(repo, 'a'), 'a'); g('add', 'a'); g('commit', '-qm', 'init');
   const memdir = path.join(cfg, 'projects', repo.replace(/[^a-zA-Z0-9]/g, '-'), 'memory');
   fs.mkdirSync(path.dirname(memdir), { recursive: true });
