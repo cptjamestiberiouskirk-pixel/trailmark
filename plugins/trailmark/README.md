@@ -4,7 +4,7 @@ Trailmark gives Claude Code a memory for each project. A short handoff note says
 
 ![A new session's view: the handoff from the last session, then the commits made since it was written, with the next step one of them may already cover](docs/session-start.svg)
 
-That's what a fresh session receives: the handoff, then the commits made since it was written, with the next step one of them may already cover. The [project page](https://github.com/cptjamestiberiouskirk-pixel/trailmark#features) shows four more screens: parallel sessions across agents, compaction recovery, commit tracking and the security model.
+That's what a fresh session receives: the handoff, then the commits made since it was written, with the next step one of them may already cover. The [project page](https://github.com/cptjamestiberiouskirk-pixel/trailmark#what-happens-in-a-session) shows four more screens: parallel sessions across agents, compaction recovery, commit tracking and the security model.
 
 ## What it does
 

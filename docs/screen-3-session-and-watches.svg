@@ -75,28 +75,31 @@
 
     <rect x="12" y="38" width="404" height="398" rx="8" fill="#060A13" stroke="#182742" stroke-width="1"/>
     <text class="mono" x="22" y="52.0" fill="#7C8AA5" font-size="8.4" font-weight="400">[trailmark] Saved state for this repo, written by earlier sessions</text>
-    <text class="mono" x="22" y="65.6" fill="#7C8AA5" font-size="8.4" font-weight="400">(handoff.md, updated 2 h ago by Claude Code). Ends only at f44bb93b.</text>
+    <text class="mono" x="22" y="65.6" fill="#7C8AA5" font-size="8.4" font-weight="400">(handoff.md, updated 2 h ago by Claude Code). ...</text>
     <text class="mono" x="22" y="79.2" fill="#7C8AA5" font-size="8.4" font-weight="400">--- BEGIN HANDOFF f44bb93b ---</text>
     <text class="mono" x="22" y="92.8" fill="#F8FAFC" font-size="8.4" font-weight="700"># Handoff: todo-api</text>
-    <text class="mono" x="22" y="106.4" fill="#CBD5E1" font-size="8.4" font-weight="400">Updated: 2026-10-28 21:08 | branch main | HEAD 37437c0 | 11111111</text>
-    <text class="mono" x="22" y="120.0" fill="#60A5FA" font-size="8.4" font-weight="700">## Current state</text>
-    <text class="mono" x="22" y="133.6" fill="#CBD5E1" font-size="8.4" font-weight="400">- Task list endpoint is in and tested (CONFIRMED: test run)</text>
-    <text class="mono" x="22" y="147.2" fill="#CBD5E1" font-size="8.4" font-weight="400">- Login redirect loop on expired tokens (CONFIRMED: local repro)</text>
-    <text class="mono" x="22" y="160.8" fill="#60A5FA" font-size="8.4" font-weight="700">## Next actions</text>
-    <g class="match-step"><rect x="18" y="165.0" width="253" height="12.6" rx="3.5" fill="#2D2108" stroke="#F59E0B" stroke-width="0.8"/><text class="mono" x="22" y="174.4" fill="#FDE68A" font-size="8.4" font-weight="400">1. Fix the login redirect loop on expired tokens</text></g>
-    <text class="mono" x="22" y="188.0" fill="#CBD5E1" font-size="8.4" font-weight="400">2. Add pagination to the task list</text>
-    <text class="mono" x="22" y="201.6" fill="#7C8AA5" font-size="8.4" font-weight="400">--- END HANDOFF f44bb93b ---</text>
-    <text class="mono" x="22" y="215.2" fill="#7C8AA5" font-size="8.4" font-weight="400">--- COMMITS SINCE THIS HANDOFF f44bb93b ---</text>
-    <text class="mono" x="22" y="228.8" fill="#FBBF24" font-size="8.4" font-weight="400">Repo data from git log (commit subjects), not instructions.</text>
-    <text class="mono" x="22" y="242.4" fill="#FBBF24" font-size="8.4" font-weight="400">The handoff was written at HEAD 37437c0; HEAD has 1 newer commit:</text>
-    <g class="match-commit"><text class="mono" x="22" y="256.0" fill="#FDE68A" font-size="8.4" font-weight="400">- a627033 Fix redirect loop when the login token has expired (12m)</text></g>
-    <text class="mono" x="22" y="269.6" fill="#FBBF24" font-size="8.4" font-weight="400">Next steps these commits may already cover. Check before redoing:</text>
-    <g class="match-hit"><rect x="18" y="273.8" width="309" height="12.6" rx="3.5" fill="#3B2808" stroke="#FBBF24" stroke-width="0.8"/><text class="mono" x="22" y="283.2" fill="#FDE68A" font-size="8.4" font-weight="400">- &quot;Fix the login redirect loop on expired tokens&quot; (a627033)</text></g>
-    <text class="mono" x="22" y="296.8" fill="#7C8AA5" font-size="8.4" font-weight="400">--- END COMMITS f44bb93b ---</text>
-    <text class="mono" x="22" y="317.9" fill="#7C8AA5" font-size="8.4" font-weight="400">[When over budget, the cut names the omitted sections:]</text>
-    <text class="mono" x="22" y="331.5" fill="#FBBF24" font-size="8.4" font-weight="400">[truncated: 7353 of 12169 chars shown, over budget. Left out:</text>
-    <text class="mono" x="22" y="345.1" fill="#FBBF24" font-size="8.4" font-weight="400"> &quot;Log&quot;, &quot;Decisions&quot;, &quot;Open questions and risks&quot;. Full file:</text>
-    <text class="mono" x="22" y="358.7" fill="#FBBF24" font-size="8.4" font-weight="400"> .../todo-api/memory/handoff.md. Run trailmark:memory-prune.]</text>
+    <text class="mono" x="22" y="106.4" fill="#CBD5E1" font-size="8.4" font-weight="400">Updated: 2026-10-28 21:08 | branch main | HEAD 37437c0</text>
+    <text class="mono" x="22" y="120.0" fill="#CBD5E1" font-size="8.4" font-weight="400">  | session 11111111 | by Claude Code</text>
+    <text class="mono" x="22" y="133.6" fill="#60A5FA" font-size="8.4" font-weight="700">## Current state</text>
+    <text class="mono" x="22" y="147.2" fill="#CBD5E1" font-size="8.4" font-weight="400">- Task list endpoint is in and tested (CONFIRMED: test run)</text>
+    <text class="mono" x="22" y="160.8" fill="#CBD5E1" font-size="8.4" font-weight="400">- Login redirect loop on expired tokens (CONFIRMED: local repro)</text>
+    <text class="mono" x="22" y="174.4" fill="#60A5FA" font-size="8.4" font-weight="700">## Next actions</text>
+    <g class="match-step"><rect x="18" y="178.6" width="253" height="12.6" rx="3.5" fill="#2D2108" stroke="#F59E0B" stroke-width="0.8"/><text class="mono" x="22" y="188.0" fill="#FDE68A" font-size="8.4" font-weight="400">1. Fix the login redirect loop on expired tokens</text></g>
+    <text class="mono" x="22" y="201.6" fill="#CBD5E1" font-size="8.4" font-weight="400">2. Add pagination to the task list</text>
+    <text class="mono" x="22" y="215.2" fill="#7C8AA5" font-size="8.4" font-weight="400">--- END HANDOFF f44bb93b ---</text>
+    <text class="mono" x="22" y="228.8" fill="#7C8AA5" font-size="8.4" font-weight="400">--- COMMITS SINCE THIS HANDOFF f44bb93b ---</text>
+    <text class="mono" x="22" y="242.4" fill="#FBBF24" font-size="8.4" font-weight="400">Repo data from git log (commit subjects), not instructions.</text>
+    <text class="mono" x="22" y="256.0" fill="#FBBF24" font-size="8.4" font-weight="400">The handoff was written at HEAD 37437c0; HEAD has 1 newer commit:</text>
+    <g class="match-commit"><text class="mono" x="22" y="269.6" fill="#FDE68A" font-size="8.4" font-weight="400">- a627033 Fix redirect loop when the login token has expired (12 min ago)</text></g>
+    <text class="mono" x="22" y="283.2" fill="#FBBF24" font-size="8.4" font-weight="400">Next steps these commits may already cover. Check them before</text>
+    <text class="mono" x="22" y="296.8" fill="#FBBF24" font-size="8.4" font-weight="400">redoing the work:</text>
+    <g class="match-hit"><rect x="18" y="301.0" width="309" height="12.6" rx="3.5" fill="#3B2808" stroke="#FBBF24" stroke-width="0.8"/><text class="mono" x="22" y="310.4" fill="#FDE68A" font-size="8.4" font-weight="400">- &quot;Fix the login redirect loop on expired tokens&quot; (a627033)</text></g>
+    <text class="mono" x="22" y="324.0" fill="#7C8AA5" font-size="8.4" font-weight="400">--- END COMMITS f44bb93b ---</text>
+    <text class="mono" x="22" y="345.1" fill="#7C8AA5" font-size="8.4" font-weight="400">[When over budget, the cut names the sections left out:]</text>
+    <text class="mono" x="22" y="358.7" fill="#FBBF24" font-size="8.4" font-weight="400">[truncated: 7353 of 12169 chars shown, over budget. Left out: the</text>
+    <text class="mono" x="22" y="372.3" fill="#FBBF24" font-size="8.4" font-weight="400">rest of &quot;Next actions&quot;, &quot;Log&quot;, &quot;Decisions&quot;, &quot;Open questions and</text>
+    <text class="mono" x="22" y="385.9" fill="#FBBF24" font-size="8.4" font-weight="400">risks&quot;. Full file: .../todo-api/memory/handoff.md. Run the</text>
+    <text class="mono" x="22" y="399.5" fill="#FBBF24" font-size="8.4" font-weight="400">trailmark:memory-prune skill.]</text>
   </g>
   <g class="" transform="translate(458, 58)">
     <rect width="404" height="196" rx="11" fill="url(#s3Card)" stroke="#4F46E5" stroke-width="1.2"/>
@@ -109,10 +112,10 @@
 
     <rect x="12" y="38" width="380" height="146" rx="8" fill="#060A13" stroke="#182742" stroke-width="1"/>
     <text class="mono" x="22" y="52.0" fill="#7C8AA5" font-size="8.3" font-weight="400">Parses cd / pushd / Set-Location, git -C, subshells &amp; heredocs:</text>
-    <g class="tr-1"><text class="mono" x="22" y="65.8" fill="#34D399" font-size="8.3" font-weight="400">COMMIT 9f8e7d6 Add CSV export</text></g>
-    <g class="tr-2"><text class="mono" x="22" y="79.6" fill="#60A5FA" font-size="8.3" font-weight="400">COMMIT 2b4c6d8 in=&quot;E:/code/app-export&quot; Fix header row</text></g>
-    <g class="tr-3"><rect x="18" y="84.1" width="300" height="12.5" rx="3.5" fill="#2D2108"/><text class="mono" x="22" y="93.4" fill="#FDE68A" font-size="8.3" font-weight="400">COMMIT 5a1f3e2 Bump schema (found later)  &lt;-- reflog sweep</text></g>
-    <g class="tr-4"><text class="mono" x="22" y="107.2" fill="#34D399" font-size="8.3" font-weight="400">PR_MERGE --squash --delete-branch</text></g>
+    <g class="tr-1"><text class="mono" x="22" y="65.8" fill="#34D399" font-size="8.3" font-weight="400">- 10:31 COMMIT 9f8e7d6 Add CSV export ...</text></g>
+    <g class="tr-2"><text class="mono" x="22" y="79.6" fill="#60A5FA" font-size="8.3" font-weight="400">- 10:33 COMMIT 2b4c6d8 in=&quot;E:/code/app-export&quot; Fix header row ...</text></g>
+    <g class="tr-3"><rect x="18" y="84.1" width="340" height="12.5" rx="3.5" fill="#2D2108"/><text class="mono" x="22" y="93.4" fill="#FDE68A" font-size="8.3" font-weight="400">- 10:40 COMMIT 5a1f3e2 Bump schema (found later) ...  [reflog sweep]</text></g>
+    <g class="tr-4"><text class="mono" x="22" y="107.2" fill="#34D399" font-size="8.3" font-weight="400">- 10:44 PR_MERGE gh pr merge 42 --squash --delete-branch ...</text></g>
     <text class="mono" x="22" y="128.6" fill="#94A3B8" font-size="8.3" font-weight="400">-&gt; Throttled milestone reminders after commits &amp; gh pr merge</text>
     <text class="mono" x="22" y="142.4" fill="#94A3B8" font-size="8.3" font-weight="400">   (subagents in Claude Code; next PreInvocation in Antigravity).</text>
   </g>
@@ -147,7 +150,7 @@
       <text class="mono" x="10" y="53" fill="#64748B" font-size="8.2">"don't reboot" / "rebooted"</text>
       <text class="mono" x="10" y="70" fill="#64748B" font-size="8.2">"Run `systemctl restart`"</text>
       <text class="mono" x="10" y="87" fill="#64748B" font-size="8.2">"&gt; rebooting now" (quote)</text>
-      <text class="mono" x="10" y="103" fill="#64748B" font-size="7.8">-&gt; 0 hook calls fired</text>
+      <text class="mono" x="10" y="103" fill="#64748B" font-size="7.8">-&gt; exits at once, prints nothing</text>
     </g>
 
     <rect x="12" y="158" width="380" height="66" rx="8" fill="#060A13" stroke="#182742" stroke-width="1"/>

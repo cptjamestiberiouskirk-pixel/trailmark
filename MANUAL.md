@@ -229,7 +229,7 @@ Milestone reminders are rate-limited (`hints.minMinutesBetween`, 20 minutes by d
 
 The context watch is not rate-limited because it guards the window right before compaction summarizes the conversation. In Claude Code and Antigravity, it asks at 85% of the compaction point, then at 90% and 95% only if this session has not written the handoff since the first request. It resets after a compaction, when context falls below 75% of the compaction point (or shrinks by a fifth in Claude Code), or once context reaches a step of a larger compaction point. Section 7 covers `contextWatch` settings.
 
-The pause watch is also unthrottled (except when a checkpoint was saved within `hints.freshCheckpointMinutes`). English clauses up to 2,000 characters such as `"pause for reboot"`, `"restarting now"` or `"closing this session"` ask the agent to checkpoint before ending the turn, whereas `"restart the server"`, `"don't reboot"` and backticked or quoted text are ignored. Raw prompt text never enters the sandboxed hook. Section 7 covers `pauseWatch.on`.
+The pause watch is also unthrottled (except when a checkpoint was saved within `hints.freshCheckpointMinutes`). English clauses up to 2,000 characters such as `"pause for reboot"`, `"restarting now"` or `"closing this session"` ask the agent to checkpoint before ending the turn, whereas `"restart the server"`, `"don't reboot"`, text between backticks and lines that start with `>` are ignored. Text in ordinary quotation marks still counts. Raw prompt text never enters the sandboxed hook. Section 7 covers `pauseWatch.on`.
 
 ### Skills across hosts
 
