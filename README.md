@@ -21,7 +21,7 @@
   <p><em>Two sessions saving to one <code>handoff.md</code>. A save from an out-of-date copy is refused (exit code 3), a save that drops the other session's line is refused (exit code 4), and the merged save goes through.</em></p>
 </div>
 
-> This README describes the code on the `main` branch. The newest published release is 0.6.3, and `main` has changes made after it. The ones you'll meet in this README are the Antigravity copy, the `trailmark` command in the top folder (`trailmark install`, `trailmark init` and `trailmark doctor`), the plugin's new name in Claude Code (`trailmark@trailmark-claude`), the quick patches (`mark-done`, `add-decision` and `set-next`) and the ranked search. The 0.6.3 release zip has none of them. [Install](#install) says how to get them until a newer release is published.
+> This README describes the code on the `main` branch. The newest published release is 0.6.3, and `main` has changes made after it. The ones you'll meet in this README are the Antigravity copy, the `trailmark` command in the top folder (`trailmark install`, `trailmark init` and `trailmark doctor`), the plugin's new name in Claude Code (`trailmark@trailmark-claude`), the quick patches (`mark-done`, `add-decision` and `set-next`), the ranked search and the optional read-only MCP server. The 0.6.3 release zip has none of them. [Install](#install) says how to get them until a newer release is published.
 
 ## What problem this solves
 
@@ -48,6 +48,7 @@ Trailmark is a plugin. It comes in three copies, one for each app it works with:
 | Hook | A small program that the host runs by itself at set moments, for example when a session starts, or after the agent runs a command. Trailmark's hooks are what give a new session the note and what remind the agent to save it. |
 | Skill | A set of instructions that the agent follows when you call it by name. Trailmark's checkpoint is a skill. |
 | Plugin | An add-on you install into a host. It brings hooks and skills. |
+| MCP server | A small helper program that an agent talks to over standard input and output (Model Context Protocol) to call named tools. |
 | Marketplace | A list of plugins that a host can install from. Trailmark's marketplace is a file in this repo. |
 | Context window | How much text a session can hold at once: everything you wrote, everything the agent wrote, and what it read. It's measured in tokens. |
 | Token | The unit a model counts text in. One token is about four characters of English. |
@@ -131,7 +132,7 @@ Many memory plugins for coding agents work by watching everything a session does
 | Question | Plugins that watch in the background | Trailmark |
 |---|---|---|
 | What is stored? | A stream of summaries of what the session did, in a database or search index. | One short note per repo, in plain text (`handoff.md`), plus a daily archive of finished items. |
-| Does something keep running in the background? | Usually a program that runs all the time, sometimes with a database server. | No. Each hook starts, does its job in a fraction of a second, and ends. |
+| Does something keep running in the background? | Usually a program that runs all the time, sometimes with a database server. | No background service runs on its own. Each hook starts, does its job in a fraction of a second, and ends. The optional read-only MCP server runs only when you register it in a host, and stops when that host closes its input. |
 | Does it need other software? | Often packages from npm, another language's runtime, or a model for search. | Only Node.js, and git if you have it. Trailmark uses no npm packages: its scripts use only what comes with Node.js. |
 | Does it cost extra model calls? | Yes, for the background model's summaries. | No. Only the session you are working in writes the note, as part of its normal work. The hooks record git facts directly. |
 | Does it send anything over the network? | It sends text to the background model, and some sync to a cloud service. | No. None of Trailmark's scripts loads a network module or calls `fetch`, and a test checks that. It shows no advertising in its messages either. |
@@ -482,7 +483,7 @@ All three copies read and write the same `handoff.md`, so any of them can pick u
 | Saves | Sandboxed writer | Sandboxed writer, and you approve each save | Sandboxed writer, and you approve each save in Antigravity's terminal sandbox |
 | Hooks it uses | `SessionStart`, `PreCompact`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `UserPromptSubmit` | `SessionStart`, `PreCompact`, `PreToolUse`, `PostToolUse`, `UserPromptSubmit` | `SessionStart`, `PostToolUse`, `PreInvocation` |
 
-The [Codex copy's README](plugins/trailmark-codex/README.md) and the [Antigravity copy's README](plugins/trailmark-antigravity/README.md) list every difference and what has been tested. Trailmark has no MCP server, so the Antigravity copy has no `mcp_config.json`.
+The [Codex copy's README](plugins/trailmark-codex/README.md) and the [Antigravity copy's README](plugins/trailmark-antigravity/README.md) list every difference and what has been tested. None of the three copies ships a plugin MCP config file (`.mcp.json`, `mcp.json` or `mcp_config.json`), so no MCP server runs by default. If you want an agent to read the memory folder through MCP tools (`tm_handoff`, `tm_search`, `tm_timeline` and `tm_read`), you can register `node "<copy>/scripts/trailmark.js" --mcp --repo="<full path to repo>"` in your host's own MCP settings ([MANUAL.md](MANUAL.md), section 18; live registration is untested in a host).
 
 ## Security
 
@@ -490,7 +491,7 @@ Trailmark does nothing in a repo until you turn it on there. It makes no network
 
 Every hook and skill command goes through one starting script per copy, `scripts/trailmark.js`. This script runs with your normal rights. It finds the memory folder and runs git, and then starts the part that writes.
 
-**The part that writes runs in the sandbox.** The scripts that change files (`scripts/memory.js` for saves, archives and parked ideas, and `scripts/hook-*.js` for snapshots, logs and reminders) run under `node --permission`. They are given the right to write only in the repo's memory folder. They can't start other programs, start extra threads (worker threads), load native add-ons or use WASI. To turn the sandbox off, set `JBMEM_SANDBOX=off`, and then every session start warns you. On Node.js 22 the permission model doesn't block network access, so the sandbox isn't what keeps Trailmark off the network: it's that no script loads anything that could reach it.
+**The part that writes runs in the sandbox.** The scripts that change files (`scripts/memory.js` for saves, archives and parked ideas, and `scripts/hook-*.js` for snapshots, logs and reminders) run under `node --permission`. They are given the right to write only in the repo's memory folder. They can't start other programs, start extra threads (worker threads), load native add-ons or use WASI. To turn the sandbox off, set `JBMEM_SANDBOX=off`, and then every session start warns you. The optional MCP server (`scripts/mcp-server.js`, started with `scripts/trailmark.js --mcp`) also runs under `node --permission`, with read-only access and no write rights, and refuses to start when `JBMEM_SANDBOX=off` is set. On Node.js 22 the permission model doesn't block network access, so the sandbox isn't what keeps Trailmark off the network: it's that no script loads anything that could reach it.
 
 **git is run with the repo's own programs turned off.** A repo's settings can make git run other programs: hooks, filters, pagers, signing programs and transports. When Trailmark runs git, it runs it by its full path, without a shell, with all of those turned off, and with `--no-optional-locks` so that reading the repo doesn't rewrite git's index file. It refuses a `.git` folder on a network share.
 
@@ -506,7 +507,7 @@ Every hook and skill command goes through one starting script per copy, `scripts
 
 | Document | What's in it |
 |---|---|
-| [MANUAL.md](MANUAL.md) | Installing by hand, setup, every setting, Codex, Antigravity, the watchdog, troubleshooting, updating, uninstalling, moving from jb-memory |
+| [MANUAL.md](MANUAL.md) | Installing by hand, setup, every setting, Codex, Antigravity, the watchdog, the optional read-only MCP server, troubleshooting, updating, uninstalling, moving from jb-memory |
 | [docs/how-it-works.md](docs/how-it-works.md) | Each hook in detail, how commits are traced, parallel sessions, the sandbox, the size limits, and exactly what is read and written |
 | [Codex README](plugins/trailmark-codex/README.md), [Antigravity README](plugins/trailmark-antigravity/README.md) | Each copy's install, its hooks, how it differs from the Claude Code plugin and what has been tested |
 | [SECURITY.md](SECURITY.md) | The threat model, its known limits, and how to report a vulnerability |

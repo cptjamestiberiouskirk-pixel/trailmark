@@ -17,6 +17,7 @@
 //   node trailmark.js --hook <session-start|milestone|pause-watch> [kind]   hooks
 //   node trailmark.js --sandbox-check                   self-test of the seat belt
 //   node trailmark.js --copies [--show-names]           count other trailmark copies on disk; --show-names lists them
+//   node trailmark.js --mcp [--repo=<abs dir>]          read-only stdio MCP server under node --permission
 //
 // Escape hatch: JBMEM_SANDBOX=off in the environment runs without the
 // permission model. "sandbox": false in .jbmem.json is not honored here.
@@ -32,13 +33,13 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const tty = require('tty');
-const { spawnSync } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const { findMemoryDir: findMemoryDirRaw, projectsRoot, samePath, pathKey, repoRoot, configDir } = require('./lib/paths');
 const { nodeAdvice, otherCopies, nodeInside } = require('./lib/health');
 const S = require('./lib/store');
 function findMemoryDir(ctx) { const l = findMemoryDirRaw(ctx); if (l && l.dir) S.addMemoryRoot(l.dir); return l; }
 const { commitsSince, gitFacts, commitFacts, fitCommitFacts, sweepCommits, sameFolder, windowMs, farNetwork } = require('./lib/gitfacts');
-const { localPath, localPathFrom } = require('./lib/gitbin');
+const { localPath, localPathFrom, localRepoRoot, allSeen } = require('./lib/gitbin');
 const T0 = Math.floor(performance.timeOrigin);
 const sinceT0 = () => Math.floor(performance.now());
 const { isMilestoneCommand, commitSites } = require('./lib/commands');
@@ -853,12 +854,380 @@ function sandboxCheck() {
   process.exit(ok ? 0 : 1);
 }
 
+function isMcpNetPath(p) {
+  const s = String(p || '');
+  if (/^[\\/]\?\?[\\/]/.test(s) || /^[\\/]{2}\?[\\/]UNC[\\/]/i.test(s)) return true;
+  if (/^[\\/]{2}\?[\\/][A-Za-z]:[\\/]/.test(s)) return false;
+  return /^[\\/]{2}/.test(s);
+}
+
+function isMcpAbsLocal(p) {
+  const s = String(p || '');
+  return process.platform === 'win32'
+    ? /^(?:\\\\\?\\)?[A-Za-z]:[\\/]/.test(s)
+    : (s.startsWith('/') && !isMcpNetPath(s));
+}
+
+function walkMcpLocal(p) {
+  if (!isMcpAbsLocal(p)) return '';
+  let w = '';
+  const unseen = allSeen(() => { w = localPath(p); return ''; });
+  return unseen || !w || isMcpNetPath(w) ? '' : w;
+}
+
+function deepestLocalAncestorOk(p) {
+  let cur = p;
+  for (let i = 0; i < 256; i++) {
+    try {
+      const real = fs.realpathSync.native(cur);
+      return Boolean(real) && !isMcpNetPath(real);
+    } catch (e) {
+      if (!e || (e.code !== 'ENOENT' && e.code !== 'ENOTDIR')) return false;
+      const up = path.dirname(cur);
+      if (up === cur) return false;
+      cur = up;
+    }
+  }
+  return false;
+}
+
+const MCP_O_READ = fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0) | (fs.constants.O_NOFOLLOW || 0);
+
+function readMcpPlainFile(file, maxBytes, requireSingleLink) {
+  return S.retryWin(() => {
+    for (let swap = 0; swap < 2; swap++) {
+      let l;
+      try {
+        l = fs.lstatSync(file, { bigint: true });
+      } catch (e) {
+        if (e && e.code === 'ENOENT') return { state: 'missing', text: '' };
+        throw e;
+      }
+      if (l.isSymbolicLink() || !l.isFile() || (requireSingleLink && l.nlink > 1n)) return { state: 'not-plain', text: '' };
+      let fd;
+      try {
+        fd = fs.openSync(file, MCP_O_READ);
+      } catch (e) {
+        if (e && e.code === 'ENOENT' && swap === 0) continue;
+        throw e;
+      }
+      let buf;
+      let st;
+      try {
+        st = fs.fstatSync(fd, { bigint: true });
+        if (!st.isFile() || (requireSingleLink && st.nlink > 1n)) return { state: 'not-plain', text: '' };
+        if (l.ino && (st.ino !== l.ino || st.dev !== l.dev)) {
+          if (swap === 0) continue;
+          return { state: 'not-plain', text: '' };
+        }
+        if (st.size > BigInt(maxBytes)) return { state: 'too-large', text: '' };
+        const total = Number(st.size);
+        buf = Buffer.alloc(total);
+        let off = 0;
+        while (off < total) {
+          const n = fs.readSync(fd, buf, off, total - off, off);
+          if (n <= 0) break;
+          off += n;
+        }
+        if (off < total) buf = buf.subarray(0, off);
+      } finally {
+        fs.closeSync(fd);
+      }
+      let l2;
+      try {
+        l2 = fs.lstatSync(file, { bigint: true });
+      } catch (e) {
+        if (e && e.code === 'ENOENT' && swap === 0) continue;
+        throw e;
+      }
+      if (l.ino && (l2.ino !== st.ino || l2.dev !== st.dev)) {
+        if (swap === 0) continue;
+        return { state: 'not-plain', text: '' };
+      }
+      if (l2.isSymbolicLink() || !l2.isFile() || (requireSingleLink && l2.nlink > 1n)) return { state: 'not-plain', text: '' };
+      if (l2.size > BigInt(maxBytes)) return { state: 'too-large', text: '' };
+      return { state: 'ok', text: buf.toString('utf8') };
+    }
+    return { state: 'not-plain', text: '' };
+  });
+}
+
+function readMcpRecordedRoot(dir) {
+  const statePath = path.join(dir, '.jbmem-state.json');
+  let r;
+  try {
+    r = readMcpPlainFile(statePath, 4 * 1024 * 1024, true);
+  } catch {
+    return { ok: false, recRoot: '', msg: 'trailmark --mcp: memory state file could not be inspected; nothing was run.\n' };
+  }
+  if (r.state === 'missing') return { ok: true, recRoot: '', msg: '' };
+  if (r.state === 'not-plain') return { ok: false, recRoot: '', msg: 'trailmark --mcp: memory state file is a link or not a plain file; nothing was run.\n' };
+  if (r.state !== 'ok') return { ok: false, recRoot: '', msg: 'trailmark --mcp: memory state file could not be verified; nothing was run.\n' };
+  let parsed = null;
+  try {
+    const obj = JSON.parse(String(r.text).replace(/^\uFEFF/, ''));
+    if (obj && typeof obj === 'object' && !Array.isArray(obj)) parsed = obj;
+  } catch { parsed = null; }
+  const recRoot = parsed && 'repoRoot' in parsed ? parsed.repoRoot : '';
+  if (!parsed || typeof recRoot !== 'string' || (recRoot !== '' && (recRoot.length >= 4096 || !path.isAbsolute(recRoot)))) {
+    return { ok: false, recRoot: '', msg: 'trailmark --mcp: memory state file could not be verified; nothing was run.\n' };
+  }
+  return { ok: true, recRoot, msg: '' };
+}
+
+function verifyMcpTargetBelongsToRoot(realFolder, rootPath) {
+  const walkedRoot = walkMcpLocal(rootPath);
+  if (!walkedRoot) return false;
+  let realRoot = '';
+  try {
+    const rst = fs.lstatSync(walkedRoot);
+    if (rst.isSymbolicLink() || !rst.isDirectory()) return false;
+    realRoot = fs.realpathSync.native(walkedRoot);
+  } catch { return false; }
+  if (!realRoot || isMcpNetPath(realRoot)) return false;
+  if (sameFolder(realRoot, realFolder)) return true;
+  let cur = realFolder;
+  let wtTop = '';
+  for (let i = 0; i < 256; i++) {
+    let gst = null;
+    let hasGit = false;
+    try { gst = fs.lstatSync(path.join(cur, '.git')); hasGit = true; } catch (e) {
+      if (!e || e.code !== 'ENOENT') return false;
+    }
+    if (hasGit) {
+      if (!gst || gst.isSymbolicLink() || !gst.isFile() || gst.size > 4096) return false;
+      wtTop = cur;
+      break;
+    }
+    const up = path.dirname(cur);
+    if (up === cur) break;
+    if (sameFolder(up, realRoot)) return S.inside(realRoot, realFolder);
+    cur = up;
+  }
+  if (!wtTop) return false;
+  let gitPtr = '';
+  try {
+    const ptrRead = readMcpPlainFile(path.join(wtTop, '.git'), 4096, false);
+    if (ptrRead.state !== 'ok') return false;
+    const raw = ptrRead.text.replace(/\r?\n$/, '');
+    if (!raw.startsWith('gitdir: ') || raw.includes('\n') || raw.includes('\r') || raw.includes('\0')) return false;
+    gitPtr = raw.slice('gitdir: '.length);
+  } catch { return false; }
+  if (!gitPtr) return false;
+  const walkedWtGit = walkMcpLocal(path.resolve(wtTop, gitPtr));
+  if (!walkedWtGit) return false;
+  let realWtGit = '', realWorktreesDir = '';
+  try {
+    const wgst = fs.lstatSync(walkedWtGit);
+    if (wgst.isSymbolicLink() || !wgst.isDirectory()) return false;
+    realWtGit = fs.realpathSync.native(walkedWtGit);
+    const wtParent = walkMcpLocal(path.join(realRoot, '.git', 'worktrees'));
+    if (!wtParent) return false;
+    realWorktreesDir = fs.realpathSync.native(wtParent);
+  } catch { return false; }
+  if (!realWtGit || isMcpNetPath(realWtGit) || !realWorktreesDir || !sameFolder(path.dirname(realWtGit), realWorktreesDir)) return false;
+  let backPtr = '';
+  try {
+    const backRead = readMcpPlainFile(path.join(realWtGit, 'gitdir'), 4096, false);
+    if (backRead.state !== 'ok') return false;
+    backPtr = backRead.text.replace(/\r?\n$/, '');
+  } catch { return false; }
+  if (!backPtr || backPtr.includes('\n') || backPtr.includes('\r') || backPtr.includes('\0')) return false;
+  const resolvedBack = path.resolve(realWtGit, backPtr);
+  if (path.basename(resolvedBack) !== '.git') return false;
+  const walkedBackTop = walkMcpLocal(path.dirname(resolvedBack));
+  if (!walkedBackTop) return false;
+  let realBackTop = '';
+  try { realBackTop = fs.realpathSync.native(walkedBackTop); } catch { return false; }
+  return Boolean(realBackTop) && !isMcpNetPath(realBackTop) && sameFolder(realBackTop, wtTop);
+}
+
+function checkMcpRecordedRoot(recRoot, targetRoot, realTarget) {
+  if (!recRoot) return true;
+  const walkedRec = walkMcpLocal(recRoot);
+  if (!walkedRec || !deepestLocalAncestorOk(walkedRec)) return false;
+  if (sameFolder(walkedRec, targetRoot) || sameFolder(walkedRec, realTarget)) return true;
+  let recSt = null;
+  try {
+    recSt = S.retryWin(() => fs.lstatSync(walkedRec));
+  } catch (e) {
+    return Boolean(e && (e.code === 'ENOENT' || e.code === 'ENOTDIR'));
+  }
+  if (recSt.isSymbolicLink() || !recSt.isDirectory()) return false;
+  let realRec = '';
+  try { realRec = fs.realpathSync.native(walkedRec); } catch { return false; }
+  if (!realRec || isMcpNetPath(realRec)) return false;
+  if (sameFolder(realRec, targetRoot) || sameFolder(realRec, realTarget)) return true;
+  let hasRecGit = false;
+  try {
+    S.retryWin(() => fs.lstatSync(path.join(realRec, '.git')));
+    hasRecGit = true;
+  } catch (e) {
+    if (!e || (e.code !== 'ENOENT' && e.code !== 'ENOTDIR')) return false;
+  }
+  if (hasRecGit) return verifyMcpTargetBelongsToRoot(realRec, targetRoot);
+  let encRoot = '';
+  const unseen = allSeen(() => { encRoot = localRepoRoot(realRec); return ''; });
+  if (unseen) return false;
+  if (!encRoot) return false;
+  if (!verifyMcpTargetBelongsToRoot(realRec, encRoot)) return false;
+  return sameFolder(encRoot, targetRoot) && verifyMcpTargetBelongsToRoot(realRec, targetRoot);
+}
+
+function mcpMode(args) {
+  let repoOpt = null;
+  for (const a of args) {
+    if (a.startsWith('--repo=')) {
+      if (repoOpt !== null) {
+        process.stderr.write('trailmark --mcp: --repo was given more than once.\n');
+        process.exit(1);
+      }
+      repoOpt = a.slice('--repo='.length);
+    } else {
+      process.stderr.write('trailmark --mcp: unknown option (allowed: --repo=<abs dir>).\n');
+      process.exit(1);
+    }
+  }
+  const sb = sandboxDecision();
+  if (!sb.on) {
+    process.stderr.write(`trailmark --mcp: refused because the permission sandbox is unavailable (${sb.why}).\n`);
+    process.exit(1);
+  }
+  const walkedPlug = walkMcpLocal(PLUGIN_ROOT);
+  let realPlug = '';
+  try { if (walkedPlug) realPlug = fs.realpathSync.native(walkedPlug); } catch { realPlug = ''; }
+  if (!walkedPlug || !realPlug || isMcpNetPath(realPlug)) {
+    process.stderr.write('trailmark --mcp: plugin folder could not be verified as local.\n');
+    process.exit(1);
+  }
+  let target = '';
+  if (repoOpt !== null) {
+    if (!isMcpAbsLocal(repoOpt)) {
+      process.stderr.write('trailmark --mcp: --repo must name an absolute local folder.\n');
+      process.exit(1);
+    }
+    target = repoOpt;
+  } else {
+    try { target = process.cwd(); } catch { target = ''; }
+    if (!isMcpAbsLocal(target)) {
+      process.stderr.write('trailmark --mcp: working folder could not be verified as local.\n');
+      process.exit(1);
+    }
+  }
+  const walked = walkMcpLocal(target);
+  if (!walked) {
+    process.stderr.write('trailmark --mcp: repository folder could not be verified as local.\n');
+    process.exit(1);
+  }
+  let realTarget = '';
+  try {
+    const tst = fs.lstatSync(walked);
+    if (tst.isSymbolicLink() || !tst.isDirectory()) {
+      process.stderr.write('trailmark --mcp: repository path is not a folder.\n');
+      process.exit(1);
+    }
+    realTarget = fs.realpathSync.native(walked);
+  } catch {
+    process.stderr.write('trailmark --mcp: repository folder does not exist or could not be opened.\n');
+    process.exit(1);
+  }
+  if (!realTarget || isMcpNetPath(realTarget)) {
+    process.stderr.write('trailmark --mcp: repository folder resolves to a network path.\n');
+    process.exit(1);
+  }
+  const targetRoot = repoRoot(realTarget);
+  if (!verifyMcpTargetBelongsToRoot(realTarget, targetRoot)) {
+    process.stderr.write('trailmark --mcp: repository folder does not belong to the resolved git root; nothing was run.\n');
+    process.exit(1);
+  }
+  const loc = findMemoryDir({ cwd: realTarget });
+  const walkedMem = walkMcpLocal(loc && loc.dir);
+  if (!walkedMem) {
+    process.stderr.write('trailmark --mcp: memory folder could not be verified as local.\n');
+    process.exit(1);
+  }
+  let dirMissing = true, realMem = '';
+  try {
+    const mst = fs.lstatSync(loc.dir);
+    if (mst.isSymbolicLink() || !mst.isDirectory()) {
+      process.stderr.write('trailmark --mcp: memory folder is a link or not a folder.\n');
+      process.exit(1);
+    }
+    realMem = fs.realpathSync.native(loc.dir);
+    if (!realMem || isMcpNetPath(realMem)) {
+      process.stderr.write('trailmark --mcp: memory folder resolves to a network path.\n');
+      process.exit(1);
+    }
+    dirMissing = false;
+  } catch (e) {
+    if (!e || (e.code !== 'ENOENT' && e.code !== 'ENOTDIR')) {
+      process.stderr.write('trailmark --mcp: memory folder could not be opened.\n');
+      process.exit(1);
+    }
+    if (!deepestLocalAncestorOk(walkedMem)) {
+      process.stderr.write('trailmark --mcp: memory folder resolves to a network path.\n');
+      process.exit(1);
+    }
+    dirMissing = true;
+  }
+  if (!dirMissing) {
+    const stCheck = readMcpRecordedRoot(loc.dir);
+    if (!stCheck.ok) {
+      process.stderr.write(stCheck.msg);
+      process.exit(1);
+    }
+    if (!checkMcpRecordedRoot(stCheck.recRoot, targetRoot, realTarget)) {
+      process.stderr.write('trailmark --mcp: memory folder belongs to another live repository; nothing was run.\n');
+      process.exit(1);
+    }
+  }
+  const reads = dirMissing ? [PLUGIN_ROOT] : [PLUGIN_ROOT, loc.dir];
+  const writes = [];
+  const grantPaths = dirMissing ? [...reads, ...writes, realPlug] : [...reads, ...writes, realPlug, realMem];
+  if (grantPaths.some(p => path.resolve(p).includes('*'))) {
+    process.stderr.write('trailmark --mcp: a folder it would grant has * in its path, which the sandbox reads as a wildcard; nothing was run.\n');
+    process.exit(1);
+  }
+  const showGrants = process.env.JBMEM_SHOW_GRANTS === '1';
+  const baseEnv = {};
+  for (const [k, v] of Object.entries(process.env)) if (!/^(?:NODE|JBMEM)_/i.test(k)) baseEnv[k] = v;
+  const env = Object.assign(baseEnv, {
+    JBMEM_DIR: loc.dir,
+    JBMEM_LAUNCHED: '1',
+    JBMEM_METHOD: loc.method,
+    JBMEM_ROOT: targetRoot,
+    JBMEM_SANDBOX: 'on',
+  });
+  if (dirMissing) env.JBMEM_DIR_MISSING = '1';
+  const nodeArgs = [...permissionFlags({ reads, writes }), path.join(SCRIPTS, 'mcp-server.js')];
+  if (showGrants) {
+    process.stderr.write(`trailmark grants: read=${reads.map(r => path.resolve(r)).join('|')} write=${writes.map(w => path.resolve(w)).join('|')}\n`);
+  }
+  const child = spawn(process.execPath, nodeArgs, {
+    cwd: realTarget,
+    env,
+    stdio: 'inherit',
+    windowsHide: true,
+  });
+  const forward = (sig) => { try { child.kill(sig); } catch { /* exited */ } };
+  process.on('SIGINT', () => forward('SIGINT'));
+  process.on('SIGTERM', () => forward('SIGTERM'));
+  child.on('error', (e) => {
+    process.stderr.write(`trailmark --mcp: failed to start server (${(e && e.code) || 'error'}).\n`);
+    process.exitCode = 1;
+  });
+  child.on('exit', (code, sig) => {
+    process.exitCode = code === null ? (sig ? 1 : 0) : code;
+  });
+}
+
 if (require.main === module) {
   const argv = process.argv.slice(2);
   HOOK_RUN = argv[0] === '--hook' ? String(argv[1] || '') : false;
   if (argv[0] === '--hook') hookMode(argv[1], argv.slice(2));
   else if (argv[0] === '--sandbox-check') sandboxCheck();
   else if (argv[0] === '--copies') listCopies(argv.slice(1).includes('--show-names'));
+  else if (argv[0] === '--mcp') mcpMode(argv.slice(1));
   else cliMode(argv);
 }
 
