@@ -34,8 +34,9 @@
 # as a Git Bash path (/c/...), and through the PowerShell tool; the same
 # command again logs nothing (the 0.3.2 bug logged the session folder's HEAD
 # again here); the Updated line takes branch and HEAD from the clone and names
-# it, and stays as before for a session in the main checkout; a commit whose
-# folder can't be known is logged as COMMIT_UNRESOLVED; and a clone whose
+# it, and stays as before for a session in the main checkout (since 0.4.5 both
+# lines also end with "| by Claude Code", the agent that wrote them); a commit
+# whose folder can't be known is logged as COMMIT_UNRESOLVED; and a clone whose
 # config would run a program on a lazy fetch runs nothing when the hook reads
 # it. The second clone, that clone and a worktree are tm-hooktest-<time>-clone,
 # -hostile and -wt beside the throwaway repo, and are deleted with it.
@@ -747,10 +748,10 @@ $okRepo = (CountNotes ('COMMIT ' + $repoHead + ' ')) -le 1
 Result 'this repo''s HEAD never logged for the clone''s commits' 'mechanism' $(if ($okRepo) { 'PASS' } else { 'FAIL' }) ('COMMIT lines for ' + $repoHead + ': ' + (CountNotes ('COMMIT ' + $repoHead + ' ')))
 
 $wa = Write-HandoffAs $sidA "# Handoff: hook test`n- written by session A after committing in the clone`n"
-$okA = $wa.Line -match ('\| branch audit \| HEAD ' + $c3 + ' \| in ' + [regex]::Escape($cloneTop) + ' \| session 11111111\s*$')
+$okA = $wa.Line -match ('\| branch audit \| HEAD ' + $c3 + ' \| in ' + [regex]::Escape($cloneTop) + ' \| session 11111111 \| by Claude Code\s*$')
 Result 'Updated line: branch and HEAD from the clone, folder named' 'mechanism' $(if ($okA) { 'PASS' } else { 'FAIL' }) $wa.Line
 $wb = Write-HandoffAs $sidC "# Handoff: hook test`n- written by session C in the main checkout, no commits elsewhere`n"
-$okB = $wb.Line -match ('^Updated: \S+ \S+ \| branch \S+ \| HEAD ' + (ShortHead) + ' \| session 33333333\s*$')
+$okB = $wb.Line -match ('^Updated: \S+ \S+ \| branch \S+ \| HEAD ' + (ShortHead) + ' \| session 33333333 \| by Claude Code\s*$')
 Result 'Updated line for the main checkout unchanged (no folder)' 'mechanism' $(if ($okB) { 'PASS' } else { 'FAIL' }) $wb.Line
 
 # A short command whose PostToolUse hook starts 2.5 s after it ended (a busy

@@ -174,6 +174,6 @@ f07ed429e0e07759a130f67a9237924fbb794f366154d45d397ab1d03c5c86dc *./tools/window
 f8cf632accd753582ec3749e5040495c1342350c3b0705fbac1c97d78af348a3 *./tools/windows/test-trailmark-watchdog.ps1
 a01952e23767980ae24764c29ab41bb283ab4eeb714593e5bfcc7478eabcd52f *./tools/windows/trace-handoff-writes.ps1
 5649d8b79f5b54f87394522ae67c415f4eec0de708fd6f38da3ab9ad1a1efd28 *./tools/windows/trailmark-watchdog.ps1
-f9a1f2ef2add0ec92205306fbb2c2e51717deac731665d833298928d31a7d03c *./tools/windows/verify-trailmark-hooks.ps1
+08d23fabea006f3eaae0827679da68d15281d78f4d4352acc81290611e6bcde2 *./tools/windows/verify-trailmark-hooks.ps1
 471532e5c9fa9bf8d72849969630bc1a3e0b80c3fe75f9eeec359f55b9682dd6 *./trailmark
 f4e3a3fbea791b38a6dc68ede80865cdec7842b04094c0dfefbcc9957d3f3288 *./trailmark.cmd
