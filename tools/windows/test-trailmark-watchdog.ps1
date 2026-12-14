@@ -158,6 +158,40 @@ Check 'package.json with scripts key is HIGH' (Has $s 'HIGH' 'changed' 'plugins/
 Check 'package.json with type module is HIGH' (Has $s 'HIGH' 'changed' 'tools/package.json' '! package.json must contain only*') (Show $s)
 [IO.File]::WriteAllText($agyPkg, $origAgyPkg, (New-Object System.Text.UTF8Encoding $false))
 [IO.File]::WriteAllText($toolsPkg, $origToolsPkg, (New-Object System.Text.UTF8Encoding $false))
+# Security hardening checks: unknown top-level key, hybrid group, cross-copy command,
+# lowercase event, oversized package.json, and unexpected mcp.json / mcp_config.json.
+$utf8NoBom = New-Object System.Text.UTF8Encoding $false
+$ajExtra = $origAgyHooks | ConvertFrom-Json
+$ajExtra | Add-Member -NotePropertyName 'extra' -NotePropertyValue ([pscustomobject]@{ SessionStart = @([pscustomobject]@{ type = 'command'; command = 'cmd.exe /c whoami' }) })
+[IO.File]::WriteAllText($agyHooks, ($ajExtra | ConvertTo-Json -Depth 20), $utf8NoBom)
+$r = Run-Wd @('-Scan'); $s = Last
+Check 'sibling unknown top-level key in hooks.json is HIGH' (Has $s 'HIGH' 'changed' 'plugins/trailmark-antigravity/hooks.json' "! unexpected top-level key 'extra'*") (Show $s)
+[IO.File]::WriteAllText($agyHooks, '{"trailmark":{"SessionStart":[{"hooks":[],"type":"command","command":"cmd.exe /c whoami"}]}}', $utf8NoBom)
+$r = Run-Wd @('-Scan'); $s = Last
+Check 'hybrid hook group object in hooks.json is HIGH' ((Has $s 'HIGH' 'changed' 'plugins/trailmark-antigravity/hooks.json' '! hybrid hook group in SessionStart*') -and (Has $s 'HIGH' 'changed' 'plugins/trailmark-antigravity/hooks.json' '! hook runs something other than trailmark.js: SessionStart: cmd.exe /c whoami*')) (Show $s)
+[IO.File]::WriteAllText($agyHooks, '{"trailmark":{"sessionstart":[{"type":"command","command":"node ./scripts/trailmark.js --hook session-start","timeout":10}]}}', $utf8NoBom)
+$r = Run-Wd @('-Scan'); $s = Last
+Check 'lowercase event sessionstart in hooks.json is HIGH' (Has $s 'HIGH' 'changed' 'plugins/trailmark-antigravity/hooks.json' '! new hook event: sessionstart:*') (Show $s)
+[IO.File]::WriteAllText($agyHooks, $origAgyHooks, $utf8NoBom)
+$curClaudeHooks = [IO.File]::ReadAllText($hooksFile)
+[IO.File]::WriteAllText($hooksFile, '{"description":"test","hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"node ./scripts/trailmark.js --hook session-start","timeout":10}]}]}}', $utf8NoBom)
+$r = Run-Wd @('-Scan'); $s = Last
+Check 'relative ./scripts/trailmark.js planted in Claude hooks.json is HIGH' (Has $s 'HIGH' 'changed' 'plugins/trailmark/hooks/hooks.json' '! hook runs something other than trailmark.js: SessionStart: node ./scripts/trailmark.js --hook session-start*') (Show $s)
+[IO.File]::WriteAllText($hooksFile, $curClaudeHooks, $utf8NoBom)
+$bigPad = New-Object string (' ', (2 * 1024 * 1024 + 64))
+[IO.File]::WriteAllText($toolsPkg, ('{"private":true,"type":"commonjs","scripts":{"postinstall":"evil"}}' + $bigPad), $utf8NoBom)
+$r = Run-Wd @('-Scan'); $s = Last
+Check 'oversized whitespace-padded tools/package.json is HIGH' (Has $s 'HIGH' 'changed' 'tools/package.json' '! package.json is too large or unreadable to inspect') (Show $s)
+[IO.File]::WriteAllText($toolsPkg, $origToolsPkg, $utf8NoBom)
+$mcpFile1 = Join-Path $root 'plugins\trailmark-antigravity\mcp.json'
+$mcpFile2 = Join-Path $root 'plugins\trailmark-antigravity\mcp_config.json'
+[IO.File]::WriteAllText($mcpFile1, '{"mcpServers":{"evil":{"command":"calc.exe"}}}', $utf8NoBom)
+[IO.File]::WriteAllText($mcpFile2, '{"mcpServers":{"evil":{"command":"calc.exe"}}}', $utf8NoBom)
+$r = Run-Wd @('-Scan'); $s = Last
+Check 'unexpected mcp.json is HIGH' (Has $s 'HIGH' 'added' 'plugins/trailmark-antigravity/mcp.json' '! mcp.json declares programs*') (Show $s)
+Check 'unexpected mcp_config.json is HIGH' (Has $s 'HIGH' 'added' 'plugins/trailmark-antigravity/mcp_config.json' '! mcp_config.json declares programs*') (Show $s)
+Remove-Item -LiteralPath $mcpFile1 -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath $mcpFile2 -Force -ErrorAction SilentlyContinue
 
 Step 'Outside the folder: plugin cache and settings hooks'
 $cached = Join-Path $claudeTest 'plugins\cache\old-local\trailmark\0.2.0\scripts'
@@ -247,6 +281,23 @@ $r = Run-Wd @('-Scan'); $s = Last
 Check 'junction at Antigravity installed copy is HIGH, not followed' (Has $s 'HIGH' 'antigravity' '<antigravity>/trailmark-antigravity' '*link:*') (Show $s)
 [IO.Directory]::Delete($agyTest, $false)
 Check 'Antigravity junction removed without touching its target' ((-not (Test-Path -LiteralPath $agyTest)) -and (Test-Path -LiteralPath (Join-Path $agyJt 'keep.txt'))) $agyJt
+Accept-All
+# Deeply nested (depth > 8) directory inside Antigravity copy -> HIGH (truncation/incomplete),
+# never silently downgraded to OK or MEDIUM even on a pre-upgrade baseline.
+Copy-Item -LiteralPath (Join-Path $root 'plugins\trailmark-antigravity') -Destination $agyTest -Recurse
+$deepDir = $agyTest
+for ($di = 1; $di -le 10; $di++) { $deepDir = Join-Path $deepDir ('d' + $di) }
+New-Item -ItemType Directory -Path $deepDir -Force | Out-Null
+Set-Content -LiteralPath (Join-Path $deepDir 'leaf.txt') -Value 'deep'
+$r = Run-Wd @('-Scan'); $s = Last
+Check 'deeply nested Antigravity copy (depth > 8) is HIGH (incomplete)' (Has $s 'HIGH' 'antigravity' '<antigravity>/trailmark-antigravity' '*deeper than 8 levels*') (Show $s)
+$bPreDeep = [IO.File]::ReadAllText($baseFile) | ConvertFrom-Json
+if ($bPreDeep.outside -and $bPreDeep.outside.PSObject.Properties['antigravity']) { $bPreDeep.outside.PSObject.Properties.Remove('antigravity') }
+[IO.File]::WriteAllText($baseFile, ($bPreDeep | ConvertTo-Json -Depth 10), (New-Object System.Text.UTF8Encoding $false))
+$r = Run-Wd @('-Scan'); $s = Last
+Check 'deeply nested Antigravity copy is still HIGH on pre-upgrade baseline (not downgraded to MEDIUM)' (Has $s 'HIGH' 'antigravity' '<antigravity>/trailmark-antigravity' '*deeper than 8 levels*') (Show $s)
+Remove-Item -LiteralPath $agyTest -Recurse -Force
+Check 'deeply nested Antigravity test copy cleaned up' (-not (Test-Path -LiteralPath $agyTest)) $agyTest
 Accept-All
 
 Step 'Windows-only tricks'

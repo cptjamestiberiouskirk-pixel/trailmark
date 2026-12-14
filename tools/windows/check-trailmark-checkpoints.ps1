@@ -827,7 +827,7 @@ foreach ($s in $sessions) {
     $later = @($savedAll | Where-Object { $_.T -gt $x.T -and $_.Kind -eq 'saved' })
     if ($later.Count -eq 0) { [void]$flags.Add('over-budget save at ' + (When $x.T) + ' never tightened (the skill says to rewrite it in the same turn)') }
   }
-  foreach ($x in @($ev | Where-Object { $_.Kind -eq 'force' })) { [void]$flags.Add('write-handoff --force at ' + (When $x.T) + ' (the skill says never; it skips the version check)') }
+  foreach ($x in @($ev | Where-Object { $_.Kind -eq 'force' })) { [void]$flags.Add($x.Text + ' at ' + (When $x.T) + ' (the skill says never; it skips the version check)') }
   foreach ($x in @($ev | Where-Object { $_.Kind -eq 'oddwrite' -or $_.Kind -eq 'oddskill' })) { [void]$flags.Add('at ' + (When $x.T) + ': ' + $x.Text) }
   # Only the latest start counts: an old Node earlier in the window that has
   # since been updated is history.
