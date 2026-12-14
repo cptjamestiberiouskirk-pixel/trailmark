@@ -73,7 +73,7 @@ function readContext(file, limits = {}) {
   let fd;
   let out = null;
   try {
-    fd = openPlain(file);
+    fd = openPlain(file, { singleLink: true });
     const size = fs.fstatSync(fd).size;
     for (const want of TAIL_SIZES) {
       const len = Math.min(want, size);

@@ -108,8 +108,9 @@ test('codex payloads: argv commands, a failed commit command, a failed PR merge,
   assert.strictEqual(r.status, 0); assert.strictEqual(r.stdout, '');
   // workdir: the command runs in another folder.
   const other = path.join(s.base, 'other');
-  execFileSync('git', ['clone', '-q', s.repo, other]);
-  execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'in workdir'], { cwd: other });
+  const otherGitEnv = require('./helpers.js').cleanGitEnv({}, path.join(s.base, '.gitconfig-empty'));
+  execFileSync('git', ['clone', '-q', s.repo, other], { env: otherGitEnv });
+  execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'in workdir'], { cwd: other, env: otherGitEnv });
   r = post({ tool_use_id: 'c6', tool_input: { command: 'git commit --allow-empty -m "in workdir"', workdir: other }, tool_response: 'Exit code: 0' });
   assert.strictEqual(r.status, 0, r.stderr);
   assert.ok(commitLines(s).some(l => l.includes('in workdir') && l.includes(`in="${dp(other)}"`)), notesOf(s));
@@ -648,4 +649,395 @@ test('codex skills: every route that saves an incoming file in the memory folder
   assert.strictEqual(jbm(s, ['init', '--force']).status, 0);
   d = jbm(s, ['dir']);
   assert.match(d.stdout, /\n {2}exists: true\n {2}set up: true\n/, d.stdout + d.stderr);
+});
+
+test('[PR1-audit] Finding #2: sandboxed Codex transcript refuses junctions, symlinks, hard links, and forged JBMEM_CODEX_ROOTS while supporting linked CODEX_HOME parents', () => {
+  const { NO_LINKS } = require('./helpers.js');
+  const WIN = process.platform === 'win32';
+  const s = sandbox();
+  const outsideBase = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'jbmem-cx-pr1-')));
+  try {
+    assert.strictEqual(jbm(s, ['init']).status, 0);
+    const runSandboxed = (args, input, extraEnv = {}) => {
+      const env = { ...s.env, ...extraEnv };
+      delete env.JBMEM_SANDBOX;
+      return spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'trailmark.js'), ...args], {
+        cwd: s.repo,
+        env,
+        input,
+        encoding: 'utf8',
+      });
+    };
+    const makeRollout = (id, cwd, text, extraLines = []) => [
+      JSON.stringify({ timestamp: '2026-12-13T10:00:00Z', type: 'session_meta', payload: { id, cwd } }),
+      JSON.stringify({ timestamp: '2026-12-13T10:01:00Z', type: 'event_msg', payload: { type: 'user_message', message: 'check status' } }),
+      JSON.stringify({ timestamp: '2026-12-13T10:02:00Z', type: 'event_msg', payload: { type: 'agent_message', message: text } }),
+      ...extraLines,
+    ].join('\n') + '\n';
+
+    const codexHome = path.join(s.base, 'codex-home');
+    const sessJunc = 'aaaa1111-1111-4111-8111-111111111101';
+    const sessSym = 'aaaa1111-1111-4111-8111-111111111102';
+    const sessHard = 'aaaa1111-1111-4111-8111-111111111103';
+    const sessHardArch = 'aaaa1111-1111-4111-8111-111111111104';
+    const sessActiveOk = 'aaaa1111-1111-4111-8111-111111111105';
+    const sessArchivedOk = 'aaaa1111-1111-4111-8111-111111111106';
+
+    const juncRollPath = path.join(codexHome, 'sessions', '2026', '12', '13', `rollout-2026-12-13T10-00-00-${sessJunc}.jsonl`);
+    for (const id of [sessJunc, sessSym, sessHard, sessHardArch, sessActiveOk, sessArchivedOk]) {
+      const payload = { cwd: s.repo, source: 'startup', session_id: id };
+      if (id === sessJunc) payload.transcript_path = juncRollPath;
+      const st = runSandboxed(['--hook', 'session-start'], JSON.stringify(payload), { CODEX_HOME: codexHome });
+      assert.strictEqual(st.status, 0, st.stderr);
+    }
+
+    // Case A: directory junction inside sessions/ under active node --permission,
+    // plus a file-level symlink inside a real day directory when symlinks are available.
+    const outsideDir = path.join(outsideBase, 'outside-day');
+    fs.mkdirSync(outsideDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(outsideDir, `rollout-2026-12-13T10-00-00-${sessJunc}.jsonl`),
+      makeRollout(sessJunc, s.repo, 'CANARY_CODEX_JUNC_771122')
+    );
+    fs.mkdirSync(path.join(codexHome, 'sessions', '2026', '12'), { recursive: true });
+    fs.symlinkSync(outsideDir, path.join(codexHome, 'sessions', '2026', '12', '13'), WIN ? 'junction' : 'dir');
+
+    const rJunc = runSandboxed(['transcript', `--session=${sessJunc}`], undefined, { CODEX_HOME: codexHome });
+    assert.notStrictEqual(rJunc.status, 0, 'junctioned day folder inside sessions/ must be refused');
+    assert.doesNotMatch(rJunc.stdout + rJunc.stderr, /CANARY_CODEX_JUNC_771122/);
+
+    if (!NO_LINKS) {
+      const outsideSymFile = path.join(outsideBase, 'outside-sym.jsonl');
+      fs.writeFileSync(outsideSymFile, makeRollout(sessSym, s.repo, 'CANARY_CODEX_SYMLINK_771122'));
+      const realDay14 = path.join(codexHome, 'sessions', '2026', '12', '14');
+      fs.mkdirSync(realDay14, { recursive: true });
+      fs.symlinkSync(outsideSymFile, path.join(realDay14, `rollout-2026-12-14T10-00-00-${sessSym}.jsonl`), 'file');
+
+      const rSym = runSandboxed(['transcript', `--session=${sessSym}`], undefined, { CODEX_HOME: codexHome });
+      assert.notStrictEqual(rSym.status, 0, 'symlinked rollout file must be refused');
+      assert.doesNotMatch(rSym.stdout + rSym.stderr, /CANARY_CODEX_SYMLINK_771122/);
+    }
+
+    // Case B: hard-linked .jsonl rollout files (nlink === 2) in sessions/ and
+    // archived_sessions/, plus Stage-1 PostToolUse exitFromTranscript refusal.
+    const execHardId = 'exec-77112200-0000-4000-8000-000000000001';
+    const cmdExecLine = JSON.stringify({
+      timestamp: '2026-12-15T10:03:00Z',
+      type: 'event_msg',
+      payload: {
+        type: 'item_completed',
+        item: { type: 'CommandExecution', id: execHardId, process_id: '1', cwd: 'file:///x', status: 'completed', exit_code: 0, aggregated_output: '' },
+      },
+    });
+    const outsideHardAct = path.join(outsideBase, 'outside-hard-active.jsonl');
+    fs.writeFileSync(outsideHardAct, makeRollout(sessHard, s.repo, 'CANARY_CODEX_HARDLINK_771122', [cmdExecLine]));
+    const day15 = path.join(codexHome, 'sessions', '2026', '12', '15');
+    fs.mkdirSync(day15, { recursive: true });
+    const hardActRoll = path.join(day15, `rollout-2026-12-15T10-00-00-${sessHard}.jsonl`);
+    fs.linkSync(outsideHardAct, hardActRoll);
+    assert.strictEqual(fs.statSync(hardActRoll).nlink, 2);
+
+    const outsideHardArch = path.join(outsideBase, 'outside-hard-arch.jsonl');
+    fs.writeFileSync(outsideHardArch, makeRollout(sessHardArch, s.repo, 'CANARY_CODEX_HARDLINK_771122'));
+    const archHomeDir = path.join(codexHome, 'archived_sessions');
+    fs.mkdirSync(archHomeDir, { recursive: true });
+    const hardArchRoll = path.join(archHomeDir, `rollout-2026-12-15T11-00-00-${sessHardArch}.jsonl`);
+    fs.linkSync(outsideHardArch, hardArchRoll);
+    assert.strictEqual(fs.statSync(hardArchRoll).nlink, 2);
+
+    const rHardAct = runSandboxed(['transcript', `--session=${sessHard}`], undefined, { CODEX_HOME: codexHome });
+    assert.notStrictEqual(rHardAct.status, 0, 'hard-linked rollout in sessions/ must be refused');
+    assert.doesNotMatch(rHardAct.stdout + rHardAct.stderr, /CANARY_CODEX_HARDLINK_771122/);
+
+    const rHardArch = runSandboxed(['transcript', `--session=${sessHardArch}`], undefined, { CODEX_HOME: codexHome });
+    assert.notStrictEqual(rHardArch.status, 0, 'hard-linked rollout in archived_sessions/ must be refused');
+    assert.doesNotMatch(rHardArch.stdout + rHardArch.stderr, /CANARY_CODEX_HARDLINK_771122/);
+
+    // Stage-1 PostToolUse exitFromTranscript must also ignore a hard-linked transcript_path:
+    // with exit code unknown from tool_response ("some error"), reading exit_code: 0 from
+    // hardActRoll would falsely log PR_MERGE gh pr merge 77.
+    const rPostHard = runSandboxed(
+      ['--hook', 'milestone', 'auto'],
+      JSON.stringify({
+        cwd: s.repo,
+        hook_event_name: 'PostToolUse',
+        tool_name: 'Bash',
+        session_id: sessHard,
+        tool_use_id: execHardId,
+        transcript_path: hardActRoll,
+        tool_input: { command: 'gh pr merge 77 --squash' },
+        tool_response: 'some error',
+      }),
+      { CODEX_HOME: codexHome, JBMEM_CODEX_SHELL: 'bash' }
+    );
+    assert.strictEqual(rPostHard.status, 0, rPostHard.stderr);
+    assert.doesNotMatch(notesOf(s), /PR_MERGE gh pr merge 77/, 'exitFromTranscript read a hard-linked transcript_path');
+
+    // Case C: linked parent above CODEX_HOME (/var -> /private/var shape) preserves
+    // both sessions/ and archived_sessions/ discovery under node --permission.
+    const realParent = path.join(outsideBase, 'real-parent');
+    const realCodexHome = path.join(realParent, 'codex-home');
+    const activeDay16 = path.join(realCodexHome, 'sessions', '2026', '12', '16');
+    const realArchived = path.join(realCodexHome, 'archived_sessions');
+    fs.mkdirSync(activeDay16, { recursive: true });
+    fs.mkdirSync(realArchived, { recursive: true });
+    fs.writeFileSync(
+      path.join(activeDay16, `rollout-2026-12-16T10-00-00-${sessActiveOk}.jsonl`),
+      makeRollout(sessActiveOk, s.repo, 'SESS_ACTIVE_OK')
+    );
+    fs.writeFileSync(
+      path.join(realArchived, `rollout-2026-12-16T11-00-00-${sessArchivedOk}.jsonl`),
+      makeRollout(sessArchivedOk, s.repo, 'SESS_ARCHIVED_OK')
+    );
+    const linkedParent = path.join(s.base, 'linked-parent');
+    fs.symlinkSync(realParent, linkedParent, WIN ? 'junction' : 'dir');
+    const linkedCodexHome = path.join(linkedParent, 'codex-home');
+
+    const rActiveOk = runSandboxed(['transcript', `--session=${sessActiveOk}`], undefined, { CODEX_HOME: linkedCodexHome });
+    assert.strictEqual(rActiveOk.status, 0, rActiveOk.stderr);
+    assert.match(rActiveOk.stdout, /SESS_ACTIVE_OK/);
+
+    const rArchivedOk = runSandboxed(['transcript', `--session=${sessArchivedOk}`], undefined, { CODEX_HOME: linkedCodexHome });
+    assert.strictEqual(rArchivedOk.status, 0, rArchivedOk.stderr);
+    assert.match(rArchivedOk.stdout, /SESS_ARCHIVED_OK/);
+
+    // Case D: caller-forged JBMEM_CODEX_ROOTS is scrubbed by the launcher.
+    const emptyCodexHome = path.join(s.base, 'empty-codex-home');
+    fs.mkdirSync(emptyCodexHome, { recursive: true });
+    const rForged = runSandboxed(
+      ['transcript', `--session=${sessJunc}`],
+      undefined,
+      {
+        CODEX_HOME: emptyCodexHome,
+        JBMEM_CODEX_ROOTS: JSON.stringify({ sessions: [outsideDir], archived: [outsideDir] }),
+      }
+    );
+    assert.notStrictEqual(rForged.status, 0);
+    assert.doesNotMatch(rForged.stdout + rForged.stderr, /CANARY_CODEX_JUNC_771122/);
+
+    // Case E: JBMEM_SANDBOX=off still refuses junctions and hard links in sessions/.
+    const rJuncOff = jbm(s, ['transcript', `--session=${sessJunc}`], undefined, { CODEX_HOME: codexHome, JBMEM_SANDBOX: 'off' });
+    assert.notStrictEqual(rJuncOff.status, 0, 'junctioned day folder must be refused under JBMEM_SANDBOX=off');
+    assert.doesNotMatch(rJuncOff.stdout + rJuncOff.stderr, /CANARY_CODEX_JUNC_771122/);
+
+    const rHardOff = jbm(s, ['transcript', `--session=${sessHard}`], undefined, { CODEX_HOME: codexHome, JBMEM_SANDBOX: 'off' });
+    assert.notStrictEqual(rHardOff.status, 0, 'hard-linked rollout must be refused under JBMEM_SANDBOX=off');
+    assert.doesNotMatch(rHardOff.stdout + rHardOff.stderr, /CANARY_CODEX_HARDLINK_771122/);
+
+    // Case F: in-process Stage-1 (!process.permission) network-symlink non-traversal check.
+    const T = require('../scripts/lib/transcript');
+    assert.strictEqual(Boolean(process.permission), false);
+    const fold = p => (WIN ? p.toLowerCase() : p);
+    const netLinkCodex = path.resolve(path.join(s.base, 'net-link-codex'));
+    const netLinkPrefix = fold(netLinkCodex) + (netLinkCodex.endsWith(path.sep) ? '' : path.sep);
+    const isStrictlyInside = target => typeof target === 'string' && fold(path.resolve(target)).startsWith(netLinkPrefix);
+    const fakeSymlinkStat = {
+      isSymbolicLink: () => true,
+      isDirectory: () => false,
+      isFile: () => false,
+    };
+    const belowLstats = [];
+    const belowReaddirs = [];
+    const origLstat = fs.lstatSync;
+    const origReadlink = fs.readlinkSync;
+    const origReaddir = fs.readdirSync;
+    const prevCodexHome = process.env.CODEX_HOME;
+    const prevLaunched = process.env.JBMEM_LAUNCHED;
+    try {
+      fs.lstatSync = function patchedCodexLstat(target, ...rest) {
+        if (typeof target === 'string' && fold(path.resolve(target)) === fold(netLinkCodex)) {
+          return fakeSymlinkStat;
+        }
+        if (isStrictlyInside(target)) {
+          belowLstats.push(String(target));
+          const err = new Error('unexpected lstatSync below network symlink');
+          err.code = 'ENOENT';
+          throw err;
+        }
+        return origLstat.call(fs, target, ...rest);
+      };
+      fs.readlinkSync = function patchedCodexReadlink(target, ...rest) {
+        if (typeof target === 'string' && fold(path.resolve(target)) === fold(netLinkCodex)) {
+          return '\\\\evil.invalid\\share\\codex';
+        }
+        return origReadlink.call(fs, target, ...rest);
+      };
+      fs.readdirSync = function patchedCodexReaddir(target, ...rest) {
+        if (isStrictlyInside(target) || (typeof target === 'string' && fold(path.resolve(target)) === fold(netLinkCodex))) {
+          if (isStrictlyInside(target)) belowReaddirs.push(String(target));
+          const err = new Error('unexpected readdirSync on or below network symlink');
+          err.code = 'ENOENT';
+          throw err;
+        }
+        return origReaddir.call(fs, target, ...rest);
+      };
+      process.env.CODEX_HOME = netLinkCodex;
+      delete process.env.JBMEM_LAUNCHED;
+      const netSessionsRoot = path.join(netLinkCodex, 'sessions');
+      const netRollout = path.join(netSessionsRoot, '2026', '12', '13', `rollout-2026-12-13T10-00-00-${sessActiveOk}.jsonl`);
+      assert.strictEqual(T.plainUnderRoot(netSessionsRoot, netRollout), false);
+      assert.strictEqual(T.findCodexTranscript(sessActiveOk), null);
+      assert.deepStrictEqual(belowLstats, [], 'expected 0 lstatSync calls strictly below netLinkCodex');
+      assert.deepStrictEqual(belowReaddirs, [], 'expected 0 readdirSync calls strictly below netLinkCodex');
+    } finally {
+      fs.lstatSync = origLstat;
+      fs.readlinkSync = origReadlink;
+      fs.readdirSync = origReaddir;
+      if (prevCodexHome === undefined) delete process.env.CODEX_HOME;
+      else process.env.CODEX_HOME = prevCodexHome;
+      if (prevLaunched === undefined) delete process.env.JBMEM_LAUNCHED;
+      else process.env.JBMEM_LAUNCHED = prevLaunched;
+    }
+
+    // Case G: plainPath unit + idempotence checks, direct hooks.json node -e
+    // execution (without requiring sh in PATH), and Windows \\?\C:\...
+    // extended-length transcript_path on PostToolUse exitFromTranscript.
+    const hooksJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'hooks', 'hooks.json'), 'utf8'));
+    const ssHookCmd = hooksJson.hooks.SessionStart[0].hooks[0].command;
+    const ssInlineMatch = ssHookCmd.match(/^node -e "([^"]+)" trailmark --hook session-start$/);
+    assert.ok(ssInlineMatch, `expected inline node -e command in hooks.json, got: ${ssHookCmd}`);
+    const rInlineHook = spawnSync(
+      process.execPath,
+      ['-e', ssInlineMatch[1], 'trailmark', '--hook', 'session-start'],
+      {
+        cwd: s.repo,
+        env: {
+          ...s.env,
+          PLUGIN_ROOT: ROOT,
+          CODEX_HOME: codexHome,
+        },
+        input: JSON.stringify({
+          cwd: s.repo,
+          source: 'startup',
+          session_id: sessActiveOk,
+          hook_event_name: 'SessionStart',
+        }),
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 20000,
+      }
+    );
+    assert.strictEqual(rInlineHook.status, 0, rInlineHook.stderr);
+    assert.ok(rInlineHook.stdout.trim().length > 0, 'hooks.json inline node -e SessionStart must produce output');
+    const inlineParsed = JSON.parse(rInlineHook.stdout);
+    assert.match(
+      String(inlineParsed.hookSpecificOutput && inlineParsed.hookSpecificOutput.additionalContext),
+      /trailmark/i
+    );
+
+    const netPathRe = /^(?:[\\/]{2}|[\\/]\?\?[\\/])/;
+    assert.strictEqual(T.plainPath('\\\\?\\C:\\Users\\x\\a.jsonl'), 'C:\\Users\\x\\a.jsonl');
+    assert.strictEqual(T.plainPath('\\\\?\\d:/Users/x/a.jsonl'), 'd:/Users/x/a.jsonl');
+    assert.strictEqual(T.plainPath('\\\\?\\UNC\\evil\\share\\a'), '\\\\evil\\share\\a');
+    assert.strictEqual(netPathRe.test(T.plainPath('\\\\?\\UNC\\evil\\share\\a')), true);
+    for (const nonLocal of [
+      '\\\\?\\UNC\\?\\C:\\x',
+      '\\\\?\\UNC\\.\\pipe\\x',
+      '\\\\?\\UNC\\\\?\\C:\\x',
+      '\\\\?\\UNC/',
+      '\\\\?\\GLOBALROOT\\Device\\Mup\\evil\\share\\a',
+      '\\\\.\\pipe\\x',
+      '\\\\?\\C:rel',
+      '/\\evil\\share',
+    ]) {
+      assert.strictEqual(T.plainPath(nonLocal), nonLocal);
+      assert.strictEqual(T.plainPath(T.plainPath(nonLocal)), T.plainPath(nonLocal));
+      assert.strictEqual(netPathRe.test(T.plainPath(nonLocal)), true, `expected NET_PATH match for ${nonLocal}`);
+    }
+    // Invariant over prefix x body combinations (PLAYBOOK Testing step 19):
+    // folding twice equals folding once, and every NET_PATH input other than
+    // \\?\[A-Za-z]:[\\/] stays NET_PATH after plainPath.
+    const invPrefixes = ['\\\\?\\', '\\\\?\\UNC\\', '\\\\?\\UNC/', '\\\\.\\', '\\??\\', '/\\', ''];
+    const invBodies = ['?\\C:\\x', '.\\pipe\\x', '\\?\\C:\\x', '/?\\C:\\x', 'srv\\share', 'C:\\x', 'C:rel', ''];
+    for (const pre of invPrefixes) {
+      for (const body of invBodies) {
+        const sample = pre + body;
+        const once = T.plainPath(sample);
+        assert.strictEqual(T.plainPath(once), once, `plainPath must be idempotent on ${JSON.stringify(sample)}`);
+        if (netPathRe.test(sample) && !/^\\\\\?\\[A-Za-z]:[\\/]/.test(sample)) {
+          assert.strictEqual(netPathRe.test(once), true, `plainPath must preserve NET_PATH on ${JSON.stringify(sample)}`);
+        }
+      }
+    }
+
+    const uncShapeDir = path.join(s.base, 'unc-shapes');
+    const uncSpyCjs = path.join(s.base, 'unc-spy.cjs');
+    fs.writeFileSync(
+      uncSpyCjs,
+      [
+        "const fs = require('fs');",
+        "for (const fn of ['lstatSync', 'openSync', 'readlinkSync', 'statSync']) {",
+        '  const orig = fs[fn];',
+        '  fs[fn] = function (target, ...rest) {',
+        "    if (typeof target === 'string' && target.toLowerCase().includes('evil.invalid')) process.exit(91);",
+        '    return orig.call(this, target, ...rest);',
+        '  };',
+        '}',
+      ].join('\n')
+    );
+    const rUncExt = spawnSync(
+      process.execPath,
+      ['-r', uncSpyCjs, path.join(ROOT, 'scripts', 'trailmark.js'), '--hook', 'milestone', 'auto'],
+      {
+        cwd: s.repo,
+        env: {
+          ...s.env,
+          CODEX_HOME: codexHome,
+          JBMEM_CODEX_SHELL: 'bash',
+          PLUGIN_DATA: uncShapeDir,
+        },
+        input: JSON.stringify({
+          cwd: s.repo,
+          hook_event_name: 'PostToolUse',
+          tool_name: 'Bash',
+          session_id: sessActiveOk,
+          tool_use_id: 'exec-uncext-1',
+          transcript_path: '\\\\?\\UNC\\evil.invalid\\share\\r.jsonl',
+          tool_input: { command: 'gh pr merge 98 --squash' },
+          tool_response: 'Merged pull request #98',
+        }),
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 20000,
+      }
+    );
+    assert.strictEqual(rUncExt.status, 0, rUncExt.stderr);
+    const uncShapeLog = fs.readFileSync(path.join(uncShapeDir, 'payload-shapes.log'), 'utf8');
+    assert.match(uncShapeLog, /\bexit_tx=none\b/, 'exitFromTranscript must execute and return null on \\\\?\\UNC\\ without touching evil.invalid');
+
+    if (WIN) {
+      const day17 = path.join(codexHome, 'sessions', '2026', '12', '17');
+      fs.mkdirSync(day17, { recursive: true });
+      const winExtRoll = path.join(day17, `rollout-2026-12-17T10-00-00-${sessActiveOk}.jsonl`);
+      const winFailedLine = JSON.stringify({
+        timestamp: '2026-12-17T10:03:00Z',
+        type: 'event_msg',
+        payload: {
+          type: 'item_completed',
+          item: { type: 'CommandExecution', id: 'exec-winext-1', process_id: '1', cwd: 'file:///x', status: 'failed', exit_code: 1, aggregated_output: '' },
+        },
+      });
+      fs.writeFileSync(winExtRoll, makeRollout(sessActiveOk, s.repo, 'WIN_EXT_OK', [winFailedLine]));
+      assert.strictEqual(fs.statSync(winExtRoll).nlink, 1);
+
+      const rWinExt = runSandboxed(
+        ['--hook', 'milestone', 'auto'],
+        JSON.stringify({
+          cwd: s.repo,
+          hook_event_name: 'PostToolUse',
+          tool_name: 'Bash',
+          session_id: sessActiveOk,
+          tool_use_id: 'exec-winext-1',
+          transcript_path: '\\\\?\\' + winExtRoll,
+          tool_input: { command: 'gh pr merge 99 --squash' },
+          tool_response: 'Exit code: 0\nMerged pull request #99',
+        }),
+        { CODEX_HOME: codexHome, JBMEM_CODEX_SHELL: 'bash' }
+      );
+      assert.strictEqual(rWinExt.status, 0, rWinExt.stderr);
+      assert.doesNotMatch(notesOf(s), /PR_MERGE gh pr merge 99/, 'forged PR_MERGE must not log when transcript_path uses \\\\?\\C:\\ prefix');
+    }
+  } finally {
+    fs.rmSync(outsideBase, { recursive: true, force: true });
+  }
 });

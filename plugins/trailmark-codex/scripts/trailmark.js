@@ -38,7 +38,7 @@ process.env.NoDefaultCurrentDirectoryInExePath = '1';
 // never from the environment it was started with: a repo's settings can set
 // env variables, and these would otherwise choose the memory folder (and so
 // the sandbox's write grant) or pass made-up git facts.
-for (const k of ['JBMEM_DIR', 'JBMEM_DIR_MISSING', 'JBMEM_LAUNCHED', 'JBMEM_METHOD', 'JBMEM_ROOT', 'JBMEM_GIT', 'JBMEM_PAYLOAD', 'JBMEM_FROM', 'JBMEM_FROM_ID']) delete process.env[k];
+for (const k of ['JBMEM_DIR', 'JBMEM_DIR_MISSING', 'JBMEM_LAUNCHED', 'JBMEM_METHOD', 'JBMEM_ROOT', 'JBMEM_GIT', 'JBMEM_PAYLOAD', 'JBMEM_FROM', 'JBMEM_FROM_ID', 'JBMEM_CODEX_ROOTS']) delete process.env[k];
 
 // The pause watch runs on every prompt: unless the prompt says the user is
 // about to reboot or close the chat, it leaves here, before the rest of the
@@ -221,7 +221,7 @@ function cleanEnv() {
   return env;
 }
 
-function run(script, args, { dir, method, root, cwd, stdin, from, payload, reads, writes, facts, dirMissing = false }) {
+function run(script, args, { dir, method, root, cwd, stdin, from, payload, reads, writes, facts, dirMissing = false, codexRoots }) {
   const sb = sandboxDecision(dir);
   const env = Object.assign(cleanEnv(), {
     JBMEM_DIR: dir,
@@ -242,6 +242,7 @@ function run(script, args, { dir, method, root, cwd, stdin, from, payload, reads
   // A checked --from file, which the script opens itself (checkFromFile).
   if (from) { env.JBMEM_FROM = from.file; env.JBMEM_FROM_ID = from.id; } else { delete env.JBMEM_FROM; delete env.JBMEM_FROM_ID; }
   if (facts) env.JBMEM_GIT = JSON.stringify(facts);
+  if (codexRoots && typeof codexRoots === 'object') env.JBMEM_CODEX_ROOTS = JSON.stringify(codexRoots); else delete env.JBMEM_CODEX_ROOTS;
   // Node reads * in a grant as a wildcard, so a granted path with one in it
   // would allow more than that folder. Such a path is refused, not granted.
   if (sb.on && [...reads, ...writes].some(p => path.resolve(p).includes('*'))) {
@@ -415,26 +416,32 @@ function exitCodeOf(resp) {
 let txExit = ''; // for the shape log: what the transcript lookup found
 
 function exitFromTranscript(tp, id) {
-  if (typeof tp !== 'string' || typeof id !== 'string' || !/^exec-[A-Za-z0-9-]{1,100}$/.test(id)) return null;
+  if (typeof tp !== 'string' || !tp || typeof id !== 'string' || !/^exec-[A-Za-z0-9-]{1,100}$/.test(id)) return null;
   const T = require('./lib/transcript');
-  const file = path.resolve(T.plainPath(tp));
+  const rawTp = T.plainPath(tp);
+  if (!path.isAbsolute(rawTp) || NET_PATH.test(rawTp)) return null;
+  const file = path.resolve(rawTp);
   if (!/\.jsonl$/i.test(file)) return null;
   const fold = s => (process.platform === 'win32' ? s.toLowerCase() : s);
-  // By name first: nothing outside Codex's session folders, and nothing on a
-  // network path, is resolved or opened at all.
-  if (NET_PATH.test(file) || !T.codexRoots().some(r => fold(file).startsWith(fold(path.resolve(r)) + path.sep))) return null;
-  // Resolved one part at a time, a link read as text: one that leads to a
-  // network path stops here, before anything is looked up through it.
+  const rawRoots = T.codexRoots().map(r => T.plainPath(r)).filter(r => r && path.isAbsolute(r) && !NET_PATH.test(r)).map(r => path.resolve(r));
+  const prefixOf = r => fold(r) + (r.endsWith(path.sep) ? '' : path.sep);
+  // By name first, then resolved one part at a time (a link read as text) so
+  // a link above CODEX_HOME to a network path stops before lstatSync opens it.
+  if (NET_PATH.test(file) || !rawRoots.some(r => fold(file).startsWith(prefixOf(r)))) return null;
   const real = localPath(file);
   if (!real) return null;
-  const roots = T.codexRoots().map(r => localPath(path.resolve(r)) || path.resolve(r));
-  if (!roots.some(r => fold(real).startsWith(fold(r) + path.sep))) return null;
-  try { if (!fs.lstatSync(real).isFile()) return null; } catch { return null; }
+  if (!rawRoots.some(r => T.plainUnderRoot(r, file))) return null;
+  const roots = rawRoots.map(r => localPath(r) || r);
+  if (!roots.some(r => fold(real).startsWith(prefixOf(r)))) return null;
+  try {
+    const st = fs.lstatSync(real, { bigint: true });
+    if (st.isSymbolicLink() || !st.isFile() || st.nlink > 1n) return null;
+  } catch { return null; }
   const needle = `"id":"${id}"`;
   const scan = () => {
     let fd;
     try {
-      fd = require('./lib/plainfile').openPlain(real);
+      fd = require('./lib/plainfile').openPlain(real, { singleLink: true });
       if (!fs.fstatSync(fd).isFile()) return null;
       const size = fs.fstatSync(fd).size;
       const len = Math.min(size, 2 * 1024 * 1024);
@@ -454,6 +461,8 @@ function exitFromTranscript(tp, id) {
         if (item.status === 'completed') return 0;
       }
       return null;
+    } catch {
+      return null;
     } finally { if (fd !== undefined) try { fs.closeSync(fd); } catch { /* ignore */ } }
   };
   for (let attempt = 0; attempt < 4; attempt++) {
@@ -464,7 +473,7 @@ function exitFromTranscript(tp, id) {
   return null;
 }
 
-const NET_PATH = /^(\\\\|\/\/)/;
+const NET_PATH = /^(?:[\\/]{2}|[\\/]\?\?[\\/])/;
 
 function normalizeCodex(p) {
   const out = { ...p };
@@ -978,9 +987,35 @@ function cliMode(args) {
   const loc = findMemoryDir({ cwd });
   const reads = [PLUGIN_ROOT, loc.dir];
   const writes = [loc.dir];
+  let verifiedCodexRoots;
   if (cmd === 'transcript') {
-    const { codexRoots } = require('./lib/transcript');
-    for (const r of codexRoots()) if (localPath(r) && fs.existsSync(r)) reads.push(r);
+    verifiedCodexRoots = { sessions: [], archived: [] };
+    const groups = require('./lib/transcript').codexRootGroups();
+    const pushUnique = (arr, val) => { if (!arr.includes(val)) arr.push(val); };
+    for (const role of ['sessions', 'archived']) {
+      for (const r of groups[role]) {
+        const pr = typeof r === 'string' ? require('./lib/transcript').plainPath(r) : '';
+        if (!pr || !path.isAbsolute(pr) || NET_PATH.test(pr)) continue;
+        const walkedR = localPath(pr);
+        if (!walkedR || NET_PATH.test(walkedR)) continue;
+        let st;
+        let realR;
+        try {
+          st = fs.lstatSync(pr);
+          if (st.isSymbolicLink() || !st.isDirectory()) continue;
+          realR = fs.realpathSync.native(pr);
+        } catch { continue; }
+        if (!realR || NET_PATH.test(realR)) continue;
+        const resR = path.resolve(pr);
+        if (resR.includes('*') || walkedR.includes('*') || realR.includes('*')) continue;
+        pushUnique(reads, resR);
+        pushUnique(verifiedCodexRoots[role], resR);
+        if (realR !== resR) {
+          pushUnique(reads, realR);
+          pushUnique(verifiedCodexRoots[role], realR);
+        }
+      }
+    }
   }
   // Node only honors grants for paths that exist at startup. Before memory/
   // exists (a repo Claude Code hasn't written auto memory for yet), checks such
@@ -1100,7 +1135,7 @@ function cliMode(args) {
       if (sweep) facts.sweep = sweep;
     }
   }
-  const code = run('memory.js', childArgs, { dir: loc.dir, method: loc.method, root: loc.root, cwd, stdin, from, reads, writes, facts, dirMissing });
+  const code = run('memory.js', childArgs, { dir: loc.dir, method: loc.method, root: loc.root, cwd, stdin, from, reads, writes, facts, dirMissing, codexRoots: verifiedCodexRoots });
   if (code === 0 && dropFile && S.isEnabled(loc.dir)) { try { fs.unlinkSync(dropFile); } catch { /* left in place; the next write replaces it */ } }
   // A sweep with no start to read from, said here: memory.js reports only a
   // sweep that ran or ran out of time. This write records when the session

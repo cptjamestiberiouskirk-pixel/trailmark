@@ -48,23 +48,53 @@ function runNode(script, args, { cwd, env = {}, input } = {}) {
   });
 }
 
+let defaultEmptyGitCfgDir = '';
+let defaultEmptyGitCfgPath = '';
+function defaultEmptyGitCfg() {
+  if (defaultEmptyGitCfgPath && fs.existsSync(defaultEmptyGitCfgPath)) return defaultEmptyGitCfgPath;
+  defaultEmptyGitCfgDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jbmem-agy-gitcfg-'));
+  defaultEmptyGitCfgPath = path.join(defaultEmptyGitCfgDir, '.gitconfig-empty');
+  fs.writeFileSync(defaultEmptyGitCfgPath, '');
+  return defaultEmptyGitCfgPath;
+}
+process.on('exit', () => {
+  if (defaultEmptyGitCfgDir) {
+    try { fs.rmSync(defaultEmptyGitCfgDir, { recursive: true, force: true }); } catch { /* ignore */ }
+  }
+});
+
+function cleanGitEnv(extraEnv = {}, emptyGitCfg = defaultEmptyGitCfg()) {
+  const env = {};
+  for (const [k, v] of Object.entries(process.env)) {
+    if (/^GIT_CONFIG(?:$|_COUNT$|_PARAMETERS$|_KEY_|_VALUE_)/i.test(k)) continue;
+    env[k] = v;
+  }
+  env.GIT_CONFIG_NOSYSTEM = '1';
+  env.GIT_CONFIG_GLOBAL = emptyGitCfg;
+  return { ...env, ...extraEnv };
+}
+
 function makeTempRepo() {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'jbmem-agy-test-'));
   const claudeCfg = path.join(base, 'claude-cfg');
   const repo = path.join(base, 'repo');
+  const emptyGitCfg = path.join(base, '.gitconfig-empty');
+  fs.writeFileSync(emptyGitCfg, '');
   fs.mkdirSync(claudeCfg, { recursive: true });
   fs.mkdirSync(repo, { recursive: true });
-  const gitEnv = {
-    ...process.env,
+  const gitEnv = cleanGitEnv({
     GIT_AUTHOR_NAME: 'Test User',
     GIT_AUTHOR_EMAIL: 'test-user.invalid',
     GIT_COMMITTER_NAME: 'Test User',
     GIT_COMMITTER_EMAIL: 'test-user.invalid',
-  };
+  }, emptyGitCfg);
   execFileSync('git', ['init', '-b', 'main'], { cwd: repo, env: gitEnv, stdio: 'ignore', windowsHide: true });
+  execFileSync('git', ['config', '--local', 'user.name', 'Test User'], { cwd: repo, env: gitEnv, stdio: 'ignore', windowsHide: true });
+  execFileSync('git', ['config', '--local', 'user.email', 'test-user.invalid'], { cwd: repo, env: gitEnv, stdio: 'ignore', windowsHide: true });
+  execFileSync('git', ['config', '--local', 'commit.gpgsign', 'false'], { cwd: repo, env: gitEnv, stdio: 'ignore', windowsHide: true });
   fs.writeFileSync(path.join(repo, 'README.md'), '# test\n');
   execFileSync('git', ['add', 'README.md'], { cwd: repo, env: gitEnv, stdio: 'ignore', windowsHide: true });
-  execFileSync('git', ['commit', '-m', 'init'], { cwd: repo, env: gitEnv, stdio: 'ignore', windowsHide: true });
+  execFileSync('git', ['-c', 'user.name=Test User', '-c', 'user.email=test-user.invalid', '-c', 'commit.gpgsign=false', 'commit', '-m', 'init'], { cwd: repo, env: gitEnv, stdio: 'ignore', windowsHide: true });
   return { base, claudeCfg, repo, gitEnv };
 }
 
@@ -676,9 +706,12 @@ test('P0-1: hooks.json has no PreToolUse hook, and PostToolUse traces cd, Set-Lo
     const subrepoRaw = path.join(base, 'subrepo');
     fs.mkdirSync(subrepoRaw, { recursive: true });
     execFileSync('git', ['init', '-b', 'main'], { cwd: subrepoRaw, env: initEnv, stdio: 'ignore', windowsHide: true });
+    execFileSync('git', ['config', '--local', 'user.name', 'Test User'], { cwd: subrepoRaw, env: initEnv, stdio: 'ignore', windowsHide: true });
+    execFileSync('git', ['config', '--local', 'user.email', 'test-user.invalid'], { cwd: subrepoRaw, env: initEnv, stdio: 'ignore', windowsHide: true });
+    execFileSync('git', ['config', '--local', 'commit.gpgsign', 'false'], { cwd: subrepoRaw, env: initEnv, stdio: 'ignore', windowsHide: true });
     fs.writeFileSync(path.join(subrepoRaw, 'README.md'), '# subrepo\n');
     execFileSync('git', ['add', 'README.md'], { cwd: subrepoRaw, env: initEnv, stdio: 'ignore', windowsHide: true });
-    execFileSync('git', ['commit', '-m', 'subrepo init'], { cwd: subrepoRaw, env: initEnv, stdio: 'ignore', windowsHide: true });
+    execFileSync('git', ['-c', 'user.name=Test User', '-c', 'user.email=test-user.invalid', '-c', 'commit.gpgsign=false', 'commit', '-m', 'subrepo init'], { cwd: subrepoRaw, env: initEnv, stdio: 'ignore', windowsHide: true });
     const realSubrepo = fs.realpathSync.native(subrepoRaw);
 
     const dir = initRepo(AGY_LAUNCHER, claudeCfg, realRepo);
@@ -835,6 +868,402 @@ test('P0-1: hooks.json has no PreToolUse hook, and PostToolUse traces cd, Set-Lo
     assert.match(notesAfterSweep, /COMMIT [0-9a-f]+ unlogged direct commit \(found later\)/);
     assert.doesNotMatch(notesAfterSweep, /subrepo init/);
   } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('[PR1-audit] Finding #2: Antigravity transcript and PreInvocation refuse brain/<id> junctions, inner links, hard links, and intermediate lstat errors', () => {
+  const WIN = process.platform === 'win32';
+  const { base, claudeCfg, repo } = makeTempRepo();
+  const outsideBase = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'jbmem-agy-pr1-f2-')));
+  try {
+    initRepo(AGY_LAUNCHER, claudeCfg, repo);
+    const agyHome = path.join(base, 'agy-home');
+    fs.mkdirSync(path.join(agyHome, 'brain'), { recursive: true });
+
+    const runAgy = (args, { cwd = repo, env = {}, input } = {}) => {
+      const childEnv = { ...process.env, CLAUDE_CONFIG_DIR: claudeCfg, ANTIGRAVITY_HOME: agyHome, ...env };
+      if (!Object.prototype.hasOwnProperty.call(env, 'JBMEM_SANDBOX')) delete childEnv.JBMEM_SANDBOX;
+      return spawnSync(process.execPath, [AGY_LAUNCHER, ...args], {
+        cwd,
+        env: childEnv,
+        input: input === undefined ? undefined : (typeof input === 'string' ? input : JSON.stringify(input)),
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 20000,
+      });
+    };
+
+    const makeAgyTranscript = (canary) => [
+      JSON.stringify({ timestamp: '2026-12-13T10:00:00Z', role: 'user', content: 'check status' }),
+      JSON.stringify({ timestamp: '2026-12-13T10:01:00Z', role: 'assistant', content: canary }),
+      JSON.stringify({
+        step_index: 1,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        status: 'DONE',
+        created_at: '2026-12-13T10:01:05Z',
+        model: 'gemini-4-carbon-medium',
+        input_tokens: 2000,
+        cache_read_tokens: 460000,
+        output_tokens: 500,
+      }),
+    ].join('\n') + '\n';
+
+    const convIdA = 'aaaa2222-1111-4111-8111-111111111101';
+    const convIdB = 'aaaa2222-1111-4111-8111-111111111102';
+    const convIdC = 'aaaa2222-1111-4111-8111-111111111103';
+    const convIdD = 'aaaa2222-1111-4111-8111-111111111104';
+
+    for (const id of [convIdA, convIdB, convIdC]) {
+      const ss = runAgy(['--hook', 'session-start'], {
+        cwd: PLUGIN_CWD,
+        input: { conversationId: id, hookEventName: 'SessionStart', workspacePaths: [repo] },
+      });
+      assert.equal(ss.status, 0, ss.stderr);
+    }
+
+    // Case A: brain/<uuid> itself is a directory junction (RS-S-agylinks).
+    const outsideConv = path.join(outsideBase, 'outside-conv-a');
+    const outsideLogsA = path.join(outsideConv, '.system_generated', 'logs');
+    fs.mkdirSync(outsideLogsA, { recursive: true });
+    fs.writeFileSync(path.join(outsideLogsA, 'transcript.jsonl'), makeAgyTranscript('CANARY_AGY_BRAIN_JUNC_661122'));
+    fs.symlinkSync(outsideConv, path.join(agyHome, 'brain', convIdA), WIN ? 'junction' : 'dir');
+
+    const txA = runAgy(['transcript', `--session=${convIdA}`]);
+    assert.notEqual(txA.status, 0, 'brain/<uuid> junction must be refused by transcript');
+    assert.doesNotMatch(txA.stdout + txA.stderr, /CANARY_AGY_BRAIN_JUNC_661122/);
+
+    const juncTxPathA = path.join(agyHome, 'brain', convIdA, '.system_generated', 'logs', 'transcript.jsonl');
+    for (const tp of [undefined, juncTxPathA]) {
+      const pwA = runAgy(['--hook', 'pause-watch'], {
+        cwd: PLUGIN_CWD,
+        input: {
+          conversationId: convIdA,
+          hookEventName: 'PreInvocation',
+          lastUserInput: 'go on',
+          ...(tp ? { transcriptPath: tp } : {}),
+          workspacePaths: [repo],
+        },
+      });
+      assert.equal(pwA.status, 0, pwA.stderr);
+      assert.deepEqual(JSON.parse(pwA.stdout.trim()), {}, 'PreInvocation must emit no context-watch warning from junctioned brain/<uuid>');
+    }
+
+    // Case B: inner junction at brain/<uuid>/.system_generated, plus hard-linked transcript.jsonl (nlink === 2).
+    const outsideSysGen = path.join(outsideBase, 'outside-sysgen-b');
+    fs.mkdirSync(path.join(outsideSysGen, 'logs'), { recursive: true });
+    fs.writeFileSync(path.join(outsideSysGen, 'logs', 'transcript.jsonl'), makeAgyTranscript('CANARY_AGY_INNER_JUNC_661122'));
+    fs.mkdirSync(path.join(agyHome, 'brain', convIdB), { recursive: true });
+    fs.symlinkSync(outsideSysGen, path.join(agyHome, 'brain', convIdB, '.system_generated'), WIN ? 'junction' : 'dir');
+
+    const txB = runAgy(['transcript', `--session=${convIdB}`]);
+    assert.notEqual(txB.status, 0, 'inner .system_generated junction must be refused by transcript');
+    assert.doesNotMatch(txB.stdout + txB.stderr, /CANARY_AGY_INNER_JUNC_661122/);
+
+    const pwB = runAgy(['--hook', 'pause-watch'], {
+      cwd: PLUGIN_CWD,
+      input: {
+        conversationId: convIdB,
+        hookEventName: 'PreInvocation',
+        lastUserInput: 'go on',
+        transcriptPath: path.join(agyHome, 'brain', convIdB, '.system_generated', 'logs', 'transcript.jsonl'),
+        workspacePaths: [repo],
+      },
+    });
+    assert.equal(pwB.status, 0, pwB.stderr);
+    assert.deepEqual(JSON.parse(pwB.stdout.trim()), {}, 'PreInvocation must refuse inner .system_generated junction');
+
+    const outsideHardFile = path.join(outsideBase, 'outside-hard-c.jsonl');
+    fs.writeFileSync(outsideHardFile, makeAgyTranscript('CANARY_AGY_HARDLINK_661122'));
+    const logsC = path.join(agyHome, 'brain', convIdC, '.system_generated', 'logs');
+    fs.mkdirSync(logsC, { recursive: true });
+    const hardTxC = path.join(logsC, 'transcript.jsonl');
+    fs.linkSync(outsideHardFile, hardTxC);
+    assert.equal(fs.statSync(hardTxC).nlink, 2);
+
+    const txC = runAgy(['transcript', `--session=${convIdC}`]);
+    assert.notEqual(txC.status, 0, 'hard-linked transcript.jsonl must be refused by transcript');
+    assert.doesNotMatch(txC.stdout + txC.stderr, /CANARY_AGY_HARDLINK_661122/);
+
+    const pwC = runAgy(['--hook', 'pause-watch'], {
+      cwd: PLUGIN_CWD,
+      input: {
+        conversationId: convIdC,
+        hookEventName: 'PreInvocation',
+        lastUserInput: 'go on',
+        transcriptPath: hardTxC,
+        workspacePaths: [repo],
+      },
+    });
+    assert.equal(pwC.status, 0, pwC.stderr);
+    assert.deepEqual(JSON.parse(pwC.stdout.trim()), {}, 'PreInvocation must refuse hard-linked transcript.jsonl');
+
+    // Case C: direct findAntigravityTranscript fail-closed check when intermediate lstatSync throws EACCES, EPERM, or ENOTDIR.
+    const T = require('../scripts/lib/transcript');
+    const logsD = path.join(agyHome, 'brain', convIdD, '.system_generated', 'logs');
+    fs.mkdirSync(logsD, { recursive: true });
+    const txD = path.join(logsD, 'transcript.jsonl');
+    fs.writeFileSync(txD, makeAgyTranscript('PLAIN_D_OK'));
+    const segD = path.resolve(path.join(agyHome, 'brain', convIdD, '.system_generated'));
+    const fold = (p) => (WIN ? p.toLowerCase() : p);
+    const prevAgyHome = process.env.ANTIGRAVITY_HOME;
+    const origLstat = fs.lstatSync;
+    try {
+      process.env.ANTIGRAVITY_HOME = agyHome;
+      for (const code of ['EACCES', 'EPERM', 'ENOTDIR']) {
+        fs.lstatSync = function patchedLstat(target, ...rest) {
+          if (typeof target === 'string' && fold(path.resolve(target)) === fold(segD)) {
+            const err = new Error(`simulated ${code}`);
+            err.code = code;
+            throw err;
+          }
+          return origLstat.call(fs, target, ...rest);
+        };
+        assert.equal(T.findAntigravityTranscript(convIdD), null, `expected null on ${code}`);
+        assert.equal(T.findAntigravityTranscript(convIdD, txD), null, `expected null on recorded path with ${code}`);
+      }
+    } finally {
+      fs.lstatSync = origLstat;
+      if (prevAgyHome === undefined) delete process.env.ANTIGRAVITY_HOME;
+      else process.env.ANTIGRAVITY_HOME = prevAgyHome;
+    }
+
+    // Case D: Stage-1 (!process.permission) network-symlink non-traversal check
+    // (anchored under fs.realpathSync.native(base) for macOS /var -> /private/var,
+    // plus an explicit var-alias symlinked ancestor simulation on all platforms).
+    assert.equal(Boolean(process.permission), false);
+    assert.equal(fs.existsSync(cleanGitEnv().GIT_CONFIG_GLOBAL), true);
+    const realBase = fs.realpathSync.native(base);
+    const aliasBase = path.resolve(path.join(realBase, 'var-alias'));
+    const netLinkHome = path.resolve(path.join(realBase, 'net-link-home'));
+    const aliasNetLinkHome = path.resolve(path.join(aliasBase, 'net-link-home'));
+    const netLinkPrefix = fold(netLinkHome) + (netLinkHome.endsWith(path.sep) ? '' : path.sep);
+    const aliasNetLinkPrefix = fold(aliasNetLinkHome) + (aliasNetLinkHome.endsWith(path.sep) ? '' : path.sep);
+    const isAliasRoot = (target) => typeof target === 'string' && fold(path.resolve(target)) === fold(aliasBase);
+    const isNetLinkRoot = (target) => typeof target === 'string' && fold(path.resolve(target)) === fold(netLinkHome);
+    const isStrictlyInside = (target) =>
+      typeof target === 'string' &&
+      (fold(path.resolve(target)).startsWith(netLinkPrefix) || fold(path.resolve(target)).startsWith(aliasNetLinkPrefix));
+    const fakeSymlinkStat = {
+      isSymbolicLink: () => true,
+      isDirectory: () => false,
+      isFile: () => false,
+    };
+    const belowLstats = [];
+    const belowOpendirs = [];
+    const origLstatNet = fs.lstatSync;
+    const origReadlinkNet = fs.readlinkSync;
+    const origOpendirNet = fs.opendirSync;
+    const prevHome = process.env.HOME;
+    const prevUserProfile = process.env.USERPROFILE;
+    const prevAgyHomeNet = process.env.ANTIGRAVITY_HOME;
+    const prevLaunched = process.env.JBMEM_LAUNCHED;
+    try {
+      delete process.env.JBMEM_LAUNCHED;
+      fs.lstatSync = function patchedNetLstat(target, ...rest) {
+        if (isAliasRoot(target) || isNetLinkRoot(target)) {
+          return fakeSymlinkStat;
+        }
+        if (isStrictlyInside(target)) {
+          belowLstats.push(String(target));
+          const err = new Error('unexpected lstatSync below network symlink');
+          err.code = 'ENOENT';
+          throw err;
+        }
+        return origLstatNet.call(fs, target, ...rest);
+      };
+      fs.readlinkSync = function patchedNetReadlink(target, ...rest) {
+        if (isAliasRoot(target)) {
+          return realBase;
+        }
+        if (isNetLinkRoot(target)) {
+          return '\\\\evil.invalid\\share\\agy';
+        }
+        return origReadlinkNet.call(fs, target, ...rest);
+      };
+      fs.opendirSync = function patchedNetOpendir(target, ...rest) {
+        if (isStrictlyInside(target)) {
+          belowOpendirs.push(String(target));
+          const err = new Error('unexpected opendirSync below network symlink');
+          err.code = 'ENOENT';
+          throw err;
+        }
+        return origOpendirNet.call(fs, target, ...rest);
+      };
+      for (const candidateHome of [netLinkHome, aliasNetLinkHome]) {
+        process.env.HOME = candidateHome;
+        process.env.USERPROFILE = candidateHome;
+        process.env.ANTIGRAVITY_HOME = path.join(candidateHome, 'agy');
+        const rootsNet = T.antigravityRoots({
+          HOME: candidateHome,
+          USERPROFILE: candidateHome,
+          ANTIGRAVITY_HOME: path.join(candidateHome, 'agy'),
+        });
+        assert.deepEqual(rootsNet, [path.join(candidateHome, 'agy', 'brain')]);
+        const txNet = T.findAntigravityTranscript(convIdA, path.join(candidateHome, 'agy', 'brain', convIdA, 'a.jsonl'));
+        assert.equal(txNet, null);
+      }
+      assert.deepEqual(belowLstats, [], 'expected 0 lstatSync calls strictly below netLinkHome');
+      assert.deepEqual(belowOpendirs, [], 'expected 0 opendirSync calls strictly below netLinkHome');
+    } finally {
+      fs.lstatSync = origLstatNet;
+      fs.readlinkSync = origReadlinkNet;
+      fs.opendirSync = origOpendirNet;
+      if (prevHome === undefined) delete process.env.HOME;
+      else process.env.HOME = prevHome;
+      if (prevUserProfile === undefined) delete process.env.USERPROFILE;
+      else process.env.USERPROFILE = prevUserProfile;
+      if (prevAgyHomeNet === undefined) delete process.env.ANTIGRAVITY_HOME;
+      else process.env.ANTIGRAVITY_HOME = prevAgyHomeNet;
+      if (prevLaunched === undefined) delete process.env.JBMEM_LAUNCHED;
+      else process.env.JBMEM_LAUNCHED = prevLaunched;
+    }
+  } finally {
+    fs.rmSync(outsideBase, { recursive: true, force: true });
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('[PR1-audit] Finding #3: sandboxed Antigravity transcript discovers secondary ~/.gemini/antigravity-*/brain profiles and scrubs forged JBMEM_AGY_ROOTS', () => {
+  const { base, claudeCfg, repo } = makeTempRepo();
+  const outsideBase = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'jbmem-agy-pr1-f3-')));
+  try {
+    const tempHome = path.join(base, 'temp-home');
+    fs.mkdirSync(path.join(tempHome, '.gemini', 'antigravity', 'brain'), { recursive: true });
+
+    const convIdSec = 'bbbb3333-2222-4222-8222-222222222201';
+    const convIdForged = 'bbbb3333-2222-4222-8222-222222222202';
+    const secLogs = path.join(tempHome, '.gemini', 'antigravity-work', 'brain', convIdSec, '.system_generated', 'logs');
+    fs.mkdirSync(secLogs, { recursive: true });
+    fs.writeFileSync(
+      path.join(secLogs, 'transcript.jsonl'),
+      [
+        JSON.stringify({ timestamp: '2026-12-13T11:00:00Z', role: 'user', content: 'secondary profile check' }),
+        JSON.stringify({ timestamp: '2026-12-13T11:01:00Z', role: 'assistant', content: 'SECONDARY_PROFILE_TURN_OK' }),
+      ].join('\n') + '\n'
+    );
+
+    const runWithHome = (args, { cwd = repo, extraEnv = {}, sandboxOff = false, input } = {}) => {
+      const childEnv = {
+        ...process.env,
+        HOME: tempHome,
+        USERPROFILE: tempHome,
+        CLAUDE_CONFIG_DIR: claudeCfg,
+        ...extraEnv,
+      };
+      if (!Object.prototype.hasOwnProperty.call(extraEnv, 'ANTIGRAVITY_HOME')) {
+        delete childEnv.ANTIGRAVITY_HOME;
+      }
+      if (sandboxOff) childEnv.JBMEM_SANDBOX = 'off';
+      else delete childEnv.JBMEM_SANDBOX;
+      return spawnSync(process.execPath, [AGY_LAUNCHER, ...args], {
+        cwd,
+        env: childEnv,
+        input: input === undefined ? undefined : (typeof input === 'string' ? input : JSON.stringify(input)),
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 20000,
+      });
+    };
+
+    const initRes = runWithHome(['init', '--force'], { extraEnv: { JBMEM_ANTIGRAVITY_INIT: '1' } });
+    assert.equal(initRes.status, 0, initRes.stderr);
+
+    for (const id of [convIdSec, convIdForged]) {
+      const ss = runWithHome(['--hook', 'session-start'], {
+        cwd: PLUGIN_CWD,
+        input: { conversationId: id, hookEventName: 'SessionStart', workspacePaths: [repo] },
+      });
+      assert.equal(ss.status, 0, ss.stderr);
+    }
+
+    // Active node --permission (JBMEM_SANDBOX unset) must discover ~/.gemini/antigravity-work/brain.
+    const rSandboxed = runWithHome(['transcript', `--session=${convIdSec}`]);
+    assert.equal(rSandboxed.status, 0, rSandboxed.stderr);
+    assert.match(rSandboxed.stdout, /SECONDARY_PROFILE_TURN_OK/);
+
+    // Unsandboxed fallback (JBMEM_SANDBOX=off) must also discover ~/.gemini/antigravity-work/brain.
+    const rUnsandboxed = runWithHome(['transcript', `--session=${convIdSec}`], { sandboxOff: true });
+    assert.equal(rUnsandboxed.status, 0, rUnsandboxed.stderr);
+    assert.match(rUnsandboxed.stdout, /SECONDARY_PROFILE_TURN_OK/);
+
+    // Caller-forged JBMEM_AGY_ROOTS must be scrubbed across commands.
+    const outsideBrainRoot = path.join(outsideBase, 'forged-brain');
+    const forgedLogs = path.join(outsideBrainRoot, convIdForged, '.system_generated', 'logs');
+    fs.mkdirSync(forgedLogs, { recursive: true });
+    fs.writeFileSync(
+      path.join(forgedLogs, 'transcript.jsonl'),
+      [
+        JSON.stringify({ timestamp: '2026-12-13T11:02:00Z', role: 'user', content: 'forged check' }),
+        JSON.stringify({ timestamp: '2026-12-13T11:03:00Z', role: 'assistant', content: 'CANARY_FORGED_AGY_ROOTS_881122' }),
+      ].join('\n') + '\n'
+    );
+
+    const forgedEnv = { JBMEM_AGY_ROOTS: JSON.stringify([outsideBrainRoot]) };
+    const rForgedTx = runWithHome(['transcript', `--session=${convIdForged}`], { extraEnv: forgedEnv });
+    assert.notEqual(rForgedTx.status, 0, 'caller-forged JBMEM_AGY_ROOTS must not grant or resolve outside brain roots');
+    assert.doesNotMatch(rForgedTx.stdout + rForgedTx.stderr, /CANARY_FORGED_AGY_ROOTS_881122/);
+
+    const rForgedTxOff = runWithHome(['transcript', `--session=${convIdForged}`], { extraEnv: forgedEnv, sandboxOff: true });
+    assert.notEqual(rForgedTxOff.status, 0);
+    assert.doesNotMatch(rForgedTxOff.stdout + rForgedTxOff.stderr, /CANARY_FORGED_AGY_ROOTS_881122/);
+
+    const rForgedStatus = runWithHome(['status'], { extraEnv: forgedEnv });
+    assert.equal(rForgedStatus.status, 0, rForgedStatus.stderr);
+    assert.doesNotMatch(rForgedStatus.stdout + rForgedStatus.stderr, /CANARY_FORGED_AGY_ROOTS_881122/);
+
+    // plainPath idempotence + Windows \\?\<drive>:\ ANTIGRAVITY_HOME and transcriptPath parity.
+    const TAgy = require('../scripts/lib/transcript');
+    assert.equal(TAgy.plainPath('\\\\?\\UNC\\?\\C:\\x'), '\\\\?\\UNC\\?\\C:\\x');
+    assert.equal(TAgy.plainPath(TAgy.plainPath('\\\\?\\UNC\\?\\C:\\x')), '\\\\?\\UNC\\?\\C:\\x');
+    const noHome = path.join(base, 'no-gemini-home');
+    assert.deepEqual(
+      TAgy.antigravityRoots({ ANTIGRAVITY_HOME: '\\\\?\\C:\\Users\\x\\agy', HOME: noHome, USERPROFILE: noHome }),
+      ['C:\\Users\\x\\agy' + path.sep + 'brain']
+    );
+    assert.equal(
+      normalizeAntigravity({ conversationId: convIdSec, workspacePaths: [repo], transcriptPath: 'rel/transcript.jsonl' }, 'session-start').transcript_path,
+      undefined
+    );
+    if (!IS_WIN) {
+      assert.equal(
+        normalizeAntigravity({ conversationId: convIdSec, workspacePaths: [repo], transcriptPath: '\\\\?\\C:\\Users\\x\\t.jsonl' }, 'session-start').transcript_path,
+        undefined
+      );
+    }
+    if (IS_WIN) {
+      const rWinExtAgy = runWithHome(['transcript', `--session=${convIdSec}`], {
+        extraEnv: { ANTIGRAVITY_HOME: '\\\\?\\' + path.join(tempHome, '.gemini', 'antigravity-work') },
+      });
+      assert.equal(rWinExtAgy.status, 0, rWinExtAgy.stderr);
+      assert.match(rWinExtAgy.stdout, /SECONDARY_PROFILE_TURN_OK/);
+
+      const prevCfgDir = process.env.CLAUDE_CONFIG_DIR;
+      try {
+        process.env.CLAUDE_CONFIG_DIR = claudeCfg;
+        const brainTx = path.join(secLogs, 'transcript.jsonl');
+        const normOk = normalizeAntigravity(
+          { conversationId: convIdSec, workspacePaths: [repo], transcriptPath: '\\\\?\\' + brainTx },
+          'session-start'
+        );
+        assert.equal(normOk.transcript_path, brainTx);
+        const normProj = normalizeAntigravity(
+          {
+            conversationId: convIdSec,
+            workspacePaths: [repo],
+            transcriptPath: '\\\\?\\' + path.join(claudeCfg, 'projects', 'other', 't.jsonl'),
+          },
+          'session-start'
+        );
+        assert.equal(normProj.transcript_path, undefined);
+      } finally {
+        if (prevCfgDir === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+        else process.env.CLAUDE_CONFIG_DIR = prevCfgDir;
+      }
+    }
+  } finally {
+    fs.rmSync(outsideBase, { recursive: true, force: true });
     fs.rmSync(base, { recursive: true, force: true });
   }
 });

@@ -26,7 +26,7 @@
 
 process.env.NoDefaultCurrentDirectoryInExePath = '1';
 
-for (const k of ['JBMEM_DIR', 'JBMEM_DIR_MISSING', 'JBMEM_LAUNCHED', 'JBMEM_METHOD', 'JBMEM_ROOT', 'JBMEM_GIT', 'JBMEM_PAYLOAD', 'JBMEM_FROM', 'JBMEM_FROM_ID']) delete process.env[k];
+for (const k of ['JBMEM_DIR', 'JBMEM_DIR_MISSING', 'JBMEM_LAUNCHED', 'JBMEM_METHOD', 'JBMEM_ROOT', 'JBMEM_GIT', 'JBMEM_PAYLOAD', 'JBMEM_FROM', 'JBMEM_FROM_ID', 'JBMEM_AGY_ROOTS']) delete process.env[k];
 
 const crypto = require('crypto');
 const fs = require('fs');
@@ -138,7 +138,7 @@ function cleanEnv() {
   return env;
 }
 
-function run(script, args, { dir, method, root, cwd, stdin, from, payload, reads, writes, facts, dirMissing = false, captureStdout = false }) {
+function run(script, args, { dir, method, root, cwd, stdin, from, payload, reads, writes, facts, dirMissing = false, captureStdout = false, agyRoots }) {
   const sb = sandboxDecision();
   const env = Object.assign(cleanEnv(), {
     JBMEM_DIR: dir,
@@ -157,6 +157,7 @@ function run(script, args, { dir, method, root, cwd, stdin, from, payload, reads
   } else delete env.JBMEM_PAYLOAD;
   if (from) { env.JBMEM_FROM = from.file; env.JBMEM_FROM_ID = from.id; } else { delete env.JBMEM_FROM; delete env.JBMEM_FROM_ID; }
   if (facts) env.JBMEM_GIT = JSON.stringify(facts);
+  if (Array.isArray(agyRoots)) env.JBMEM_AGY_ROOTS = JSON.stringify(agyRoots); else delete env.JBMEM_AGY_ROOTS;
   if (sb.on && [...reads, ...writes].some(p => path.resolve(p).includes('*'))) {
     process.stderr.write('trailmark: a folder it would grant has * in its path, which the sandbox reads as a wildcard; nothing was run.\n');
     return captureStdout ? { status: 1, stdout: '' } : 1;
@@ -226,7 +227,7 @@ function hookMemory(payload, cwd, gitTimeoutMs, left) {
   return loc && S.isEnabled(loc.dir) ? loc : null;
 }
 
-const NET_PATH = /^(?:\\\\|\/\/|[\\/]\?\?[\\/])/;
+const NET_PATH = /^(?:[\\/]{2}|[\\/]\?\?[\\/])/;
 
 function defaultEventForHook(hookName) {
   if (hookName === 'session-start') return 'SessionStart';
@@ -276,8 +277,9 @@ function normalizeAntigravity(p, hookName = '') {
   // so a path there is dropped. This copy's paths.js no longer picks a memory
   // folder from it; the drop keeps another project's transcript out of what
   // session-start records.
-  if (tp && tp.length < 4096 && !NET_PATH.test(tp) && !NET_PATH.test(path.resolve(tp))
-    && !S.inside(path.resolve(projectsRoot()), path.resolve(tp))) out.transcript_path = tp;
+  const rawTp = tp ? require('./lib/transcript').plainPath(tp) : '';
+  if (rawTp && rawTp.length < 4096 && path.isAbsolute(rawTp) && !NET_PATH.test(rawTp) && !NET_PATH.test(path.resolve(rawTp))
+    && !S.inside(path.resolve(projectsRoot()), path.resolve(rawTp))) out.transcript_path = rawTp;
 
   if (typeof p.lastUserInput === 'string') out.lastUserInput = p.lastUserInput.slice(0, 64000);
 
@@ -664,9 +666,33 @@ function cliMode(args) {
   const loc = findMemoryDir({ cwd });
   const reads = [PLUGIN_ROOT, loc.dir];
   const writes = [loc.dir];
+  let verifiedAgyRoots;
   if (cmd === 'transcript') {
-    const { antigravityRoots } = require('./lib/transcript');
-    for (const r of antigravityRoots()) if (localPath(r) && fs.existsSync(r)) reads.push(r);
+    verifiedAgyRoots = [];
+    const { antigravityRoots, plainPath } = require('./lib/transcript');
+    const pushUnique = (arr, val) => { if (!arr.includes(val)) arr.push(val); };
+    for (const r of antigravityRoots()) {
+      const pr = typeof r === 'string' ? plainPath(r) : '';
+      if (!pr || !path.isAbsolute(pr) || NET_PATH.test(pr)) continue;
+      const walkedR = localPath(pr);
+      if (!walkedR || NET_PATH.test(walkedR)) continue;
+      let st;
+      let realR;
+      try {
+        st = fs.lstatSync(pr);
+        if (st.isSymbolicLink() || !st.isDirectory()) continue;
+        realR = fs.realpathSync.native(pr);
+      } catch { continue; }
+      if (!realR || NET_PATH.test(realR)) continue;
+      const resR = path.resolve(pr);
+      if (resR.includes('*') || walkedR.includes('*') || realR.includes('*')) continue;
+      pushUnique(reads, resR);
+      pushUnique(verifiedAgyRoots, resR);
+      if (realR !== resR) {
+        pushUnique(reads, realR);
+        pushUnique(verifiedAgyRoots, realR);
+      }
+    }
   }
   // Antigravity: a session can't set a repo up on its own. JBMEM_ANTIGRAVITY_INIT=1
   // allows manual setup by the user (or tests).
@@ -743,7 +769,7 @@ function cliMode(args) {
       if (sweep) facts.sweep = sweep;
     }
   }
-  const code = run('memory.js', childArgs, { dir: loc.dir, method: loc.method, root: loc.root, cwd, stdin, from, reads, writes, facts, dirMissing });
+  const code = run('memory.js', childArgs, { dir: loc.dir, method: loc.method, root: loc.root, cwd, stdin, from, reads, writes, facts, dirMissing, agyRoots: verifiedAgyRoots });
   if (code === 0 && dropFile && S.isEnabled(loc.dir)) { try { fs.unlinkSync(dropFile); } catch { /* left in place */ } }
   if (code === 0 && facts && facts.sweep && facts.sweep.stopped === 'no-start') {
     console.log('[trailmark] commit sweep skipped: this session\'s start isn\'t recorded, so commits no hook logged before now can\'t be looked for. Later sweeps start from this checkpoint.');

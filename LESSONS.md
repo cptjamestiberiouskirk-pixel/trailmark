@@ -14,6 +14,20 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
+## 2026-12-13: Un-realpathed `os.tmpdir()` base in an `fs.lstatSync` path-equality stub missed `localPath`'s `/var -> /private/var` hop on macOS
+
+- What went wrong: On PR #199 head `2e602ba` (run `49187767816`), all three `ubuntu-latest` jobs and `windows-latest, Node 26` passed, while all three `macos-latest` jobs (`Node 22`, `24` and `26`) failed `[PR1-audit] Finding #2` Case D at `plugins/trailmark-antigravity/tests/antigravity-hooks.test.js:1092` (`expected 0 lstatSync calls strictly below netLinkHome`).
+- Why: `makeTempRepo()` (`antigravity-hooks.test.js:78`) returned raw `fs.mkdtempSync(path.join(os.tmpdir(), ...))` (`/var/folders/...` on macOS, unlike `codex.test.js`'s `realTemp`), so `localPath('/var/folders/.../net-link-home/.gemini')` followed macOS's `/var -> private/var` symlink first and called `fs.lstatSync('/private/var/folders/.../net-link-home')`, which missed `patchedNetLstat`'s `path.resolve(target) === netLinkHome` (`/var/folders/...`) check and fell through to `fs.lstatSync('/var/folders/.../net-link-home/.gemini')`.
+- Rule going forward: Whenever an `fs` stub matches a simulated link or target path by lexical `path.resolve` equality against `localPath` (or any top-down symlink walker), anchor the test path under `fs.realpathSync.native(...)` first (and exercise a symlinked ancestor prefix in the stub) so OS-level temp-directory symlinks such as macOS `/var -> /private/var` do not shift the walked prefix away from the stub's key.
+- Status: open
+
+## 2026-12-13: Wrapping Codex `trailmark.js` main dispatch in `if (require.main === module)` disabled `hooks.json` `node -e` hooks
+
+- What went wrong: On `fix/pre-release-audit-pr1` commit `3b3c649`, isolated Round 3 Security review reproduced that wrapping `plugins/trailmark-codex/scripts/trailmark.js`'s top-level CLI and hook dispatch in `if (require.main === module)` (mirroring `plugins/trailmark-antigravity/scripts/trailmark.js`) caused every `plugins/trailmark-codex/hooks/hooks.json` command to exit `0` with empty stdout without running `hookMode(...)`.
+- Why: Unlike Antigravity (`hooks.json` runs `node ./scripts/trailmark.js ...`, where `require.main === module` is `true`), Codex `hooks.json` runs `node -e "...; process.argv[1]=p.join(r,'scripts','trailmark.js'); require(process.argv[1])" trailmark --hook <name>`, where `require.main` is `undefined`; and `codex.test.js`'s `sh` wrapper test skips on Windows when `sh` is absent from `PATH` and lay outside `--only "PR1-audit"`.
+- Rule going forward: Keep `plugins/trailmark-codex/scripts/trailmark.js` unconditional at top level (never guard it on `require.main === module` or `require()` it in-process from unit tests), and exercise `hooks.json`'s inline `node -e` bootstrap directly via `process.execPath` (`['-e', ...]`) in tests so Windows runs without `sh` in `PATH` verify it too.
+- Status: open
+
 ## 2026-12-12: Using `S.inside(encRoot, realRec)` and non-git liveness exemptions in `checkMcpRecordedRoot` bypassed recorded-root ownership for external linked-worktree subfolders and live non-git folders
 
 - What went wrong: On PR #195 head `2a4c5fd`, `auto-review` Round 3 (`security-1`, `PullComment id=4901589524`) reproduced that when repository A initialized its memory folder from a subdirectory inside an external linked git worktree (`../wt-a/sub`, outside main checkout `.../team-secret`), `checkMcpRecordedRoot` (`2a4c5fd:plugins/trailmark/scripts/trailmark.js:1154`, `2a4c5fd:plugins/trailmark-codex/scripts/trailmark.js:1472`, `2a4c5fd:plugins/trailmark-antigravity/scripts/trailmark.js:1072`) evaluated `!S.inside(path.resolve(encRoot), realRec)` as `true` and accepted the mismatch, letting a colliding repository B (`.../team/secret`) open repository A's memory folder; in addition, `2a4c5fd` returned `true` when `realRec` was a live non-git folder (`!encRoot`) or a non-directory plain file (`!recSt.isDirectory()` at `2a4c5fd:plugins/trailmark/scripts/trailmark.js:1138`, `2a4c5fd:plugins/trailmark-codex/scripts/trailmark.js:1456`, `2a4c5fd:plugins/trailmark-antigravity/scripts/trailmark.js:1056`).

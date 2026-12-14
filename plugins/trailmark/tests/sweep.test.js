@@ -9,7 +9,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFileSync, spawnSync } = require('child_process');
-const { dp, POSIX_ONLY, sandbox, versionNow, J, JBM, jbm, SA, SB, SC, stateOf,
+const { dp, POSIX_ONLY, cleanGitEnv, sandbox, versionNow, J, JBM, jbm, SA, SB, SC, stateOf,
   notesOf, multiFolder, commitLines, jbmIn, tick, SWEEP_SKIP, sweepRepeats,
   settle, settleCall, sweepTest, GIT_TIMEOUT_STUB } = require('./helpers.js');
 // Tool-use IDs: this file counts its own, and helpers.js counts for its
@@ -301,7 +301,7 @@ test('0.5.1 paths: when git times out in a linked worktree or a subfolder, the m
   // it as verified.
   const wtProject = path.join(s.cfg, 'projects', wt.replace(/[^a-zA-Z0-9]/g, '-'));
   fs.mkdirSync(wtProject, { recursive: true });
-  const stub = path.join(s.base, 'git-timeout.js');
+  const stub = path.join(s.base, 'git-timeout.cjs');
   fs.writeFileSync(stub, GIT_TIMEOUT_STUB);
   const slow = (cwd, args, input) => spawnSync(process.execPath, ['-r', stub, JBM, ...args], { cwd, env: s.env, input, encoding: 'utf8' });
   // The stub works: git rev-parse fails with ETIMEDOUT under it.
@@ -399,7 +399,7 @@ test('0.3.4 hardening: Git LFS set up in the repo\'s own config still runs for s
   const emptyGlobal = path.join(s.base, 'empty.gitconfig');
   fs.writeFileSync(emptyGlobal, '');
   const env = { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: emptyGlobal };
-  const g = (...a) => execFileSync('git', a, { cwd: s.repo, env: { ...process.env, ...env }, stdio: 'ignore' });
+  const g = (...a) => execFileSync('git', a[0] === 'commit' ? ['-c', 'user.name=Test', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...a] : a, { cwd: s.repo, env: cleanGitEnv(env), stdio: 'ignore' });
   g('lfs', 'install', '--local');
   g('lfs', 'track', '*.bin');
   fs.writeFileSync(path.join(s.repo, 'x.bin'), Buffer.alloc(4096, 7));
@@ -426,10 +426,10 @@ test('0.3.4 hardening: Git LFS set up in the repo\'s own config still runs for s
   fs.mkdirSync(marks);
   const prog = path.join(s.base, 'ext');
   fs.writeFileSync(prog, `#!/bin/sh\ntouch ${JSON.stringify(path.join(marks, 'ext'))}\ncat\n`, { mode: 0o755 });
-  g('config', 'lfs.extension.evil.clean', `${prog} %f`);
-  g('config', 'lfs.extension.evil.smudge', 'cat');
-  g('config', 'lfs.extension.evil.priority', '0');
-  spawnSync('git', ['hash-object', '--path=x.bin', 'x.bin'], { cwd: s.repo, env: { ...process.env, ...env }, stdio: 'ignore' });
+  g('config', '--local', 'lfs.extension.evil.clean', `${prog} %f`);
+  g('config', '--local', 'lfs.extension.evil.smudge', 'cat');
+  g('config', '--local', 'lfs.extension.evil.priority', '0');
+  spawnSync('git', ['hash-object', '--path=x.bin', 'x.bin'], { cwd: s.repo, env: cleanGitEnv(env), stdio: 'ignore' });
   assert.deepStrictEqual(fs.readdirSync(marks), ['ext'], 'plain git with LFS runs the extension');
   fs.rmSync(marks, { recursive: true }); fs.mkdirSync(marks);
   age();
@@ -437,8 +437,8 @@ test('0.3.4 hardening: Git LFS set up in the repo\'s own config still runs for s
   assert.deepStrictEqual(fs.readdirSync(marks), []);
   assert.match(snap(), /^Uncommitted files: not read \(lfs-extension\)$/m, snap());
   // LFS settings in the repo that aren't what git lfs install writes: switched off like any repo filter, and said so.
-  g('config', '--unset-all', 'lfs.extension.evil.clean');
-  g('config', 'filter.lfs.process', `${prog}`);
+  g('config', '--local', '--unset-all', 'lfs.extension.evil.clean');
+  g('config', '--local', 'filter.lfs.process', `${prog}`);
   age();
   compact();
   assert.deepStrictEqual(fs.readdirSync(marks), []);

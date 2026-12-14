@@ -21,8 +21,9 @@ let toolSeq = 0;
 // as its reflog says.
 const plainRepo = (dir) => {
   fs.mkdirSync(dir, { recursive: true });
-  const g = (...a) => execFileSync('git', a, { cwd: dir, stdio: 'ignore' });
-  g('init', '-q'); g('config', 'user.email', 't@t'); g('config', 'user.name', 't'); g('commit', '-q', '--allow-empty', '-m', 'first');
+  const gitEnv = require('./helpers.js').cleanGitEnv();
+  const g = (...a) => execFileSync('git', a[0] === 'commit' ? ['-c', 'user.name=Test', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...a] : a, { cwd: dir, env: gitEnv, stdio: 'ignore' });
+  g('init', '-q'); g('config', '--local', 'user.email', 't@t'); g('config', '--local', 'user.name', 't'); g('config', '--local', 'commit.gpgsign', 'false'); g('commit', '-q', '--allow-empty', '-m', 'first');
   ageReflogs(path.join(dir, '.git'), 600);
   return g;
 };
@@ -93,7 +94,7 @@ test('0.6.0 commit hook: when git times out and another command holds the state 
   const s = sandbox();
   jbm(s, ['init']);
   jbm(s, ['--hook', 'session-start'], JSON.stringify({ cwd: s.repo, session_id: SA, source: 'startup', hook_event_name: 'SessionStart' }));
-  const stub = path.join(s.base, 'git-timeout.js');
+  const stub = path.join(s.base, 'git-timeout.cjs');
   fs.writeFileSync(stub, GIT_TIMEOUT_STUB);
   s.g('commit', '-q', '--allow-empty', '-m', 'slow and locked');
   // The lock's holder is this test process, alive, so the hook gives up after its 2 s.
@@ -123,7 +124,7 @@ test('0.6.0 commit folders: a folder\'s join time is measured from the launcher\
   g('commit', '-q', '--allow-empty', '-m', 'joined');
   // A preload that holds the launcher 3 s, as slow git would; the script it
   // starts under the sandbox gets no -r.
-  const wait = path.join(s.base, 'wait.js');
+  const wait = path.join(s.base, 'wait.cjs');
   fs.writeFileSync(wait, 'Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000);\n');
   const before = Date.now();
   const r = spawnSync(process.execPath, ['-r', wait, JBM, '--hook', 'milestone', 'commit'], { cwd: s.repo, env: s.env, encoding: 'utf8',
@@ -144,7 +145,7 @@ test('0.6.0 commit hook: when git times out and the state file can\'t be updated
   const s = sandbox();
   jbm(s, ['init']);
   jbm(s, ['--hook', 'session-start'], JSON.stringify({ cwd: s.repo, session_id: SA, source: 'startup', hook_event_name: 'SessionStart' }));
-  const stub = path.join(s.base, 'git-timeout.js');
+  const stub = path.join(s.base, 'git-timeout.cjs');
   fs.writeFileSync(stub, GIT_TIMEOUT_STUB);
   s.g('commit', '-q', '--allow-empty', '-m', 'slow, state unreadable');
   // A folder where the state file goes: reading it fails, and no lock is held.
@@ -295,7 +296,7 @@ test('commit folders: a folder dropped past six and joined again keeps where its
 // child, so only the launcher is spied on.
 function hookInputSpy(s) {
   const log = path.join(s.base, 'hook-inputs.jsonl');
-  const spy = path.join(s.base, 'hook-input-spy.js');
+  const spy = path.join(s.base, 'hook-input-spy.cjs');
   fs.writeFileSync(spy, `const cp=require('child_process'),fs=require('fs'),path=require('path');const o=cp.spawnSync;cp.spawnSync=function(f,a,opt){const s=(a||[]).find(x=>/hook-[a-z-]+\\.js$/.test(String(x)));if(s){const e=(opt&&opt.env)||{};fs.appendFileSync(${JSON.stringify(log)},JSON.stringify({script:path.basename(String(s)),input:opt&&opt.input!==undefined?String(opt.input):null,payload:typeof e.JBMEM_PAYLOAD==='string'?e.JBMEM_PAYLOAD:null,git:typeof e.JBMEM_GIT==='string'?e.JBMEM_GIT:null})+'\\n')}return o.apply(this,arguments)}`);
   return {
     env: { NODE_OPTIONS: `--require ${spy}` },
@@ -357,7 +358,7 @@ test('0.6.0 write-handoff and park: a 124k text reaches the script whole, and th
   // launcher's own stdin (inherit), or a checked --from file it opens itself
   // (from, with nothing on stdin).
   const log = path.join(s.base, 'memory-inputs.jsonl');
-  const spy = path.join(s.base, 'memory-input-spy.js');
+  const spy = path.join(s.base, 'memory-input-spy.cjs');
   fs.writeFileSync(spy, `const cp=require('child_process'),fs=require('fs');const o=cp.spawnSync;cp.spawnSync=function(f,a,opt){const c=(a||[]).find(x=>x==='write-handoff'||x==='park');if(c&&(a||[]).some(x=>/memory\\.js$/.test(String(x)))){const st=opt&&Array.isArray(opt.stdio)?opt.stdio[0]:null;fs.appendFileSync(${JSON.stringify(log)},JSON.stringify({cmd:c,input:opt&&opt.input!=null?String(opt.input).length:null,stdin:typeof st==='number'?'fd':st,from:!!(opt&&opt.env&&opt.env.JBMEM_FROM)})+'\\n')}return o.apply(this,arguments)}`);
   const env = { NODE_OPTIONS: `--require ${spy}` };
   // 2,000 lines, about 124k characters: past the 64 KB a pipe holds, and

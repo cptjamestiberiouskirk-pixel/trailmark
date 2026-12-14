@@ -103,13 +103,48 @@ if (WIN) {
 const SA = '11111111-1111-4111-8111-111111111111';
 const SB = '22222222-2222-4222-8222-222222222222';
 
-function repoAt(dir) {
+let suiteGitCfgDir = '';
+let suiteEmptyGitCfg = '';
+function ensureEmptyGitCfg() {
+  if (!suiteEmptyGitCfg || !fs.existsSync(suiteEmptyGitCfg)) {
+    suiteGitCfgDir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'jbmem-gitcfg-')));
+    suiteEmptyGitCfg = path.join(suiteGitCfgDir, 'gitconfig-empty');
+    fs.writeFileSync(suiteEmptyGitCfg, '');
+  }
+  return suiteEmptyGitCfg;
+}
+test.after(() => {
+  if (suiteGitCfgDir && process.env.JBMEM_TEST_KEEP !== '1') {
+    try { fs.rmSync(suiteGitCfgDir, { recursive: true, force: true, maxRetries: 3 }); } catch { /* left for the OS */ }
+  }
+});
+
+function cleanGitEnv(extraEnv = {}, emptyGitCfg = ensureEmptyGitCfg()) {
+  const out = {};
+  for (const [k, v] of Object.entries(process.env)) {
+    if (/^GIT_CONFIG(?:$|_(?:COUNT|PARAMETERS|KEY_|VALUE_))/i.test(k)) continue;
+    out[k] = v;
+  }
+  out.GIT_CONFIG_NOSYSTEM = '1';
+  out.GIT_CONFIG_GLOBAL = emptyGitCfg;
+  return { ...out, ...extraEnv };
+}
+
+function repoAt(dir, emptyGitCfg) {
   fs.mkdirSync(dir, { recursive: true });
-  const g = (...a) => execFileSync('git', a, { cwd: dir, encoding: 'utf8' }).trim();
-  g('init', '-q'); g('config', 'user.email', 't@t'); g('config', 'user.name', 't');
+  const g = (...a) => {
+    let args = a;
+    if (a[0] === 'commit') {
+      args = ['-c', 'user.name=Test', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...a];
+    } else if (a[0] === 'config' && !a.slice(1).some(x => /^--(?:local|global|system|worktree|file)(?:=|$)|^-f$/.test(String(x)))) {
+      args = ['config', '--local', ...a.slice(1)];
+    }
+    return execFileSync('git', args, { cwd: dir, encoding: 'utf8', env: cleanGitEnv({}, emptyGitCfg) }).trim();
+  };
+  g('init', '-q'); g('config', '--local', 'user.email', 't@t'); g('config', '--local', 'user.name', 't');
   // No automatic maintenance: git 2.56 runs it detached after a commit, and
   // its worktree prune can remove a worktrees/<id> a test is still writing.
-  g('config', 'maintenance.auto', 'false'); g('config', 'gc.auto', '0');
+  g('config', '--local', 'maintenance.auto', 'false'); g('config', '--local', 'gc.auto', '0');
   fs.writeFileSync(path.join(dir, 'a'), 'a'); g('add', 'a'); g('commit', '-qm', 'init');
   return g;
 }
@@ -196,15 +231,18 @@ function startInTime(call, alone, tries = 3) {
 
 function sandbox() {
   const base = realTemp('jbmem-');
+  const emptyGitCfg = path.join(base, '.gitconfig-empty');
+  fs.writeFileSync(emptyGitCfg, '');
+  fs.writeFileSync(path.join(base, 'package.json'), '{"private":true,"type":"commonjs"}\n');
   const cfg = path.join(base, 'cfg');
   const repo = path.join(base, 'repo');
-  const g = repoAt(repo);
+  const g = repoAt(repo, emptyGitCfg);
   const projectDir = path.join(cfg, 'projects', repo.replace(/[^a-zA-Z0-9]/g, '-'));
   fs.mkdirSync(projectDir, { recursive: true });
   // JBMEM_SHOW_SINCE: the launcher says why the commit list ran out of time
   // (sinceInTime reads it). JBMEM_SHOW_RUN: what time a stopped script had
   // (startInTime reads it).
-  const env = { ...process.env, CLAUDE_CONFIG_DIR: cfg, JBMEM_SHOW_SINCE: '1', JBMEM_SHOW_RUN: '1' };
+  const env = cleanGitEnv({ CLAUDE_CONFIG_DIR: cfg, JBMEM_SHOW_SINCE: '1', JBMEM_SHOW_RUN: '1' }, emptyGitCfg);
   delete env.JBMEM_DIR; delete env.CLAUDE_CODE_PROJECT_DIR_NAME; delete env.CLAUDE_CODE_ENTRYPOINT;
   const jbm = (args, input, cwd = repo) => spawnSync(process.execPath, [JBM, ...args], { cwd, env, input: args[0] === '--hook' && typeof input === 'string' ? hookPayload(input) : input, encoding: 'utf8' });
   const memdir = path.join(projectDir, 'memory');
@@ -434,7 +472,7 @@ const hookClock = (step) => () => {
   s.write('# H\n## Next steps\n1. Fix the login redirect loop\n');
   assert.strictEqual(S.handoffStamp(fs.readFileSync(path.join(s.memdir, 'handoff.md'), 'utf8')).head, s.g('rev-parse', '--short', 'HEAD'));
   s.g('commit', '-q', '--allow-empty', '-m', 'Fix login redirect loop');
-  const hold = path.join(s.base, 'hold.js');
+  const hold = path.join(s.base, 'hold.cjs');
   const holdAt = path.join(s.base, 'hold-start');
   const moveClock = step ? `const real = Date.now;\nDate.now = () => real() + ${step};\n` : '';
   fs.writeFileSync(hold, `require('fs').writeFileSync(${JSON.stringify(holdAt)}, String(Date.now()));\n${moveClock}Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${HOLD_MS});\n`);
@@ -503,7 +541,7 @@ let stepSeq = 0;
 function steppedHook(s, args, payload, step = CLOCK_STEP_MS, atSweep = false) {
   const log = path.join(s.base, `step-facts${++stepSeq}.jsonl`);
   const roots = path.join(s.base, `step-roots${stepSeq}.txt`);
-  const stub = path.join(s.base, `step${stepSeq}.js`);
+  const stub = path.join(s.base, `step${stepSeq}.cjs`);
   fs.writeFileSync(stub, `const cp = require('child_process');
 const fs = require('fs');
 const real = Date.now;
@@ -1469,6 +1507,7 @@ test('short session IDs: two Codex thread IDs from the same minute are told apar
     // themselves land in the temp folder.
     const top = path.join(s.base, 'tool');
     fs.cpSync(path.join(ROOT, 'scripts'), path.join(top, 'plugins', 'trailmark', 'scripts'), { recursive: true });
+    fs.copyFileSync(path.join(ROOT, 'package.json'), path.join(top, 'plugins', 'trailmark', 'package.json'));
     const ps = (name, args) => {
       const at = path.join(top, 'tools', 'windows', name);
       fs.mkdirSync(path.dirname(at), { recursive: true });
@@ -1688,7 +1727,8 @@ test('commits since the handoff: the 30 s control gives one slow git call its ti
     [['log', '--no-show-signature', '--no-color', '--max-count=10', fmt, `${full}..HEAD`], `${g('log', '--no-color', '--max-count=10', fmt, `${full}..HEAD`)}\n`],
   ].map(([args, out, needs = 0]) => [JSON.stringify(args), { verb: args[0], out, needs }]);
   const log = path.join(base, 'calls.txt');
-  const stub = path.join(base, 'git-stand-in.js');
+  fs.writeFileSync(path.join(base, 'package.json'), '{"private":true,"type":"commonjs"}\n');
+  const stub = path.join(base, 'git-stand-in.cjs');
   fs.writeFileSync(stub, [
     "const cp = require('child_process'), fs = require('fs');",
     `const LOG = ${JSON.stringify(log)}, REPO = ${JSON.stringify(repo)}, TABLE = new Map(${JSON.stringify(table)});`,
@@ -1703,7 +1743,7 @@ test('commits since the handoff: the 30 s control gives one slow git call its ti
     '  return hit.out;',
     '};',
   ].join('\n'));
-  const ask = path.join(base, 'ask.js');
+  const ask = path.join(base, 'ask.cjs');
   fs.writeFileSync(ask, [
     `const G = require(${JSON.stringify(path.join(ROOT, 'scripts', 'lib', 'gitfacts.js'))});`,
     'process.stdout.write(JSON.stringify(G.commitsSince(process.argv[2], process.argv[3], JSON.parse(process.argv[4]))));',
@@ -1754,7 +1794,7 @@ test('commits since the handoff: a handoff written with git out of time says so,
   const HEAD = ['rev-parse', '--short', 'HEAD'];
   const TOP = ['rev-parse', '--show-toplevel'];
   const write = (s, plan, kind) => {
-    const stub = path.join(s.base, 'git-call-stand-in.js');
+    const stub = path.join(s.base, 'git-call-stand-in.cjs');
     fs.writeFileSync(stub, [
       "const cp = require('child_process');",
       'const real = cp.execFileSync;',
@@ -1904,11 +1944,11 @@ test('git pointers: a .git that leads to a network path keeps git out of the fol
   const gf = require(path.join(ROOT, 'scripts', 'lib', 'gitfacts.js'));
   const base = realTemp('jbmem-far-');
   const a = path.join(base, 'a'); repoAt(a);
-  execFileSync('git', ['config', 'include.path', '//evil.invalid/x.cfg'], { cwd: a });
+  execFileSync('git', ['config', '--local', 'include.path', '//evil.invalid/x.cfg'], { cwd: a, env: cleanGitEnv() });
   const b = path.join(base, 'b'); fs.mkdirSync(b); fs.writeFileSync(path.join(b, '.git'), 'gitdir: //evil.invalid/share/.git\n');
   const c = path.join(base, 'c'); repoAt(c);
   fs.writeFileSync(path.join(c, 'inc.cfg'), '[core]\n  attributesFile = "\\\\\\\\evil.invalid\\\\a"\n');
-  execFileSync('git', ['config', 'include.path', '../inc.cfg'], { cwd: c });
+  execFileSync('git', ['config', '--local', 'include.path', '../inc.cfg'], { cwd: c, env: cleanGitEnv() });
   const d = path.join(base, 'd'); repoAt(d);
   fs.writeFileSync(path.join(d, '.git', 'objects', 'info', 'alternates'), '//evil.invalid/objects\n');
   const ok = path.join(base, 'ok'); repoAt(ok);
@@ -4406,12 +4446,13 @@ test('git status: checked over the whole worktree, not only below cwd (loop roun
 test('a session on a share: its own share may be looked up from the launcher (loop round 2)', () => {
   // Windows path handling, emulated: the paths below are never reached on disk here.
   const base = realTemp('jbmem-share2-');
-  const emu = path.join(base, 'emu.js');
+  fs.writeFileSync(path.join(base, 'package.json'), '{"private":true,"type":"commonjs"}\n');
+  const emu = path.join(base, 'emu.cjs');
   fs.writeFileSync(emu, "const M = require('module'); const p = require('path'); Object.defineProperty(process, 'platform', { value: 'win32' }); const o = M._load; M._load = function (r) { if (r === 'path' || r === 'node:path') return p.win32; return o.apply(this, arguments); };\n");
   const gb = JSON.stringify(path.join(ROOT, 'scripts', 'lib', 'gitbin.js'));
   const code = `const g = require(${gb}); const c = '\\\\\\\\wsl$\\\\Ubuntu\\\\home\\\\u\\\\repo';
     console.log(JSON.stringify([g.localPath('//wsl$/Ubuntu/home/u/repo'), !!g.localPathFrom(c, '//wsl$/Ubuntu/home/u/repo'), g.localPathFrom(c, '//other/share/x')]));`;
-  const r = spawnSync(process.execPath, ['-r', emu, '-e', code], { encoding: 'utf8' });
+  const r = spawnSync(process.execPath, ['-r', emu, '-e', code], { cwd: base, encoding: 'utf8' });
   assert.deepStrictEqual(JSON.parse(r.stdout), [null, true, null], r.stderr);
   // The launcher checks state-file folders with the session's share allowed.
   for (const f of [path.join(ROOT, 'scripts', 'trailmark.js')]) {
@@ -4535,14 +4576,14 @@ test('git checks: settings that name a file, the sixth alternate, includes by pa
   const repo = () => { const r = path.join(base, 'r' + (n++)); repoAt(r); fs.symlinkSync('//evil.invalid/share/x', path.join(r, 'lnk')); return r; };
   for (const [key, val] of [['core.attributesFile', 'lnk'], ['core.attributesFile', 'lnk/a'], ['core.excludesFile', 'lnk'], ['mailmap.file', 'lnk/m'], ['lfs.storage', 'lnk'], ['core.worktree', '../lnk/wt'], ['commit.template', 'lnk']]) {
     const r = repo();
-    execFileSync('git', ['config', key, val], { cwd: r });
+    execFileSync('git', ['config', '--local', key, val], { cwd: r, env: cleanGitEnv() });
     assert.strictEqual(farGitConfig(r), 'network-config', `${key} = ${val}`);
     const abs = repo();
-    execFileSync('git', ['config', key, path.join(abs, val.replace(/^\.\.\//, ''))], { cwd: abs });
+    execFileSync('git', ['config', '--local', key, path.join(abs, val.replace(/^\.\.\//, ''))], { cwd: abs, env: cleanGitEnv() });
     assert.strictEqual(farGitConfig(abs), 'network-config', `${key} absolute`);
   }
   const plain = repo();
-  execFileSync('git', ['config', 'core.excludesFile', 'local-ignore'], { cwd: plain });
+  execFileSync('git', ['config', '--local', 'core.excludesFile', 'local-ignore'], { cwd: plain, env: cleanGitEnv() });
   assert.strictEqual(farGitConfig(plain), '', 'a local file named by a setting');
   // Alternates six deep, the sixth through a link to a share.
   const a = repo();
@@ -4658,8 +4699,8 @@ test('git checks: alternates\' own folders, core.worktree as a base, git-lfs fol
   assert.strictEqual(farGitConfig(a), 'linked-gitdir', "an alternate's pack folder");
   // core.worktree moves git: a relative mailmap.file is taken from there.
   const w = path.join(base, 'w'); fs.mkdirSync(w); const sub = path.join(w, 'sub'); repoAt(sub);
-  execFileSync('git', ['config', 'core.worktree', '../..'], { cwd: sub });
-  execFileSync('git', ['config', 'mailmap.file', 'lnk/m'], { cwd: sub });
+  execFileSync('git', ['config', '--local', 'core.worktree', '../..'], { cwd: sub, env: cleanGitEnv() });
+  execFileSync('git', ['config', '--local', 'mailmap.file', 'lnk/m'], { cwd: sub, env: cleanGitEnv() });
   fs.symlinkSync(EVIL, path.join(w, 'lnk'));
   assert.strictEqual(farGitConfig(sub), 'network-config', 'relative to core.worktree');
   // git-lfs's own folders.
@@ -4669,13 +4710,13 @@ test('git checks: alternates\' own folders, core.worktree as a base, git-lfs fol
   assert.strictEqual(farGitConfig(l1), 'linked-gitdir', 'lfs/objects/ab/cd');
   const l2 = repo();
   const store = path.join(base, 'store2'); fs.mkdirSync(store); fs.symlinkSync(EVIL, path.join(store, 'objects'));
-  execFileSync('git', ['config', 'lfs.storage', store], { cwd: l2 });
+  execFileSync('git', ['config', '--local', 'lfs.storage', store], { cwd: l2, env: cleanGitEnv() });
   assert.strictEqual(farGitConfig(l2), 'linked-gitdir', 'inside lfs.storage');
   const l3 = repo();
   const deep = path.join(base, 'deep', 'a', 'b'); fs.mkdirSync(deep, { recursive: true });
   fs.symlinkSync(deep, path.join(l3, '.git', 'lnk'));
   fs.symlinkSync(EVIL, path.join(l3, 'store'));
-  execFileSync('git', ['config', 'lfs.storage', 'lnk/../../store'], { cwd: l3 });
+  execFileSync('git', ['config', '--local', 'lfs.storage', 'lnk/../../store'], { cwd: l3, env: cleanGitEnv() });
   assert.strictEqual(farGitConfig(l3), 'network-config', "'..' taken as text, as git-lfs does");
   const l4 = repo();
   const bo = path.join(base, 'altB', 'objects'); fs.mkdirSync(path.join(bo, 'info'), { recursive: true });
@@ -4688,9 +4729,9 @@ test('git checks: alternates\' own folders, core.worktree as a base, git-lfs fol
     const r = repo();
     fs.writeFileSync(path.join(r, '.gitattributes'), '*.bin filter=lfs\n');
     fs.writeFileSync(path.join(r, 'x.bin'), 'x');
-    execFileSync('git', ['-c', 'filter.lfs.clean=cat', 'add', '.'], { cwd: r });
-    execFileSync('git', ['-c', 'filter.lfs.clean=cat', 'commit', '-qm', 'lfs'], { cwd: r });
-    execFileSync('git', ['config', 'filter.lfs.process', 'git-lfs filter-process'], { cwd: r });
+    execFileSync('git', ['-c', 'filter.lfs.clean=cat', 'add', '.'], { cwd: r, env: cleanGitEnv() });
+    execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'filter.lfs.clean=cat', 'commit', '-qm', 'lfs'], { cwd: r, env: cleanGitEnv() });
+    execFileSync('git', ['config', '--local', 'filter.lfs.process', 'git-lfs filter-process'], { cwd: r, env: cleanGitEnv() });
     setup(r);
     return gitFacts(r, ['status']).statusSkipped;
   };
@@ -4699,12 +4740,12 @@ test('git checks: alternates\' own folders, core.worktree as a base, git-lfs fol
   // Only in the index and HEAD: its copy there is checked the same way.
   assert.strictEqual(lfsRepo(r => {
     fs.writeFileSync(path.join(r, '.lfsconfig'), '[include]\n  path = ' + EVIL + '\n');
-    execFileSync('git', ['add', '.lfsconfig'], { cwd: r }); execFileSync('git', ['commit', '-qm', 'c'], { cwd: r });
+    execFileSync('git', ['add', '.lfsconfig'], { cwd: r, env: cleanGitEnv() }); execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'c'], { cwd: r, env: cleanGitEnv() });
     fs.rmSync(path.join(r, '.lfsconfig'));
   }), 'lfs-config', '.lfsconfig with an include, only in the index and HEAD');
   assert.strictEqual(lfsRepo(r => {
     fs.writeFileSync(path.join(r, '.lfsconfig'), '[lfs]\n  batch = true\n');
-    execFileSync('git', ['add', '.lfsconfig'], { cwd: r }); execFileSync('git', ['commit', '-qm', 'c'], { cwd: r });
+    execFileSync('git', ['add', '.lfsconfig'], { cwd: r, env: cleanGitEnv() }); execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'c'], { cwd: r, env: cleanGitEnv() });
     fs.rmSync(path.join(r, '.lfsconfig'));
   }), undefined, 'a plain .lfsconfig only in the index and HEAD');
   assert.strictEqual(lfsRepo(r => fs.writeFileSync(path.join(r, '.lfsconfig'), '[lfs]\n  batch = true\n')), undefined, 'a plain .lfsconfig');
@@ -4744,8 +4785,8 @@ test('memory folder and transcripts: hard links, record cwd, prune outcomes, set
   // ~you/ and the null device in settings that name a file.
   const me = require('os').userInfo().username;
   const t = path.join(s.base, 't'); repoAt(t);
-  execFileSync('git', ['config', 'core.excludesFile', `~${me}/.gitignore_global`], { cwd: t });
-  execFileSync('git', ['config', 'core.hooksPath', '/dev/null'], { cwd: t });
+  execFileSync('git', ['config', '--local', 'core.excludesFile', `~${me}/.gitignore_global`], { cwd: t, env: cleanGitEnv() });
+  execFileSync('git', ['config', '--local', 'core.hooksPath', '/dev/null'], { cwd: t, env: cleanGitEnv() });
   assert.strictEqual(farGitConfig(t), '');
 });
 
@@ -4798,9 +4839,9 @@ test('git checks: submodule gitdirs in modules/, .gitmodules, alternates from co
   fs.symlinkSync(EVIL, path.join(b, '.gitmodules'));
   assert.strictEqual(gitFacts(b, ['status']).statusSkipped, 'submodule-pointer');
   // A relative alternates line taken from a core.worktree (git-lfs does).
-  const w = path.join(base, 'w'); fs.mkdirSync(w); execFileSync('git', ['init', '-q', w]);
+  const w = path.join(base, 'w'); fs.mkdirSync(w); execFileSync('git', ['init', '-q', w], { env: cleanGitEnv() });
   fs.mkdirSync(path.join(w, 'sub'));
-  execFileSync('git', ['config', 'core.worktree', '../sub'], { cwd: w });
+  execFileSync('git', ['config', '--local', 'core.worktree', '../sub'], { cwd: w, env: cleanGitEnv() });
   fs.symlinkSync(EVIL, path.join(w, 'sub', 'evil'));
   fs.mkdirSync(path.join(w, '.git', 'objects', 'info'), { recursive: true });
   fs.writeFileSync(path.join(w, '.git', 'objects', 'info', 'alternates'), 'evil/objects\n');
@@ -4825,7 +4866,7 @@ test('LFS stores, long transcript lines (loop round 6)', { skip: NO_LINKS }, () 
   const b = path.join(base, 'b'); repoAt(b);
   const st = path.join(base, 'store'); fs.mkdirSync(path.join(st, 'objects', 'ab'), { recursive: true });
   fs.symlinkSync(EVIL, path.join(st, 'objects', 'ab', 'cd'));
-  execFileSync('git', ['config', 'lfs.storage', st], { cwd: b });
+  execFileSync('git', ['config', '--local', 'lfs.storage', st], { cwd: b, env: cleanGitEnv() });
   assert.strictEqual(farGitConfig(b), 'linked-gitdir', 'lfs.storage/objects/ab/cd');
   // A first record longer than the 64 KB read still gives its cwd.
   const rec = JSON.stringify({ type: 'user', cwd: '/home/me/repo', message: { content: 'x'.repeat(70000) } });
@@ -5714,7 +5755,7 @@ test('git status: with git\'s input or output sent to a file by the environment,
   // empty file. On Windows it must, or the cases below could not fail. With
   // any other git they hold only that the answers are right.
   const probe = repo('evil');
-  const raw = (env) => execFileSync('git', ['check-attr', '-z', '--stdin', 'filter'], { cwd: probe.dir, encoding: 'utf8', input: 'x.bin\0', env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'ignore'] });
+  const raw = (env) => execFileSync('git', ['check-attr', '-z', '--stdin', 'filter'], { cwd: probe.dir, encoding: 'utf8', input: 'x.bin\0', env: cleanGitEnv(env), stdio: ['pipe', 'pipe', 'ignore'] });
   assert.strictEqual(raw({}), 'x.bin\0filter\0evil\0', 'check-attr, asked plainly');
   if (process.platform === 'win32') assert.strictEqual(raw({ GIT_REDIRECT_STDIN: empty }), '', 'GIT_REDIRECT_STDIN does nothing in this git, so the cases below would prove nothing');
   const rows = [
@@ -6137,7 +6178,7 @@ test('git pointers: finding the repo for a hook stops with the hook\'s time (RS-
   let made = 0;
   const hook = (name, payload, at, by) => {
     const log = path.join(s.base, `calls${++made}.txt`);
-    const stub = path.join(s.base, `clock${made}.js`);
+    const stub = path.join(s.base, `clock${made}.cjs`);
     fs.writeFileSync(stub, `const cp = require('child_process');
 const fs = require('fs');
 const path = require('path');
@@ -6474,7 +6515,7 @@ test('regressions: common setups still work when they should (loop round 1)', { 
   assert.strictEqual(farGitConfig(inc), 'network-config', 'relative include through a link');
   // git kept out: a worktree still finds the main checkout, so the memory folder is shared.
   const main = path.join(base, 'main'); repoAt(main);
-  execFileSync('git', ['commit', '-q', '--allow-empty', '-m', 'x'], { cwd: main });
+  execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'x'], { cwd: main, env: cleanGitEnv() });
   const wt = path.join(base, 'wt');
   execFileSync('git', ['worktree', 'add', '-q', wt], { cwd: main });
   fs.appendFileSync(path.join(main, '.git', 'config'), '[core]\n  attributesFile = //evil.invalid/share/a\n');
@@ -8645,13 +8686,13 @@ test('0.5.1 git checks: after git rev-parse times out, the root is found from .g
   const base = realTemp('jbmem-root-');
   const repo = path.join(base, 'repo');
   repoAt(repo);
-  execFileSync('git', ['remote', 'add', 'origin', 'https://example.invalid/x.git'], { cwd: repo });
-  execFileSync('git', ['commit', '-q', '--allow-empty', '-m', 'i'], { cwd: repo });
+  execFileSync('git', ['remote', 'add', 'origin', 'https://example.invalid/x.git'], { cwd: repo, env: cleanGitEnv() });
+  execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'i'], { cwd: repo, env: cleanGitEnv() });
   const wt = path.join(repo, 'wt');
-  execFileSync('git', ['worktree', 'add', '-q', '-b', 'wb', wt], { cwd: repo });
+  execFileSync('git', ['worktree', 'add', '-q', '-b', 'wb', wt], { cwd: repo, env: cleanGitEnv() });
   // In this process only: git rev-parse times out, and every git call is listed.
   const log = path.join(base, 'calls.txt');
-  const stub = path.join(base, 'stub.js');
+  const stub = path.join(base, 'stub.cjs');
   fs.writeFileSync(stub, `const cp = require('child_process');
 const fs = require('fs');
 const path = require('path');
@@ -8687,7 +8728,7 @@ test('0.5.1 git checks: a branch whose name isn\'t valid UTF-8 (a plain file) do
   const odd = Buffer.from([0x62, 0xff]);
   const a = path.join(base, 'a');
   repoAt(a);
-  execFileSync('git', ['commit', '-q', '--allow-empty', '-m', 'i'], { cwd: a });
+  execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'i'], { cwd: a, env: cleanGitEnv() });
   // git makes the branch and its reflog, and works with them.
   execFileSync('sh', ['-c', 'git branch "$(printf "b\\377")"'], { cwd: a });
   assert.ok(fs.readdirSync(path.join(a, '.git', 'refs', 'heads'), { encoding: 'buffer' }).some(n => n.equals(odd)), 'no branch file');
@@ -8960,7 +9001,7 @@ test('sweep: huge swept, commitDirsAt and commitDirs in a state file cost the la
   // one the sweep would log if the lookup below came back empty.
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1100);
   const count = path.join(s.base, 'real-count.txt');
-  const spy = path.join(s.base, 'real-spy.js');
+  const spy = path.join(s.base, 'real-spy.cjs');
   fs.writeFileSync(spy, `const fs=require('fs');let n=0;const r=fs.realpathSync.native;fs.realpathSync.native=function(){n++;return r.apply(this,arguments)};process.on('exit',()=>fs.writeFileSync(${JSON.stringify(count)},String(n)));`);
   const now = Date.now();
   const swept = {}, joined = {}, dirs = [];
@@ -10549,7 +10590,7 @@ test('write-handoff: a state file that can\'t be opened turns the check off for 
   q69Ok(q69Put(s, '# H\n- A line\n- B line\n', SB));
   const file = path.join(s.memdir, '.jbmem-state.json');
   const lock = path.join(s.memdir, '.jbmem.lock');
-  const stub = path.join(s.base, 'q69-held.js');
+  const stub = path.join(s.base, 'q69-held.cjs');
   const seen = path.join(s.base, 'q69-held-seen.txt');
   fs.writeFileSync(stub, `const fs=require('fs'),path=require('path');const target=${JSON.stringify(file)},lock=${JSON.stringify(lock)};let left=Number(process.env.Q69_HELD_OPENS||0),hit=0;const open=fs.openSync;fs.openSync=function(f){if(typeof f==='string'&&path.resolve(f)===target&&fs.existsSync(lock)){hit++;if(left>0){left--;const e=new Error('EBUSY: resource busy or locked, open');const c=process.env.Q69_HELD_CODE||'EBUSY';if(c!=='none')e.code=c;throw e;}}return open.apply(this,arguments)};process.on('exit',()=>fs.writeFileSync(${JSON.stringify(seen)},String(hit)));`);
   const direct = (body, opens, code) => spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'memory.js'), 'write-handoff', `--base=${q69Ver(s)}`, `--session=${SA}`],
@@ -12210,7 +12251,7 @@ test('mark-done: bare mark-done never reads an open stdin pipe, and --evidence c
   assert.ok(fs.existsSync(doneDrop), 'drop file kept when --evidence was omitted');
 
   // Row 21b: --evidence on a tty with no --from -> exit 1 with the pinned readStdin tty message.
-  const ttyStub = path.join(s.base, 'tty-true.js');
+  const ttyStub = path.join(s.base, 'tty-true.cjs');
   fs.writeFileSync(ttyStub, "require('tty').isatty = (fd) => fd === 0;\n");
   const ttyRun = spawnSync(process.execPath, [
     '--require', ttyStub,
@@ -12476,7 +12517,7 @@ test('patch commands: over-budget exit 2, lock busy exit 1, 5 chained patches, g
   const lockFile = path.join(s.memdir, '.jbmem.lock');
   const host = String(os.hostname() || 'unknown').replace(/\s+/g, '_').slice(0, 64);
   fs.writeFileSync(lockFile, `pid ${process.pid} host ${host} token deadbeef01234567\n`);
-  const fastDeadlineStub = path.join(s.base, 'fast-lock-timeout.js');
+  const fastDeadlineStub = path.join(s.base, 'fast-lock-timeout.cjs');
   fs.writeFileSync(fastDeadlineStub, [
     "const origNow = performance.now.bind(performance);",
     "let calls = 0;",
@@ -14938,7 +14979,7 @@ test('cli: sanitizePathEntries, resolveExe, buildChildEnv and exitCodeOf enforce
   assert.strictEqual(CLI.exitCodeOf({ status: null, signal: null }), 1);
   assert.strictEqual(CLI.exitCodeOf({ status: 0, signal: null, error: new Error('spawn failed') }), 1);
 
-  const sigScript = path.join(base, 'kill-self.js');
+  const sigScript = path.join(base, 'kill-self.cjs');
   fs.writeFileSync(sigScript, "process.kill(process.pid, 'SIGTERM');\n");
   const sigRun = CLI.runChild(process.execPath, [sigScript], { stdio: 'pipe', env: cleanP03Env() });
   const sigCode = CLI.exitCodeOf(sigRun);
@@ -15256,7 +15297,10 @@ test('cli: trailmark install --check and doctor run against a release copy and r
   ]) {
     copyDirShallow(d);
   }
+  copyFile('plugins/trailmark/package.json');
+  copyFile('plugins/trailmark-codex/package.json');
   copyFile('plugins/trailmark-codex/plugin.json');
+  copyFile('plugins/trailmark-antigravity/package.json');
   copyFile('plugins/trailmark-antigravity/hooks.json');
 
   const ps1Copy = path.join(relCopy, 'install.ps1');
@@ -15946,6 +15990,7 @@ test('cli: piped trailmark doctor --json drains multi-megabyte diagnostic output
       if (ent.isFile()) fs.copyFileSync(path.join(srcDir, ent.name), path.join(dstDir, ent.name));
     }
   }
+  fs.copyFileSync(path.join(REPO_TOP_P03, 'plugins/trailmark/package.json'), path.join(relCopy, 'plugins/trailmark/package.json'));
   // Stub installer check to emit ~2.1 MB (10,000 x 208-byte lines) and exit 0.
   fs.writeFileSync(
     path.join(relCopy, 'install.ps1'),
@@ -15962,7 +16007,7 @@ test('cli: piped trailmark doctor --json drains multi-megabyte diagnostic output
   const baseEnv = cleanP03Env({ CLAUDE_CONFIG_DIR: s.cfg, CODEX_HOME: path.join(s.base, 'codex-home') });
 
   // 1. Real OS pipe from `trailmark-cli.js doctor --json` into a downstream consumer process.
-  const readerScript = path.join(s.base, 'pipe-reader.js');
+  const readerScript = path.join(s.base, 'pipe-reader.cjs');
   fs.writeFileSync(
     readerScript,
     [
@@ -16003,7 +16048,7 @@ test('cli: piped trailmark doctor --json drains multi-megabyte diagnostic output
   assert.strictEqual(pipeSummary.ok, true);
 
   // 2. Non-blocking chunked stdout drain simulation (reproduces POSIX EAGAIN queued stream drain on all platforms).
-  const deferPreload = path.join(s.base, 'defer-stdout.js');
+  const deferPreload = path.join(s.base, 'defer-stdout.cjs');
   fs.writeFileSync(
     deferPreload,
     [
@@ -16038,7 +16083,7 @@ test('cli: piped trailmark doctor --json drains multi-megabyte diagnostic output
     [0, "'use strict';\nprocess.exit(0);\n"],
     [1, "'use strict';\nprocess.stdin.once('data', () => { process.stdout.write('SAW_CHUNK', () => { process.exit(0); }); });\n"],
   ]) {
-    const earlyClose = path.join(s.base, `early-close-${idx}.js`);
+    const earlyClose = path.join(s.base, `early-close-${idx}.cjs`);
     fs.writeFileSync(earlyClose, readerBody);
     let rEpipe;
     if (WIN) {
@@ -16878,7 +16923,8 @@ test('cli: trailmark-cli.js preserves POSIX PATH quotes/spaces, refuses --check 
     fs.realpathSync.native = origReal;
   }
 
-  const spyPreload = path.join(base, 'spy-nofol.js');
+  fs.writeFileSync(path.join(base, 'package.json'), '{"private":true,"type":"commonjs"}\n');
+  const spyPreload = path.join(base, 'spy-nofol.cjs');
   fs.writeFileSync(
     spyPreload,
     [
@@ -17539,6 +17585,7 @@ test('mcp: symlink, junction, hard-link (nlink > 1), allowlist, and outside-gran
   fs.mkdirSync(shortMem, { recursive: true });
   fs.mkdirSync(longMem, { recursive: true });
   fs.cpSync(path.join(ROOT, 'scripts'), path.join(longPlug, 'scripts'), { recursive: true });
+  fs.copyFileSync(path.join(ROOT, 'package.json'), path.join(longPlug, 'package.json'));
   assert.ok(path.resolve(longPlug).length > path.resolve(shortMem).length);
   assert.ok(path.resolve(ROOT).length < path.resolve(longMem).length);
   const cfgShort = path.join(s.base, 'cfg-short');
@@ -17707,9 +17754,9 @@ test('mcp: symlink, junction, hard-link (nlink > 1), allowlist, and outside-gran
   assert.strictEqual(rWriteGrant.stdout, '');
   assert.match(rWriteGrant.stderr, /start through trailmark\.js --mcp/);
 
-  // 4. Hard-link refusal (D6: nlink > 1 refused in tm_handoff, tm_read and tm_timeline; tm_search snippet <= 200 chars).
+  // 4. Hard-link refusal (D6: nlink > 1 refused across tm_handoff, tm_read, tm_timeline and tm_search).
   const hardTarget = path.join(outsideDir, 'hardlinked-source.md');
-  const longSecret = 'hardlinkquerytoken ' + 'S'.repeat(280);
+  const longSecret = 'hardlinkbenignword CANARY_HARDLINK_D6_991122 ' + 'S'.repeat(280);
   fs.writeFileSync(hardTarget, longSecret + '\n');
   const parkedHard = path.join(s.memdir, 'parked', 'shared-hard.md');
   let linkedOnDisk = false;
@@ -17728,7 +17775,7 @@ test('mcp: symlink, junction, hard-link (nlink > 1), allowlist, and outside-gran
       { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'tm_read', arguments: { file: 'handoff.md' } } },
       { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'tm_read', arguments: { file: 'parked/shared-hard.md' } } },
       { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'tm_timeline', arguments: { days: 5 } } },
-      { jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'tm_search', arguments: { query: 'hardlinkquerytoken' } } },
+      { jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'tm_search', arguments: { query: 'hardlinkbenignword' } } },
     ];
     const rHl = runMcpSessionP12(s, JSON.stringify(hlBatch) + '\n');
     assert.strictEqual(rHl.status, 0, rHl.stderr);
@@ -17739,10 +17786,11 @@ test('mcp: symlink, junction, hard-link (nlink > 1), allowlist, and outside-gran
     assert.match(hlAns[1].result.content[0].text, /more than one hard link/);
     assert.strictEqual(hlAns[2].result.isError, true);
     assert.match(hlAns[2].result.content[0].text, /more than one hard link/);
-    assert.doesNotMatch(hlAns[3].result.content[0].text, /shared-hard\.md|hardlinkquerytoken/);
+    assert.doesNotMatch(hlAns[3].result.content[0].text, /shared-hard\.md|hardlinkbenignword|CANARY_HARDLINK_D6_991122/);
     const srchSnippet = hlAns[4].result.content[0].text;
-    assert.match(srchSnippet, /hardlinkquerytoken/);
-    assert.strictEqual(srchSnippet.includes('S'.repeat(210)), false, 'search snippet stays <= 200 chars');
+    assert.match(srchSnippet, /\(0 matches\)/);
+    assert.doesNotMatch(srchSnippet, /CANARY_HARDLINK_D6_991122/);
+    assert.strictEqual(srchSnippet.includes('S'.repeat(210)), false, 'hard-link bytes never appear in search output');
     fs.unlinkSync(parkedHard);
     fs.unlinkSync(path.join(s.memdir, 'handoff.md'));
     s.write('# Handoff: restored\n\n## Current state\n- ok\n');
@@ -17960,7 +18008,7 @@ test('mcp: symlink, junction, hard-link (nlink > 1), allowlist, and outside-gran
   fs.mkdirSync(spoofBox, { recursive: true });
   const spoofGitData = path.join(spoofBox, 'gitdata');
   fs.cpSync(path.join(repoTeamSlash, '.git'), spoofGitData, { recursive: true });
-  execFileSync('git', ['--git-dir', spoofGitData, 'config', 'core.worktree', repoTeamDash], { encoding: 'utf8' });
+  execFileSync('git', ['--git-dir', spoofGitData, 'config', 'core.worktree', repoTeamDash], { encoding: 'utf8', env: cleanGitEnv() });
   for (const spoofGitLine of [
     `gitdir: ${path.join(repoTeamDash, '.git')}\n`,
     `gitdir: ${path.join(repoTeamDash, '.git', 'worktrees', 'team-secret-wt')}\n`,
@@ -17983,7 +18031,7 @@ test('mcp: symlink, junction, hard-link (nlink > 1), allowlist, and outside-gran
     }
   }
   // Single-descriptor state-file read (opened once, retried on Windows EBUSY, fail-closed on EACCES for state file or <recRoot>/.git).
-  const stateSpyPreload = path.join(s.base, 'state-spy-preload.js');
+  const stateSpyPreload = path.join(s.base, 'state-spy-preload.cjs');
   fs.writeFileSync(
     stateSpyPreload,
     [
@@ -18270,7 +18318,7 @@ test('mcp: fail-closed without sandbox, 5 s idle ping lifecycle, clean EOF drain
   assert.match(errLines[0], /permission sandbox is unavailable \(JBMEM_SANDBOX=off\)/);
 
   // 2. Hostile NODE_OPTIONS in caller environment is stripped by cleanEnv() before spawning mcp-server.js.
-  const leakPreload = path.join(s.base, 'leak-preload.js');
+  const leakPreload = path.join(s.base, 'leak-preload.cjs');
   fs.writeFileSync(
     leakPreload,
     "if (process.env.JBMEM_LAUNCHED === '1') { process.stderr.write('LEAKED_NODE_OPTIONS_TO_CHILD\\n'); process.exit(99); }\n"
@@ -18297,7 +18345,7 @@ test('mcp: fail-closed without sandbox, 5 s idle ping lifecycle, clean EOF drain
   assert.deepStrictEqual(snapshotDirP12(s.memdir), snap0);
 
   // Verify exact child spawn env keys in mcpMode: zero NODE_* and zero inherited or mixed-case JBMEM_* keys leak into mcp-server.js.
-  const envSpyPreload = path.join(s.base, 'env-spy-preload.js');
+  const envSpyPreload = path.join(s.base, 'env-spy-preload.cjs');
   fs.writeFileSync(
     envSpyPreload,
     [
@@ -18436,5 +18484,465 @@ test('mcp: fail-closed without sandbox, 5 s idle ping lifecycle, clean EOF drain
     try { orphanCheck.proc.kill('SIGKILL'); } catch { /* dead */ }
   }
   await new Promise((r) => setTimeout(r, 30));
+});
+
+// ============================================================================
+// PR 1 audit regression tests (Findings #1, #4a, #4b, #6)
+// ============================================================================
+
+function openLiveMcpPr1(launcherPath, repoDir, cfgDir, extraEnv = {}) {
+  const proc = spawnAsyncP12(process.execPath, [launcherPath, '--mcp', `--repo=${repoDir}`], {
+    cwd: repoDir,
+    env: cleanP12Env({ CLAUDE_CONFIG_DIR: cfgDir, ...extraEnv }),
+    stdio: ['pipe', 'pipe', 'pipe'],
+    windowsHide: true,
+  });
+  let rem = '', stderrText = '';
+  const queue = [], waiters = [];
+  let stdoutClosed = false, procClosed = false, closeInfo = null;
+  const procCloseWaiters = [];
+  proc.stdin.on('error', () => {});
+  proc.stdout.setEncoding('utf8');
+  proc.stderr.setEncoding('utf8');
+  proc.stderr.on('data', (chunk) => { stderrText += chunk; });
+  proc.stdout.on('data', (chunk) => {
+    rem += chunk;
+    let nl;
+    while ((nl = rem.indexOf('\n')) >= 0) {
+      const line = rem.slice(0, nl);
+      rem = rem.slice(nl + 1);
+      if (!line) continue;
+      if (waiters.length) waiters.shift().resolve(line);
+      else queue.push(line);
+    }
+  });
+  proc.stdout.on('close', () => {
+    stdoutClosed = true;
+    while (waiters.length) waiters.shift().reject(new Error(`MCP stdout closed early: ${stderrText}`));
+  });
+  proc.once('close', (code, sig) => {
+    procClosed = true;
+    closeInfo = { code, sig };
+    while (procCloseWaiters.length) procCloseWaiters.shift()(closeInfo);
+  });
+  const nextLine = (ms = 15000) => new Promise((resolve, reject) => {
+    if (queue.length) { resolve(queue.shift()); return; }
+    if (stdoutClosed) { reject(new Error(`MCP stdout already closed: ${stderrText}`)); return; }
+    const timer = setTimeout(() => reject(new Error(`timed out waiting for MCP stdout line: ${stderrText}`)), ms);
+    waiters.push({
+      resolve: (v) => { clearTimeout(timer); resolve(v); },
+      reject: (e) => { clearTimeout(timer); reject(e); },
+    });
+  });
+  const waitClose = async (ms = 10000) => {
+    const res = await new Promise((resolve, reject) => {
+      if (procClosed) { resolve(closeInfo); return; }
+      const timer = setTimeout(() => reject(new Error(`timed out waiting for MCP close: ${stderrText}`)), ms);
+      procCloseWaiters.push((info) => { clearTimeout(timer); resolve(info); });
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    return res;
+  };
+  return {
+    proc,
+    nextLine,
+    waitClose,
+    isStdoutClosed: () => stdoutClosed,
+    getStderr: () => stderrText,
+  };
+}
+
+test('[PR1-audit] Finding #1: plugins/*/package.json stops CJS package.json probes above PLUGIN_ROOT', async () => {
+  const s = sandbox();
+  const nestedParent = path.join(s.base, 'nested-parent');
+  const pluginCopy = path.join(nestedParent, 'plugin-copy');
+  fs.mkdirSync(nestedParent, { recursive: true });
+  fs.cpSync(ROOT, pluginCopy, {
+    recursive: true,
+    filter: (src) => path.relative(ROOT, src).split(path.sep)[0] !== 'tests',
+  });
+  fs.writeFileSync(path.join(nestedParent, 'package.json'), '{ INVALID JSON');
+
+  const copyLauncher = path.join(pluginCopy, 'scripts', 'trailmark.js');
+  const rSb = spawnSync(process.execPath, [copyLauncher, '--sandbox-check'], {
+    cwd: s.repo,
+    env: s.env,
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: 15000,
+  });
+  assert.strictEqual(rSb.status, 0, rSb.stderr);
+
+  const rStatus = spawnSync(process.execPath, [copyLauncher, 'status'], {
+    cwd: s.repo,
+    env: s.env,
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: 15000,
+  });
+  assert.strictEqual(rStatus.status, 0, rStatus.stderr);
+
+  const rHook = spawnSync(process.execPath, [copyLauncher, '--hook', 'session-start'], {
+    cwd: s.repo,
+    env: s.env,
+    input: hookPayload({ cwd: s.repo, source: 'startup', session_id: SA }),
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: 30000,
+  });
+  assert.strictEqual(rHook.status, 0, rHook.stderr);
+  assert.ok(hookAnswer(rHook.stdout).hookSpecificOutput.additionalContext.length > 0);
+
+  const live = openLiveMcpPr1(copyLauncher, s.repo, s.cfg);
+  try {
+    live.proc.stdin.write(
+      JSON.stringify({ jsonrpc: '2.0', id: 'init-pkg', method: 'initialize', params: { protocolVersion: '2025-11-25' } }) + '\n'
+    );
+    const initAns = JSON.parse(await live.nextLine());
+    assert.strictEqual(initAns.id, 'init-pkg');
+    assert.strictEqual(initAns.result.serverInfo.name, 'trailmark');
+    live.proc.stdin.write('{"jsonrpc":"2.0","id":"ping-pkg","method":"ping"}\n');
+    assert.deepStrictEqual(JSON.parse(await live.nextLine()), { jsonrpc: '2.0', id: 'ping-pkg', result: {} });
+    live.proc.stdin.end();
+    const closed = await live.waitClose();
+    assert.strictEqual(closed.code, 0, live.getStderr());
+    assert.strictEqual(live.isStdoutClosed(), true);
+  } finally {
+    if (live.proc.exitCode === null && live.proc.signalCode === null) {
+      try { live.proc.kill('SIGKILL'); } catch { /* exited */ }
+    }
+  }
+
+  const pluginNames = ['trailmark', 'trailmark-codex', 'trailmark-antigravity'];
+  const pkgPaths = pluginNames.map((name) => path.join(REPO_TOP_P12, 'plugins', name, 'package.json'));
+  for (const p of pkgPaths) {
+    assert.strictEqual(fs.existsSync(p), true, `missing ${p}`);
+  }
+  const pkgBufs = pkgPaths.map((p) => fs.readFileSync(p));
+  assert.strictEqual(Buffer.compare(pkgBufs[0], pkgBufs[1]), 0, 'trailmark vs trailmark-codex package.json');
+  assert.strictEqual(Buffer.compare(pkgBufs[0], pkgBufs[2]), 0, 'trailmark vs trailmark-antigravity package.json');
+  const parsedPkg = JSON.parse(pkgBufs[0].toString('utf8'));
+  assert.deepStrictEqual(Object.keys(parsedPkg).sort(), ['private', 'type']);
+  assert.deepStrictEqual(parsedPkg, { private: true, type: 'commonjs' });
+
+  const forbiddenItems = [
+    'package-lock.json', 'npm-shrinkwrap.json', 'bun.lock', 'yarn.lock', 'pnpm-lock.yaml', 'node_modules',
+  ];
+  for (const name of pluginNames) {
+    const plugDir = path.join(REPO_TOP_P12, 'plugins', name);
+    for (const item of forbiddenItems) {
+      assert.strictEqual(fs.existsSync(path.join(plugDir, item)), false, `unexpected ${item} in ${plugDir}`);
+    }
+  }
+  assert.strictEqual(fs.existsSync(path.join(REPO_TOP_P12, 'package.json')), false, 'repo root must have no package.json');
+
+  const PF = require(path.join(ROOT, 'scripts', 'lib', 'plainfile.js'));
+  const origPfLstat = fs.lstatSync;
+  const origPfOpen = fs.openSync;
+  let pfDiskCalls = 0;
+  try {
+    fs.lstatSync = function (...a) { pfDiskCalls += 1; return origPfLstat.apply(this, a); };
+    fs.openSync = function (...a) { pfDiskCalls += 1; return origPfOpen.apply(this, a); };
+    assert.throws(
+      () => PF.openPlain('/\\evil.invalid\\share\\a.jsonl', { singleLink: true }),
+      (err) => err && err.code === 'ENOTFILE'
+    );
+    assert.throws(
+      () => PF.openPlain('\\/evil.invalid/share/a.jsonl', { singleLink: true }),
+      (err) => err && err.code === 'ENOTFILE'
+    );
+  } finally {
+    fs.lstatSync = origPfLstat;
+    fs.openSync = origPfOpen;
+  }
+  assert.strictEqual(pfDiskCalls, 0, 'mixed-slash network prefix must reject before any disk/SMB call');
+
+  if (process.allowedNodeEnvironmentFlags && process.allowedNodeEnvironmentFlags.has('--permission')) {
+    const rootAbs = path.resolve(ROOT);
+    const pfPath = path.join(rootAbs, 'scripts', 'lib', 'plainfile.js');
+    const permArgs = [
+      '--permission',
+      `--allow-fs-read=${rootAbs}`,
+      ...(WIN ? [`--allow-fs-read=${path.join(rootAbs, '*')}`] : []),
+      '-e',
+      [
+        "const assert = require('node:assert');",
+        "const fs = require('fs');",
+        'const PF = require(process.env.PF_MOD);',
+        'assert.ok(Boolean(process.permission), "expected process.permission under --permission");',
+        'let lstats = 0;',
+        'const orig = fs.lstatSync;',
+        'fs.lstatSync = function (...a) { lstats += 1; return orig.apply(this, a); };',
+        "for (const bad of ['/\\\\evil.invalid\\\\share\\\\a.jsonl', '\\\\/evil.invalid/share/a.jsonl']) {",
+        '  assert.throws(() => PF.openPlain(bad, { singleLink: true }), (err) => err && err.code === "ENOTFILE");',
+        '}',
+        'assert.strictEqual(lstats, 0, "expected 0 fs.lstatSync calls under --permission");',
+      ].join('\n'),
+    ];
+    const rPermPf = spawnSync(process.execPath, permArgs, {
+      cwd: s.repo,
+      env: cleanP12Env({ PF_MOD: pfPath }),
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 15000,
+    });
+    assert.strictEqual(rPermPf.status, 0, rPermPf.stderr || rPermPf.stdout);
+  }
+});
+
+test('[PR1-audit] Finding #4a: tm_search enforces nlink === 1 and 1-level allowlist parity with tm_read', async () => {
+  const s = sandbox();
+  const outsideDir = realTemp('jbmem-pr1-4a-');
+  const hlSource = path.join(outsideDir, 'hl-source.md');
+  fs.writeFileSync(
+    hlSource,
+    'benignsearchkw CANARY_HARDLINK_4A_334455\n' + 'benignsearchkw fillerline\n'.repeat(3200)
+  );
+
+  fs.mkdirSync(path.join(s.memdir, 'archive', 'files'), { recursive: true });
+  const namedHardRels = [
+    'handoff.md',
+    'topic-hl.md',
+    'archive/2026-12-01.md',
+    'archive/files/2026-12-01-hl.md',
+    'parked/hl.md',
+    'notes/2026-12-01.md',
+  ];
+  const hardLinkedResolved = new Set();
+  fs.rmSync(path.join(s.memdir, 'handoff.md'), { force: true });
+  for (const rel of namedHardRels) {
+    const dst = path.join(s.memdir, ...rel.split('/'));
+    fs.linkSync(hlSource, dst);
+    hardLinkedResolved.add(path.resolve(dst));
+  }
+  for (let i = 0; i < 210; i++) {
+    const spamRel = `aaa-hl-${String(i).padStart(3, '0')}.md`;
+    const dst = path.join(s.memdir, spamRel);
+    fs.linkSync(hlSource, dst);
+    hardLinkedResolved.add(path.resolve(dst));
+  }
+
+  const deepRels = [
+    'archive/sub/deep.md',
+    'archive/files/sub/deep.md',
+    'parked/sub/deep.md',
+    'notes/sub/deep.md',
+    'archive/handoff-history/handoff-20261201-000000-aaaa.md',
+  ];
+  for (const rel of deepRels) {
+    const dst = path.join(s.memdir, ...rel.split('/'));
+    fs.mkdirSync(path.dirname(dst), { recursive: true });
+    fs.writeFileSync(dst, '# Deep file\nbenignsearchkw CANARY_DEEP_445566\n');
+  }
+
+  const stampDec2 = new Date('2026-12-02T12:00:00Z');
+  const keptArchiveRel = 'archive/files/2026-12-02-kept.md';
+  const keptArchivePath = path.join(s.memdir, ...keptArchiveRel.split('/'));
+  fs.writeFileSync(keptArchivePath, '# Archived topic\nbenignsearchkw KEPT_ARCHIVE_FILE_OK\n');
+  fs.utimesSync(keptArchivePath, stampDec2, stampDec2);
+
+  const validSingleRel = 'zzz-single-valid.md';
+  const validSinglePath = path.join(s.memdir, validSingleRel);
+  fs.writeFileSync(validSinglePath, '# Single-link topic\nbenignsearchkw SINGLE_LINK_NOT_STARVED_OK\n');
+  fs.utimesSync(validSinglePath, stampDec2, stampDec2);
+
+  const allowedFiles = MCP_MOD_P12.listAllowedFiles(s.memdir);
+  const origOpenSync = fs.openSync;
+  const origCloseSync = fs.closeSync;
+  const origReadSync = fs.readSync;
+  const origReadFileSync = fs.readFileSync;
+  let hardLinkOpens = 0, hardLinkBytes = 0;
+  const hardLinkFds = new Set();
+  let inProcHits = [];
+  try {
+    fs.openSync = function (p, ...rest) {
+      const hit = typeof p === 'string' && hardLinkedResolved.has(path.resolve(p));
+      if (hit) hardLinkOpens += 1;
+      const fd = origOpenSync.call(this, p, ...rest);
+      if (hit) hardLinkFds.add(fd);
+      return fd;
+    };
+    fs.closeSync = function (fd) {
+      hardLinkFds.delete(fd);
+      return origCloseSync.call(this, fd);
+    };
+    fs.readSync = function (fd, buf, offset, length, position) {
+      const n = origReadSync.call(this, fd, buf, offset, length, position);
+      if (n > 0 && hardLinkFds.has(fd)) hardLinkBytes += n;
+      return n;
+    };
+    fs.readFileSync = function (fdOrPath, ...rest) {
+      const res = origReadFileSync.call(this, fdOrPath, ...rest);
+      if (
+        (typeof fdOrPath === 'number' && hardLinkFds.has(fdOrPath)) ||
+        (typeof fdOrPath === 'string' && hardLinkedResolved.has(path.resolve(fdOrPath)))
+      ) {
+        hardLinkBytes += typeof res === 'string' ? Buffer.byteLength(res, 'utf8') : res.length;
+      }
+      return res;
+    };
+    inProcHits = S.search(s.memdir, 'benignsearchkw', { allowedFiles, singleLink: true });
+  } finally {
+    fs.openSync = origOpenSync;
+    fs.closeSync = origCloseSync;
+    fs.readSync = origReadSync;
+    fs.readFileSync = origReadFileSync;
+  }
+
+  assert.strictEqual(hardLinkOpens, 0, 'S.search singleLink must call openSync 0 times on hard-linked files');
+  assert.strictEqual(hardLinkBytes, 0, 'S.search singleLink must read 0 bytes from hard-linked files');
+  assert.strictEqual(hardLinkFds.size, 0);
+  assert.deepStrictEqual(
+    inProcHits.map((h) => h.file).sort(),
+    [keptArchiveRel, validSingleRel]
+  );
+  for (const h of inProcHits) {
+    assert.doesNotMatch(h.text, /CANARY_HARDLINK_4A_334455|CANARY_DEEP_445566/);
+  }
+
+  const live = openLiveMcpPr1(JBM, s.repo, s.cfg);
+  try {
+    const callLive = async (id, name, args) => {
+      live.proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } }) + '\n');
+      return JSON.parse(await live.nextLine());
+    };
+
+    const srchAll = await callLive(1, 'tm_search', { query: 'benignsearchkw' });
+    assert.strictEqual(srchAll.result.isError, false);
+    const srchAllInner = parseFramedP12(srchAll.result.content[0].text).inner;
+    assert.match(srchAllInner, /\(2 matches\)/, srchAllInner);
+    assert.match(srchAllInner, /archive\/files\/2026-12-02-kept\.md.*KEPT_ARCHIVE_FILE_OK/);
+    assert.match(srchAllInner, /zzz-single-valid\.md.*SINGLE_LINK_NOT_STARVED_OK/);
+    assert.doesNotMatch(srchAllInner, /CANARY_DEEP_445566|CANARY_HARDLINK_4A_334455|aaa-hl-|topic-hl\.md|parked\/hl\.md|2026-12-01-hl\.md|handoff-20261201/);
+
+    const srchScoped = await callLive(2, 'tm_search', { query: 'benignsearchkw', scope: 'archive', since: '2026-12-01' });
+    assert.strictEqual(srchScoped.result.isError, false);
+    const srchScopedInner = parseFramedP12(srchScoped.result.content[0].text).inner;
+    assert.match(srchScopedInner, /\(1 match\)/, srchScopedInner);
+    assert.match(srchScopedInner, /archive\/files\/2026-12-02-kept\.md.*KEPT_ARCHIVE_FILE_OK/);
+    assert.doesNotMatch(srchScopedInner, /CANARY_DEEP_445566|CANARY_HARDLINK_4A_334455/);
+
+    const readKept = await callLive(3, 'tm_read', { file: keptArchiveRel });
+    assert.strictEqual(readKept.result.isError, false, readKept.result.content[0].text);
+    const readKeptInner = parseFramedP12(readKept.result.content[0].text).inner;
+    assert.match(readKeptInner, /file: archive\/files\/2026-12-02-kept\.md/);
+    assert.match(readKeptInner, /KEPT_ARCHIVE_FILE_OK/);
+
+    const readDeep = await callLive(4, 'tm_read', { file: 'archive/sub/deep.md' });
+    assert.strictEqual(readDeep.result.isError, true);
+
+    const readHl = await callLive(5, 'tm_read', { file: 'parked/hl.md' });
+    assert.strictEqual(readHl.result.isError, true);
+    assert.strictEqual(readHl.result.content[0].text, 'refused: parked/hl.md has more than one hard link.');
+
+    live.proc.stdin.end();
+    const closed = await live.waitClose();
+    assert.strictEqual(closed.code, 0, live.getStderr());
+    assert.strictEqual(live.isStdoutClosed(), true);
+  } finally {
+    if (live.proc.exitCode === null && live.proc.signalCode === null) {
+      try { live.proc.kill('SIGKILL'); } catch { /* exited */ }
+    }
+  }
+});
+
+test('[PR1-audit] Finding #4b: init records canonical repoRoot under overrides and fails closed before MARKER on state error', () => {
+  const s = sandbox();
+  const repoA = path.join(s.base, 'repo-a');
+  const repoB = path.join(s.base, 'repo-b');
+  repoAt(repoA);
+  repoAt(repoB);
+
+  // Sub-case A: init from transient subdir under CLAUDE_CODE_PROJECT_DIR_NAME records canonical repoA, not deleted tmp-sub.
+  const tmpSub = path.join(repoA, 'tmp-sub');
+  fs.mkdirSync(tmpSub, { recursive: true });
+  const initEnv = {
+    ...s.env,
+    CLAUDE_CODE_PROJECT_DIR_NAME: 'shared-override-slug',
+    JBMEM_CODEX_INIT: '1',
+    JBMEM_ANTIGRAVITY_INIT: '1',
+  };
+  const rInit = spawnSync(process.execPath, [JBM, 'init'], {
+    cwd: tmpSub,
+    env: initEnv,
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: 15000,
+  });
+  assert.strictEqual(rInit.status, 0, rInit.stderr);
+  fs.rmdirSync(tmpSub);
+  assert.strictEqual(fs.existsSync(repoA), true);
+
+  const rMcpB = spawnSync(process.execPath, [JBM, '--mcp', '--repo=' + repoB], {
+    cwd: repoB,
+    env: { ...s.env, CLAUDE_CODE_PROJECT_DIR_NAME: 'shared-override-slug' },
+    input: '',
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: 15000,
+  });
+  assert.strictEqual(rMcpB.status, 1, `expected exit 1, got status=${rMcpB.status} stdout=${rMcpB.stdout} stderr=${rMcpB.stderr}`);
+  assert.strictEqual(rMcpB.stdout, '');
+  assert.match(rMcpB.stderr, /memory folder belongs to another live repository; nothing was run\./);
+
+  // Sub-case B: state write error during S.init fails closed before writing .jbmem.json MARKER.
+  const badMemDir = path.join(s.base, 'bad-memdir');
+  const outsideStateDir = path.join(s.base, 'outside-state-dir');
+  fs.mkdirSync(badMemDir, { recursive: true });
+  fs.mkdirSync(outsideStateDir, { recursive: true });
+  fs.symlinkSync(outsideStateDir, path.join(badMemDir, '.jbmem-state.json'), WIN ? 'junction' : 'dir');
+
+  assert.throws(() => S.init(badMemDir, { repoRoot: repoA }));
+  assert.strictEqual(S.isEnabled(badMemDir), false);
+  assert.strictEqual(fs.existsSync(path.join(badMemDir, '.jbmem.json')), false);
+});
+
+test('[PR1-audit] Finding #6: repoAt and sandbox isolate GIT_CONFIG, GIT_CONFIG_GLOBAL and HOME .gitconfig without dirtying worktree', () => {
+  const isoBase = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'jbmem-gitiso-')));
+  const poisonHome = path.join(isoBase, 'poison-home');
+  fs.mkdirSync(poisonHome, { recursive: true });
+  fs.writeFileSync(
+    path.join(poisonHome, '.gitconfig'),
+    '[commit]\n\tgpgSign = true\n\tgpgProgram = /nonexistent/missing-gpg-bin\n[gpg]\n\tprogram = /nonexistent/missing-gpg-bin\n'
+  );
+  const poisonGitConfig = path.join(isoBase, 'caller-git-config');
+  fs.writeFileSync(poisonGitConfig, '# caller-git-config-sentinel\n');
+  const freshRepo = path.join(isoBase, 'fresh-repo');
+
+  const envKeys = ['HOME', 'USERPROFILE', 'GIT_CONFIG', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM', 'GIT_CONFIG_COUNT'];
+  const savedEnv = {};
+  for (const k of envKeys) savedEnv[k] = process.env[k];
+
+  let sb = null;
+  try {
+    process.env.HOME = poisonHome;
+    process.env.USERPROFILE = poisonHome;
+    process.env.GIT_CONFIG = poisonGitConfig;
+    delete process.env.GIT_CONFIG_GLOBAL;
+    delete process.env.GIT_CONFIG_NOSYSTEM;
+
+    const gFresh = repoAt(freshRepo);
+    sb = sandbox();
+
+    assert.strictEqual(fs.readFileSync(poisonGitConfig, 'utf8'), '# caller-git-config-sentinel\n');
+    assert.strictEqual(gFresh('status', '--porcelain'), '');
+    assert.strictEqual(sb.g('status', '--porcelain'), '');
+    assert.deepStrictEqual(fs.readdirSync(freshRepo).sort(), ['.git', 'a']);
+    assert.deepStrictEqual(fs.readdirSync(sb.repo).sort(), ['.git', 'a']);
+    const customPath = path.join(isoBase, 'custom-global-cfg');
+    fs.writeFileSync(customPath, '');
+    assert.strictEqual(cleanGitEnv({ GIT_CONFIG_GLOBAL: customPath }).GIT_CONFIG_GLOBAL, customPath);
+  } finally {
+    for (const k of envKeys) {
+      if (savedEnv[k] === undefined) delete process.env[k];
+      else process.env[k] = savedEnv[k];
+    }
+    if (sb && sb.base) {
+      const idx = tempMade.indexOf(sb.base);
+      if (idx >= 0) tempMade.splice(idx, 1);
+      try { fs.rmSync(sb.base, { recursive: true, force: true, maxRetries: 3 }); } catch { /* left for OS */ }
+    }
+    try { fs.rmSync(isoBase, { recursive: true, force: true, maxRetries: 3 }); } catch { /* left for OS */ }
+  }
 });
 

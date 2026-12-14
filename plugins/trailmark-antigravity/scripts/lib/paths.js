@@ -217,12 +217,12 @@ function findMemoryDir(ctx = {}) {
   const pdn = process.env.CLAUDE_CODE_PROJECT_DIR_NAME;
   if (pdn && /^[A-Za-z0-9._-]{1,255}$/.test(pdn) && pdn !== '.' && pdn !== '..') {
     return out(path.join(projectsRoot(), process.env.CLAUDE_CODE_PROJECT_DIR_NAME, 'memory'),
-      'CLAUDE_CODE_PROJECT_DIR_NAME', cwd);
+      'CLAUDE_CODE_PROJECT_DIR_NAME', repoRoot(cwd, ctx.gitTimeoutMs, ctx.left));
   }
 
   const settings = readUserSettings();
   if (typeof settings.autoMemoryDirectory === 'string' && settings.autoMemoryDirectory) {
-    return out(path.resolve(expandHome(settings.autoMemoryDirectory)), 'autoMemoryDirectory', cwd);
+    return out(path.resolve(expandHome(settings.autoMemoryDirectory)), 'autoMemoryDirectory', repoRoot(cwd, ctx.gitTimeoutMs, ctx.left));
   }
 
   const root = repoRoot(cwd, ctx.gitTimeoutMs, ctx.left);

@@ -308,7 +308,7 @@ test('launcher: a sandboxed script that strays outside the memory folder is refu
   // write a note into a folder that is not granted.
   const outside = path.join(s.base, 'outside');
   fs.mkdirSync(outside);
-  const probe = path.join(s.base, 'probe.js');
+  const probe = path.join(s.base, 'probe.cjs');
   fs.writeFileSync(probe, `require(${JSON.stringify(path.join(ROOT, 'scripts', 'lib', 'store.js'))}).note(${JSON.stringify(outside)}, 'x');`);
   const r = spawnSync(process.execPath, ['--permission', `--allow-fs-read=${ROOT}`, `--allow-fs-read=${s.base}`, `--allow-fs-write=${s.memdir}`, probe], { encoding: 'utf8' });
   assert.notStrictEqual(r.status, 0);
@@ -379,7 +379,7 @@ test('launcher: git -C commits are logged; other git -C commands leave before an
   assert.match(notes(), /COMMIT [0-9a-f]+ dash c/);
   // Record every process the launcher would start, then feed it a non-commit.
   const log = path.join(s.base, 'spawned.txt');
-  const spy = path.join(s.base, 'spy.js');
+  const spy = path.join(s.base, 'spy.cjs');
   fs.writeFileSync(spy, `const cp=require('child_process'),fs=require('fs');for(const k of ['spawnSync','execFileSync','execSync','spawn','execFile','exec']){const o=cp[k];cp[k]=function(...a){fs.appendFileSync(${JSON.stringify(log)},k+' '+a[0]+'\\n');return o.apply(this,a)}}`);
   const before = notes();
   const q = jbm(s, ['--hook', 'milestone', 'commit'], JSON.stringify({ cwd: s.repo, tool_input: { command: 'git -C . status' }, tool_response: {} }), { NODE_OPTIONS: `--require ${spy}` });

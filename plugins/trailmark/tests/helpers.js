@@ -57,13 +57,51 @@ function bashSyntax(t) {
 const ROOT = path.join(__dirname, '..');
 const CLI = path.join(ROOT, 'scripts', 'memory.js');
 
+let sharedEmptyGitCfg = '';
+function defaultEmptyGitConfig() {
+  if (sharedEmptyGitCfg && fs.existsSync(sharedEmptyGitCfg)) return sharedEmptyGitCfg;
+  const d = realTemp('jbmem-gitcfg-');
+  sharedEmptyGitCfg = path.join(d, '.gitconfig-empty');
+  fs.writeFileSync(sharedEmptyGitCfg, '');
+  return sharedEmptyGitCfg;
+}
+
+function cleanGitEnv(extraEnv = {}, emptyGitCfg = defaultEmptyGitConfig()) {
+  const env = {};
+  for (const [k, v] of Object.entries(process.env)) {
+    if (/^GIT_CONFIG(?:$|_COUNT$|_PARAMETERS$|_KEY_|_VALUE_)/i.test(k)) continue;
+    env[k] = v;
+  }
+  env.GIT_CONFIG_NOSYSTEM = '1';
+  env.GIT_CONFIG_GLOBAL = emptyGitCfg;
+  return { ...env, ...extraEnv };
+}
+
+function gitArgs(a) {
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] === '-c' || a[i] === '-C') { i++; continue; }
+    if (!String(a[i]).startsWith('-')) {
+      return a[i] === 'commit' ? ['-c', 'user.name=Test', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...a] : a;
+    }
+  }
+  return a;
+}
+
+function git(cwd, ...a) {
+  return execFileSync('git', gitArgs(a), { cwd, env: cleanGitEnv(), stdio: 'ignore' });
+}
+
 function sandbox() {
   const base = realTemp('jbmem-');
   const cfg = path.join(base, 'cfg');
   const repo = path.join(base, 'repo');
+  const emptyGitCfg = path.join(base, '.gitconfig-empty');
+  fs.writeFileSync(emptyGitCfg, '');
+  fs.writeFileSync(path.join(base, 'package.json'), '{"private":true,"type":"commonjs"}\n');
   fs.mkdirSync(repo, { recursive: true });
-  const g = (...a) => execFileSync('git', a, { cwd: repo, stdio: 'ignore' });
-  g('init', '-q'); g('config', 'user.email', 't@t'); g('config', 'user.name', 't');
+  const gitEnv = cleanGitEnv({}, emptyGitCfg);
+  const g = (...a) => execFileSync('git', gitArgs(a), { cwd: repo, env: gitEnv, stdio: 'ignore' });
+  g('init', '-q'); g('config', '--local', 'user.email', 't@t'); g('config', '--local', 'user.name', 't'); g('config', '--local', 'commit.gpgsign', 'false');
   fs.writeFileSync(path.join(repo, 'a'), 'a'); g('add', 'a'); g('commit', '-qm', 'init');
   const key = repo.replace(/[^a-zA-Z0-9]/g, '-');
   const projectDir = path.join(cfg, 'projects', key);
@@ -126,14 +164,15 @@ function ageReflogs(gitDir, seconds) {
 function multiFolder() {
   const s = sandbox();
   jbm(s, ['init']);
+  const gitEnv = cleanGitEnv({}, path.join(s.base, '.gitconfig-empty'));
   const wt = path.join(s.repo, '.claude', 'worktrees', 'wa');
   s.g('worktree', 'add', '-q', '-b', 'wa', wt);
   const clone = path.join(s.base, 'audit2');
-  execFileSync('git', ['clone', '-q', s.repo, clone], { stdio: 'ignore' });
-  const gIn = (dir) => (...a) => execFileSync('git', a, { cwd: dir, stdio: 'ignore' });
-  for (const d of [wt, clone]) { gIn(d)('config', 'user.email', 't@t'); gIn(d)('config', 'user.name', 't'); }
+  execFileSync('git', ['clone', '-q', s.repo, clone], { env: gitEnv, stdio: 'ignore' });
+  const gIn = (dir) => (...a) => execFileSync('git', gitArgs(a), { cwd: dir, env: gitEnv, stdio: 'ignore' });
+  for (const d of [wt, clone]) { gIn(d)('config', '--local', 'user.email', 't@t'); gIn(d)('config', '--local', 'user.name', 't'); gIn(d)('config', '--local', 'commit.gpgsign', 'false'); }
   gIn(clone)('checkout', '-q', '-b', 'audit');
-  const head = (dir, full = false) => execFileSync('git', ['rev-parse', ...(full ? [] : ['--short']), 'HEAD'], { cwd: dir, encoding: 'utf8' }).trim();
+  const head = (dir, full = false) => execFileSync('git', ['rev-parse', ...(full ? [] : ['--short']), 'HEAD'], { cwd: dir, env: gitEnv, encoding: 'utf8' }).trim();
   // As Claude Code runs them: PreToolUse with the folder the command starts
   // in, then PostToolUse with the folder it ended in (end), the same tool
   // call ID, and the command's duration.
@@ -254,7 +293,7 @@ const askText = o => o && o.hookSpecificOutput && o.hookSpecificOutput.additiona
 // Each test file takes what it uses from here.
 module.exports = {
   tempMade, realTemp, clearTemp, WIN, dp, POSIX_ONLY, NO_LINKS, bashSyntax,
-  ROOT, CLI, sandbox, versionNow, wh, J, JBM, jbm, SA, SB, SC, stateOf,
+  ROOT, CLI, cleanGitEnv, git, sandbox, versionNow, wh, J, JBM, jbm, SA, SB, SC, stateOf,
   notesOf, cp, ageReflogs, multiFolder, commitLines, jbmIn, tick, SWEEP_SKIP,
   SweepsOutOfTime, sweepRepeats: () => sweepRepeats, settle, settleCall,
   sweepTest, GIT_TIMEOUT_STUB, contextWatchSetup, askText,
