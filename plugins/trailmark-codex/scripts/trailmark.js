@@ -419,11 +419,11 @@ function exitFromTranscript(tp, id) {
   if (typeof tp !== 'string' || !tp || typeof id !== 'string' || !/^exec-[A-Za-z0-9-]{1,100}$/.test(id)) return null;
   const T = require('./lib/transcript');
   const rawTp = T.plainPath(tp);
-  if (NET_PATH.test(rawTp)) return null;
+  if (!path.isAbsolute(rawTp) || NET_PATH.test(rawTp)) return null;
   const file = path.resolve(rawTp);
   if (!/\.jsonl$/i.test(file)) return null;
   const fold = s => (process.platform === 'win32' ? s.toLowerCase() : s);
-  const rawRoots = T.codexRoots().map(r => T.plainPath(r)).filter(r => r && !NET_PATH.test(r)).map(r => path.resolve(r));
+  const rawRoots = T.codexRoots().map(r => T.plainPath(r)).filter(r => r && path.isAbsolute(r) && !NET_PATH.test(r)).map(r => path.resolve(r));
   const prefixOf = r => fold(r) + (r.endsWith(path.sep) ? '' : path.sep);
   // By name first, then resolved one part at a time (a link read as text) so
   // a link above CODEX_HOME to a network path stops before lstatSync opens it.
@@ -995,7 +995,7 @@ function cliMode(args) {
     for (const role of ['sessions', 'archived']) {
       for (const r of groups[role]) {
         const pr = typeof r === 'string' ? require('./lib/transcript').plainPath(r) : '';
-        if (!pr || NET_PATH.test(pr)) continue;
+        if (!pr || !path.isAbsolute(pr) || NET_PATH.test(pr)) continue;
         const walkedR = localPath(pr);
         if (!walkedR || NET_PATH.test(walkedR)) continue;
         let st;

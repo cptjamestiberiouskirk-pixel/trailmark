@@ -278,7 +278,7 @@ function normalizeAntigravity(p, hookName = '') {
   // folder from it; the drop keeps another project's transcript out of what
   // session-start records.
   const rawTp = tp ? require('./lib/transcript').plainPath(tp) : '';
-  if (rawTp && rawTp.length < 4096 && !NET_PATH.test(rawTp) && !NET_PATH.test(path.resolve(rawTp))
+  if (rawTp && rawTp.length < 4096 && path.isAbsolute(rawTp) && !NET_PATH.test(rawTp) && !NET_PATH.test(path.resolve(rawTp))
     && !S.inside(path.resolve(projectsRoot()), path.resolve(rawTp))) out.transcript_path = rawTp;
 
   if (typeof p.lastUserInput === 'string') out.lastUserInput = p.lastUserInput.slice(0, 64000);
@@ -673,7 +673,7 @@ function cliMode(args) {
     const pushUnique = (arr, val) => { if (!arr.includes(val)) arr.push(val); };
     for (const r of antigravityRoots()) {
       const pr = typeof r === 'string' ? plainPath(r) : '';
-      if (!pr || NET_PATH.test(pr)) continue;
+      if (!pr || !path.isAbsolute(pr) || NET_PATH.test(pr)) continue;
       const walkedR = localPath(pr);
       if (!walkedR || NET_PATH.test(walkedR)) continue;
       let st;

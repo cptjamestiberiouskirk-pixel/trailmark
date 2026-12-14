@@ -1207,6 +1207,16 @@ test('[PR1-audit] Finding #3: sandboxed Antigravity transcript discovers seconda
       TAgy.antigravityRoots({ ANTIGRAVITY_HOME: '\\\\?\\C:\\Users\\x\\agy', HOME: noHome, USERPROFILE: noHome }),
       ['C:\\Users\\x\\agy' + path.sep + 'brain']
     );
+    assert.equal(
+      normalizeAntigravity({ conversationId: convIdSec, workspacePaths: [repo], transcriptPath: 'rel/transcript.jsonl' }, 'session-start').transcript_path,
+      undefined
+    );
+    if (!IS_WIN) {
+      assert.equal(
+        normalizeAntigravity({ conversationId: convIdSec, workspacePaths: [repo], transcriptPath: '\\\\?\\C:\\Users\\x\\t.jsonl' }, 'session-start').transcript_path,
+        undefined
+      );
+    }
     if (IS_WIN) {
       const rWinExtAgy = runWithHome(['transcript', `--session=${convIdSec}`], {
         extraEnv: { ANTIGRAVITY_HOME: '\\\\?\\' + path.join(tempHome, '.gemini', 'antigravity-work') },

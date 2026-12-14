@@ -235,7 +235,7 @@ function findAntigravityTranscript(session, recorded, platform = process.platfor
   });
   if (typeof recorded === 'string' && recorded) {
     const rawRec = plainPath(recorded);
-    if (!NET_PATH.test(rawRec)) {
+    if (path.isAbsolute(rawRec) && !NET_PATH.test(rawRec)) {
       const p = path.resolve(rawRec);
       if (/\.jsonl$/i.test(p) && inSessionRoots(p)) return p;
     }

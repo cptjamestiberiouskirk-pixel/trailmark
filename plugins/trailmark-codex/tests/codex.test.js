@@ -960,21 +960,50 @@ test('[PR1-audit] Finding #2: sandboxed Codex transcript refuses junctions, syml
       }
     }
 
-    const rUncExt = runSandboxed(
-      ['--hook', 'milestone', 'auto'],
-      JSON.stringify({
+    const uncShapeDir = path.join(s.base, 'unc-shapes');
+    const uncSpyCjs = path.join(s.base, 'unc-spy.cjs');
+    fs.writeFileSync(
+      uncSpyCjs,
+      [
+        "const fs = require('fs');",
+        "for (const fn of ['lstatSync', 'openSync', 'readlinkSync', 'statSync']) {",
+        '  const orig = fs[fn];',
+        '  fs[fn] = function (target, ...rest) {',
+        "    if (typeof target === 'string' && target.toLowerCase().includes('evil.invalid')) process.exit(91);",
+        '    return orig.call(this, target, ...rest);',
+        '  };',
+        '}',
+      ].join('\n')
+    );
+    const rUncExt = spawnSync(
+      process.execPath,
+      ['-r', uncSpyCjs, path.join(ROOT, 'scripts', 'trailmark.js'), '--hook', 'milestone', 'auto'],
+      {
         cwd: s.repo,
-        hook_event_name: 'PostToolUse',
-        tool_name: 'Bash',
-        session_id: sessActiveOk,
-        tool_use_id: 'exec-uncext-1',
-        transcript_path: '\\\\?\\UNC\\evil.invalid\\share\\r.jsonl',
-        tool_input: { command: 'echo ok' },
-        tool_response: 'Exit code: 0\nok',
-      }),
-      { CODEX_HOME: codexHome, JBMEM_CODEX_SHELL: 'bash' }
+        env: {
+          ...s.env,
+          CODEX_HOME: codexHome,
+          JBMEM_CODEX_SHELL: 'bash',
+          PLUGIN_DATA: uncShapeDir,
+        },
+        input: JSON.stringify({
+          cwd: s.repo,
+          hook_event_name: 'PostToolUse',
+          tool_name: 'Bash',
+          session_id: sessActiveOk,
+          tool_use_id: 'exec-uncext-1',
+          transcript_path: '\\\\?\\UNC\\evil.invalid\\share\\r.jsonl',
+          tool_input: { command: 'gh pr merge 98 --squash' },
+          tool_response: 'Merged pull request #98',
+        }),
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 20000,
+      }
     );
     assert.strictEqual(rUncExt.status, 0, rUncExt.stderr);
+    const uncShapeLog = fs.readFileSync(path.join(uncShapeDir, 'payload-shapes.log'), 'utf8');
+    assert.match(uncShapeLog, /\bexit_tx=none\b/, 'exitFromTranscript must execute and return null on \\\\?\\UNC\\ without touching evil.invalid');
 
     if (WIN) {
       const day17 = path.join(codexHome, 'sessions', '2026', '12', '17');

@@ -228,7 +228,7 @@ function findCodexTranscript(session, recorded, platform = process.platform) {
   // below checks, so it can't lead to another chat's rollout.
   if (typeof recorded === 'string' && recorded) {
     const rawRec = plainPath(recorded);
-    if (!NET_PATH.test(rawRec)) {
+    if (path.isAbsolute(rawRec) && !NET_PATH.test(rawRec)) {
       const p = path.resolve(rawRec);
       if (/\.jsonl$/i.test(p) && match(path.basename(p)) && inRoots(p)) return p;
     }
