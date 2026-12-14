@@ -131,14 +131,15 @@ if (-not $memDir -or -not (Test-Path -LiteralPath $memDir)) {
   try { $state = Get-Content -LiteralPath (Join-Path $memDir '.jbmem-state.json') -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop } catch { }
   if ($state -and $state.lastWriter) {
     $w = $state.lastWriter
+    $badCtrl = '[\x00-\x1f\x7f-\x9f\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]'
     $wPatch = ''
     if ($w.PSObject.Properties['patch'] -and $w.patch) {
-      $wPatch = Short (([string]$w.patch) -replace '[\x00-\x1f\x7f-\x9f]', '?') 40
+      $wPatch = Short (([string]$w.patch) -replace $badCtrl, '?') 40
     }
     $what = $(if ($w.PSObject.Properties['undo'] -and $w.undo) { 'undo-handoff' } elseif ($w.PSObject.Properties['rotate'] -and $w.rotate) { 'rotate' } elseif ($wPatch) { $wPatch } else { 'write-handoff' })
     $wAt = FromMs $w.at
-    $wSid = (Get-ShortSid ([string]$w.session)) -replace '[\x00-\x1f\x7f-\x9f]', '?'
-    $wVer = Short (([string]$w.version) -replace '[\x00-\x1f\x7f-\x9f]', '?') 20
+    $wSid = (Get-ShortSid ([string]$w.session)) -replace $badCtrl, '?'
+    $wVer = Short (([string]$w.version) -replace $badCtrl, '?') 20
     Write-Host ('  last write the state file records: ' + $what + ' by session ' + $wSid + ' at ' + $(if ($wAt) { T $wAt } else { 'unknown' }) + ', version ' + $wVer)
   } else { Write-Host '  the state file records no handoff write' }
   $hist = [IO.Path]::Combine($memDir, 'archive', 'handoff-history')

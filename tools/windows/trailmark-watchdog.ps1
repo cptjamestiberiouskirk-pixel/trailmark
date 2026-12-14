@@ -173,19 +173,36 @@ function Test-HasLauncher([string]$Dir) {
 # The Codex copy's hooks run one command string; anything but this exact
 # launcher followed by "jbm --hook <name> [<word>]" is reported.
 $CodexHookPrefix = 'node -e "const p=require(''path''),r=process.env.PLUGIN_ROOT;(r&&p.isAbsolute(r)&&/^(?:[A-Za-z]:|[/][A-Za-z0-9._~-])/.test(r))||process.exit(0);process.argv[1]=p.join(r,''scripts'',''trailmark.js'');require(process.argv[1])" trailmark --hook '
-# The hook events trailmark uses, and the trailmark.js --hook name each one runs.
+# The hook events each plugin copy uses, and the trailmark.js --hook names each
+# event runs, scoped per copy with case-sensitive event names.
 # PreToolUse (commit-start) and PostToolUseFailure came with trailmark 0.3.4.
-# A hook outside this list, or trailmark.js with another --hook name for its event,
-# is reported as a structure change.
-$AllowedHookEvents = @('SessionStart', 'PreCompact', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'UserPromptSubmit', 'PreInvocation')
-$HookNames = New-Object System.Collections.Hashtable ([StringComparer]::Ordinal)
-$HookNames['SessionStart']       = @('session-start')
-$HookNames['PreCompact']         = @('precompact')
-$HookNames['PreToolUse']         = @('commit-start')
-$HookNames['PostToolUse']        = @('milestone', 'context-watch', 'queue-reminder')
-$HookNames['PostToolUseFailure'] = @('milestone')
-$HookNames['UserPromptSubmit']   = @('context-watch', 'pause-watch')
-$HookNames['PreInvocation']      = @('pause-watch', 'context-watch')
+# A hook outside its copy's list, or trailmark.js with another --hook name for
+# its event, is reported as a structure change.
+$ClaudeHookNames = New-Object System.Collections.Hashtable ([StringComparer]::Ordinal)
+$ClaudeHookNames['SessionStart']       = @('session-start')
+$ClaudeHookNames['PreCompact']         = @('precompact')
+$ClaudeHookNames['PreToolUse']         = @('commit-start')
+$ClaudeHookNames['PostToolUse']        = @('milestone', 'context-watch')
+$ClaudeHookNames['PostToolUseFailure'] = @('milestone')
+$ClaudeHookNames['UserPromptSubmit']   = @('context-watch', 'pause-watch')
+
+$CodexHookNames = New-Object System.Collections.Hashtable ([StringComparer]::Ordinal)
+$CodexHookNames['SessionStart']     = @('session-start')
+$CodexHookNames['PreCompact']       = @('precompact')
+$CodexHookNames['PreToolUse']       = @('commit-start')
+$CodexHookNames['PostToolUse']      = @('milestone')
+$CodexHookNames['UserPromptSubmit'] = @('pause-watch')
+
+$AgyHookNames = New-Object System.Collections.Hashtable ([StringComparer]::Ordinal)
+$AgyHookNames['SessionStart']  = @('session-start')
+$AgyHookNames['PostToolUse']   = @('milestone', 'queue-reminder')
+$AgyHookNames['PreInvocation'] = @('pause-watch')
+
+$HookNamesByCopy = @{
+  claude      = $ClaudeHookNames
+  codex       = $CodexHookNames
+  antigravity = $AgyHookNames
+}
 $HookScript = '${CLAUDE_PLUGIN_ROOT}/scripts/trailmark.js'
 $ProgramExt = '.exe .dll .sys .scr .com .pif .msi .msp .jar .node .cpl .ocx .appx .msix .msixbundle .application .chm'.Split(' ')
 $ScriptExt  = '.ps1 .psm1 .psd1 .ps1xml .cmd .bat .js .mjs .cjs .ts .vbs .vbe .jse .wsf .wsh .hta .py .sh .reg .lnk .url .scf .inf'.Split(' ')
@@ -670,13 +687,16 @@ function Get-HookLines($Json, [string]$Rel = '') {
     $allowedMeta = @('description')
   }
 
+  $copyHooks = $(if ($HookNamesByCopy.ContainsKey($copyKind)) { $HookNamesByCopy[$copyKind] } else { $null })
+
   $inspectHandler = {
     param([string]$EvName, $H, [bool]$ForceBad, [string]$ExtraReason)
     if ($null -eq $H -or $H -isnot [pscustomobject]) {
       $badMsg = Clean-Text ('invalid hook handler in ' + $EvName) 600
-      [void]$out.Add([pscustomobject]@{ Event = $EvName; Ok = $false; RunsJbm = $false; Note = $badMsg; Text = $badMsg })
+      [void]$out.Add([pscustomobject]@{ Event = $EvName; EventAllowed = $false; Ok = $false; RunsJbm = $false; Note = $badMsg; Text = $badMsg })
       return
     }
+    $evAllowed = ($null -ne $copyHooks) -and ($copyHooks.ContainsKey($EvName))
     $type = ''; $typeExact = $false
     $cmd = ''; $cmdExact = $false
     $hargs = @(); $hasArgs = $false; $argsExact = $false
@@ -701,13 +721,13 @@ function Get-HookLines($Json, [string]$Rel = '') {
       if ($copyKind -eq 'claude') {
         $first = $(if ($hargs.Count -gt 0) { $hargs[0] } else { '' })
         $runsJbm = ($type -ceq 'command') -and ($cmd -ceq 'node') -and ($first -ceq $HookScript)
-        $named = ($hargs.Count -ge 3) -and ($hargs[1] -ceq '--hook') -and ($HookNames.ContainsKey($EvName)) -and (@($HookNames[$EvName]) -ccontains $hargs[2])
+        $named = ($hargs.Count -ge 3) -and ($hargs[1] -ceq '--hook') -and $evAllowed -and (@($copyHooks[$EvName]) -ccontains $hargs[2])
       } elseif ($copyKind -eq 'codex') {
         if (($type -ceq 'command') -and ($hargs.Count -eq 0) -and $cmd.StartsWith($CodexHookPrefix, [StringComparison]::Ordinal)) {
           $rest = $cmd.Substring($CodexHookPrefix.Length)
           if ($rest -cmatch '^([a-z][a-z-]{0,30})( [a-z][a-z-]{0,30})?\z') {
             $runsJbm = $true
-            $named = ($HookNames.ContainsKey($EvName)) -and (@($HookNames[$EvName]) -ccontains $Matches[1])
+            $named = $evAllowed -and (@($copyHooks[$EvName]) -ccontains $Matches[1])
             $cmd = 'node <codex launcher> trailmark --hook ' + $rest
           }
         }
@@ -718,18 +738,18 @@ function Get-HookLines($Json, [string]$Rel = '') {
             $hookArg = $(if ($Matches[2]) { $Matches[2] } else { '' })
             if (-not $hookArg -or $hookName -ceq 'milestone') {
               $runsJbm = $true
-              $named = ($HookNames.ContainsKey($EvName)) -and (@($HookNames[$EvName]) -ccontains $hookName)
+              $named = $evAllowed -and (@($copyHooks[$EvName]) -ccontains $hookName)
             }
           }
         }
       }
     }
-    $ok = (-not $ForceBad) -and $runsJbm -and ($AllowedHookEvents -ccontains $EvName) -and $named
+    $ok = (-not $ForceBad) -and $runsJbm -and $evAllowed -and $named
     $shownCmd = $(if ($cmd) { $cmd } else { $extraShown })
     $dispText = (($EvName + ': ' + $shownCmd + ' ' + ($hargs -join ' ')).Trim() -replace [regex]::Escape('${CLAUDE_PLUGIN_ROOT}'), '<plugin>') -replace [regex]::Escape('${PLUGIN_ROOT}'), '<plugin>'
     $fullDisp = Clean-Text ($dispText + $(if ($type -and $type -cne 'command') { ' (type ' + $type + ')' } else { '' })) 600
     $noteText = $(if ($ExtraReason -and -not $ok) { Clean-Text ($ExtraReason + ': ' + $fullDisp) 600 } else { '' })
-    [void]$out.Add([pscustomobject]@{ Event = $EvName; Ok = $ok; RunsJbm = $runsJbm; Note = $noteText; Text = $fullDisp })
+    [void]$out.Add([pscustomobject]@{ Event = $EvName; EventAllowed = $evAllowed; Ok = $ok; RunsJbm = $runsJbm; Note = $noteText; Text = $fullDisp })
   }
 
   $inspectContainer = {
@@ -738,13 +758,13 @@ function Get-HookLines($Json, [string]$Rel = '') {
       $evName = [string]$ev.Name
       if ($null -eq $ev.Value) {
         $nullEvMsg = Clean-Text ('null hook list for ' + $evName) 600
-        [void]$out.Add([pscustomobject]@{ Event = $evName; Ok = $false; RunsJbm = $false; Note = $nullEvMsg; Text = $nullEvMsg })
+        [void]$out.Add([pscustomobject]@{ Event = $evName; EventAllowed = $false; Ok = $false; RunsJbm = $false; Note = $nullEvMsg; Text = $nullEvMsg })
         continue
       }
       foreach ($grp in @($ev.Value)) {
         if (-not $grp -or $grp -isnot [pscustomobject]) {
           $grpMsg = Clean-Text ('invalid hook group in ' + $evName) 600
-          [void]$out.Add([pscustomobject]@{ Event = $evName; Ok = $false; RunsJbm = $false; Note = $grpMsg; Text = $grpMsg })
+          [void]$out.Add([pscustomobject]@{ Event = $evName; EventAllowed = $false; Ok = $false; RunsJbm = $false; Note = $grpMsg; Text = $grpMsg })
           continue
         }
         $hooksProp = $null
@@ -757,11 +777,11 @@ function Get-HookLines($Json, [string]$Rel = '') {
         $badHooksCase = ($hasHooks -and ($hooksProp.Name -cne 'hooks'))
         if ($badHooksCase) {
           $caseMsg = Clean-Text ("unexpected property '" + $hooksProp.Name + "' in hook group for " + $evName) 600
-          [void]$out.Add([pscustomobject]@{ Event = $evName; Ok = $false; RunsJbm = $false; Note = $caseMsg; Text = $caseMsg })
+          [void]$out.Add([pscustomobject]@{ Event = $evName; EventAllowed = $false; Ok = $false; RunsJbm = $false; Note = $caseMsg; Text = $caseMsg })
         }
         if ($hasHooks -and $hasDirect) {
           $hybMsg = Clean-Text ('hybrid hook group in ' + $evName + ' mixes hooks array and direct handler fields') 600
-          [void]$out.Add([pscustomobject]@{ Event = $evName; Ok = $false; RunsJbm = $false; Note = $hybMsg; Text = $hybMsg })
+          [void]$out.Add([pscustomobject]@{ Event = $evName; EventAllowed = $false; Ok = $false; RunsJbm = $false; Note = $hybMsg; Text = $hybMsg })
           & $inspectHandler $evName $grp $true ''
           if ($null -ne $hooksProp.Value) {
             foreach ($h in @($hooksProp.Value)) { & $inspectHandler $evName $h ($ForceBad -or $badHooksCase) $ContainerReason }
@@ -769,7 +789,7 @@ function Get-HookLines($Json, [string]$Rel = '') {
         } elseif ($hasHooks) {
           if ($null -eq $hooksProp.Value) {
             $nullHMsg = Clean-Text ('null hooks list in ' + $evName) 600
-            [void]$out.Add([pscustomobject]@{ Event = $evName; Ok = $false; RunsJbm = $false; Note = $nullHMsg; Text = $nullHMsg })
+            [void]$out.Add([pscustomobject]@{ Event = $evName; EventAllowed = $false; Ok = $false; RunsJbm = $false; Note = $nullHMsg; Text = $nullHMsg })
           } else {
             foreach ($h in @($hooksProp.Value)) { & $inspectHandler $evName $h ($ForceBad -or $badHooksCase) $ContainerReason }
           }
@@ -779,7 +799,7 @@ function Get-HookLines($Json, [string]$Rel = '') {
           & $inspectHandler $evName $grp $flatBad $flatWhy
         } else {
           $emptyMsg = Clean-Text ('hook group in ' + $evName + ' has no hooks or handler') 600
-          [void]$out.Add([pscustomobject]@{ Event = $evName; Ok = $false; RunsJbm = $false; Note = $emptyMsg; Text = $emptyMsg })
+          [void]$out.Add([pscustomobject]@{ Event = $evName; EventAllowed = $false; Ok = $false; RunsJbm = $false; Note = $emptyMsg; Text = $emptyMsg })
         }
       }
     }
@@ -787,12 +807,12 @@ function Get-HookLines($Json, [string]$Rel = '') {
 
   if ($Json -isnot [pscustomobject]) {
     $rootMsg = 'hooks.json root must be a JSON object'
-    [void]$out.Add([pscustomobject]@{ Event = ''; Ok = $false; RunsJbm = $false; Note = $rootMsg; Text = $rootMsg })
+    [void]$out.Add([pscustomobject]@{ Event = ''; EventAllowed = $false; Ok = $false; RunsJbm = $false; Note = $rootMsg; Text = $rootMsg })
     return , $out
   }
   if ($copyKind -eq 'unknown') {
     $pathMsg = Clean-Text ("unexpected hooks.json path '" + $relNorm + "'") 600
-    [void]$out.Add([pscustomobject]@{ Event = ''; Ok = $false; RunsJbm = $false; Note = $pathMsg; Text = $pathMsg })
+    [void]$out.Add([pscustomobject]@{ Event = ''; EventAllowed = $false; Ok = $false; RunsJbm = $false; Note = $pathMsg; Text = $pathMsg })
   }
   foreach ($p in @($Json.PSObject.Properties)) {
     $pk = [string]$p.Name
@@ -801,16 +821,16 @@ function Get-HookLines($Json, [string]$Rel = '') {
         & $inspectContainer $p.Value $false ''
       } else {
         $nonObjMsg = Clean-Text ("unexpected non-object '" + $pk + "' value in hooks.json") 600
-        [void]$out.Add([pscustomobject]@{ Event = ''; Ok = $false; RunsJbm = $false; Note = $nonObjMsg; Text = $nonObjMsg })
+        [void]$out.Add([pscustomobject]@{ Event = ''; EventAllowed = $false; Ok = $false; RunsJbm = $false; Note = $nonObjMsg; Text = $nonObjMsg })
       }
     } elseif ($copyKind -ne 'unknown' -and ($allowedMeta -ccontains $pk)) {
       if ($p.Value -isnot [string]) {
         $nonStrMsg = Clean-Text ("unexpected non-string '" + $pk + "' value in hooks.json") 600
-        [void]$out.Add([pscustomobject]@{ Event = ''; Ok = $false; RunsJbm = $false; Note = $nonStrMsg; Text = $nonStrMsg })
+        [void]$out.Add([pscustomobject]@{ Event = ''; EventAllowed = $false; Ok = $false; RunsJbm = $false; Note = $nonStrMsg; Text = $nonStrMsg })
       }
     } else {
       $keyMsg = Clean-Text ("unexpected top-level key '" + $pk + "' in hooks.json") 600
-      [void]$out.Add([pscustomobject]@{ Event = ''; Ok = $false; RunsJbm = $false; Note = $keyMsg; Text = $keyMsg })
+      [void]$out.Add([pscustomobject]@{ Event = ''; EventAllowed = $false; Ok = $false; RunsJbm = $false; Note = $keyMsg; Text = $keyMsg })
       if ($p.Value -is [pscustomobject]) {
         & $inspectContainer $p.Value $true ("under unexpected top-level key '" + $pk + "'")
       }
@@ -864,7 +884,7 @@ function Get-StructureNotes([string]$Rel, [string]$Full) {
     foreach ($h in (Get-HookLines $j $Rel)) {
       if (-not $h.Ok) {
         if ($h.PSObject.Properties['Note'] -and $h.Note) { [void]$notes.Add($h.Note) }
-        elseif ($AllowedHookEvents -cnotcontains $h.Event) { [void]$notes.Add('new hook event: ' + $h.Text) }
+        elseif (-not $h.EventAllowed) { [void]$notes.Add('new hook event: ' + $h.Text) }
         elseif ($h.RunsJbm) { [void]$notes.Add('trailmark.js hook with a --hook name its event does not use: ' + $h.Text) }
         else { [void]$notes.Add('hook runs something other than trailmark.js: ' + $h.Text) }
       }
@@ -1497,6 +1517,25 @@ function Get-AntigravityCopy([string]$MarketHash) {
   return [ordered]@{ dir = $full; present = $true; hash = $hd.Hash; same = $same; link = $false; incomplete = $false; incompleteReason = '' }
 }
 
+function Test-PlainSubdir([string]$BaseDir, [string]$RelPath) {
+  if (-not $BaseDir -or $BaseDir -match '^(?:\\\\|//)') { return $false }
+  try {
+    $it = Get-Item -LiteralPath $BaseDir -Force -ErrorAction Stop
+    if (-not $it -or (Test-Reparse $it) -or -not $it.PSIsContainer) { return $false }
+    $cur = $BaseDir
+    foreach ($seg in @($RelPath -split '[/\\]')) {
+      if (-not $seg) { continue }
+      if ($seg -eq '.' -or $seg -eq '..') { return $false }
+      $cur = Join-Path $cur $seg
+      $it = Get-Item -LiteralPath $cur -Force -ErrorAction Stop
+      if (-not $it -or (Test-Reparse $it) -or -not $it.PSIsContainer) { return $false }
+    }
+    return $true
+  } catch {
+    return $false
+  }
+}
+
 function Get-OutsideState([string]$RootFull, $Baseline = $null) {
   $sh = Get-SettingsRunners
   $hints = @()
@@ -1505,11 +1544,11 @@ function Get-OutsideState([string]$RootFull, $Baseline = $null) {
   }
   $mh = ''
   $plug = Join-Path $RootFull ($PluginRel -replace '/', '\')
-  if (Test-Path -LiteralPath $plug -PathType Container) { $mh = Get-CopyHash $plug }
+  if (Test-PlainSubdir $RootFull $PluginRel) { $mh = Get-CopyHash $plug }
   $cc = Get-CacheCopies $mh $hints
   $agyMh = ''
   $agyPlug = Join-Path $RootFull ($AgyPluginRel -replace '/', '\')
-  if (Test-Path -LiteralPath $agyPlug -PathType Container) { $agyMh = Get-CopyHash $agyPlug }
+  if (Test-PlainSubdir $RootFull $AgyPluginRel) { $agyMh = Get-CopyHash $agyPlug }
   $agy = Get-AntigravityCopy $agyMh
   return [ordered]@{ claudeDir = $ClaudeDir; psMajor = [int]$PSVersionTable.PSVersion.Major; copies = $cc.copies; cacheIncomplete = [string]$cc.incomplete; settingsReadable = [bool]$sh.Ok; settingsBad = @($sh.Bad); settingsHooks = @($sh.Lines); antigravity = $agy }
 }
@@ -1779,6 +1818,7 @@ function Invoke-Evaluate($Baseline, [string]$RootFull) {
       if ($inv.files.ContainsKey($rel)) { continue }
       if (@($inv.unreadable) -contains $rel) { continue }
       if (Test-InMarket $rel) { [void]$findings.Add((New-Finding 'HIGH' 'removed' $rel 'removed from the plugin Claude Code loads, which changes what runs' @())) }
+      elseif ([IO.Path]::GetFileName($rel).ToLowerInvariant() -eq 'package.json') { [void]$findings.Add((New-Finding 'HIGH' 'removed' $rel 'removed a package.json boundary, so Node may look in parent folders when loading scripts' @())) }
       else { [void]$findings.Add((New-Finding 'LOW' 'removed' $rel '' @())) }
     }
     $knownLinks = New-PathMap

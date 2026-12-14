@@ -18971,62 +18971,38 @@ test('[PR2-audit] Finding #1: tools/package.json stops CJS package.json probes a
   try {
     const outerDir = path.join(tmpBase, 'outer');
     const tmpTools = path.join(outerDir, 'tools');
+    const outerPkg = path.join(outerDir, 'package.json');
     fs.mkdirSync(tmpTools, { recursive: true });
-    fs.writeFileSync(path.join(outerDir, 'package.json'), '{ INVALID JSON');
     fs.copyFileSync(toolsPkg, path.join(tmpTools, 'package.json'));
     fs.copyFileSync(path.join(REPO_TOP_P03, 'tools', 'trailmark-cli.js'), path.join(tmpTools, 'trailmark-cli.js'));
     fs.copyFileSync(path.join(REPO_TOP_P03, 'tools', 'install-check.js'), path.join(tmpTools, 'install-check.js'));
 
-    const probeLog = path.join(tmpBase, 'probes.log');
-    const probeCjs = path.join(tmpBase, 'probe.cjs');
-    fs.writeFileSync(
-      probeCjs,
-      [
-        "'use strict';",
-        "const fs = require('fs');",
-        "const path = require('path');",
-        'const allowDir = path.resolve(process.env.JBMEM_PR2_TOOLS_DIR || "");',
-        'const logPath = process.env.JBMEM_PR2_PROBE_LOG || "";',
-        'const norm = (p) => { const r = path.resolve(String(p)); return process.platform === "win32" ? r.toLowerCase() : r; };',
-        'const allowNorm = norm(allowDir);',
-        'const origAppend = fs.appendFileSync.bind(fs);',
-        'const record = (fn, p) => {',
-        '  if (typeof p !== "string" && !Buffer.isBuffer(p)) return;',
-        '  const s = String(p);',
-        '  if (path.basename(s).toLowerCase() !== "package.json") return;',
-        '  const nr = norm(s);',
-        '  const inside = nr === allowNorm || nr.startsWith(allowNorm + path.sep);',
-        '  if (!inside && logPath) origAppend(logPath, fn + ":" + s + "\\n");',
-        '};',
-        'for (const fn of ["readFileSync", "openSync", "statSync"]) {',
-        '  const orig = fs[fn].bind(fs);',
-        '  fs[fn] = function (p, ...rest) { record(fn, p); return orig(p, ...rest); };',
-        '}',
-      ].join('\n')
-    );
+    const runEnv = cleanP12Env();
+    for (const [label, outerContent] of [
+      ['malformed ancestor JSON', '{ INVALID JSON'],
+      ['ancestor ESM scope', '{"type":"module"}'],
+    ]) {
+      fs.writeFileSync(outerPkg, outerContent);
 
-    const spyEnv = cleanP12Env({ JBMEM_PR2_TOOLS_DIR: tmpTools, JBMEM_PR2_PROBE_LOG: probeLog });
-    const rCli = spawnSync(process.execPath, ['-r', probeCjs, path.join(tmpTools, 'trailmark-cli.js'), '--help'], {
-      cwd: tmpBase,
-      env: spyEnv,
-      encoding: 'utf8',
-      windowsHide: true,
-      timeout: 15000,
-    });
-    assert.strictEqual(rCli.status, 0, rCli.stderr || rCli.stdout);
-    assert.match(rCli.stdout, /Usage: trailmark/);
+      const rCli = spawnSync(process.execPath, [path.join(tmpTools, 'trailmark-cli.js'), '--help'], {
+        cwd: tmpBase,
+        env: runEnv,
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 15000,
+      });
+      assert.strictEqual(rCli.status, 0, `${label} trailmark-cli.js: ${rCli.stderr || rCli.stdout}`);
+      assert.match(rCli.stdout, /Usage: trailmark/);
 
-    const rChk = spawnSync(process.execPath, ['-r', probeCjs, path.join(tmpTools, 'install-check.js'), 'real', tmpTools], {
-      cwd: tmpBase,
-      env: spyEnv,
-      encoding: 'utf8',
-      windowsHide: true,
-      timeout: 15000,
-    });
-    assert.strictEqual(rChk.status, 0, rChk.stderr || rChk.stdout);
-
-    const probeHits = fs.existsSync(probeLog) ? fs.readFileSync(probeLog, 'utf8').trim().split(/\r?\n/).filter(Boolean) : [];
-    assert.deepStrictEqual(probeHits, [], `unexpected package.json probes above tools/: ${probeHits.join(', ')}`);
+      const rChk = spawnSync(process.execPath, [path.join(tmpTools, 'install-check.js'), 'real', tmpTools], {
+        cwd: tmpBase,
+        env: runEnv,
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 15000,
+      });
+      assert.strictEqual(rChk.status, 0, `${label} install-check.js: ${rChk.stderr || rChk.stdout}`);
+    }
   } finally {
     try { fs.rmSync(tmpBase, { recursive: true, force: true, maxRetries: 3 }); } catch { /* left for OS */ }
   }

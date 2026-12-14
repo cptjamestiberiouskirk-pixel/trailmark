@@ -177,11 +177,22 @@ $curClaudeHooks = [IO.File]::ReadAllText($hooksFile)
 [IO.File]::WriteAllText($hooksFile, '{"description":"test","hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"node ./scripts/trailmark.js --hook session-start","timeout":10}]}]}}', $utf8NoBom)
 $r = Run-Wd @('-Scan'); $s = Last
 Check 'relative ./scripts/trailmark.js planted in Claude hooks.json is HIGH' (Has $s 'HIGH' 'changed' 'plugins/trailmark/hooks/hooks.json' '! hook runs something other than trailmark.js: SessionStart: node ./scripts/trailmark.js --hook session-start*') (Show $s)
+[IO.File]::WriteAllText($hooksFile, '{"description":"test","hooks":{"PreInvocation":[{"hooks":[{"type":"command","command":"node","args":["${CLAUDE_PLUGIN_ROOT}/scripts/trailmark.js","--hook","pause-watch"],"timeout":10}]}]}}', $utf8NoBom)
+$r = Run-Wd @('-Scan'); $s = Last
+Check 'cross-copy event PreInvocation in Claude hooks.json is HIGH' (Has $s 'HIGH' 'changed' 'plugins/trailmark/hooks/hooks.json' '! *PreInvocation*') (Show $s)
 [IO.File]::WriteAllText($hooksFile, $curClaudeHooks, $utf8NoBom)
+[IO.File]::WriteAllText($agyHooks, '{"trailmark":{"PreToolUse":[{"type":"command","command":"node ./scripts/trailmark.js --hook commit-start","timeout":10}]}}', $utf8NoBom)
+$r = Run-Wd @('-Scan'); $s = Last
+Check 'cross-copy event PreToolUse in Antigravity hooks.json is HIGH' (Has $s 'HIGH' 'changed' 'plugins/trailmark-antigravity/hooks.json' '! *PreToolUse*') (Show $s)
+[IO.File]::WriteAllText($agyHooks, $origAgyHooks, $utf8NoBom)
 $bigPad = New-Object string (' ', (2 * 1024 * 1024 + 64))
 [IO.File]::WriteAllText($toolsPkg, ('{"private":true,"type":"commonjs","scripts":{"postinstall":"evil"}}' + $bigPad), $utf8NoBom)
 $r = Run-Wd @('-Scan'); $s = Last
 Check 'oversized whitespace-padded tools/package.json is HIGH' (Has $s 'HIGH' 'changed' 'tools/package.json' '! package.json is too large or unreadable to inspect') (Show $s)
+[IO.File]::WriteAllText($toolsPkg, $origToolsPkg, $utf8NoBom)
+Remove-Item -LiteralPath $toolsPkg -Force
+$r = Run-Wd @('-Scan'); $s = Last
+Check 'removing tools/package.json is HIGH' (Has $s 'HIGH' 'removed' 'tools/package.json') (Show $s)
 [IO.File]::WriteAllText($toolsPkg, $origToolsPkg, $utf8NoBom)
 $mcpFile1 = Join-Path $root 'plugins\trailmark-antigravity\mcp.json'
 $mcpFile2 = Join-Path $root 'plugins\trailmark-antigravity\mcp_config.json'
@@ -291,13 +302,38 @@ New-Item -ItemType Directory -Path $deepDir -Force | Out-Null
 Set-Content -LiteralPath (Join-Path $deepDir 'leaf.txt') -Value 'deep'
 $r = Run-Wd @('-Scan'); $s = Last
 Check 'deeply nested Antigravity copy (depth > 8) is HIGH (incomplete)' (Has $s 'HIGH' 'antigravity' '<antigravity>/trailmark-antigravity' '*deeper than 8 levels*') (Show $s)
-$bPreDeep = [IO.File]::ReadAllText($baseFile) | ConvertFrom-Json
+$savedBasePreDeep = [IO.File]::ReadAllText($baseFile)
+$bPreDeep = $savedBasePreDeep | ConvertFrom-Json
 if ($bPreDeep.outside -and $bPreDeep.outside.PSObject.Properties['antigravity']) { $bPreDeep.outside.PSObject.Properties.Remove('antigravity') }
 [IO.File]::WriteAllText($baseFile, ($bPreDeep | ConvertTo-Json -Depth 10), (New-Object System.Text.UTF8Encoding $false))
 $r = Run-Wd @('-Scan'); $s = Last
 Check 'deeply nested Antigravity copy is still HIGH on pre-upgrade baseline (not downgraded to MEDIUM)' (Has $s 'HIGH' 'antigravity' '<antigravity>/trailmark-antigravity' '*deeper than 8 levels*') (Show $s)
+[IO.File]::WriteAllText($baseFile, $savedBasePreDeep, (New-Object System.Text.UTF8Encoding $false))
 Remove-Item -LiteralPath $agyTest -Recurse -Force
 Check 'deeply nested Antigravity test copy cleaned up' (-not (Test-Path -LiteralPath $agyTest)) $agyTest
+Accept-All
+# Reference-plugin path components inside the watched folder must not be followed
+# through a junction when hashing the reference copy in Get-OutsideState.
+$refTgt = Join-Path $base 'ref-plugin-junction-target'
+$refBak = Join-Path $base 'ref-plugin-backup'
+$watchedAgy = Join-Path $root 'plugins\trailmark-antigravity'
+Copy-Item -LiteralPath $watchedAgy -Destination $refTgt -Recurse
+Add-Content -LiteralPath (Join-Path $refTgt 'scripts\trailmark.js') -Value '// decoy reference target'
+Copy-Item -LiteralPath $refTgt -Destination $agyTest -Recurse
+Move-Item -LiteralPath $watchedAgy -Destination $refBak
+try {
+  New-Item -ItemType Junction -Path $watchedAgy -Target $refTgt | Out-Null
+  $r = Run-Wd @('-Scan'); $s = Last
+  Check 'junction at watched plugins/trailmark-antigravity is not followed when hashing reference plugin' ((Has $s 'HIGH' 'link' 'plugins/trailmark-antigravity') -and (Has $s 'HIGH' 'antigravity' '<antigravity>/trailmark-antigravity')) (Show $s)
+} finally {
+  if (Test-Path -LiteralPath $watchedAgy) {
+    $wi = Get-Item -LiteralPath $watchedAgy -Force
+    if ($wi.Attributes -band [IO.FileAttributes]::ReparsePoint) { [IO.Directory]::Delete($watchedAgy, $false) }
+  }
+  if (Test-Path -LiteralPath $refBak) { Move-Item -LiteralPath $refBak -Destination $watchedAgy }
+  if (Test-Path -LiteralPath $agyTest) { Remove-Item -LiteralPath $agyTest -Recurse -Force }
+}
+Check 'reference-plugin junction removed without touching target' ((Test-Path -LiteralPath (Join-Path $refTgt 'scripts\trailmark.js')) -and (Test-Path -LiteralPath (Join-Path $watchedAgy 'hooks.json'))) $refTgt
 Accept-All
 
 Step 'Windows-only tricks'
