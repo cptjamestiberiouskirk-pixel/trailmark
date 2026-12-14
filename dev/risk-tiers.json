@@ -65,6 +65,7 @@
     "^tools/trailmark-cli\\.js$",
     "^install\\.",
     "^tools/install-check\\.js$",
+    "^tools/package\\.json$",
     "^tools/windows(/|$)",
     "^\\.github/",
     "^review\\.md$",
