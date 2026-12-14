@@ -1029,12 +1029,22 @@ test('[PR1-audit] Finding #2: Antigravity transcript and PreInvocation refuse br
       else process.env.ANTIGRAVITY_HOME = prevAgyHome;
     }
 
-    // Case D: Stage-1 (!process.permission) network-symlink non-traversal check.
+    // Case D: Stage-1 (!process.permission) network-symlink non-traversal check
+    // (anchored under fs.realpathSync.native(base) for macOS /var -> /private/var,
+    // plus an explicit var-alias symlinked ancestor simulation on all platforms).
     assert.equal(Boolean(process.permission), false);
     assert.equal(fs.existsSync(cleanGitEnv().GIT_CONFIG_GLOBAL), true);
-    const netLinkHome = path.resolve(path.join(base, 'net-link-home'));
+    const realBase = fs.realpathSync.native(base);
+    const aliasBase = path.resolve(path.join(realBase, 'var-alias'));
+    const netLinkHome = path.resolve(path.join(realBase, 'net-link-home'));
+    const aliasNetLinkHome = path.resolve(path.join(aliasBase, 'net-link-home'));
     const netLinkPrefix = fold(netLinkHome) + (netLinkHome.endsWith(path.sep) ? '' : path.sep);
-    const isStrictlyInside = (target) => typeof target === 'string' && fold(path.resolve(target)).startsWith(netLinkPrefix);
+    const aliasNetLinkPrefix = fold(aliasNetLinkHome) + (aliasNetLinkHome.endsWith(path.sep) ? '' : path.sep);
+    const isAliasRoot = (target) => typeof target === 'string' && fold(path.resolve(target)) === fold(aliasBase);
+    const isNetLinkRoot = (target) => typeof target === 'string' && fold(path.resolve(target)) === fold(netLinkHome);
+    const isStrictlyInside = (target) =>
+      typeof target === 'string' &&
+      (fold(path.resolve(target)).startsWith(netLinkPrefix) || fold(path.resolve(target)).startsWith(aliasNetLinkPrefix));
     const fakeSymlinkStat = {
       isSymbolicLink: () => true,
       isDirectory: () => false,
@@ -1051,11 +1061,8 @@ test('[PR1-audit] Finding #2: Antigravity transcript and PreInvocation refuse br
     const prevLaunched = process.env.JBMEM_LAUNCHED;
     try {
       delete process.env.JBMEM_LAUNCHED;
-      process.env.HOME = netLinkHome;
-      process.env.USERPROFILE = netLinkHome;
-      process.env.ANTIGRAVITY_HOME = path.join(netLinkHome, 'agy');
       fs.lstatSync = function patchedNetLstat(target, ...rest) {
-        if (typeof target === 'string' && fold(path.resolve(target)) === fold(netLinkHome)) {
+        if (isAliasRoot(target) || isNetLinkRoot(target)) {
           return fakeSymlinkStat;
         }
         if (isStrictlyInside(target)) {
@@ -1067,7 +1074,10 @@ test('[PR1-audit] Finding #2: Antigravity transcript and PreInvocation refuse br
         return origLstatNet.call(fs, target, ...rest);
       };
       fs.readlinkSync = function patchedNetReadlink(target, ...rest) {
-        if (typeof target === 'string' && fold(path.resolve(target)) === fold(netLinkHome)) {
+        if (isAliasRoot(target)) {
+          return realBase;
+        }
+        if (isNetLinkRoot(target)) {
           return '\\\\evil.invalid\\share\\agy';
         }
         return origReadlinkNet.call(fs, target, ...rest);
@@ -1081,14 +1091,19 @@ test('[PR1-audit] Finding #2: Antigravity transcript and PreInvocation refuse br
         }
         return origOpendirNet.call(fs, target, ...rest);
       };
-      const rootsNet = T.antigravityRoots({
-        HOME: netLinkHome,
-        USERPROFILE: netLinkHome,
-        ANTIGRAVITY_HOME: path.join(netLinkHome, 'agy'),
-      });
-      assert.deepEqual(rootsNet, [path.join(netLinkHome, 'agy', 'brain')]);
-      const txNet = T.findAntigravityTranscript(convIdA, path.join(netLinkHome, 'agy', 'brain', convIdA, 'a.jsonl'));
-      assert.equal(txNet, null);
+      for (const candidateHome of [netLinkHome, aliasNetLinkHome]) {
+        process.env.HOME = candidateHome;
+        process.env.USERPROFILE = candidateHome;
+        process.env.ANTIGRAVITY_HOME = path.join(candidateHome, 'agy');
+        const rootsNet = T.antigravityRoots({
+          HOME: candidateHome,
+          USERPROFILE: candidateHome,
+          ANTIGRAVITY_HOME: path.join(candidateHome, 'agy'),
+        });
+        assert.deepEqual(rootsNet, [path.join(candidateHome, 'agy', 'brain')]);
+        const txNet = T.findAntigravityTranscript(convIdA, path.join(candidateHome, 'agy', 'brain', convIdA, 'a.jsonl'));
+        assert.equal(txNet, null);
+      }
       assert.deepEqual(belowLstats, [], 'expected 0 lstatSync calls strictly below netLinkHome');
       assert.deepEqual(belowOpendirs, [], 'expected 0 opendirSync calls strictly below netLinkHome');
     } finally {

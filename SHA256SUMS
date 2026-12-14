@@ -19,7 +19,7 @@ e4205ea0112094fe857f82319767cc6108136198c72d0a4468a8e96028004cfa *./CONTRIBUTING
 2d172f3f7cebcf8c0ffd6db4720e86ce14fd91a6b152e07dc6102eb3c2f6ffc4 *./LICENSE
 f5260c24c384302ba419198a1330720663e094fc5eb8bc64d3ea0d98d357542b *./MANUAL.md
 0908365db8b4b66589d0eb05dc2d3edeb5a16ef8a2fa0d188fc54e5f67884d07 *./README.md
-3cf152aacde845cf6e5638c46075b163e8757951febf348ec0b2868d3bdf9233 *./SECURITY.md
+d9cb13b9bad14e9992d4ff4900fa30871046b7cb14e290036b05d2275639f034 *./SECURITY.md
 a84b42fb4f8a136e19f2f8b5e9a6c0467b66d4f023ea86a1bcdcbcbfa0dd8dcd *./docs/architecture-flow.svg
 e131aea550a2941b959490c7c6e970f5c9337374e6f72ccc9736e09487879795 *./docs/badges/agent-antigravity.svg
 2928c9f3e07547d4322fbb7f04cf0d69adbafe859a8b18781afccf6dfb3f9e48 *./docs/badges/agent-claude-code.svg
@@ -69,7 +69,7 @@ e7a673e1fc9f9705e9632c625301a4415c715f420eab29ea2b7a697730add2fa *./plugins/trai
 071a598d2763faa707d9012707dab91978fe70c61200244d61b7ba6cc7f0ae33 *./plugins/trailmark-antigravity/skills/tm-recall/SKILL.md
 1ed1bb74fd0070094ebb6a92be7e9ad8868bfbf260e526ae84c4a0e3cee17879 *./plugins/trailmark-antigravity/skills/tm-session-end/SKILL.md
 c7fc5f4d8d011b90e0fae64d63306e1ce4e878bfd6df0c8f20161d7752fa4068 *./plugins/trailmark-antigravity/tests/antigravity-contextwatch.test.js
-fed579ad74915a74847dfc574f75ff0616631d29755848ffa4c992dc2b6deb3f *./plugins/trailmark-antigravity/tests/antigravity-hooks.test.js
+53a44672a5999f694e3f353da8f7b3646d09a0d9fb600f6dec0fc57c456724f4 *./plugins/trailmark-antigravity/tests/antigravity-hooks.test.js
 03fe3d54a0c89f25830898f1d93766ee4ffc09a736a9814cdbec65e025770633 *./plugins/trailmark-antigravity/tests/fixtures/post-invocation.json
 6be1833778c63c830e7444fb23dad51c214aaadcdf9f69494237f645d9348184 *./plugins/trailmark-antigravity/tests/fixtures/post-tool-use-error.json
 e1a7d85e15596c091e4a042f0755f7238a856ae189442a97c18d0e3b68a04902 *./plugins/trailmark-antigravity/tests/fixtures/post-tool-use-ok.json

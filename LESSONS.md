@@ -14,6 +14,13 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
+## 2026-12-13: Un-realpathed `os.tmpdir()` base in an `fs.lstatSync` path-equality stub missed `localPath`'s `/var -> /private/var` hop on macOS
+
+- What went wrong: On PR #199 head `2e602ba` (run `49187767816`), all three `ubuntu-latest` jobs and `windows-latest, Node 26` passed, while all three `macos-latest` jobs (`Node 22`, `24` and `26`) failed `[PR1-audit] Finding #2` Case D at `plugins/trailmark-antigravity/tests/antigravity-hooks.test.js:1092` (`expected 0 lstatSync calls strictly below netLinkHome`).
+- Why: `makeTempRepo()` (`antigravity-hooks.test.js:78`) returned raw `fs.mkdtempSync(path.join(os.tmpdir(), ...))` (`/var/folders/...` on macOS, unlike `codex.test.js`'s `realTemp`), so `localPath('/var/folders/.../net-link-home/.gemini')` followed macOS's `/var -> private/var` symlink first and called `fs.lstatSync('/private/var/folders/.../net-link-home')`, which missed `patchedNetLstat`'s `path.resolve(target) === netLinkHome` (`/var/folders/...`) check and fell through to `fs.lstatSync('/var/folders/.../net-link-home/.gemini')`.
+- Rule going forward: Whenever an `fs` stub matches a simulated link or target path by lexical `path.resolve` equality against `localPath` (or any top-down symlink walker), anchor the test path under `fs.realpathSync.native(...)` first (and exercise a symlinked ancestor prefix in the stub) so OS-level temp-directory symlinks such as macOS `/var -> /private/var` do not shift the walked prefix away from the stub's key.
+- Status: open
+
 ## 2026-12-13: Wrapping Codex `trailmark.js` main dispatch in `if (require.main === module)` disabled `hooks.json` `node -e` hooks
 
 - What went wrong: On `fix/pre-release-audit-pr1` commit `3b3c649`, isolated Round 3 Security review reproduced that wrapping `plugins/trailmark-codex/scripts/trailmark.js`'s top-level CLI and hook dispatch in `if (require.main === module)` (mirroring `plugins/trailmark-antigravity/scripts/trailmark.js`) caused every `plugins/trailmark-codex/hooks/hooks.json` command to exit `0` with empty stdout without running `hookMode(...)`.
