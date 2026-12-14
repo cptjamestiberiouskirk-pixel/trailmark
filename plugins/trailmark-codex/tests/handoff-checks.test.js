@@ -14534,6 +14534,7 @@ test('cli: root wrappers pin 100755 mode, LF/CRLF endings, no root trailmark.js 
     fs.mkdirSync(path.join(parensRel, 'tools'), { recursive: true });
     fs.copyFileSync(cmdWrap, path.join(parensRel, 'trailmark.cmd'));
     fs.copyFileSync(path.join(REPO_TOP_P03, 'install.ps1'), path.join(parensRel, 'install.ps1'));
+    fs.copyFileSync(path.join(REPO_TOP_P03, 'tools', 'package.json'), path.join(parensRel, 'tools', 'package.json'));
     fs.copyFileSync(CLI_JS_P03, path.join(parensRel, 'tools', 'trailmark-cli.js'));
     writeWinStandInP03(path.join(parensRel, 'node.exe'), decoyMarker, 'DECOY_STANDIN_EXE_RAN');
     fs.writeFileSync(path.join(parensRel, 'node.cmd'), `@echo DECOY_PARENS_CMD_RAN >> "${decoyMarker}"\r\n@echo DECOY_PARENS_CMD_RAN\r\n@exit /b 91\r\n`);
@@ -14671,6 +14672,7 @@ test('cli: root wrappers pin 100755 mode, LF/CRLF endings, no root trailmark.js 
     fs.mkdirSync(binLinkDir, { recursive: true });
     fs.copyFileSync(shWrap, path.join(realRel, 'trailmark'));
     fs.chmodSync(path.join(realRel, 'trailmark'), 0o755);
+    fs.copyFileSync(path.join(REPO_TOP_P03, 'tools', 'package.json'), path.join(realRel, 'tools', 'package.json'));
     fs.copyFileSync(CLI_JS_P03, path.join(realRel, 'tools', 'trailmark-cli.js'));
     fs.writeFileSync(path.join(realRel, 'node'), '#!/bin/sh\necho DECOY_SYMLINK_REL\nexit 93\n', { mode: 0o755 });
     fs.writeFileSync(path.join(realRel, 'readlink'), '#!/bin/sh\necho DECOY_POSIX_READLINK >&2\nexit 99\n', { mode: 0o755 });
@@ -15282,7 +15284,7 @@ test('cli: trailmark install --check and doctor run against a release copy and r
       else if (ent.isFile()) copyFile(childRel);
     }
   };
-  for (const f of ['trailmark', 'trailmark.cmd', 'install.sh', 'install.ps1', 'tools/trailmark-cli.js', 'tools/install-check.js', '.claude-plugin/marketplace.json', '.agents/plugins/marketplace.json']) {
+  for (const f of ['trailmark', 'trailmark.cmd', 'install.sh', 'install.ps1', 'tools/package.json', 'tools/trailmark-cli.js', 'tools/install-check.js', '.claude-plugin/marketplace.json', '.agents/plugins/marketplace.json']) {
     copyFile(f);
   }
   for (const d of [
@@ -15466,6 +15468,7 @@ test('cli: trailmark.cmd quoted bare-name PATH launch never runs working-folder 
   fs.mkdirSync(path.join(evilWork, 'tools'), { recursive: true });
   fs.copyFileSync(path.join(REPO_TOP_P03, 'trailmark.cmd'), path.join(parensRel, 'trailmark.cmd'));
   fs.copyFileSync(path.join(REPO_TOP_P03, 'install.ps1'), path.join(parensRel, 'install.ps1'));
+  fs.copyFileSync(path.join(REPO_TOP_P03, 'tools', 'package.json'), path.join(parensRel, 'tools', 'package.json'));
   fs.copyFileSync(CLI_JS_P03, path.join(parensRel, 'tools', 'trailmark-cli.js'));
 
   const ranPs1 = path.join(evilWork, 'RAN_PS1.txt');
@@ -15474,6 +15477,7 @@ test('cli: trailmark.cmd quoted bare-name PATH launch never runs working-folder 
     path.join(evilWork, 'install.ps1'),
     `[IO.File]::WriteAllText('${ranPs1.replace(/'/g, "''")}', 'x'); [Console]::Error.WriteLine('DECOY_QUOTED_BARE_PS1'); exit 91\r\n`
   );
+  fs.copyFileSync(path.join(REPO_TOP_P03, 'tools', 'package.json'), path.join(evilWork, 'tools', 'package.json'));
   fs.writeFileSync(
     path.join(evilWork, 'tools', 'trailmark-cli.js'),
     `require('fs').writeFileSync(${JSON.stringify(ranCli)}, 'x'); console.error('DECOY_QUOTED_BARE_CLI'); process.exit(92);\n`
@@ -15551,6 +15555,8 @@ test('cli: POSIX ./trailmark refuses slashless $0 under sh without guessing from
   fs.copyFileSync(shWrap, path.join(relB, 'trailmark'));
   fs.chmodSync(path.join(relA, 'trailmark'), 0o755);
   fs.chmodSync(path.join(relB, 'trailmark'), 0o755);
+  fs.copyFileSync(path.join(REPO_TOP_P03, 'tools', 'package.json'), path.join(relA, 'tools', 'package.json'));
+  fs.copyFileSync(path.join(REPO_TOP_P03, 'tools', 'package.json'), path.join(relB, 'tools', 'package.json'));
   fs.writeFileSync(path.join(relA, 'tools', 'trailmark-cli.js'), "console.log('WRONG_REL_A_FROM_PATH');\n");
   fs.copyFileSync(CLI_JS_P03, path.join(relB, 'tools', 'trailmark-cli.js'));
 
@@ -15976,7 +15982,7 @@ test('cli: install.ps1 -FindNode walks reparse points with FILE_FLAG_OPEN_REPARS
 
 test('cli: piped trailmark doctor --json drains multi-megabyte diagnostic output without truncation (P0-3)', () => {
   const relCopy = realTemp('jbmem-clidrain-');
-  for (const f of ['trailmark', 'trailmark.cmd', 'install.sh', 'install.ps1', 'tools/trailmark-cli.js', 'tools/install-check.js', '.claude-plugin/marketplace.json', '.agents/plugins/marketplace.json']) {
+  for (const f of ['trailmark', 'trailmark.cmd', 'install.sh', 'install.ps1', 'tools/package.json', 'tools/trailmark-cli.js', 'tools/install-check.js', '.claude-plugin/marketplace.json', '.agents/plugins/marketplace.json']) {
     const src = path.join(REPO_TOP_P03, f);
     const dst = path.join(relCopy, f);
     fs.mkdirSync(path.dirname(dst), { recursive: true });
@@ -16127,6 +16133,7 @@ test('cli: install.sh refuses slashless $0, empty or // network PATH entries, --
   const relInstSh = path.join(relDir, 'install.sh');
   fs.mkdirSync(path.join(relDir, 'tools'), { recursive: true });
   fs.copyFileSync(instShSrc, relInstSh);
+  fs.copyFileSync(path.join(REPO_TOP_P03, 'tools', 'package.json'), path.join(relDir, 'tools', 'package.json'));
   fs.copyFileSync(path.join(REPO_TOP_P03, 'tools', 'install-check.js'), path.join(relDir, 'tools', 'install-check.js'));
   fs.chmodSync(relInstSh, 0o755);
 
@@ -16478,6 +16485,7 @@ test('cli: install.ps1 main flow and trailmark.cmd inspect PATH, CODEX_HOME, Sys
   fs.mkdirSync(realToolsDir, { recursive: true });
   fs.copyFileSync(cmdWrap, path.join(relJuncCopy, 'trailmark.cmd'));
   fs.copyFileSync(installPs1, path.join(relJuncCopy, 'install.ps1'));
+  fs.copyFileSync(path.join(REPO_TOP_P03, 'tools', 'package.json'), path.join(realToolsDir, 'package.json'));
   fs.copyFileSync(CLI_JS_P03, path.join(realToolsDir, 'trailmark-cli.js'));
   fs.symlinkSync(realToolsDir, path.join(relJuncCopy, 'tools'), 'junction');
   const rJuncTools = spawnSync(realCmd, ['/d', '/s', '/c', `""${path.join(relJuncCopy, 'trailmark.cmd')}" --help"`], {
@@ -16680,6 +16688,7 @@ test('cli: install.ps1 main flow and trailmark.cmd inspect PATH, CODEX_HOME, Sys
   fs.mkdirSync(cloudNodeDir, { recursive: true });
   fs.copyFileSync(cmdWrap, path.join(cloudRelCopy, 'trailmark.cmd'));
   fs.copyFileSync(installPs1, path.join(cloudRelCopy, 'install.ps1'));
+  fs.copyFileSync(path.join(REPO_TOP_P03, 'tools', 'package.json'), path.join(cloudRelCopy, 'tools', 'package.json'));
   fs.copyFileSync(CLI_JS_P03, path.join(cloudRelCopy, 'tools', 'trailmark-cli.js'));
   writeWinStandInP03(path.join(cloudNodeDir, 'node.exe'), fakeWinMarker, 'CLOUD_NODE_STANDIN_RAN');
   const spyCloudRelPs1 = path.join(base, 'spy-cloud-rel.ps1');
@@ -16725,6 +16734,7 @@ test('cli: install.ps1 main flow and trailmark.cmd inspect PATH, CODEX_HOME, Sys
   const relWithNodeWin = path.join(base, 'rel-with-node-win');
   fs.mkdirSync(path.join(relWithNodeWin, 'tools'), { recursive: true });
   fs.copyFileSync(installPs1, path.join(relWithNodeWin, 'install.ps1'));
+  fs.copyFileSync(path.join(REPO_TOP_P03, 'tools', 'package.json'), path.join(relWithNodeWin, 'tools', 'package.json'));
   fs.copyFileSync(path.join(REPO_TOP_P03, 'tools', 'install-check.js'), path.join(relWithNodeWin, 'tools', 'install-check.js'));
   const winRelNodeRan = path.join(base, 'win-rel-node-ran.txt');
   fs.writeFileSync(path.join(relWithNodeWin, 'node.cmd'), `@echo ran > "${winRelNodeRan}"\r\n@exit /b 0\r\n`);
@@ -18945,4 +18955,436 @@ test('[PR1-audit] Finding #6: repoAt and sandbox isolate GIT_CONFIG, GIT_CONFIG_
     try { fs.rmSync(isoBase, { recursive: true, force: true, maxRetries: 3 }); } catch { /* left for OS */ }
   }
 });
+
+test('[PR2-audit] Finding #1: tools/package.json stops CJS package.json probes above tools/', () => {
+  const toolsPkg = path.join(REPO_TOP_P03, 'tools', 'package.json');
+  const pluginPkg = path.join(REPO_TOP_P03, 'plugins', 'trailmark', 'package.json');
+  assert.strictEqual(fs.existsSync(toolsPkg), true, `missing ${toolsPkg}`);
+  assert.strictEqual(Buffer.compare(fs.readFileSync(toolsPkg), fs.readFileSync(pluginPkg)), 0, 'tools/package.json must match plugins/trailmark/package.json');
+
+  const parsedToolsPkg = JSON.parse(fs.readFileSync(toolsPkg, 'utf8'));
+  assert.deepStrictEqual(Object.keys(parsedToolsPkg).sort(), ['private', 'type']);
+  assert.deepStrictEqual(parsedToolsPkg, { private: true, type: 'commonjs' });
+  assert.strictEqual(fs.existsSync(path.join(REPO_TOP_P03, 'package.json')), false, 'repo root must have no package.json');
+
+  const tmpBase = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'jbmem-pr2-pkg-')));
+  try {
+    const outerDir = path.join(tmpBase, 'outer');
+    const tmpTools = path.join(outerDir, 'tools');
+    fs.mkdirSync(tmpTools, { recursive: true });
+    fs.writeFileSync(path.join(outerDir, 'package.json'), '{ INVALID JSON');
+    fs.copyFileSync(toolsPkg, path.join(tmpTools, 'package.json'));
+    fs.copyFileSync(path.join(REPO_TOP_P03, 'tools', 'trailmark-cli.js'), path.join(tmpTools, 'trailmark-cli.js'));
+    fs.copyFileSync(path.join(REPO_TOP_P03, 'tools', 'install-check.js'), path.join(tmpTools, 'install-check.js'));
+
+    const probeLog = path.join(tmpBase, 'probes.log');
+    const probeCjs = path.join(tmpBase, 'probe.cjs');
+    fs.writeFileSync(
+      probeCjs,
+      [
+        "'use strict';",
+        "const fs = require('fs');",
+        "const path = require('path');",
+        'const allowDir = path.resolve(process.env.JBMEM_PR2_TOOLS_DIR || "");',
+        'const logPath = process.env.JBMEM_PR2_PROBE_LOG || "";',
+        'const norm = (p) => { const r = path.resolve(String(p)); return process.platform === "win32" ? r.toLowerCase() : r; };',
+        'const allowNorm = norm(allowDir);',
+        'const origAppend = fs.appendFileSync.bind(fs);',
+        'const record = (fn, p) => {',
+        '  if (typeof p !== "string" && !Buffer.isBuffer(p)) return;',
+        '  const s = String(p);',
+        '  if (path.basename(s).toLowerCase() !== "package.json") return;',
+        '  const nr = norm(s);',
+        '  const inside = nr === allowNorm || nr.startsWith(allowNorm + path.sep);',
+        '  if (!inside && logPath) origAppend(logPath, fn + ":" + s + "\\n");',
+        '};',
+        'for (const fn of ["readFileSync", "openSync", "statSync"]) {',
+        '  const orig = fs[fn].bind(fs);',
+        '  fs[fn] = function (p, ...rest) { record(fn, p); return orig(p, ...rest); };',
+        '}',
+      ].join('\n')
+    );
+
+    const spyEnv = cleanP12Env({ JBMEM_PR2_TOOLS_DIR: tmpTools, JBMEM_PR2_PROBE_LOG: probeLog });
+    const rCli = spawnSync(process.execPath, ['-r', probeCjs, path.join(tmpTools, 'trailmark-cli.js'), '--help'], {
+      cwd: tmpBase,
+      env: spyEnv,
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 15000,
+    });
+    assert.strictEqual(rCli.status, 0, rCli.stderr || rCli.stdout);
+    assert.match(rCli.stdout, /Usage: trailmark/);
+
+    const rChk = spawnSync(process.execPath, ['-r', probeCjs, path.join(tmpTools, 'install-check.js'), 'real', tmpTools], {
+      cwd: tmpBase,
+      env: spyEnv,
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 15000,
+    });
+    assert.strictEqual(rChk.status, 0, rChk.stderr || rChk.stdout);
+
+    const probeHits = fs.existsSync(probeLog) ? fs.readFileSync(probeLog, 'utf8').trim().split(/\r?\n/).filter(Boolean) : [];
+    assert.deepStrictEqual(probeHits, [], `unexpected package.json probes above tools/: ${probeHits.join(', ')}`);
+  } finally {
+    try { fs.rmSync(tmpBase, { recursive: true, force: true, maxRetries: 3 }); } catch { /* left for OS */ }
+  }
+
+  const wfText = fs.readFileSync(path.join(REPO_TOP_P03, '.github', 'workflows', 'tests.yml'), 'utf8');
+  const forMatch = wfText.match(/for f in ([^;]+); do/);
+  assert.ok(forMatch, 'expected shared-file for-loop in .github/workflows/tests.yml');
+  const sharedEntries = forMatch[1].trim().split(/\s+/);
+  assert.ok(sharedEntries.includes('package.json'), 'tests.yml shared-file loop must include package.json');
+  assert.ok(sharedEntries.includes('scripts/mcp-server.js'), 'tests.yml shared-file loop must include scripts/mcp-server.js');
+
+  for (const rel of ['package.json', path.join('scripts', 'mcp-server.js')]) {
+    const bufs = ['trailmark', 'trailmark-codex', 'trailmark-antigravity'].map((name) => {
+      const p = path.join(REPO_TOP_P03, 'plugins', name, rel);
+      assert.strictEqual(fs.existsSync(p), true, `missing ${p}`);
+      return fs.readFileSync(p);
+    });
+    assert.strictEqual(Buffer.compare(bufs[0], bufs[1]), 0, `trailmark vs trailmark-codex ${rel}`);
+    assert.strictEqual(Buffer.compare(bufs[0], bufs[2]), 0, `trailmark vs trailmark-antigravity ${rel}`);
+  }
+});
+
+test('[PR2-audit] Finding #6: verifyReleaseFolder and resolveTargetRepo sanitize process.execPath via sanitizeTextOneLine', () => {
+  const realTop = fs.realpathSync.native(REPO_TOP_P03);
+  const cli = require(path.join(realTop, 'tools', 'trailmark-cli.js'));
+  const healthMod = require(path.join(realTop, 'plugins', 'trailmark', 'scripts', 'lib', 'health.js'));
+  assert.strictEqual(typeof cli.verifyReleaseFolder, 'function', 'tools/trailmark-cli.js must export verifyReleaseFolder');
+  assert.strictEqual(typeof cli.resolveTargetRepo, 'function', 'tools/trailmark-cli.js must export resolveTargetRepo');
+
+  const tmpBase = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'jbmem-pr2-f6-')));
+  const tmpRepo = path.join(tmpBase, 'repo');
+  const ESC = String.fromCharCode(0x1b);
+  const RLO = String.fromCharCode(0x202e);
+  const poisonedMsg = `the Node running trailmark (node-${ESC}[31m${RLO}\nFAKE_STDERR_LINE) is inside this session's folder or repo.`;
+  const normKey = (p) => {
+    try {
+      const r = fs.realpathSync.native(String(p));
+      return WIN ? r.toLowerCase() : r;
+    } catch {
+      const r = path.resolve(String(p));
+      return WIN ? r.toLowerCase() : r;
+    }
+  };
+
+  const origNodeInside = healthMod.nodeInside;
+  let verifyOk = true;
+  let verifyErr = '';
+  let resolvedRepo = 'UNSET';
+  let repoErr = '';
+  try {
+    repoAt(tmpRepo);
+    const targetKey = normKey(tmpRepo);
+    healthMod.nodeInside = (execPath, folders, ...rest) => {
+      if (Array.isArray(folders) && folders.some((f) => normKey(f) === targetKey)) {
+        return poisonedMsg;
+      }
+      return origNodeInside.call(healthMod, execPath, folders, ...rest);
+    };
+
+    const origCwd = process.cwd();
+    const origStderrWrite = process.stderr.write;
+    try {
+      process.chdir(tmpRepo);
+      process.stderr.write = (chunk) => {
+        verifyErr += String(chunk);
+        return true;
+      };
+      verifyOk = cli.verifyReleaseFolder();
+    } finally {
+      process.stderr.write = origStderrWrite;
+      process.chdir(origCwd);
+    }
+
+    resolvedRepo = cli.resolveTargetRepo(tmpRepo, 'doctor', {
+      write: (chunk) => { repoErr += String(chunk); },
+    });
+  } finally {
+    healthMod.nodeInside = origNodeInside;
+    try { fs.rmSync(tmpBase, { recursive: true, force: true, maxRetries: 3 }); } catch { /* left for OS */ }
+  }
+
+  assert.strictEqual(verifyOk, false, 'verifyReleaseFolder must fail closed when nodeInside reports a match');
+  const verifyLines = verifyErr.replace(/\r?\n$/, '').split(/\r?\n/);
+  assert.strictEqual(verifyLines.length, 1, `verifyReleaseFolder stderr must be 1 line, got: ${JSON.stringify(verifyErr)}`);
+  assert.ok(verifyLines[0].length > 0, 'verifyReleaseFolder stderr must be non-empty');
+  assert.strictEqual(verifyErr.includes(ESC), false, 'verifyReleaseFolder stderr must strip raw ESC');
+  assert.strictEqual(verifyErr.includes(RLO), false, 'verifyReleaseFolder stderr must strip raw U+202E');
+  assert.ok(verifyLines[0].includes('FAKE_STDERR_LINE'), 'verifyReleaseFolder stderr must retain sanitized payload on single line');
+
+  assert.strictEqual(resolvedRepo, '', 'resolveTargetRepo must fail closed when nodeInside reports a match');
+  const repoLines = repoErr.replace(/\r?\n$/, '').split(/\r?\n/);
+  assert.strictEqual(repoLines.length, 1, `resolveTargetRepo stderr must be 1 line, got: ${JSON.stringify(repoErr)}`);
+  assert.ok(repoLines[0].length > 0, 'resolveTargetRepo stderr must be non-empty');
+  assert.strictEqual(repoErr.includes(ESC), false, 'resolveTargetRepo stderr must strip raw ESC');
+  assert.strictEqual(repoErr.includes(RLO), false, 'resolveTargetRepo stderr must strip raw U+202E');
+  assert.ok(repoLines[0].includes('FAKE_STDERR_LINE'), 'resolveTargetRepo stderr must retain sanitized payload on single line');
+});
+
+test('[PR2-audit] Finding #5: Windows diagnostic and E2E scripts support mark-done/add-decision/set-next and by Antigravity', () => {
+  const winDir = path.join(REPO_TOP_P03, 'tools', 'windows');
+  const scriptNames = [
+    'check-trailmark-checkpoints.ps1',
+    'inspect-last-checkpoint.ps1',
+    'trace-handoff-writes.ps1',
+    'test-trailmark-roundtrip.ps1',
+    'test-trailmark-sessions.ps1',
+  ];
+  const stripPsComments = (txt) => txt.split(/\r?\n/).filter((l) => !/^\s*#/.test(l)).join('\n');
+  const texts = {};
+  for (const name of scriptNames) {
+    texts[name] = stripPsComments(fs.readFileSync(path.join(winDir, name), 'utf8'));
+  }
+
+  const checkCode = texts['check-trailmark-checkpoints.ps1'];
+  assert.match(checkCode, /handoff updated \\?\(|handoff \(\?:saved\|updated/, 'check-trailmark-checkpoints.ps1 must recognize handoff updated (...)');
+  for (const tok of ['mark-done', 'add-decision', 'set-next', 'decision already in handoff']) {
+    assert.ok(checkCode.includes(tok), `check-trailmark-checkpoints.ps1 must handle ${tok}`);
+  }
+
+  const inspectCode = texts['inspect-last-checkpoint.ps1'];
+  const selLines = inspectCode.split(/\r?\n/).filter((l) => /\bSelect-String\b/i.test(l));
+  assert.ok(selLines.length >= 1, 'inspect-last-checkpoint.ps1 must contain Select-String filter');
+  for (const l of selLines) {
+    assert.doesNotMatch(l, /-SimpleMatch\b/i, `inspect-last-checkpoint.ps1 Select-String must not use -SimpleMatch: ${l}`);
+  }
+  const inspectPatMatch = selLines[0].match(/['"]([^'"]*(?:write-handoff|mark-done)[^'"]*)['"]/);
+  assert.ok(inspectPatMatch, `expected regex pattern on inspect-last-checkpoint.ps1 Select-String line: ${selLines[0]}`);
+  const inspectRe = new RegExp(inspectPatMatch[1].replace(/^\(\?i\)/, ''), 'i');
+  for (const cmd of ['write-handoff', 'mark-done', 'add-decision', 'set-next']) {
+    assert.strictEqual(inspectRe.test(cmd), true, `inspect-last-checkpoint.ps1 Select-String regex must match ${cmd}`);
+  }
+  assert.strictEqual(inspectRe.test('unrelated-command'), false, 'inspect-last-checkpoint.ps1 regex must not match unrelated text');
+
+  const traceCode = texts['trace-handoff-writes.ps1'];
+  for (const cmd of ['mark-done', 'add-decision', 'set-next']) {
+    assert.ok(traceCode.includes(cmd), `trace-handoff-writes.ps1 must handle ${cmd}`);
+  }
+  const relCmdMatch = traceCode.match(/\$relCmd\s*=\s*'((?:[^']|'')+)'/);
+  assert.ok(relCmdMatch, 'trace-handoff-writes.ps1 must define $relCmd');
+  const relCmdRe = new RegExp(relCmdMatch[1].replace(/''/g, "'").replace(/^\(\?i\)/, ''), 'i');
+  for (const cmd of ['write-handoff', 'mark-done', 'add-decision', 'set-next']) {
+    assert.strictEqual(relCmdRe.test(cmd), true, `trace-handoff-writes.ps1 $relCmd must match ${cmd}`);
+  }
+  const rawMatchLine = traceCode.split(/\r?\n/).find((l) => /\$raw\s+-match\b/.test(l));
+  assert.ok(rawMatchLine, 'trace-handoff-writes.ps1 must filter $raw tool inputs');
+  if (!/\$raw\s+-match\s+\$relCmd\b/.test(rawMatchLine)) {
+    const rawPat = rawMatchLine.match(/\$raw\s+-match\s+'([^']+)'/);
+    assert.ok(rawPat, `unexpected $raw -match form: ${rawMatchLine}`);
+    const rawRe = new RegExp(rawPat[1].replace(/^\(\?i\)/, ''), 'i');
+    for (const cmd of ['mark-done', 'add-decision', 'set-next']) {
+      assert.strictEqual(rawRe.test(cmd), true, `trace-handoff-writes.ps1 $raw -match must match ${cmd}`);
+    }
+  }
+
+  const checkByAgent = (name, minCount) => {
+    const code = texts[name];
+    const groups = [...code.matchAll(/\\\|\s*by\s*\(\?:([^)]+)\)/g)];
+    assert.ok(groups.length >= minCount, `${name} must have at least ${minCount} "| by (?:...)" Updated-line regex(es)`);
+    for (const m of groups) {
+      assert.ok(m[1].includes('Antigravity'), `${name} "| by (?:...)" regex must include Antigravity: ${m[0]}`);
+    }
+    assert.doesNotMatch(code, /by \(\?:Claude Code\|Codex\)/, `${name} must not have stale by (?:Claude Code|Codex) regex`);
+  };
+  checkByAgent('test-trailmark-roundtrip.ps1', 1);
+  checkByAgent('test-trailmark-sessions.ps1', 2);
+
+  if (WIN) {
+    const tmpBase = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'jbmem-pr2-ps-')));
+    try {
+      const tmpRel = path.join(tmpBase, 'rel');
+      const tmpWinTools = path.join(tmpRel, 'tools', 'windows');
+      const tmpPlugin = path.join(tmpRel, 'plugins', 'trailmark');
+      const tmpRepo = path.join(tmpBase, 'repo');
+      const tmpCfg = path.join(tmpBase, 'cfg');
+      const tmpProjects = path.join(tmpBase, 'projects');
+      const tmpProjDir = path.join(tmpProjects, 'synth-proj');
+      fs.mkdirSync(tmpWinTools, { recursive: true });
+      fs.mkdirSync(tmpProjDir, { recursive: true });
+      fs.copyFileSync(path.join(winDir, 'check-trailmark-checkpoints.ps1'), path.join(tmpWinTools, 'check-trailmark-checkpoints.ps1'));
+      fs.cpSync(path.join(REPO_TOP_P03, 'plugins', 'trailmark'), tmpPlugin, {
+        recursive: true,
+        filter: (src) => path.relative(path.join(REPO_TOP_P03, 'plugins', 'trailmark'), src).split(path.sep)[0] !== 'tests',
+      });
+      repoAt(tmpRepo);
+
+      const copyJbm = path.join(tmpPlugin, 'scripts', 'trailmark.js');
+      const initEnv = cleanP12Env({ CLAUDE_CONFIG_DIR: tmpCfg });
+      const rInit = spawnSync(process.execPath, [copyJbm, 'init', '--force'], {
+        cwd: tmpRepo,
+        env: initEnv,
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 15000,
+      });
+      assert.strictEqual(rInit.status, 0, rInit.stderr || rInit.stdout);
+      const rDir = spawnSync(process.execPath, [copyJbm, 'dir'], {
+        cwd: tmpRepo,
+        env: initEnv,
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 15000,
+      });
+      assert.strictEqual(rDir.status, 0, rDir.stderr || rDir.stdout);
+      const memDir = rDir.stdout.split(/\r?\n/)[0].trim();
+
+      const sid = '11111111-2222-3333-4444-555555555555';
+      const nowMs = Date.now();
+      const t1 = new Date(nowMs - 30000).toISOString();
+      const t2 = new Date(nowMs - 25000).toISOString();
+      const t3 = new Date(nowMs - 20000).toISOString();
+      const t4 = new Date(nowMs - 15000).toISOString();
+      const synthTranscript = path.join(tmpProjDir, `${sid}.jsonl`);
+      const jsonlRows = [
+        {
+          type: 'assistant',
+          timestamp: t1,
+          cwd: tmpRepo,
+          message: {
+            content: [{
+              type: 'tool_use',
+              id: 'tu-md-1',
+              name: 'Bash',
+              input: { command: `node "${copyJbm}" mark-done --base=abcdef012345 --item=1 --session=${sid}` },
+            }],
+          },
+        },
+        {
+          type: 'user',
+          timestamp: t2,
+          cwd: tmpRepo,
+          message: {
+            content: [{
+              type: 'tool_result',
+              tool_use_id: 'tu-md-1',
+              is_error: false,
+              content: 'handoff updated (mark-done): 42 lines, 1200 chars (~300 tokens). Previous version kept as handoff.prev.md.',
+            }],
+          },
+        },
+        {
+          type: 'assistant',
+          timestamp: t3,
+          cwd: tmpRepo,
+          message: {
+            content: [{
+              type: 'tool_use',
+              id: 'tu-ad-1',
+              name: 'Bash',
+              input: { command: `node "${copyJbm}" add-decision --base=abcdef012345 --by=user --session=${sid}` },
+            }],
+          },
+        },
+        {
+          type: 'user',
+          timestamp: t4,
+          cwd: tmpRepo,
+          message: {
+            content: [{
+              type: 'tool_result',
+              tool_use_id: 'tu-ad-1',
+              is_error: false,
+              content: 'decision already in handoff; nothing written.',
+            }],
+          },
+        },
+      ];
+      fs.writeFileSync(synthTranscript, jsonlRows.map((o) => JSON.stringify(o)).join('\n') + '\n');
+
+      const stateFile = path.join(memDir, '.jbmem-state.json');
+      const stateObj = fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, 'utf8')) : {};
+      stateObj.sessions = stateObj.sessions || {};
+      stateObj.sessions[sid] = { start: nowMs - 60000, seen: nowMs, transcript: synthTranscript };
+      fs.writeFileSync(stateFile, JSON.stringify(stateObj, null, 2));
+
+      const agyUpdated = 'Updated: 2026-12-14 12:00 | branch main | HEAD abc1234 | session 11111111 | by Antigravity';
+      fs.writeFileSync(
+        path.join(memDir, 'handoff.md'),
+        `# Handoff: synth\n${agyUpdated}\n\n## Next actions\n1. verify patch handling\n`
+      );
+
+      const synthDir = path.join(tmpBase, 'synth-inspect');
+      fs.mkdirSync(synthDir, { recursive: true });
+      fs.writeFileSync(path.join(synthDir, 'md.jsonl'), '{"command":"node trailmark.js mark-done --base=abc"}\n');
+      fs.writeFileSync(path.join(synthDir, 'ad.jsonl'), '{"command":"node trailmark.js add-decision --base=abc"}\n');
+      fs.writeFileSync(path.join(synthDir, 'sn.jsonl'), '{"command":"node trailmark.js set-next --base=abc"}\n');
+
+      const harnessPath = path.join(tmpBase, 'verify-pr2-f5.ps1');
+      const psLines = [
+        '$ErrorActionPreference = "Stop"',
+        '$winDir = $env:JBMEM_PR2_WINDIR',
+        '$scripts = @("check-trailmark-checkpoints.ps1","inspect-last-checkpoint.ps1","trace-handoff-writes.ps1","test-trailmark-roundtrip.ps1","test-trailmark-sessions.ps1")',
+        'foreach ($name in $scripts) {',
+        '  $fp = Join-Path $winDir $name',
+        '  $tokens = $null; $errs = $null',
+        '  [void][System.Management.Automation.Language.Parser]::ParseFile($fp, [ref]$tokens, [ref]$errs)',
+        '  if ($errs -and $errs.Count -gt 0) {',
+        '    foreach ($e in $errs) { Write-Error ("PARSE_FAIL {0}:{1}: {2}" -f $name, $e.Extent.StartLineNumber, $e.Message) }',
+        '    exit 10',
+        '  }',
+        '}',
+        '$inspPath = Join-Path $winDir "inspect-last-checkpoint.ps1"',
+        '$t2 = $null; $e2 = $null',
+        '$ast = [System.Management.Automation.Language.Parser]::ParseFile($inspPath, [ref]$t2, [ref]$e2)',
+        '$selCmds = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq "Select-String" }, $true))',
+        'if ($selCmds.Count -lt 1) { Write-Error "NO_SELECT_STRING_AST"; exit 11 }',
+        '$sel = $selCmds[0]',
+        '$hasSimple = @($sel.CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.CommandParameterAst] -and $_.ParameterName -eq "SimpleMatch" }).Count -gt 0',
+        'if ($hasSimple) { Write-Error "HAS_SIMPLEMATCH"; exit 12 }',
+        '$patEl = @($sel.CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.StringConstantExpressionAst] -and ($_.Value -match "write-handoff|mark-done") })',
+        'if ($patEl.Count -lt 1) { Write-Error "NO_PATTERN_IN_SELECT_STRING"; exit 13 }',
+        '$pat = $patEl[0].Value',
+        'foreach ($sf in @("md.jsonl","ad.jsonl","sn.jsonl")) {',
+        '  $hit = Select-String -LiteralPath (Join-Path $env:JBMEM_PR2_SYNTHDIR $sf) -Pattern $pat -List -Quiet',
+        '  if (-not $hit) { Write-Error ("INSPECT_MISS " + $sf + " pat=" + $pat); exit 14 }',
+        '}',
+        '$agyLine = $env:JBMEM_PR2_AGYLINE',
+        'foreach ($e2eName in @("test-trailmark-roundtrip.ps1","test-trailmark-sessions.ps1")) {',
+        '  $raw = Get-Content -LiteralPath (Join-Path $winDir $e2eName) -Raw -Encoding UTF8',
+        '  $ms = [regex]::Matches($raw, "\\\\\\| by \\(\\?:[^)]+\\)")',
+        '  if ($ms.Count -lt 1) { Write-Error ("NO_BY_REGEX " + $e2eName); exit 15 }',
+        '  foreach ($m in $ms) {',
+        '    if ($agyLine -notmatch $m.Value) { Write-Error ("AGY_MISMATCH " + $e2eName + " re=" + $m.Value); exit 16 }',
+        '  }',
+        '}',
+        '$copyCheck = Join-Path $env:JBMEM_PR2_TMPWIN "check-trailmark-checkpoints.ps1"',
+        '& $copyCheck -Repo $env:JBMEM_PR2_REPO -ProjectsDir $env:JBMEM_PR2_PROJECTS -NoPause | Out-Null',
+        'if ($LASTEXITCODE -ne 0) { Write-Error ("CHECK_EXIT " + $LASTEXITCODE); exit 17 }',
+        '$logFile = Join-Path $env:JBMEM_PR2_TMPWIN "check-trailmark-checkpoints.log"',
+        'if (-not (Test-Path -LiteralPath $logFile)) { Write-Error "NO_CHECK_LOG"; exit 18 }',
+        '$logTxt = Get-Content -LiteralPath $logFile -Raw -Encoding UTF8',
+        'if ($logTxt -notmatch "checkpoints saved:\\s*[1-9]\\d*") { Write-Error ("NO_SAVED_PATCH_CHECKPOINT: " + $logTxt); exit 19 }',
+        'if ($logTxt -match "result not recognized") { Write-Error "UNRECOGNIZED_PATCH_RESULT"; exit 20 }',
+        'if ($logTxt -match "Updated line not as write-handoff writes it") { Write-Error "AGY_UPDATED_ODD"; exit 21 }',
+        'Write-Output "PR2_F5_PWSH_OK"',
+      ];
+      fs.writeFileSync(harnessPath, psLines.join('\r\n') + '\r\n');
+
+      const rPs = spawnSync('pwsh', ['-NoProfile', '-File', harnessPath], {
+        cwd: tmpBase,
+        env: cleanP12Env({
+          CLAUDE_CONFIG_DIR: tmpCfg,
+          JBMEM_PR2_WINDIR: winDir,
+          JBMEM_PR2_SYNTHDIR: synthDir,
+          JBMEM_PR2_AGYLINE: agyUpdated,
+          JBMEM_PR2_TMPWIN: tmpWinTools,
+          JBMEM_PR2_REPO: tmpRepo,
+          JBMEM_PR2_PROJECTS: tmpProjects,
+        }),
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 45000,
+      });
+      assert.strictEqual(rPs.status, 0, `pwsh harness failed (exit ${rPs.status}):\n${rPs.stdout}\n${rPs.stderr}`);
+      assert.match(rPs.stdout, /PR2_F5_PWSH_OK/);
+    } finally {
+      try { fs.rmSync(tmpBase, { recursive: true, force: true, maxRetries: 3 }); } catch { /* left for OS */ }
+    }
+  }
+});
+
 

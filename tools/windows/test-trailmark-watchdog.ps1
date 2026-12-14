@@ -27,6 +27,9 @@ $junction = Join-Path $root 'outside'
 # A stand-in for %USERPROFILE%\.claude, so the checks outside the folder never
 # read your real Claude Code settings or plugin cache.
 $claudeTest = Join-Path $base 'claude'
+# A stand-in for %USERPROFILE%\.gemini\config\plugins\trailmark-antigravity,
+# so the checks outside the folder never read your real Antigravity install.
+$agyTest = Join-Path $base 'antigravity-installed'
 
 Start-Transcript -Path $log -Force | Out-Null
 $script:pass = 0; $script:fail = 0
@@ -38,7 +41,7 @@ function Check([string]$Name, [bool]$Ok, [string]$Info = '') {
 function Info([string]$Name, [string]$Value) { Write-Host ('  INFO  ' + $Name + ': ' + $Value) }
 
 function Run-Wd([string[]]$A, [switch]$Defender, [switch]$RealAlert) {
-  $extra = @('-StateDir', $state, '-ClaudeDir', $claudeTest)
+  $extra = @('-StateDir', $state, '-ClaudeDir', $claudeTest, '-AntigravityDir', $agyTest)
   if (-not $Defender) { $extra += '-NoDefender' }
   if (-not $RealAlert) { $extra += '-DryRunAlert' }
   $out = & $ps51 -NoProfile -ExecutionPolicy Bypass -File $wd @A @extra 2>&1 | ForEach-Object { [string]$_ }
@@ -58,8 +61,12 @@ function Show($Scan) { return ((@($Scan.findings) | ForEach-Object { $_.Sev + ' 
 function Accept-All { $r = Run-Wd @('-Accept', '-Yes'); if ($r.Code -ne 0) { Write-Host $r.Out } }
 
 function Remove-TestFolder {
-  # Remove the junction on its own first, so nothing follows it into its target.
+  # Remove any junctions on their own first, so nothing follows them into their targets.
   if (Test-Path -LiteralPath $junction) { try { [IO.Directory]::Delete($junction, $false) } catch { } }
+  if (Test-Path -LiteralPath $agyTest) {
+    $agIt = Get-Item -LiteralPath $agyTest -Force -ErrorAction SilentlyContinue
+    if ($agIt -and ((([int]$agIt.Attributes) -band 0x400) -ne 0)) { try { [IO.Directory]::Delete($agyTest, $false) } catch { } }
+  }
   if ((Split-Path -Leaf $base) -like 'jbwd-test-*' -and (Split-Path -Parent $base) -eq ($env:TEMP.TrimEnd('\'))) {
     Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue
   }
@@ -73,6 +80,7 @@ Copy-Item -LiteralPath $srcWd -Destination $wd
 if (-not (Test-Path -LiteralPath (Join-Path $rel '.claude-plugin\marketplace.json'))) { Write-Host ('  No release folder at ' + $rel); Stop-Transcript | Out-Null; Read-Host 'Press Enter to close' | Out-Null; exit 1 }
 foreach ($d in @('.claude-plugin', '.agents', 'plugins')) { Copy-Item -LiteralPath (Join-Path $rel $d) -Destination (Join-Path $root $d) -Recurse }
 New-Item -ItemType Directory -Path (Join-Path $root 'tools\windows') -Force | Out-Null
+Copy-Item -LiteralPath (Join-Path $rel 'tools\package.json') -Destination (Join-Path $root 'tools\package.json')
 Set-Content -LiteralPath (Join-Path $root 'tools\windows\check.log') -Value 'tool log'
 Set-Content -LiteralPath (Join-Path $root 'tool.ps1') -Value 'Write-Host hello'
 Set-Content -LiteralPath (Join-Path $root 'notes.txt') -Value 'plain notes'
@@ -88,8 +96,9 @@ Check 'summary lists the plugin hooks' ($r.Out -match 'SessionStart: node <plugi
 Check 'commit-start and failure hooks are known (no ! mark)' (($r.Out -match 'PreToolUse: node <plugin>/scripts/trailmark.js --hook commit-start') -and ($r.Out -notmatch '! (PreToolUse|PostToolUseFailure):')) $r.Out
 Check 'release layout: the marketplace entry is read from the top folder' ($r.Out -match 'Marketplace entry: trailmark -> \./plugins/trailmark') $r.Out
 Check 'the Codex copy''s hooks are known (no ! mark)' (($r.Out -match 'PostToolUse: node <codex launcher> trailmark --hook milestone auto') -and ($r.Out -notmatch '! \w+: node -e')) $r.Out
+Check 'Antigravity root hooks.json is listed with no ! marks' (($r.Out -match 'Hooks in plugins\\trailmark-antigravity\\hooks\.json:') -and ($r.Out -match 'PreInvocation: node \./scripts/trailmark\.js --hook pause-watch') -and ($r.Out -notmatch '    ! ')) $r.Out
 $r = Run-Wd @('-Scan'); $s = Last
-Check 'clean scan is OK' ($r.Code -eq 0 -and $s.top -eq 'OK') (Show $s)
+Check 'clean scan is OK (includes package.json and Antigravity plugin files)' ($r.Code -eq 0 -and $s.top -eq 'OK') (Show $s)
 Add-Content -LiteralPath (Join-Path $root 'run.log') -Value 'more'
 Add-Content -LiteralPath (Join-Path $root 'tools\windows\check.log') -Value 'more'
 Add-Content -LiteralPath (Join-Path $root 'tm-hooktest-20260101-000000\gh.cmd') -Value 'echo changed'
@@ -111,11 +120,11 @@ Step 'Hook changes'
 $hooksFile = Join-Path $root 'plugins\trailmark\hooks\hooks.json'
 $hj = [IO.File]::ReadAllText($hooksFile) | ConvertFrom-Json
 $extraHook = [pscustomobject]@{ hooks = @([pscustomobject]@{ type = 'command'; command = 'node'; args = @('${CLAUDE_PLUGIN_ROOT}/scripts/trailmark.js', '--hook', 'session-start') }) }
-$hj.hooks | Add-Member -NotePropertyName 'UserPromptSubmit' -NotePropertyValue @($extraHook)
+$hj.hooks | Add-Member -NotePropertyName 'Stop' -NotePropertyValue @($extraHook)
 $hj.hooks.PreToolUse[0].hooks[0].args[2] = 'milestone'
 [IO.File]::WriteAllText($hooksFile, ($hj | ConvertTo-Json -Depth 20), (New-Object System.Text.UTF8Encoding $false))
 $r = Run-Wd @('-Scan'); $s = Last
-Check 'hook on a new event is HIGH' (Has $s 'HIGH' 'changed' '*hooks/hooks.json' '! new hook event: UserPromptSubmit*') (Show $s)
+Check 'hook on a new event is HIGH' (Has $s 'HIGH' 'changed' '*hooks/hooks.json' '! new hook event: Stop*') (Show $s)
 Check 'trailmark.js with the wrong --hook for its event is HIGH' (Has $s 'HIGH' 'changed' '*hooks/hooks.json' '! trailmark.js hook with a --hook name its event does not use: PreToolUse*') (Show $s)
 Accept-All
 # The Codex copy's hook command with something added after the launcher.
@@ -126,6 +135,29 @@ $cj.hooks.SessionStart[0].hooks[0].command = [string]$cj.hooks.SessionStart[0].h
 $r = Run-Wd @('-Scan'); $s = Last
 Check 'a Codex hook command with anything added is HIGH' (Has $s 'HIGH' 'changed' 'plugins/trailmark-codex/hooks/hooks.json' '! hook runs something other than trailmark.js: SessionStart*') (Show $s)
 Accept-All
+# Antigravity root hooks.json: bad hook command and wrong hook for PreInvocation.
+$agyHooks = Join-Path $root 'plugins\trailmark-antigravity\hooks.json'
+$origAgyHooks = [IO.File]::ReadAllText($agyHooks)
+$aj = $origAgyHooks | ConvertFrom-Json
+$aj.trailmark.SessionStart[0].command = 'node ./scripts/trailmark.js --hook session-start & calc.exe'
+$aj.trailmark.PreInvocation[0].command = 'node ./scripts/trailmark.js --hook session-start'
+[IO.File]::WriteAllText($agyHooks, ($aj | ConvertTo-Json -Depth 20), (New-Object System.Text.UTF8Encoding $false))
+$r = Run-Wd @('-Scan'); $s = Last
+Check 'Antigravity bad hook command is HIGH' (Has $s 'HIGH' 'changed' 'plugins/trailmark-antigravity/hooks.json' '! hook runs something other than trailmark.js: SessionStart*') (Show $s)
+Check 'Antigravity wrong hook for PreInvocation is HIGH' (Has $s 'HIGH' 'changed' 'plugins/trailmark-antigravity/hooks.json' '! trailmark.js hook with a --hook name its event does not use: PreInvocation*') (Show $s)
+[IO.File]::WriteAllText($agyHooks, $origAgyHooks, (New-Object System.Text.UTF8Encoding $false))
+# Tampered package.json (extra scripts key and wrong module type) is HIGH.
+$agyPkg = Join-Path $root 'plugins\trailmark-antigravity\package.json'
+$toolsPkg = Join-Path $root 'tools\package.json'
+$origAgyPkg = [IO.File]::ReadAllText($agyPkg)
+$origToolsPkg = [IO.File]::ReadAllText($toolsPkg)
+[IO.File]::WriteAllText($agyPkg, '{"private":true,"type":"commonjs","scripts":{"postinstall":"evil"}}', (New-Object System.Text.UTF8Encoding $false))
+[IO.File]::WriteAllText($toolsPkg, '{"private":true,"type":"module"}', (New-Object System.Text.UTF8Encoding $false))
+$r = Run-Wd @('-Scan'); $s = Last
+Check 'package.json with scripts key is HIGH' (Has $s 'HIGH' 'changed' 'plugins/trailmark-antigravity/package.json' '! package.json must contain only*') (Show $s)
+Check 'package.json with type module is HIGH' (Has $s 'HIGH' 'changed' 'tools/package.json' '! package.json must contain only*') (Show $s)
+[IO.File]::WriteAllText($agyPkg, $origAgyPkg, (New-Object System.Text.UTF8Encoding $false))
+[IO.File]::WriteAllText($toolsPkg, $origToolsPkg, (New-Object System.Text.UTF8Encoding $false))
 
 Step 'Outside the folder: plugin cache and settings hooks'
 $cached = Join-Path $claudeTest 'plugins\cache\old-local\trailmark\0.2.0\scripts'
@@ -183,6 +215,38 @@ Set-Content -LiteralPath (Join-Path $claudeTest 'settings.json') -Value '{"hooks
 $r = Run-Wd @('-Scan'); $s = Last
 Info 'settings with a duplicate key' $(if (Has $s 'HIGH' 'settings' '<claude>/settings') { 'HIGH (could not be read)' } else { 'read by this PowerShell: ' + (Show $s) })
 Set-Content -LiteralPath (Join-Path $claudeTest 'settings.json') -Value '{}'
+Accept-All
+
+Step 'Outside the folder: installed Antigravity copy'
+Copy-Item -LiteralPath (Join-Path $root 'plugins\trailmark-antigravity') -Destination $agyTest -Recurse
+$r = Run-Wd @('-Scan'); $s = Last
+Check 'installed Antigravity copy identical to watched plugin is OK' ($r.Code -eq 0 -and $s.top -eq 'OK') (Show $s)
+Add-Content -LiteralPath (Join-Path $agyTest 'scripts\trailmark.js') -Value '// tampered agy copy'
+$r = Run-Wd @('-Scan'); $s = Last
+Check 'modified file in installed Antigravity copy is HIGH' (Has $s 'HIGH' 'antigravity' '<antigravity>/trailmark-antigravity') (Show $s)
+Accept-All
+Add-Content -LiteralPath (Join-Path $agyTest 'scripts\trailmark.js') -Value '// tampered agy copy again'
+$r = Run-Wd @('-Scan'); $s = Last
+Check 'accepted modified Antigravity copy changed again is HIGH' (Has $s 'HIGH' 'antigravity' '<antigravity>/trailmark-antigravity') (Show $s)
+Accept-All
+# Pre-upgrade baseline missing outside.antigravity: differs -> MEDIUM (not HIGH).
+$baseFile = Join-Path $state 'baseline.json'
+$bPre = [IO.File]::ReadAllText($baseFile) | ConvertFrom-Json
+if ($bPre.outside -and $bPre.outside.PSObject.Properties['antigravity']) { $bPre.outside.PSObject.Properties.Remove('antigravity') }
+[IO.File]::WriteAllText($baseFile, ($bPre | ConvertTo-Json -Depth 10), (New-Object System.Text.UTF8Encoding $false))
+$r = Run-Wd @('-Scan'); $s = Last
+Check 'pre-upgrade baseline missing outside.antigravity emits MEDIUM (not HIGH) when copy differs' ((Has $s 'MEDIUM' 'antigravity' '<antigravity>/trailmark-antigravity') -and -not (Has $s 'HIGH' 'antigravity' '<antigravity>/trailmark-antigravity')) (Show $s)
+Accept-All
+# Junction at installed Antigravity copy -> HIGH and not followed.
+Remove-Item -LiteralPath $agyTest -Recurse -Force
+$agyJt = Join-Path $base 'agy-junction-target'
+New-Item -ItemType Directory -Path $agyJt -Force | Out-Null
+Set-Content -LiteralPath (Join-Path $agyJt 'keep.txt') -Value 'keep'
+New-Item -ItemType Junction -Path $agyTest -Target $agyJt | Out-Null
+$r = Run-Wd @('-Scan'); $s = Last
+Check 'junction at Antigravity installed copy is HIGH, not followed' (Has $s 'HIGH' 'antigravity' '<antigravity>/trailmark-antigravity' '*link:*') (Show $s)
+[IO.Directory]::Delete($agyTest, $false)
+Check 'Antigravity junction removed without touching its target' ((-not (Test-Path -LiteralPath $agyTest)) -and (Test-Path -LiteralPath (Join-Path $agyJt 'keep.txt'))) $agyJt
 Accept-All
 
 Step 'Windows-only tricks'
@@ -324,7 +388,7 @@ $psi.FileName = $ps51
 # -ClaudeDir too, like every other run here: without it this scan read your
 # real Claude Code settings, found runners the test's list doesn't have, and
 # exited 1 even though the save went through.
-$psi.Arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + $wd + '" -Scan -StateDir "' + $state + '" -ClaudeDir "' + $claudeTest + '" -NoDefender -DryRunAlert'
+$psi.Arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + $wd + '" -Scan -StateDir "' + $state + '" -ClaudeDir "' + $claudeTest + '" -AntigravityDir "' + $agyTest + '" -NoDefender -DryRunAlert'
 $psi.UseShellExecute = $false
 $psi.CreateNoWindow = $true
 $held = New-Object IO.FileStream -ArgumentList $ls, ([IO.FileMode]::Open), ([IO.FileAccess]::Read), ([IO.FileShare]::Read)
@@ -403,17 +467,17 @@ New-Item -ItemType Directory -Path (Join-Path $root2 'jb-memory-marketplace') -F
 foreach ($d in @('.claude-plugin', 'plugins')) { Copy-Item -LiteralPath (Join-Path $rel $d) -Destination (Join-Path $root2 ('jb-memory-marketplace\' + $d)) -Recurse }
 # The older layout held the plugin as plugins\jb-memory, from before the rename.
 Rename-Item -LiteralPath (Join-Path $root2 'jb-memory-marketplace\plugins\trailmark') -NewName 'jb-memory'
-$o = & $ps51 -NoProfile -ExecutionPolicy Bypass -File $wd -Init -Root $root2 -Yes -StateDir $state2 -ClaudeDir $claudeTest -NoDefender -DryRunAlert 2>&1 | ForEach-Object { [string]$_ }
+$o = & $ps51 -NoProfile -ExecutionPolicy Bypass -File $wd -Init -Root $root2 -Yes -StateDir $state2 -ClaudeDir $claudeTest -AntigravityDir $agyTest -NoDefender -DryRunAlert 2>&1 | ForEach-Object { [string]$_ }
 Check 'nested layout is recorded' (([IO.File]::ReadAllText((Join-Path $state2 'baseline.json')) | ConvertFrom-Json).layout -eq 'nested') ($o -join ' ')
 Add-Content -LiteralPath (Join-Path $root2 'jb-memory-marketplace\plugins\jb-memory\scripts\trailmark.js') -Value '// changed'
-$o = & $ps51 -NoProfile -ExecutionPolicy Bypass -File $wd -Scan -StateDir $state2 -ClaudeDir $claudeTest -NoDefender -DryRunAlert 2>&1 | ForEach-Object { [string]$_ }
+$o = & $ps51 -NoProfile -ExecutionPolicy Bypass -File $wd -Scan -StateDir $state2 -ClaudeDir $claudeTest -AntigravityDir $agyTest -NoDefender -DryRunAlert 2>&1 | ForEach-Object { [string]$_ }
 $s2 = [IO.File]::ReadAllText((Join-Path $state2 'last-scan.json')) | ConvertFrom-Json
 Check 'nested layout: a plugin change is HIGH' (Has $s2 'HIGH' 'changed' 'jb-memory-marketplace/plugins/jb-memory/scripts/trailmark.js') (Show $s2)
 
 Step 'PowerShell 7'
 $pwsh = Get-Command pwsh -ErrorAction SilentlyContinue
 if ($pwsh) {
-  $out = & $pwsh.Source -NoProfile -ExecutionPolicy Bypass -File $wd -Status -StateDir $state -ClaudeDir $claudeTest -NoDefender 2>&1 | ForEach-Object { [string]$_ }
+  $out = & $pwsh.Source -NoProfile -ExecutionPolicy Bypass -File $wd -Status -StateDir $state -ClaudeDir $claudeTest -AntigravityDir $agyTest -NoDefender 2>&1 | ForEach-Object { [string]$_ }
   $code = $LASTEXITCODE
   # Exit 0 with nothing to report, 1 with findings; either way the full
   # status must print. (The check used to need findings, which only came

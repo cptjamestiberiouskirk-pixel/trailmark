@@ -299,7 +299,7 @@ The skill instructions are plain Markdown files:
 
 - **Claude Code:** `plugins/trailmark/skills/*/SKILL.md` (loaded in place at the next session start; `trailmark-watchdog` reports edits if installed).
 - **Codex:** `plugins/trailmark-codex/skills/tm-*/SKILL.md` (Codex runs its cached copy under `~/.codex/plugins/cache/`, section 8; how release-folder edits reach that cache without an upgrade has not been checked).
-- **Antigravity:** `plugins/trailmark-antigravity/skills/tm-*/SKILL.md` (Antigravity runs its installed copy under `~/.gemini/config/plugins/trailmark-antigravity`; re-run `agy plugin install ./plugins/trailmark-antigravity` from the release folder to apply edits).
+- **Antigravity:** `plugins/trailmark-antigravity/skills/tm-*/SKILL.md` (Antigravity runs its installed copy under `~/.gemini/config/plugins/trailmark-antigravity`; re-run `agy plugin install ./plugins/trailmark-antigravity` from the release folder to apply edits; `trailmark-watchdog` reports edits to both copies if installed).
 
 Two project preferences belong in the repository's own instruction files (`CLAUDE.md`, `AGENTS.md` or `.agents/rules/`) so the plugin skills can stay unmodified:
 
@@ -395,7 +395,7 @@ macOS and Linux shells don't search the current folder unless PATH holds `.` or 
 
 ## 10. trailmark-watchdog (Windows)
 
-trailmark-watchdog watches the release folder for changes and for content that looks malicious, because Claude Code runs the hooks from there at every session start. It also watches what decides which code Claude Code runs outside that folder: copies of Trailmark in Claude Code's plugin cache, and the hooks, helpers, plugins, marketplaces and MCP servers in Claude Code's user settings. It runs as you, with no admin rights, and never changes anything it watches.
+trailmark-watchdog watches the release folder for changes and for content that looks malicious, covering all three plugin copies (`trailmark`, `trailmark-codex` and `trailmark-antigravity`), Antigravity's root `hooks.json` (`trailmark` key, `PreInvocation`, `queue-reminder`), unexpected `.mcp.json` / `mcp.json` / `mcp_config.json` files, and `package.json` (`{"private":true,"type":"commonjs"}`). It also watches what decides which code runs outside that folder: copies of Trailmark in Claude Code's plugin cache, the hooks, helpers, plugins, marketplaces and MCP servers in Claude Code's user settings, and Antigravity's installed `trailmark-antigravity` copy (`-AntigravityDir`, default `~/.gemini/config/plugins/trailmark-antigravity`). It runs as you, with no admin rights, and never changes anything it watches.
 
 It is a separate, opt-in tool. None of the three copies installs or starts it, and nothing in a plugin folder creates a scheduled task. Only the steps below do.
 
@@ -428,15 +428,15 @@ An unaccepted change is notified again every 24 hours and at logon or unlock (at
 
 | Level | Examples | What to do |
 |---|---|---|
-| HIGH | Any change to plugin files; a script that downloads and runs code; a new hook that runs something other than trailmark.js; a new Trailmark copy in the plugin cache; something added to what Claude Code's settings run; Defender real-time protection off | Find out where it came from before you accept. A HIGH notification stays on screen until dismissed |
-| MEDIUM | A changed script outside the plugin; an archive; a removed settings hook | Check it, then accept |
+| HIGH | Any change to plugin files (including `package.json` or Antigravity's root `hooks.json`); a script that downloads and runs code; a new hook that runs something other than trailmark.js; a new or changed Trailmark copy in Claude Code's plugin cache or `~/.gemini/config/plugins/trailmark-antigravity`; an unexpected `.mcp.json`, `mcp.json` or `mcp_config.json`; something added to what Claude Code's settings run; Defender real-time protection off | Find out where it came from before you accept. A HIGH notification stays on screen until dismissed |
+| MEDIUM | A changed script outside the plugin; an archive; a removed settings hook; a pre-upgrade baseline notice when an older known-good list lacks `outside.antigravity` and the installed copy differs from the watched plugin | Check it, then accept |
 | LOW | Other files | Accept when convenient |
 
-Updating the release folder (section 12) shows as a set of HIGH changes. That is expected: check that the changes match the release notes, then accept.
+Updating the release folder (section 12) shows as a set of HIGH changes. That is expected: check that the changes match the release notes, then accept. Upgrading from an older watchdog whose known-good list does not yet record `outside.antigravity` reports a MEDIUM notice when the installed copy differs from the watched plugin, until you accept with `-Accept` or reinstall.
 
 ### What it doesn't cover
 
-It doesn't watch repo settings (`.claude/settings*.json` and `.mcp.json` in each repo), what other plugins run, the Codex plugin cache under `~/.codex`, Antigravity's installed plugins folder under `~/.gemini/config/plugins`, or anything behind a link once you've accepted it. It runs as you, so malware running as you could change it or its known-good list. It adds to Defender and doesn't replace it.
+It doesn't watch repo settings (`.claude/settings*.json` and `.mcp.json` in each repo), what other plugins run, the Codex plugin cache under `~/.codex`, other Antigravity plugins under `~/.gemini/config/plugins` (only `trailmark-antigravity` is watched), or anything behind a link once you've accepted it. It runs as you, so malware running as you could change it or its known-good list. It adds to Defender and doesn't replace it.
 
 ### Details
 
@@ -448,7 +448,7 @@ A file over 64 MB is checked by its first and last 8 MB, its size and its time, 
 
 All of these live in `tools\windows`. Run each with `pwsh -NoProfile -ExecutionPolicy Bypass -File <script>`, which needs PowerShell 7 (section 2 says how to get it). Each writes a `.log` next to itself, which trailmark-watchdog ignores. The read-only ones take `-Repo <path>` and default to the current folder; `trace-handoff-writes.ps1` also needs `-Session <id>`.
 
-The scripts that read or start sessions target Claude Code sessions. `test-trailmark-watchdog.ps1` also checks the Codex copy's hooks file, and `test-node-lookup.ps1` has an optional Codex step. For Codex chats, see `payload-shapes.log` (`plugins/trailmark-codex/README.md`, "Checking how the hooks ran"). None of these PowerShell scripts drives Antigravity conversations; in Antigravity, use `trailmark doctor --antigravity` and `/tm-memory-setup` (section 17).
+The scripts that read or start sessions target Claude Code sessions. `check-trailmark-checkpoints.ps1`, `inspect-last-checkpoint.ps1` and `trace-handoff-writes.ps1` also recognize `mark-done`, `add-decision` and `set-next` handoff patches, and the checkpoint and E2E scripts (`check-trailmark-checkpoints.ps1`, `test-trailmark-roundtrip.ps1` and `test-trailmark-sessions.ps1`) recognize `by Antigravity` on the handoff's `Updated:` line. `test-trailmark-watchdog.ps1` also checks the Codex and Antigravity copies (`hooks.json`, `package.json` and the installed Antigravity copy), and `test-node-lookup.ps1` has an optional Codex step. For Codex chats, see `payload-shapes.log` (`plugins/trailmark-codex/README.md`, "Checking how the hooks ran"). None of these PowerShell scripts drives Antigravity conversations; in Antigravity, use `trailmark doctor --antigravity` and `/tm-memory-setup` (section 17).
 
 | Script | Changes anything | Model calls | Use it to |
 |---|---|---|---|

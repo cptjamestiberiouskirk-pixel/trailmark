@@ -1783,8 +1783,8 @@ test('workflow: a lens that gives nothing is asked once more, prints its stderr 
     // A stand-in for the one jq call run() makes (jq -r '.result // ""' FILE), so the test needs only bash and node.
     fs.mkdirSync(path.join(tmp, 'bin'));
     // Like jq, it writes a parse error to stderr when the CLI's output is not JSON.
-    fs.writeFileSync(path.join(tmp, 'bin', 'jq.js'), 'const t = require("fs").readFileSync(process.argv[2], "utf8"); let o = {}; try { if (t.trim()) o = JSON.parse(t); } catch { console.error("jq: parse error (stand-in)"); process.exit(2); } console.log(o.result ?? "");\n');
-    fs.writeFileSync(path.join(tmp, 'bin', 'jq'), '#!/bin/bash\nexec node "$(dirname "$0")/jq.js" "$3"\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(tmp, 'bin', 'jq.cjs'), 'const t = require("fs").readFileSync(process.argv[2], "utf8"); let o = {}; try { if (t.trim()) o = JSON.parse(t); } catch { console.error("jq: parse error (stand-in)"); process.exit(2); } console.log(o.result ?? "");\n');
+    fs.writeFileSync(path.join(tmp, 'bin', 'jq'), '#!/bin/bash\nexec node "$(dirname "$0")/jq.cjs" "$3"\n', { mode: 0o755 });
     // The stand-in CLI: the answers it gives, one per call, the last one repeating.
     const stub = path.join(tmp, 'stub.sh');
     fs.writeFileSync(stub, [
@@ -1947,8 +1947,8 @@ test('workflow: a verifier that gives nothing is asked once more, prints its std
     // A stand-in for the one jq call vote() makes (jq -r '.result // ""' FILE), so the test needs only bash and node.
     fs.mkdirSync(path.join(tmp, 'bin'));
     // Like jq, it writes a parse error to stderr when the CLI's output is not JSON.
-    fs.writeFileSync(path.join(tmp, 'bin', 'jq.js'), 'const t = require("fs").readFileSync(process.argv[2], "utf8"); let o = {}; try { if (t.trim()) o = JSON.parse(t); } catch { console.error("jq: parse error (stand-in)"); process.exit(2); } console.log(o.result ?? "");\n');
-    fs.writeFileSync(path.join(tmp, 'bin', 'jq'), '#!/bin/bash\nexec node "$(dirname "$0")/jq.js" "$3"\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(tmp, 'bin', 'jq.cjs'), 'const t = require("fs").readFileSync(process.argv[2], "utf8"); let o = {}; try { if (t.trim()) o = JSON.parse(t); } catch { console.error("jq: parse error (stand-in)"); process.exit(2); } console.log(o.result ?? "");\n');
+    fs.writeFileSync(path.join(tmp, 'bin', 'jq'), '#!/bin/bash\nexec node "$(dirname "$0")/jq.cjs" "$3"\n', { mode: 0o755 });
     // The stand-in CLI: STUB_EMPTY bad answers first (no JSON, then a vote that leaves out a blocking finding), then a good one.
     const stub = path.join(tmp, 'stub.sh');
     fs.writeFileSync(stub, [
@@ -2022,8 +2022,8 @@ test('workflow: two verifiers that fail at once print their tails one after the 
     fs.writeFileSync(path.join(tmp, '.review', 'candidates.json'), JSON.stringify(VCANDS));
     fs.mkdirSync(path.join(tmp, 'bin'));
     // Like jq, it writes a parse error to stderr when the CLI's output is not JSON.
-    fs.writeFileSync(path.join(tmp, 'bin', 'jq.js'), 'const t = require("fs").readFileSync(process.argv[2], "utf8"); let o = {}; try { if (t.trim()) o = JSON.parse(t); } catch { console.error("jq: parse error (stand-in)"); process.exit(2); } console.log(o.result ?? "");\n');
-    fs.writeFileSync(path.join(tmp, 'bin', 'jq'), '#!/bin/bash\nexec node "$(dirname "$0")/jq.js" "$3"\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(tmp, 'bin', 'jq.cjs'), 'const t = require("fs").readFileSync(process.argv[2], "utf8"); let o = {}; try { if (t.trim()) o = JSON.parse(t); } catch { console.error("jq: parse error (stand-in)"); process.exit(2); } console.log(o.result ?? "");\n');
+    fs.writeFileSync(path.join(tmp, 'bin', 'jq'), '#!/bin/bash\nexec node "$(dirname "$0")/jq.cjs" "$3"\n', { mode: 0o755 });
     // The stand-in CLI always fails; it names its verifier (from the prompt) on each of its 20 stderr lines, a command among them.
     const stub = path.join(tmp, 'stub.sh');
     fs.writeFileSync(stub, [
@@ -2064,8 +2064,8 @@ test('workflow: under the runner\'s bash -e, a worker whose CLI exits nonzero or
   try {
     fs.mkdirSync(path.join(tmp, 'bin'));
     // Like jq, it exits nonzero with a parse error when the CLI's output is not JSON.
-    fs.writeFileSync(path.join(tmp, 'bin', 'jq.js'), 'const t = require("fs").readFileSync(process.argv[2], "utf8"); let o = {}; try { if (t.trim()) o = JSON.parse(t); } catch { console.error("jq: parse error (stand-in)"); process.exit(2); } console.log(o.result ?? "");\n');
-    fs.writeFileSync(path.join(tmp, 'bin', 'jq'), '#!/bin/bash\nexec node "$(dirname "$0")/jq.js" "$3"\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(tmp, 'bin', 'jq.cjs'), 'const t = require("fs").readFileSync(process.argv[2], "utf8"); let o = {}; try { if (t.trim()) o = JSON.parse(t); } catch { console.error("jq: parse error (stand-in)"); process.exit(2); } console.log(o.result ?? "");\n');
+    fs.writeFileSync(path.join(tmp, 'bin', 'jq'), '#!/bin/bash\nexec node "$(dirname "$0")/jq.cjs" "$3"\n', { mode: 0o755 });
     // The stand-in CLI. STUB_MODE exit1: the first call prints no JSON and exits 1; badjson: it
     // prints no JSON and exits 0, so jq fails; always: every call prints no JSON and exits 1.
     const stub = path.join(tmp, 'stub.sh');
@@ -2193,7 +2193,7 @@ test('workflow: under bash -e, a lens whose worker dies before writing fails the
     fs.mkdirSync(path.join(tmp, 'bin'));
     // A stand-in for the step's three jq calls: the CLI's `.result`, a lens switch from
     // tier.json, and the closing summary of candidates.json.
-    fs.writeFileSync(path.join(tmp, 'bin', 'jq.js'), [
+    fs.writeFileSync(path.join(tmp, 'bin', 'jq.cjs'), [
       'const [filter, file] = process.argv.slice(2);',
       'const t = require("fs").readFileSync(file, "utf8");',
       'let o = {}; try { if (t.trim()) o = JSON.parse(t); } catch { console.error("jq: parse error (stand-in)"); process.exit(2); }',
@@ -2201,7 +2201,7 @@ test('workflow: under bash -e, a lens whose worker dies before writing fails the
       'if (filter === \'.result // ""\') console.log(o.result ?? ""); else if (m) console.log(String((o.lenses || {})[m[1]] ?? null)); else console.log("{}");',
       '',
     ].join('\n'));
-    fs.writeFileSync(path.join(tmp, 'bin', 'jq'), '#!/bin/bash\nexec node "$(dirname "$0")/jq.js" "$2" "$3"\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(tmp, 'bin', 'jq'), '#!/bin/bash\nexec node "$(dirname "$0")/jq.cjs" "$2" "$3"\n', { mode: 0o755 });
     // The stand-in CLI: the lens named in STUB_KILL kills its own worker, as a crash of
     // that worker's shell would; every other lens answers with no findings.
     const stub = path.join(tmp, 'stub.sh');
@@ -2406,10 +2406,10 @@ function runPost(name, o = {}) {
   const sh = (p) => p.replace(/\\/g, '/');
   try {
     fs.mkdirSync(path.join(tmp, 'bin'));
-    fs.writeFileSync(path.join(tmp, 'bin', 'gh.js'), `(${ghStandIn})();\n`);
-    fs.writeFileSync(path.join(tmp, 'bin', 'gh'), '#!/bin/bash\nexec node "$(dirname "$0")/gh.js" "$@"\n', { mode: 0o755 });
-    fs.writeFileSync(path.join(tmp, 'bin', 'jq.js'), `(${jqStandIn})();\n`);
-    fs.writeFileSync(path.join(tmp, 'bin', 'jq'), '#!/bin/bash\nexec node "$(dirname "$0")/jq.js" "$@"\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(tmp, 'bin', 'gh.cjs'), `(${ghStandIn})();\n`);
+    fs.writeFileSync(path.join(tmp, 'bin', 'gh'), '#!/bin/bash\nexec node "$(dirname "$0")/gh.cjs" "$@"\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(tmp, 'bin', 'jq.cjs'), `(${jqStandIn})();\n`);
+    fs.writeFileSync(path.join(tmp, 'bin', 'jq'), '#!/bin/bash\nexec node "$(dirname "$0")/jq.cjs" "$@"\n', { mode: 0o755 });
     const d = path.join(tmp, 'w');
     fs.mkdirSync(path.join(d, '.review'), { recursive: true });
     fs.mkdirSync(path.join(d, 'dev'));
@@ -2615,13 +2615,13 @@ function runDecide(name, o) {
   const sh = (p) => p.replace(/\\/g, '/');
   try {
     fs.mkdirSync(path.join(tmp, 'bin'));
-    fs.writeFileSync(path.join(tmp, 'bin', 'gh.js'), [
+    fs.writeFileSync(path.join(tmp, 'bin', 'gh.cjs'), [
       "const fs = require('fs'); const a = process.argv.slice(2);",
       "const known = (a[0] === 'api' && a[1] === 'repos/o/r/statuses/' + process.env.HEAD) || (a[0] === 'pr' && a[1] === 'edit');",
       "fs.appendFileSync(process.env.GH_LOG, (known ? '' : 'unexpected ') + a.join(' ') + '\\n');",
       'process.exit(known ? 0 : 99);', ''].join('\n'));
-    fs.writeFileSync(path.join(tmp, 'bin', 'gh'), '#!/bin/bash\nexec node "$(dirname "$0")/gh.js" "$@"\n', { mode: 0o755 });
-    fs.writeFileSync(path.join(tmp, 'bin', 'jq.js'), [
+    fs.writeFileSync(path.join(tmp, 'bin', 'gh'), '#!/bin/bash\nexec node "$(dirname "$0")/gh.cjs" "$@"\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(tmp, 'bin', 'jq.cjs'), [
       "const fs = require('fs'); const [r, f, file] = process.argv.slice(2);",
       "const o = JSON.parse(fs.readFileSync(file, 'utf8'));",
       "const out = r !== '-r' ? undefined : /^\\.[a-z]+$/i.test(f) ? String(o[f.slice(1)] ?? null)",
@@ -2629,7 +2629,7 @@ function runDecide(name, o) {
       "  : f === '.needsOwner and (.wouldPass | not)' ? String(Boolean(o.needsOwner && !o.wouldPass)) : undefined;",
       "if (out === undefined) { console.error('jq stand-in: unexpected call ' + JSON.stringify(process.argv.slice(2))); process.exit(99); }",
       'console.log(out);', ''].join('\n'));
-    fs.writeFileSync(path.join(tmp, 'bin', 'jq'), '#!/bin/bash\nexec node "$(dirname "$0")/jq.js" "$@"\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(tmp, 'bin', 'jq'), '#!/bin/bash\nexec node "$(dirname "$0")/jq.cjs" "$@"\n', { mode: 0o755 });
     const d = path.join(tmp, 'w');
     fs.mkdirSync(path.join(d, '.review'), { recursive: true });
     fs.mkdirSync(path.join(d, 'dev'));
