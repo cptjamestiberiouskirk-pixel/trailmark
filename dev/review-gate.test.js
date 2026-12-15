@@ -646,6 +646,23 @@ test('tier: what the installers start, tools/install-check.js and tools/windows/
   }
 });
 
+test('tier: tools/package.json, the package scope of the tools/ scripts, selects the security lens (Q254, RS-G-toolspkgjson)', () => {
+  // Node reads the nearest package.json ("type") before it loads
+  // tools/trailmark-cli.js and tools/install-check.js, so a change to it alone
+  // changes how those scripts load. At 029dd4f it was high with no lens.
+  highWithLens(['tools/package.json', 'Tools/Package.JSON'], []);
+  const r = t.classify([file('tools/package.json', '', { status: 'added' })], rules);
+  assert.equal(r.tier, 'high');
+  assert.equal(r.lenses.security, true);
+  // The plugin copies' package.json stays in the lens through its own entry.
+  for (const f of ['plugins/trailmark/package.json', 'plugins/trailmark-codex/package.json']) assert.equal(lensAlone(f), true, f);
+  // Neighbors stay out of the lens (high through ^tools/, or not under tools/).
+  for (const f of ['tools/package.json.bak', 'tools/packagexjson', 'tools/x/package.json', 'x/tools/package.json',
+    'docs/tools/package.json', 'tools/package-lock.json', 'package.json']) {
+    assert.equal(lensAlone(f), false, f);
+  }
+});
+
 test('tier: the dev/ scripts the workflows run, and every dev/ path a workflow names, select the security lens (Q157)', () => {
   // review-evals.yml runs dev/review-evals/run.js with the review token, and
   // release-draft.yml runs dev/release-draft.sh with a contents: write token.
