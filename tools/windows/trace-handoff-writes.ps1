@@ -53,6 +53,7 @@ if (-not $Repo) { $Repo = (Get-Location).ProviderPath }
 $log  = Join-Path $root 'trace-handoff-writes.log'
 if (-not $ProjectsDir) { $ProjectsDir = [IO.Path]::Combine([string]$env:USERPROFILE, '.claude', 'projects') }
 $inv = [Globalization.CultureInfo]::InvariantCulture
+$badCtrl = '[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}\u2060-\u206F]'
 
 Start-Transcript -Path $log -Force | Out-Null
 function Step([string]$t) { Write-Host ''; Write-Host "=== $t" }
@@ -61,8 +62,12 @@ function Done([int]$code) {
   if (-not $NoPause) { Write-Host ''; Read-Host 'Press Enter to close' | Out-Null }
   exit $code
 }
+function Clean([string]$s) {
+  if (-not $s) { return '' }
+  return ($s -replace $badCtrl, '?')
+}
 function Short([string]$s, [int]$n) {
-  $s = ($s -replace '\s+', ' ').Trim()
+  $s = ((Clean $s) -replace '\s+', ' ').Trim()
   if ($s.Length -gt $n) { $s = $s.Substring(0, $n) + '...' }
   return $s
 }
@@ -95,10 +100,10 @@ function LineTime([string]$line) {
 function T([DateTime]$t) { return $t.ToString('MM-dd HH:mm:ss', $inv) }
 
 $Session = $Session.Trim().ToLowerInvariant()
-if ($Session -notmatch '^[0-9a-f]{4,36}$' -and -not $AllSessions) { Write-Host ('  -Session takes a session ID or the start of one (hex digits), not "' + $Session + '"'); Done 1 }
+if ($Session -notmatch '^[0-9a-f]{4,36}$' -and -not $AllSessions) { Write-Host ('  -Session takes a session ID or the start of one (hex digits), not "' + (Clean $Session) + '"'); Done 1 }
 $day = [DateTime]::Today
 if ($Date) {
-  if (-not [DateTime]::TryParseExact($Date, 'yyyy-MM-dd', $inv, [Globalization.DateTimeStyles]::None, [ref]$day)) { Write-Host ('  -Date takes yyyy-MM-dd, not "' + $Date + '"'); Done 1 }
+  if (-not [DateTime]::TryParseExact($Date, 'yyyy-MM-dd', $inv, [Globalization.DateTimeStyles]::None, [ref]$day)) { Write-Host ('  -Date takes yyyy-MM-dd, not "' + (Clean $Date) + '"'); Done 1 }
 }
 $fromT = [TimeSpan]::Zero; $toT = [TimeSpan]::Zero
 if (-not [TimeSpan]::TryParseExact($From, 'hh\:mm', $inv, [ref]$fromT) -or -not [TimeSpan]::TryParseExact($To, 'hh\:mm', $inv, [ref]$toT)) { Write-Host '  -From and -To take HH:mm'; Done 1 }
@@ -117,13 +122,13 @@ if ((Test-Path -LiteralPath $Repo) -and (Test-Path -LiteralPath $jbm)) {
   if ($dirOut.Count) { $memDir = $dirOut[0].Trim() }
 }
 if (-not $memDir -or -not (Test-Path -LiteralPath $memDir)) {
-  Write-Host ('  memory folder not found for ' + $Repo + '; transcripts only')
+  Write-Host ('  memory folder not found for ' + (Clean $Repo) + '; transcripts only')
 } else {
-  Write-Host ('  ' + $memDir)
+  Write-Host ('  ' + (Clean $memDir))
   $hf = Join-Path $memDir 'handoff.md'
   if (Test-Path -LiteralPath $hf) {
     $upd = @(Get-Content -LiteralPath $hf -Encoding UTF8 | Where-Object { $_ -match '^Updated:' } | Select-Object -First 1)
-    Write-Host ('  handoff.md last changed ' + (T (Get-Item -LiteralPath $hf).LastWriteTime) + '; ' + $(if ($upd.Count) { $upd[0] } else { 'no Updated line' }))
+    Write-Host ('  handoff.md last changed ' + (T (Get-Item -LiteralPath $hf).LastWriteTime) + '; ' + $(if ($upd.Count) { Clean ([string]$upd[0]) } else { 'no Updated line' }))
   }
   $pf = Join-Path $memDir 'handoff.prev.md'
   if (Test-Path -LiteralPath $pf) { Write-Host ('  handoff.prev.md last changed ' + (T (Get-Item -LiteralPath $pf).LastWriteTime) + ' (write-handoff, undo and rotate keep the version before theirs here)') }
@@ -131,15 +136,14 @@ if (-not $memDir -or -not (Test-Path -LiteralPath $memDir)) {
   try { $state = Get-Content -LiteralPath (Join-Path $memDir '.jbmem-state.json') -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop } catch { }
   if ($state -and $state.lastWriter) {
     $w = $state.lastWriter
-    $badCtrl = '[\x00-\x1f\x7f-\x9f\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]'
     $wPatch = ''
     if ($w.PSObject.Properties['patch'] -and $w.patch) {
-      $wPatch = Short (([string]$w.patch) -replace $badCtrl, '?') 40
+      $wPatch = Short ([string]$w.patch) 40
     }
     $what = $(if ($w.PSObject.Properties['undo'] -and $w.undo) { 'undo-handoff' } elseif ($w.PSObject.Properties['rotate'] -and $w.rotate) { 'rotate' } elseif ($wPatch) { $wPatch } else { 'write-handoff' })
     $wAt = FromMs $w.at
-    $wSid = (Get-ShortSid ([string]$w.session)) -replace $badCtrl, '?'
-    $wVer = Short (([string]$w.version) -replace $badCtrl, '?') 20
+    $wSid = Clean (Get-ShortSid ([string]$w.session))
+    $wVer = Short ([string]$w.version) 20
     Write-Host ('  last write the state file records: ' + $what + ' by session ' + $wSid + ' at ' + $(if ($wAt) { T $wAt } else { 'unknown' }) + ', version ' + $wVer)
   } else { Write-Host '  the state file records no handoff write' }
   $hist = [IO.Path]::Combine($memDir, 'archive', 'handoff-history')
@@ -148,7 +152,7 @@ if (-not $memDir -or -not (Test-Path -LiteralPath $memDir)) {
     Write-Host ('  saved versions in archive\handoff-history changed within 10 min of the window: ' + $near.Count)
     foreach ($f in $near) {
       $u = @(Get-Content -LiteralPath $f.FullName -Encoding UTF8 | Where-Object { $_ -match '^Updated:' } | Select-Object -First 1)
-      Write-Host ('    ' + (T $f.LastWriteTime) + '  ' + $f.Name + '  ' + $(if ($u.Count) { $u[0] } else { 'no Updated line' }))
+      Write-Host ('    ' + (T $f.LastWriteTime) + '  ' + (Clean $f.Name) + '  ' + $(if ($u.Count) { Clean ([string]$u[0]) } else { 'no Updated line' }))
     }
   }
   # Log lines carry whole minutes, so the window is taken to the minute.
@@ -156,13 +160,13 @@ if (-not $memDir -or -not (Test-Path -LiteralPath $memDir)) {
   if (Test-Path -LiteralPath $nf) {
     $inWin = @(Get-Content -LiteralPath $nf -Encoding UTF8 | Where-Object { $_ -match '^- (\d{2}):(\d{2}) ' -and $day.AddHours([int]$Matches[1]).AddMinutes([int]$Matches[2]) -ge $lo.AddSeconds(-59) -and $day.AddHours([int]$Matches[1]).AddMinutes([int]$Matches[2]) -le $hi })
     Write-Host ('  log lines in the window: ' + $inWin.Count)
-    foreach ($l in $inWin) { Write-Host ('    ' + (Short $l 200)) }
+    foreach ($l in $inWin) { Write-Host ('    ' + (Short ([string]$l) 200)) }
   }
 }
 
 # ---------- transcripts ----------
 Step 'Transcripts'
-if (-not (Test-Path -LiteralPath $ProjectsDir)) { Write-Host ('  no ' + $ProjectsDir); Done 1 }
+if (-not (Test-Path -LiteralPath $ProjectsDir)) { Write-Host ('  no ' + (Clean $ProjectsDir)); Done 1 }
 if ($AllSessions) {
   $files = @(Get-ChildItem -LiteralPath $ProjectsDir -Recurse -File -Filter '*.jsonl' -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -ge $lo })
 } else {
@@ -182,7 +186,7 @@ foreach ($f in $files) {
     if (-not $line.Contains('"timestamp":"')) { continue }
     $t = LineTime $line
     if ($null -eq $t -or $t -lt $lo -or $t -gt $hi) { continue }
-    $where = (T $t) + '  ' + $(if ($sid) { $sid } else { $f.BaseName }) + '  '
+    $where = (T $t) + '  ' + $(if ($sid) { $sid } else { Clean $f.BaseName }) + '  '
     # Results of the calls being followed, matched on the raw line.
     if ($pending.Count -gt 0 -and $line.Contains('tool_result')) {
       foreach ($id in @($pending.Keys)) {
@@ -232,7 +236,7 @@ foreach ($f in $files) {
         $fp = [string]$in.file_path
         if (-not $fp) { $fp = [string]$in.notebook_path }
         $rel = $fp -match '(?i)handoff'
-        $detail = $fp
+        $detail = Clean $fp
         if ($rel) {
           $bodies = @([string]$in.content, [string]$in.new_string) + @($in.edits | ForEach-Object { [string]$_.new_string })
           $u = @($bodies | ForEach-Object { $_ -split "`n" } | Where-Object { $_ -match '^Updated:' } | Select-Object -First 2)
@@ -248,20 +252,22 @@ foreach ($f in $files) {
         $rel = $raw -match '(?i)handoff\.md|write-handoff|mark-done|add-decision|set-next'
         $detail = $(if ($rel) { Short $raw 300 } else { '' })
       }
+      $shownName = Clean $name
+      $shownDetail = Clean $detail
       if ($rel) {
         $pending[[string]$c.id] = 1
         $found++
-        [void]$shown.Add($where + '>> ' + $name + ': ' + $detail)
+        [void]$shown.Add($where + '>> ' + $shownName + ': ' + $shownDetail)
       } elseif (-not $AllSessions) {
-        [void]$shown.Add($where + '   ' + $name + $(if ($detail) { ': ' + $detail } else { '' }))
+        [void]$shown.Add($where + '   ' + $shownName + $(if ($shownDetail) { ': ' + $shownDetail } else { '' }))
       }
     }
   }
   foreach ($id in @($pending.Keys)) { [void]$shown.Add('                        (no result recorded in the window for one of the calls above)') }
   if ($shown.Count) {
     Write-Host ''
-    Write-Host ('--- ' + $f.FullName)
-    foreach ($s in $shown) { Write-Host ('  ' + $s) }
+    Write-Host ('--- ' + (Clean $f.FullName))
+    foreach ($s in $shown) { Write-Host ('  ' + (Clean $s)) }
   }
 }
 

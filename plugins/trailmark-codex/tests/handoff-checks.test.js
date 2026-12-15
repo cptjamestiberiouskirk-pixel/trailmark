@@ -19363,4 +19363,141 @@ test('[PR2-audit] Finding #5: Windows diagnostic and E2E scripts support mark-do
   }
 });
 
+test('[Q256] Note 8: trace-handoff-writes.ps1 scrubs line-sep, bidi, invisible format, and control chars in lastWriter', () => {
+  const winDir = path.join(REPO_TOP_P03, 'tools', 'windows');
+  const tracePath = path.join(winDir, 'trace-handoff-writes.ps1');
+  const traceSrc = fs.readFileSync(tracePath, 'utf8')
+    .split(/\r?\n/)
+    .filter((l) => !/^\s*#/.test(l))
+    .join('\n');
+
+  const badCtrlMatch = traceSrc.match(/\$badCtrl\s*=\s*'([^']+)'/);
+  assert.ok(badCtrlMatch, 'trace-handoff-writes.ps1 must define $badCtrl');
+  const badCtrlRe = new RegExp(badCtrlMatch[1], 'u');
+  const forbiddenCodes = [
+    0x2028, 0x2029, 0x061C, 0x2060, 0x2061, 0x2062,
+    0x2063, 0x2064, 0x2065, 0x200B, 0x202E, 0x001B, 0x009B, 0xFEFF,
+  ];
+  for (const cp of forbiddenCodes) {
+    const hex = cp.toString(16).toUpperCase().padStart(4, '0');
+    assert.strictEqual(
+      badCtrlRe.test(String.fromCharCode(cp)),
+      true,
+      `trace-handoff-writes.ps1 $badCtrl must match U+${hex} (pattern: ${badCtrlMatch[1]})`
+    );
+  }
+  for (const okCh of ['a', '0', ' ', '-', String.fromCharCode(0x00E9)]) {
+    assert.strictEqual(
+      badCtrlRe.test(okCh),
+      false,
+      `trace-handoff-writes.ps1 $badCtrl must preserve safe character code ${okCh.charCodeAt(0)}`
+    );
+  }
+
+  if (WIN) {
+    const tmpBase = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'jbmem-q256-n8-')));
+    try {
+      const tmpRel = path.join(tmpBase, 'rel');
+      const tmpWinTools = path.join(tmpRel, 'tools', 'windows');
+      const tmpPlugin = path.join(tmpRel, 'plugins', 'trailmark');
+      const tmpRepo = path.join(tmpBase, 'repo');
+      const tmpCfg = path.join(tmpBase, 'cfg');
+      const tmpProjects = path.join(tmpBase, 'projects');
+      fs.mkdirSync(tmpWinTools, { recursive: true });
+      fs.mkdirSync(tmpProjects, { recursive: true });
+      fs.copyFileSync(tracePath, path.join(tmpWinTools, 'trace-handoff-writes.ps1'));
+      fs.cpSync(path.join(REPO_TOP_P03, 'plugins', 'trailmark'), tmpPlugin, {
+        recursive: true,
+        filter: (src) => path.relative(path.join(REPO_TOP_P03, 'plugins', 'trailmark'), src).split(path.sep)[0] !== 'tests',
+      });
+      repoAt(tmpRepo);
+
+      const copyJbm = path.join(tmpPlugin, 'scripts', 'trailmark.js');
+      const initEnv = cleanP12Env({ CLAUDE_CONFIG_DIR: tmpCfg });
+      const rInit = spawnSync(process.execPath, [copyJbm, 'init', '--force'], {
+        cwd: tmpRepo,
+        env: initEnv,
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 15000,
+      });
+      assert.strictEqual(rInit.status, 0, rInit.stderr || rInit.stdout);
+      const rDir = spawnSync(process.execPath, [copyJbm, 'dir'], {
+        cwd: tmpRepo,
+        env: initEnv,
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 15000,
+      });
+      assert.strictEqual(rDir.status, 0, rDir.stderr || rDir.stdout);
+      const memDir = rDir.stdout.split(/\r?\n/)[0].trim();
+      assert.ok(
+        memDir.toLowerCase().startsWith(tmpCfg.toLowerCase()),
+        `expected temp memDir under ${tmpCfg}, got ${memDir}`
+      );
+
+      const patchCodes = [
+        0x2028, 0x2029, 0x061C, 0x2060, 0x2061, 0x2062,
+        0x2063, 0x2064, 0x2065, 0x200B, 0x202E, 0x001B, 0x009B,
+      ];
+      const sidCodes = [0x2028, 0x2029, 0x061C, 0x2060, 0x001B, 0x009B];
+      const verCodes = [0x2061, 0x2062, 0x2063, 0x2064, 0x2065, 0x200B, 0x202E, 0x2028, 0x2029, 0x061C];
+
+      const stateFile = path.join(memDir, '.jbmem-state.json');
+      const stateObj = fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, 'utf8')) : {};
+      stateObj.lastWriter = {
+        at: Date.now(),
+        patch: 'P<' + String.fromCharCode(...patchCodes) + '>P',
+        session: 's' + String.fromCharCode(...sidCodes) + 's',
+        version: 'V<' + String.fromCharCode(...verCodes) + '>V',
+      };
+      fs.writeFileSync(stateFile, JSON.stringify(stateObj, null, 2));
+
+      const rTrace = spawnSync('pwsh', [
+        '-NoProfile',
+        '-ExecutionPolicy', 'Bypass',
+        '-File', path.join(tmpWinTools, 'trace-handoff-writes.ps1'),
+        '-Repo', tmpRepo,
+        '-Session', '11111111',
+        '-ProjectsDir', tmpProjects,
+        '-NoPause',
+      ], {
+        cwd: tmpBase,
+        env: initEnv,
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 45000,
+      });
+      assert.strictEqual(rTrace.status, 0, `trace-handoff-writes.ps1 failed (exit ${rTrace.status}):\n${rTrace.stdout}\n${rTrace.stderr}`);
+      const out = rTrace.stdout || '';
+      assert.ok(out.includes('last write the state file records:'), `missing lastWriter output:\n${out}`);
+      for (const cp of patchCodes) {
+        const hex = cp.toString(16).toUpperCase().padStart(4, '0');
+        assert.strictEqual(out.includes(String.fromCharCode(cp)), false, `stdout leaked raw U+${hex}`);
+      }
+      assert.ok(
+        out.includes('P<' + '?'.repeat(patchCodes.length) + '>P'),
+        `expected scrubbed patch with ? substitutions in stdout:\n${out}`
+      );
+      assert.ok(
+        out.includes('by session s' + '?'.repeat(sidCodes.length) + 's'),
+        `expected scrubbed session with ? substitutions in stdout:\n${out}`
+      );
+      assert.ok(
+        out.includes('version V<' + '?'.repeat(verCodes.length) + '>V'),
+        `expected scrubbed version with ? substitutions in stdout:\n${out}`
+      );
+      const logPath = path.join(tmpWinTools, 'trace-handoff-writes.log');
+      assert.ok(fs.existsSync(logPath), 'trace-handoff-writes.ps1 must write its log file');
+      const logTxt = fs.readFileSync(logPath, 'utf8');
+      for (const cp of patchCodes) {
+        const hex = cp.toString(16).toUpperCase().padStart(4, '0');
+        assert.strictEqual(logTxt.includes(String.fromCharCode(cp)), false, `log leaked raw U+${hex}`);
+      }
+    } finally {
+      try { fs.rmSync(tmpBase, { recursive: true, force: true, maxRetries: 3 }); } catch { /* left for OS */ }
+    }
+  }
+});
+
 
