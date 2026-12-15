@@ -60,12 +60,24 @@ function Has($Scan, [string]$Sev, [string]$What, [string]$PathLike, [string]$Det
 function Show($Scan) { return ((@($Scan.findings) | ForEach-Object { $_.Sev + ' ' + $_.What + ' ' + $_.Path + ' :: ' + $_.Why + ' :: ' + (@($_.Details) -join ' | ') }) -join ' || ') }
 function Accept-All { $r = Run-Wd @('-Accept', '-Yes'); if ($r.Code -ne 0) { Write-Host $r.Out } }
 
+function Remove-SafeJunction([string]$Path) {
+  if (-not $Path) { return }
+  try {
+    $it = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    if ($it -and ((([int]$it.Attributes) -band 0x400) -ne 0)) { [IO.Directory]::Delete($Path, $false) }
+  } catch { }
+}
+$script:q256Links = New-Object System.Collections.ArrayList
+
 function Remove-TestFolder {
   # Remove any junctions on their own first, so nothing follows them into their targets.
   if (Test-Path -LiteralPath $junction) { try { [IO.Directory]::Delete($junction, $false) } catch { } }
   if (Test-Path -LiteralPath $agyTest) {
     $agIt = Get-Item -LiteralPath $agyTest -Force -ErrorAction SilentlyContinue
     if ($agIt -and ((([int]$agIt.Attributes) -band 0x400) -ne 0)) { try { [IO.Directory]::Delete($agyTest, $false) } catch { } }
+  }
+  if ($script:q256Links) {
+    for ($li = $script:q256Links.Count - 1; $li -ge 0; $li--) { Remove-SafeJunction ([string]$script:q256Links[$li]) }
   }
   if ((Split-Path -Leaf $base) -like 'jbwd-test-*' -and (Split-Path -Parent $base) -eq ($env:TEMP.TrimEnd('\'))) {
     Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue
@@ -560,6 +572,659 @@ Add-Content -LiteralPath (Join-Path $root2 'jb-memory-marketplace\plugins\jb-mem
 $o = & $ps51 -NoProfile -ExecutionPolicy Bypass -File $wd -Scan -StateDir $state2 -ClaudeDir $claudeTest -AntigravityDir $agyTest -NoDefender -DryRunAlert 2>&1 | ForEach-Object { [string]$_ }
 $s2 = [IO.File]::ReadAllText((Join-Path $state2 'last-scan.json')) | ConvertFrom-Json
 Check 'nested layout: a plugin change is HIGH' (Has $s2 'HIGH' 'changed' 'jb-memory-marketplace/plugins/jb-memory/scripts/trailmark.js') (Show $s2)
+
+# ---------- Q256 gate-notes hardening checks (Notes 4, 5, 6, 7, 8) ----------
+$q256 = Join-Path $base 'q256'
+New-Item -ItemType Directory -Path $q256 -Force | Out-Null
+$qUtf8 = New-Object System.Text.UTF8Encoding $false
+
+function Run-WdRaw([string[]]$A) {
+  $out = & $ps51 -NoProfile -ExecutionPolicy Bypass -File $wd @A 2>&1 | ForEach-Object { [string]$_ }
+  return [pscustomobject]@{ Code = $LASTEXITCODE; Out = ($out -join "`n") }
+}
+function Read-Scan([string]$StatePath) {
+  $p = Join-Path $StatePath 'last-scan.json'
+  if (-not (Test-Path -LiteralPath $p)) { return [pscustomobject]@{ top = 'ERR'; files = -1; findings = @() } }
+  return ([IO.File]::ReadAllText($p) | ConvertFrom-Json)
+}
+function New-Q256Root([string]$Dir) {
+  New-Item -ItemType Directory -Path $Dir -Force | Out-Null
+  foreach ($d in @('.claude-plugin', '.agents', 'plugins')) {
+    Copy-Item -LiteralPath (Join-Path $rel $d) -Destination (Join-Path $Dir $d) -Recurse
+  }
+  New-Item -ItemType Directory -Path (Join-Path $Dir 'tools') -Force | Out-Null
+  Copy-Item -LiteralPath (Join-Path $rel 'tools\package.json') -Destination (Join-Path $Dir 'tools\package.json')
+}
+function Has-HookStructNote($Scan, [string]$RelPath) {
+  foreach ($f in @($Scan.findings)) {
+    if ($f.Sev -ne 'HIGH' -or $f.What -ne 'changed' -or ([string]$f.Path) -ne $RelPath) { continue }
+    foreach ($d in @($f.Details)) {
+      $ds = [string]$d
+      if ($ds -like '! *' -and $ds -notlike '! line *' -and $ds -notlike '*not valid JSON*' -and $ds -notlike '*too large or unreadable*') { return $true }
+    }
+  }
+  return $false
+}
+
+Step 'Q256 Note 4: watched root and intermediate junctions'
+$n4Root = Join-Path $q256 'n4-root'
+$n4Claude = Join-Path $q256 'n4-claude'
+$n4Agy = Join-Path $q256 'n4-agy'
+New-Q256Root $n4Root
+New-Item -ItemType Directory -Path (Join-Path $n4Claude 'plugins\cache') -Force | Out-Null
+
+# 4a. First-time -Init -Root <junction> is refused (exit 2, output mentions link, no baseline.json).
+$n4InitLink = Join-Path $q256 'n4-init-link'
+$n4InitState = Join-Path $q256 'n4-state-init'
+[void]$script:q256Links.Add($n4InitLink)
+try {
+  New-Item -ItemType Junction -Path $n4InitLink -Target $n4Root | Out-Null
+  $r = Run-WdRaw @('-Init', '-Root', $n4InitLink, '-Yes', '-StateDir', $n4InitState, '-ClaudeDir', $n4Claude, '-AntigravityDir', $n4Agy, '-NoDefender', '-DryRunAlert')
+  Check 'Note 4: first-time -Init -Root <junction> is refused with no baseline.json' (($r.Code -eq 2) -and ($r.Out -match '(?i)link') -and (-not (Test-Path -LiteralPath (Join-Path $n4InitState 'baseline.json')))) ('exit ' + $r.Code + ' / ' + $r.Out)
+} finally {
+  Remove-SafeJunction $n4InitLink
+}
+
+# 4a2. First-time -Init -Root <network UNC path> is refused (exit 2, no baseline.json).
+$n4NetState = Join-Path $q256 'n4-state-net'
+$r = Run-WdRaw @('-Init', '-Root', '\\127.0.0.1\nonexistent-q256-share\root', '-Yes', '-StateDir', $n4NetState, '-ClaudeDir', $n4Claude, '-AntigravityDir', $n4Agy, '-NoDefender', '-DryRunAlert')
+Check 'Note 4: first-time -Init -Root <UNC network path> is refused with no baseline.json' (($r.Code -eq 2) -and ($r.Out -match '(?i)network path') -and (-not (Test-Path -LiteralPath (Join-Path $n4NetState 'baseline.json')))) ('exit ' + $r.Code + ' / ' + $r.Out)
+
+# Initialize a clean baseline on the real folder $n4Root.
+$n4State = Join-Path $q256 'n4-state'
+$r = Run-WdRaw @('-Init', '-Root', $n4Root, '-Yes', '-StateDir', $n4State, '-ClaudeDir', $n4Claude, '-AntigravityDir', $n4Agy, '-NoDefender', '-DryRunAlert')
+Check 'Note 4: real root initialized cleanly' ($r.Code -eq 0 -and (Test-Path -LiteralPath (Join-Path $n4State 'baseline.json'))) $r.Out
+
+# 4b. plugins\trailmark replaced by a junction to a decoy copy matching Claude cache.
+$n4DecoyTm = Join-Path $q256 'n4-decoy-tm'
+$n4BakTm = Join-Path $q256 'n4-bak-tm'
+$n4WatchedTm = Join-Path $n4Root 'plugins\trailmark'
+$n4CacheM1 = Join-Path $n4Claude 'plugins\cache\m1\trailmark\1.0.0'
+Copy-Item -LiteralPath $n4WatchedTm -Destination $n4DecoyTm -Recurse
+Add-Content -LiteralPath (Join-Path $n4DecoyTm 'scripts\trailmark.js') -Value '// n4 decoy claude'
+New-Item -ItemType Directory -Path (Split-Path -Parent $n4CacheM1) -Force | Out-Null
+Copy-Item -LiteralPath $n4DecoyTm -Destination $n4CacheM1 -Recurse
+Move-Item -LiteralPath $n4WatchedTm -Destination $n4BakTm
+[void]$script:q256Links.Add($n4WatchedTm)
+try {
+  New-Item -ItemType Junction -Path $n4WatchedTm -Target $n4DecoyTm | Out-Null
+  $r = Run-WdRaw @('-Scan', '-StateDir', $n4State, '-ClaudeDir', $n4Claude, '-AntigravityDir', $n4Agy, '-NoDefender', '-DryRunAlert')
+  $s = Read-Scan $n4State
+  Check 'Note 4: junction at plugins\trailmark does not grant same=true to Claude cache' ((Has $s 'HIGH' 'link' 'plugins/trailmark') -and (Has $s 'HIGH' 'cache' '<claude>/plugins/cache/m1/trailmark/1.0.0')) (Show $s)
+} finally {
+  Remove-SafeJunction $n4WatchedTm
+  if (Test-Path -LiteralPath $n4BakTm) { Move-Item -LiteralPath $n4BakTm -Destination $n4WatchedTm }
+  Remove-Item -LiteralPath (Join-Path $n4Claude 'plugins\cache\m1') -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+# 4c. Intermediate plugins folder replaced by a junction: neither Claude cache nor Antigravity gets a reference hash.
+$n4DecoyPlugins = Join-Path $q256 'n4-decoy-plugins'
+$n4BakPlugins = Join-Path $q256 'n4-bak-plugins'
+$n4WatchedPlugins = Join-Path $n4Root 'plugins'
+$n4CacheM2 = Join-Path $n4Claude 'plugins\cache\m2\trailmark\1.0.0'
+Copy-Item -LiteralPath $n4WatchedPlugins -Destination $n4DecoyPlugins -Recurse
+Add-Content -LiteralPath (Join-Path $n4DecoyPlugins 'trailmark\scripts\trailmark.js') -Value '// n4 decoy mid claude'
+Add-Content -LiteralPath (Join-Path $n4DecoyPlugins 'trailmark-antigravity\scripts\trailmark.js') -Value '// n4 decoy mid agy'
+New-Item -ItemType Directory -Path (Split-Path -Parent $n4CacheM2) -Force | Out-Null
+Copy-Item -LiteralPath (Join-Path $n4DecoyPlugins 'trailmark') -Destination $n4CacheM2 -Recurse
+Copy-Item -LiteralPath (Join-Path $n4DecoyPlugins 'trailmark-antigravity') -Destination $n4Agy -Recurse
+Move-Item -LiteralPath $n4WatchedPlugins -Destination $n4BakPlugins
+[void]$script:q256Links.Add($n4WatchedPlugins)
+try {
+  New-Item -ItemType Junction -Path $n4WatchedPlugins -Target $n4DecoyPlugins | Out-Null
+  $r = Run-WdRaw @('-Scan', '-StateDir', $n4State, '-ClaudeDir', $n4Claude, '-AntigravityDir', $n4Agy, '-NoDefender', '-DryRunAlert')
+  $s = Read-Scan $n4State
+  Check 'Note 4: intermediate plugins junction yields no reference hash for Claude cache or Antigravity' ((Has $s 'HIGH' 'link' 'plugins') -and (Has $s 'HIGH' 'cache' '<claude>/plugins/cache/m2/trailmark/1.0.0') -and (Has $s 'HIGH' 'antigravity' '<antigravity>/trailmark-antigravity')) (Show $s)
+} finally {
+  Remove-SafeJunction $n4WatchedPlugins
+  if (Test-Path -LiteralPath $n4BakPlugins) { Move-Item -LiteralPath $n4BakPlugins -Destination $n4WatchedPlugins }
+  Remove-Item -LiteralPath (Join-Path $n4Claude 'plugins\cache\m2') -Recurse -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $n4Agy -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+# 4d. Already-initialized watched root later swapped for a junction: flagged HIGH, target NOT walked and NOT used as reference hash.
+$n4SwapBak = Join-Path $q256 'n4-root-bak'
+$n4SwapTarget = Join-Path $q256 'n4-swap-target'
+$n4CacheM3 = Join-Path $n4Claude 'plugins\cache\m3\trailmark\1.0.0'
+Copy-Item -LiteralPath $n4Root -Destination $n4SwapTarget -Recurse
+Add-Content -LiteralPath (Join-Path $n4SwapTarget 'plugins\trailmark\scripts\trailmark.js') -Value '// n4 swap decoy claude'
+Add-Content -LiteralPath (Join-Path $n4SwapTarget 'plugins\trailmark-antigravity\scripts\trailmark.js') -Value '// n4 swap decoy agy'
+Set-Content -LiteralPath (Join-Path $n4SwapTarget 'planted-in-target.ps1') -Value 'Write-Host planted'
+New-Item -ItemType Directory -Path (Split-Path -Parent $n4CacheM3) -Force | Out-Null
+Copy-Item -LiteralPath (Join-Path $n4SwapTarget 'plugins\trailmark') -Destination $n4CacheM3 -Recurse
+Copy-Item -LiteralPath (Join-Path $n4SwapTarget 'plugins\trailmark-antigravity') -Destination $n4Agy -Recurse
+Move-Item -LiteralPath $n4Root -Destination $n4SwapBak
+[void]$script:q256Links.Add($n4Root)
+try {
+  New-Item -ItemType Junction -Path $n4Root -Target $n4SwapTarget | Out-Null
+  $r = Run-WdRaw @('-Scan', '-StateDir', $n4State, '-ClaudeDir', $n4Claude, '-AntigravityDir', $n4Agy, '-NoDefender', '-DryRunAlert')
+  $s = Read-Scan $n4State
+  $plantedAdded = @($s.findings | Where-Object { $_.What -eq 'added' -and ([string]$_.Path) -eq 'planted-in-target.ps1' }).Count -gt 0
+  Check 'Note 4: swapped watched-root junction flags HIGH, skips walking link target, and does not use target as reference hash' ((Has $s 'HIGH' 'link' '' '*the watched folder itself is now a link*') -and ($s.files -eq 0) -and (-not $plantedAdded) -and (Has $s 'HIGH' 'cache' '<claude>/plugins/cache/m3/trailmark/1.0.0') -and (Has $s 'HIGH' 'antigravity' '<antigravity>/trailmark-antigravity')) ('files=' + $s.files + ' / ' + (Show $s))
+} finally {
+  Remove-SafeJunction $n4Root
+  if (Test-Path -LiteralPath $n4SwapBak) { Move-Item -LiteralPath $n4SwapBak -Destination $n4Root }
+  Remove-Item -LiteralPath (Join-Path $n4Claude 'plugins\cache\m3') -Recurse -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $n4Agy -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+Step 'Q256 Note 5: local ancestor junction vs leaf junction on AntigravityDir'
+$n5Claude = Join-Path $q256 'n5-claude'
+New-Item -ItemType Directory -Path (Join-Path $n5Claude 'plugins\cache') -Force | Out-Null
+
+# 5a. Local junction at ancestor of -AntigravityDir containing matching copy: hashed normally, OK on scan, tampering triggers HIGH.
+$n5AncReal = Join-Path $q256 'n5-anc-real'
+$n5AncRealAgy = Join-Path $n5AncReal '.gemini\config\plugins\trailmark-antigravity'
+$n5AncLink = Join-Path $q256 'n5-anc-link'
+$n5AncAgyPath = Join-Path $n5AncLink '.gemini\config\plugins\trailmark-antigravity'
+$n5StateAnc = Join-Path $q256 'n5-state-anc'
+New-Item -ItemType Directory -Path (Split-Path -Parent $n5AncRealAgy) -Force | Out-Null
+Copy-Item -LiteralPath (Join-Path $n4Root 'plugins\trailmark-antigravity') -Destination $n5AncRealAgy -Recurse
+[void]$script:q256Links.Add($n5AncLink)
+try {
+  New-Item -ItemType Junction -Path $n5AncLink -Target $n5AncReal | Out-Null
+  $r = Run-WdRaw @('-Init', '-Root', $n4Root, '-Yes', '-StateDir', $n5StateAnc, '-ClaudeDir', $n5Claude, '-AntigravityDir', $n5AncAgyPath, '-NoDefender', '-DryRunAlert')
+  $b5 = [IO.File]::ReadAllText((Join-Path $n5StateAnc 'baseline.json')) | ConvertFrom-Json
+  $ag5 = $b5.outside.antigravity
+  Check 'Note 5: local ancestor junction hashes Antigravity copy (link=false, real content hash)' (($r.Code -eq 0) -and ($ag5.present -eq $true) -and (-not $ag5.link) -and ([string]$ag5.hash -match '^[0-9a-f]{64}$')) ('present=' + $ag5.present + ' link=' + $ag5.link + ' hash=' + $ag5.hash)
+  $ag5Dir = $(if ($ag5 -and $ag5.PSObject.Properties['dir']) { [string]$ag5.dir } else { '' })
+  $ag5ResDir = $(if ($ag5 -and $ag5.PSObject.Properties['resolvedDir']) { [string]$ag5.resolvedDir } else { '' })
+  Check 'Note 5: local ancestor junction records resolvedDir differing from dir in baseline.json' ((-not [string]::IsNullOrEmpty($ag5ResDir)) -and ($ag5ResDir -ine $ag5Dir)) ('dir=' + $ag5Dir + ' resolvedDir=' + $ag5ResDir)
+  $r = Run-WdRaw @('-Scan', '-StateDir', $n5StateAnc, '-ClaudeDir', $n5Claude, '-AntigravityDir', $n5AncAgyPath, '-NoDefender', '-DryRunAlert')
+  $s = Read-Scan $n5StateAnc
+  Check 'Note 5: scan through local ancestor junction matching watched plugin is OK' ($r.Code -eq 0 -and $s.top -eq 'OK') (Show $s)
+  Add-Content -LiteralPath (Join-Path $n5AncRealAgy 'scripts\trailmark.js') -Value '// n5 tampered behind ancestor junction'
+  $r = Run-WdRaw @('-Scan', '-StateDir', $n5StateAnc, '-ClaudeDir', $n5Claude, '-AntigravityDir', $n5AncAgyPath, '-NoDefender', '-DryRunAlert')
+  $s = Read-Scan $n5StateAnc
+  Check 'Note 5: tampering inside Antigravity copy behind local ancestor junction triggers HIGH' (Has $s 'HIGH' 'antigravity' '<antigravity>/trailmark-antigravity') (Show $s)
+} finally {
+  Remove-SafeJunction $n5AncLink
+}
+
+# 5b. Local junction at ancestor when trailmark-antigravity does NOT exist under it: present=$false and OK.
+$n5EmptyReal = Join-Path $q256 'n5-empty-real'
+$n5EmptyLink = Join-Path $q256 'n5-empty-link'
+$n5EmptyAgyPath = Join-Path $n5EmptyLink '.gemini\config\plugins\trailmark-antigravity'
+$n5StateEmpty = Join-Path $q256 'n5-state-empty'
+$n5PlainMissing = Join-Path $q256 'n5-plain-missing'
+New-Item -ItemType Directory -Path $n5EmptyReal -Force | Out-Null
+[void]$script:q256Links.Add($n5EmptyLink)
+try {
+  New-Item -ItemType Junction -Path $n5EmptyLink -Target $n5EmptyReal | Out-Null
+  $r = Run-WdRaw @('-Init', '-Root', $n4Root, '-Yes', '-StateDir', $n5StateEmpty, '-ClaudeDir', $n5Claude, '-AntigravityDir', $n5EmptyAgyPath, '-NoDefender', '-DryRunAlert')
+  $b5e = [IO.File]::ReadAllText((Join-Path $n5StateEmpty 'baseline.json')) | ConvertFrom-Json
+  $ag5e = $b5e.outside.antigravity
+  Check 'Note 5: local ancestor junction with missing trailmark-antigravity records present=false and link=false' (($r.Code -eq 0) -and (-not $ag5e.present) -and (-not $ag5e.link)) ('present=' + $ag5e.present + ' link=' + $ag5e.link + ' hash=' + $ag5e.hash)
+  $n5StatePlain = Join-Path $q256 'n5-state-plain'
+  [void](Run-WdRaw @('-Init', '-Root', $n4Root, '-Yes', '-StateDir', $n5StatePlain, '-ClaudeDir', $n5Claude, '-AntigravityDir', $n5PlainMissing, '-NoDefender', '-DryRunAlert'))
+  $r = Run-WdRaw @('-Scan', '-StateDir', $n5StatePlain, '-ClaudeDir', $n5Claude, '-AntigravityDir', $n5EmptyAgyPath, '-NoDefender', '-DryRunAlert')
+  $s = Read-Scan $n5StatePlain
+  Check 'Note 5: scan with missing trailmark-antigravity under local ancestor junction is OK (no false HIGH link)' ($r.Code -eq 0 -and $s.top -eq 'OK') (Show $s)
+} finally {
+  Remove-SafeJunction $n5EmptyLink
+}
+
+# 5c. Local junction AT trailmark-antigravity itself (leaf): still flagged HIGH 'a link at or inside' and not followed.
+$n5LeafReal = Join-Path $q256 'n5-leaf-real'
+$n5LeafAgy = Join-Path $q256 'n5-leaf-agy'
+Copy-Item -LiteralPath (Join-Path $n4Root 'plugins\trailmark-antigravity') -Destination $n5LeafReal -Recurse
+Set-Content -LiteralPath (Join-Path $n5LeafReal 'keep.txt') -Value 'keep'
+[void]$script:q256Links.Add($n5LeafAgy)
+try {
+  New-Item -ItemType Junction -Path $n5LeafAgy -Target $n5LeafReal | Out-Null
+  $r = Run-WdRaw @('-Scan', '-StateDir', $n5StatePlain, '-ClaudeDir', $n5Claude, '-AntigravityDir', $n5LeafAgy, '-NoDefender', '-DryRunAlert')
+  $s = Read-Scan $n5StatePlain
+  Check 'Note 5: leaf junction at trailmark-antigravity itself is still HIGH and not followed' ((Has $s 'HIGH' 'antigravity' '<antigravity>/trailmark-antigravity' '*a link at or inside*') -and (Has $s 'HIGH' 'antigravity' '<antigravity>/trailmark-antigravity' '*link:*')) (Show $s)
+} finally {
+  Remove-SafeJunction $n5LeafAgy
+}
+
+$wdTokens = $null; $wdParseErrs = $null
+$wdAst = [System.Management.Automation.Language.Parser]::ParseFile($wd, [ref]$wdTokens, [ref]$wdParseErrs)
+
+# 5d. Local \??\Volume{GUID}\ mount point vs bogus GUID via AST-extracted Read-WdReparseTarget.
+& {
+  $OnWindows = ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT)
+  $Utf8 = New-Object System.Text.UTF8Encoding $false
+  $k32Ast = @($wdAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.IfStatementAst] -and $n.Clauses.Count -gt 0 -and $n.Clauses[0].Item1.Extent.Text -match "'TmWatchdogKernel32Path'\s*-as\s*\[type\]" }, $true))
+  Check 'Note 5: TmWatchdogKernel32Path definition exists in trailmark-watchdog.ps1' ($k32Ast.Count -eq 1) ('found ' + $k32Ast.Count)
+  if ($k32Ast.Count -eq 1) { Invoke-Expression $k32Ast[0].Extent.Text }
+  $reqFns = @('Clean-Text', 'Get-StringSha', 'Test-DosTargetIsNetwork', 'Test-WdBadSegmentChars', 'Test-WdStrictReparseSegments', 'ConvertTo-WdCleanWinDir', 'Resolve-WdDriveStep', 'Test-IsNetworkPath', 'Read-WdReparseTarget')
+  $optFns = @('Normalize-WdDosTarget', 'Resolve-WdVolumeMount')
+  $loaded = @{}
+  foreach ($fn in @($wdAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true))) {
+    if (($reqFns -contains $fn.Name) -or ($optFns -contains $fn.Name) -or ($fn.Name -like '*-Wd*')) {
+      if (-not $loaded.ContainsKey($fn.Name)) {
+        Invoke-Expression $fn.Extent.Text
+        $loaded[$fn.Name] = $true
+      }
+    }
+  }
+  $missingReq = @($reqFns | Where-Object { -not $loaded.ContainsKey($_) })
+  Check 'Note 5: Read-WdReparseTarget and path helpers exist in trailmark-watchdog.ps1' ($missingReq.Count -eq 0) ('missing: ' + ($missingReq -join ', '))
+  if ($missingReq.Count -eq 0) {
+    $buildMountBuf = {
+      param([string]$SubName)
+      $subBytes = [Text.Encoding]::Unicode.GetBytes($SubName)
+      $subLen = $subBytes.Length
+      $buf = New-Object byte[] (16 + $subLen + 4)
+      # IO_REPARSE_TAG_MOUNT_POINT = 0xA0000003 (little-endian)
+      $buf[0] = 0x03; $buf[1] = 0x00; $buf[2] = 0x00; $buf[3] = 0xA0
+      [Array]::Copy([BitConverter]::GetBytes([uint16](8 + $subLen + 4)), 0, $buf, 4, 2)
+      [Array]::Copy([BitConverter]::GetBytes([uint16]0), 0, $buf, 8, 2)
+      [Array]::Copy([BitConverter]::GetBytes([uint16]$subLen), 0, $buf, 10, 2)
+      [Array]::Copy([BitConverter]::GetBytes([uint16]($subLen + 2)), 0, $buf, 12, 2)
+      [Array]::Copy([BitConverter]::GetBytes([uint16]0), 0, $buf, 14, 2)
+      [Array]::Copy($subBytes, 0, $buf, 16, $subLen)
+      return , $buf
+    }
+    $cVolId = ''
+    try {
+      $cVol = Get-CimInstance Win32_Volume -ErrorAction Stop | Where-Object { $_.DriveLetter -eq 'C:' } | Select-Object -First 1
+      if ($cVol -and $cVol.DeviceID) { $cVolId = ([string]$cVol.DeviceID) -replace '^\\\\\?\\', '\??\' }
+    } catch { }
+    if (-not $cVolId) {
+      try {
+        $mv = (& mountvol.exe C:\ /L 2>$null | Out-String).Trim()
+        if ($mv -match '^\\\\\?\\Volume\{[0-9a-fA-F-]+\}\\$') { $cVolId = $mv -replace '^\\\\\?\\', '\??\' }
+      } catch { }
+    }
+    Check 'Note 5: obtained C: local volume GUID for mount-point test' ($cVolId -match '^\\\?\?\\Volume\{[0-9a-fA-F-]+\}\\$') $cVolId
+    if ($cVolId) {
+      $bufOk = & $buildMountBuf $cVolId
+      $rtOk = Read-WdReparseTarget $bufOk ([uint32]$bufOk.Length) 'C:\'
+      Check 'Note 5: Read-WdReparseTarget returns State=volume for C: real local volume GUID mount point' ($rtOk -and ($rtOk.State -eq 'volume')) ('state=' + $rtOk.State + ' raw=' + $rtOk.Raw + ' guid=' + $cVolId)
+    }
+    $bufBad = & $buildMountBuf '\??\Volume{00000000-0000-0000-0000-000000000000}\'
+    $rtBad = Read-WdReparseTarget $bufBad ([uint32]$bufBad.Length) 'C:\'
+    Check 'Note 5: Read-WdReparseTarget returns State=error for nonexistent bogus volume GUID' ($rtBad -and ($rtBad.State -eq 'error')) ('state=' + $rtBad.State + ' raw=' + $rtBad.Raw)
+  }
+}
+
+Step 'Q256 Note 6: UNC AntigravityDir, persisted -NoAntigravity/-WatchAntigravity, non-network incomplete, and network drive helpers'
+$n6Claude = Join-Path $q256 'n6-claude'
+New-Item -ItemType Directory -Path (Join-Path $n6Claude 'plugins\cache') -Force | Out-Null
+$n6State = Join-Path $q256 'n6-state'
+$n6Missing = Join-Path $q256 'n6-missing-agy'
+[void](Run-WdRaw @('-Init', '-Root', $n4Root, '-Yes', '-StateDir', $n6State, '-ClaudeDir', $n6Claude, '-AntigravityDir', $n6Missing, '-NoDefender', '-DryRunAlert'))
+
+# 6a. UNC and \\?\UNC\ -AntigravityDir fire HIGH, and -Accept -Yes (without -NoAntigravity) MUST NOT silence future scans.
+$n6Unc1 = '\\127.0.0.1\nonexistent-q256-share\trailmark-antigravity'
+$n6Unc2 = '\\127.0.0.1\nonexistent-q256-share-2\trailmark-antigravity'
+$n6UncExt = '\\?\UNC\127.0.0.1\nonexistent-q256-share-ext\trailmark-antigravity'
+$r = Run-WdRaw @('-Scan', '-StateDir', $n6State, '-ClaudeDir', $n6Claude, '-AntigravityDir', $n6Unc1, '-NoDefender', '-DryRunAlert')
+$s = Read-Scan $n6State
+Check 'Note 6: UNC -AntigravityDir fires HIGH network path not checked' (($r.Code -eq 1) -and (Has $s 'HIGH' 'antigravity' '<antigravity>/trailmark-antigravity' '*network path not checked*')) ('exit ' + $r.Code + ' / ' + (Show $s))
+$rAcc = Run-WdRaw @('-Accept', '-Yes', '-StateDir', $n6State, '-ClaudeDir', $n6Claude, '-AntigravityDir', $n6Unc1, '-NoDefender', '-DryRunAlert')
+$r = Run-WdRaw @('-Scan', '-StateDir', $n6State, '-ClaudeDir', $n6Claude, '-AntigravityDir', $n6Unc1, '-NoDefender', '-DryRunAlert')
+$s = Read-Scan $n6State
+Check 'Note 6: -Accept -Yes (without -NoAntigravity) does NOT silence UNC -AntigravityDir on re-scan' (($r.Code -eq 1) -and (Has $s 'HIGH' 'antigravity' '<antigravity>/trailmark-antigravity' '*network path not checked*')) ('accept=' + $rAcc.Code + ' scan=' + $r.Code + ' / ' + (Show $s))
+$r = Run-WdRaw @('-Scan', '-StateDir', $n6State, '-ClaudeDir', $n6Claude, '-AntigravityDir', $n6Unc2, '-NoDefender', '-DryRunAlert')
+$s = Read-Scan $n6State
+Check 'Note 6: different UNC -AntigravityDir also fires HIGH network path not checked' (($r.Code -eq 1) -and (Has $s 'HIGH' 'antigravity' '<antigravity>/trailmark-antigravity' '*network path not checked*')) ('exit ' + $r.Code + ' / ' + (Show $s))
+$r = Run-WdRaw @('-Scan', '-StateDir', $n6State, '-ClaudeDir', $n6Claude, '-AntigravityDir', $n6UncExt, '-NoDefender', '-DryRunAlert')
+$s = Read-Scan $n6State
+Check 'Note 6: extended \\?\UNC\ -AntigravityDir is caught as network path not checked' (($r.Code -eq 1) -and (Has $s 'HIGH' 'antigravity' '<antigravity>/trailmark-antigravity' '*network path not checked*')) ('exit ' + $r.Code + ' / ' + (Show $s))
+$rAccExt = Run-WdRaw @('-Accept', '-Yes', '-StateDir', $n6State, '-ClaudeDir', $n6Claude, '-AntigravityDir', $n6UncExt, '-NoDefender', '-DryRunAlert')
+$r = Run-WdRaw @('-Scan', '-StateDir', $n6State, '-ClaudeDir', $n6Claude, '-AntigravityDir', $n6UncExt, '-NoDefender', '-DryRunAlert')
+$s = Read-Scan $n6State
+Check 'Note 6: -Accept -Yes (without -NoAntigravity) does NOT silence \\?\UNC\ -AntigravityDir on re-scan' (($r.Code -eq 1) -and (Has $s 'HIGH' 'antigravity' '<antigravity>/trailmark-antigravity' '*network path not checked*')) ('accept=' + $rAccExt.Code + ' scan=' + $r.Code + ' / ' + (Show $s))
+
+# 6b. -NoAntigravity persistence (-Init and -Accept), plain scheduled-style -Scan with UNC USERPROFILE, -WatchAntigravity re-enable, and mutual exclusion.
+# 6b-i. -Init -NoAntigravity -Yes persists watchAntigravity=$false; subsequent plain -Scan WITHOUT -NoAntigravity stays OK even with UNC USERPROFILE.
+$n6InitOffState = Join-Path $q256 'n6-state-init-noagy'
+$rInitOff = Run-WdRaw @('-Init', '-Root', $n4Root, '-NoAntigravity', '-Yes', '-StateDir', $n6InitOffState, '-ClaudeDir', $n6Claude, '-AntigravityDir', $n6Unc1, '-NoDefender', '-DryRunAlert')
+$bInitOff = $null
+if (Test-Path -LiteralPath (Join-Path $n6InitOffState 'baseline.json')) {
+  $bInitOff = [IO.File]::ReadAllText((Join-Path $n6InitOffState 'baseline.json')) | ConvertFrom-Json
+}
+$initWatchFalse = ($null -ne $bInitOff) -and $bInitOff.PSObject.Properties['watchAntigravity'] -and ($bInitOff.watchAntigravity -eq $false)
+Check 'Note 6: -Init -NoAntigravity -Yes persists watchAntigravity=false in baseline.json' (($rInitOff.Code -eq 0) -and $initWatchFalse) ('exit ' + $rInitOff.Code + ' watchAntigravity=' + $(if ($bInitOff -and $bInitOff.PSObject.Properties['watchAntigravity']) { $bInitOff.watchAntigravity } else { '<missing>' }))
+$savedUp = $env:USERPROFILE
+try {
+  $env:USERPROFILE = '\\127.0.0.1\nonexistent-q256-profile'
+  $r = Run-WdRaw @('-Scan', '-StateDir', $n6InitOffState, '-ClaudeDir', $n6Claude, '-NoDefender', '-DryRunAlert')
+  $s = Read-Scan $n6InitOffState
+  $noAgyInit = @($s.findings | Where-Object { ([string]$_.Path) -eq '<antigravity>/trailmark-antigravity' }).Count -eq 0
+  Check 'Note 6: plain -Scan (without -NoAntigravity) after -Init -NoAntigravity with UNC USERPROFILE exits OK with zero Antigravity findings' (($r.Code -eq 0) -and ($s.top -eq 'OK') -and $noAgyInit) ('exit ' + $r.Code + ' / ' + (Show $s))
+} finally {
+  $env:USERPROFILE = $savedUp
+}
+
+# 6b-ii. -Accept -NoAntigravity -Yes on UNC baseline persists watchAntigravity=$false; subsequent plain -Scan exits OK.
+$rAccUncOff = Run-WdRaw @('-Accept', '-NoAntigravity', '-Yes', '-StateDir', $n6State, '-ClaudeDir', $n6Claude, '-AntigravityDir', $n6Unc1, '-NoDefender', '-DryRunAlert')
+$bUncOff = [IO.File]::ReadAllText((Join-Path $n6State 'baseline.json')) | ConvertFrom-Json
+$uncWatchFalse = $bUncOff.PSObject.Properties['watchAntigravity'] -and ($bUncOff.watchAntigravity -eq $false)
+$r = Run-WdRaw @('-Scan', '-StateDir', $n6State, '-ClaudeDir', $n6Claude, '-AntigravityDir', $n6Unc1, '-NoDefender', '-DryRunAlert')
+$s = Read-Scan $n6State
+$noAgyUncOff = @($s.findings | Where-Object { ([string]$_.Path) -eq '<antigravity>/trailmark-antigravity' }).Count -eq 0
+Check 'Note 6: -Accept -NoAntigravity -Yes on UNC baseline persists watchAntigravity=false and subsequent plain -Scan exits OK' (($rAccUncOff.Code -eq 0) -and $uncWatchFalse -and ($r.Code -eq 0) -and ($s.top -eq 'OK') -and $noAgyUncOff) ('accept=' + $rAccUncOff.Code + ' watch=' + $uncWatchFalse + ' scan=' + $r.Code + ' / ' + (Show $s))
+
+# 6b-iii. Local baseline with 0 other changes: -Accept -NoAntigravity -Yes saves watchAntigravity=$false, plain -Scan stays OK, then -Accept -WatchAntigravity -Yes re-enables and tampering triggers HIGH.
+$n6NoAgyState = Join-Path $q256 'n6-state-noagy'
+$n6LocalAgy = Join-Path $q256 'n6-local-agy'
+Copy-Item -LiteralPath (Join-Path $n4Root 'plugins\trailmark-antigravity') -Destination $n6LocalAgy -Recurse
+[void](Run-WdRaw @('-Init', '-Root', $n4Root, '-Yes', '-StateDir', $n6NoAgyState, '-ClaudeDir', $n6Claude, '-AntigravityDir', $n6LocalAgy, '-NoDefender', '-DryRunAlert'))
+$r = Run-WdRaw @('-Scan', '-NoAntigravity', '-StateDir', $n6NoAgyState, '-ClaudeDir', $n6Claude, '-AntigravityDir', $n6Unc1, '-NoDefender', '-DryRunAlert')
+$s = Read-Scan $n6NoAgyState
+$noAgyFindings = @($s.findings | Where-Object { ([string]$_.Path) -eq '<antigravity>/trailmark-antigravity' }).Count -eq 0
+Check 'Note 6: one-shot -Scan -NoAntigravity with UNC -AntigravityDir is OK with zero Antigravity findings (no false copy-is-gone LOW)' (($r.Code -eq 0) -and ($s.top -eq 'OK') -and $noAgyFindings) ('exit ' + $r.Code + ' / ' + $r.Out + ' / ' + (Show $s))
+$rAccLocOff = Run-WdRaw @('-Accept', '-NoAntigravity', '-Yes', '-StateDir', $n6NoAgyState, '-ClaudeDir', $n6Claude, '-AntigravityDir', $n6LocalAgy, '-NoDefender', '-DryRunAlert')
+$bLocOff = [IO.File]::ReadAllText((Join-Path $n6NoAgyState 'baseline.json')) | ConvertFrom-Json
+$locWatchFalse = $bLocOff.PSObject.Properties['watchAntigravity'] -and ($bLocOff.watchAntigravity -eq $false)
+Check 'Note 6: -Accept -NoAntigravity -Yes with 0 other changes persists watchAntigravity=false in baseline.json' (($rAccLocOff.Code -eq 0) -and $locWatchFalse) ('accept=' + $rAccLocOff.Code + ' watch=' + $locWatchFalse + ' / ' + $rAccLocOff.Out)
+$r = Run-WdRaw @('-Scan', '-StateDir', $n6NoAgyState, '-ClaudeDir', $n6Claude, '-AntigravityDir', $n6LocalAgy, '-NoDefender', '-DryRunAlert')
+$s = Read-Scan $n6NoAgyState
+$noAgyLocOff = @($s.findings | Where-Object { ([string]$_.Path) -eq '<antigravity>/trailmark-antigravity' }).Count -eq 0
+Check 'Note 6: plain -Scan after -Accept -NoAntigravity stays OK with zero appeared/gone Antigravity findings' (($r.Code -eq 0) -and ($s.top -eq 'OK') -and $noAgyLocOff) ('exit ' + $r.Code + ' / ' + (Show $s))
+$savedUp = $env:USERPROFILE
+try {
+  $env:USERPROFILE = '\\127.0.0.1\nonexistent-q256-profile'
+  $r = Run-WdRaw @('-Scan', '-StateDir', $n6NoAgyState, '-ClaudeDir', $n6Claude, '-NoDefender', '-DryRunAlert')
+  $s = Read-Scan $n6NoAgyState
+  $noAgyUp = @($s.findings | Where-Object { ([string]$_.Path) -eq '<antigravity>/trailmark-antigravity' }).Count -eq 0
+  Check 'Note 6: plain -Scan (without -NoAntigravity) after -Accept -NoAntigravity with UNC USERPROFILE exits OK with zero Antigravity findings' (($r.Code -eq 0) -and ($s.top -eq 'OK') -and $noAgyUp) ('exit ' + $r.Code + ' / ' + $r.Out + ' / ' + (Show $s))
+} finally {
+  $env:USERPROFILE = $savedUp
+}
+$rAccLocOn = Run-WdRaw @('-Accept', '-WatchAntigravity', '-Yes', '-StateDir', $n6NoAgyState, '-ClaudeDir', $n6Claude, '-AntigravityDir', $n6LocalAgy, '-NoDefender', '-DryRunAlert')
+$bLocOn = [IO.File]::ReadAllText((Join-Path $n6NoAgyState 'baseline.json')) | ConvertFrom-Json
+$locWatchTrue = $bLocOn.PSObject.Properties['watchAntigravity'] -and ($bLocOn.watchAntigravity -eq $true)
+Check 'Note 6: -Accept -WatchAntigravity -Yes persists watchAntigravity=true in baseline.json' (($rAccLocOn.Code -eq 0) -and $locWatchTrue) ('accept=' + $rAccLocOn.Code + ' watch=' + $locWatchTrue + ' / ' + $rAccLocOn.Out)
+Add-Content -LiteralPath (Join-Path $n6LocalAgy 'scripts\trailmark.js') -Value '// n6 tampered after WatchAntigravity'
+$r = Run-WdRaw @('-Scan', '-StateDir', $n6NoAgyState, '-ClaudeDir', $n6Claude, '-AntigravityDir', $n6LocalAgy, '-NoDefender', '-DryRunAlert')
+$s = Read-Scan $n6NoAgyState
+Check 'Note 6: tampering inside Antigravity after -Accept -WatchAntigravity triggers HIGH again' (($r.Code -eq 1) -and (Has $s 'HIGH' 'antigravity' '<antigravity>/trailmark-antigravity')) ('exit ' + $r.Code + ' / ' + (Show $s))
+
+# 6b-iv. Passing both -NoAntigravity and -WatchAntigravity together is refused (exit 2).
+$rBoth = Run-WdRaw @('-Accept', '-NoAntigravity', '-WatchAntigravity', '-Yes', '-StateDir', $n6NoAgyState, '-ClaudeDir', $n6Claude, '-AntigravityDir', $n6LocalAgy, '-NoDefender', '-DryRunAlert')
+Check 'Note 6: passing both -NoAntigravity and -WatchAntigravity is refused with exit 2' ($rBoth.Code -eq 2) ('exit ' + $rBoth.Code + ' / ' + $rBoth.Out)
+
+# 6c. Non-network incomplete (depth > 8) STILL fires HIGH even after -Accept -Yes.
+$n6DeepState = Join-Path $q256 'n6-state-deep'
+$n6DeepAgy = Join-Path $q256 'n6-deep-agy'
+Copy-Item -LiteralPath (Join-Path $n4Root 'plugins\trailmark-antigravity') -Destination $n6DeepAgy -Recurse
+$n6DeepCur = $n6DeepAgy
+for ($di = 1; $di -le 10; $di++) { $n6DeepCur = Join-Path $n6DeepCur ('d' + $di) }
+New-Item -ItemType Directory -Path $n6DeepCur -Force | Out-Null
+Set-Content -LiteralPath (Join-Path $n6DeepCur 'leaf.txt') -Value 'deep'
+[void](Run-WdRaw @('-Init', '-Root', $n4Root, '-Yes', '-StateDir', $n6DeepState, '-ClaudeDir', $n6Claude, '-AntigravityDir', $n6Missing, '-NoDefender', '-DryRunAlert'))
+[void](Run-WdRaw @('-Accept', '-Yes', '-StateDir', $n6DeepState, '-ClaudeDir', $n6Claude, '-AntigravityDir', $n6DeepAgy, '-NoDefender', '-DryRunAlert'))
+$r = Run-WdRaw @('-Scan', '-StateDir', $n6DeepState, '-ClaudeDir', $n6Claude, '-AntigravityDir', $n6DeepAgy, '-NoDefender', '-DryRunAlert')
+$s = Read-Scan $n6DeepState
+Check 'Note 6: non-network incomplete (depth > 8) still fires HIGH after -Accept -Yes' (Has $s 'HIGH' 'antigravity' '<antigravity>/trailmark-antigravity' '*deeper than 8 levels*') (Show $s)
+
+# 6d. Mapped network drive classifier, Test-IsNetworkPath, Normalize-WdDosTarget, and Get-WdNetworkHash extracted via AST.
+& {
+  $OnWindows = ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT)
+  $Utf8 = New-Object System.Text.UTF8Encoding $false
+  $k32Ast = @($wdAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.IfStatementAst] -and $n.Clauses.Count -gt 0 -and $n.Clauses[0].Item1.Extent.Text -match "'TmWatchdogKernel32Path'\s*-as\s*\[type\]" }, $true))
+  if ($k32Ast.Count -eq 1) { Invoke-Expression $k32Ast[0].Extent.Text }
+  $fnByName = @{}
+  foreach ($fn in @($wdAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true))) {
+    if (-not $fnByName.ContainsKey($fn.Name)) { $fnByName[$fn.Name] = $fn }
+  }
+  Check 'Note 6: Test-DosTargetIsNetwork function exists in trailmark-watchdog.ps1' ($fnByName.ContainsKey('Test-DosTargetIsNetwork')) ('found ' + $(if ($fnByName.ContainsKey('Test-DosTargetIsNetwork')) { 1 } else { 0 }))
+  if ($fnByName.ContainsKey('Test-DosTargetIsNetwork')) {
+    Invoke-Expression $fnByName['Test-DosTargetIsNetwork'].Extent.Text
+    Check 'Note 6: Test-DosTargetIsNetwork flags LanmanRedirector (DriveType 4 and 3)' ((Test-DosTargetIsNetwork '\Device\LanmanRedirector\;Z:0000\server\share' 4) -and (Test-DosTargetIsNetwork '\Device\LanmanRedirector\;Z:0000\server\share' 3)) ''
+    Check 'Note 6: Test-DosTargetIsNetwork flags Mup, WebDavRedirector, MRxNfs, P9Rdr' ((Test-DosTargetIsNetwork '\Device\Mup\;Z:\server\share' 3) -and (Test-DosTargetIsNetwork '\Device\WebDavRedirector\;Z:0000\dav\share' 3) -and (Test-DosTargetIsNetwork '\Device\MRxNfs\;Z:0000\nfs\share' 3) -and (Test-DosTargetIsNetwork '\Device\P9Rdr\;Z:0000\wsl\share' 3)) ''
+    Check 'Note 6: Test-DosTargetIsNetwork flags non-\Device\ target (??)' (Test-DosTargetIsNetwork '??' 3) ''
+    Check 'Note 6: Test-DosTargetIsNetwork flags DriveType 4 (DRIVE_REMOTE) even with HarddiskVolume1' (Test-DosTargetIsNetwork '\Device\HarddiskVolume1' 4) ''
+    Check 'Note 6: Test-DosTargetIsNetwork flags DriveType 0 or 1 as unsafe/network' ((Test-DosTargetIsNetwork '\Device\HarddiskVolume1' 0) -and (Test-DosTargetIsNetwork '\Device\HarddiskVolume1' 1)) ''
+    Check 'Note 6: Test-DosTargetIsNetwork allows local HarddiskVolume3 with DriveType 3 (DRIVE_FIXED)' (-not (Test-DosTargetIsNetwork '\Device\HarddiskVolume3' 3)) ''
+  }
+  Check 'Note 6: Test-IsNetworkPath function exists in trailmark-watchdog.ps1' ($fnByName.ContainsKey('Test-IsNetworkPath')) ('found ' + $(if ($fnByName.ContainsKey('Test-IsNetworkPath')) { 1 } else { 0 }))
+  if ($fnByName.ContainsKey('Test-IsNetworkPath')) {
+    Invoke-Expression $fnByName['Test-IsNetworkPath'].Extent.Text
+    Check 'Note 6: Test-IsNetworkPath flags mixed-slash \/ and /\ paths and \\?\UNC\ / \\.\ prefixes' ((Test-IsNetworkPath '\/server\share\x') -and (Test-IsNetworkPath '/\server/share/x') -and (Test-IsNetworkPath '/\\server/share/x') -and (Test-IsNetworkPath '\\?\UNC\server\share') -and (Test-IsNetworkPath '\\.\C:\x')) ''
+  }
+  Check 'Note 6: Normalize-WdDosTarget function exists in trailmark-watchdog.ps1' ($fnByName.ContainsKey('Normalize-WdDosTarget')) ('found ' + $(if ($fnByName.ContainsKey('Normalize-WdDosTarget')) { 1 } else { 0 }))
+  if ($fnByName.ContainsKey('Normalize-WdDosTarget')) {
+    Invoke-Expression $fnByName['Normalize-WdDosTarget'].Extent.Text
+    $nLuid1 = Normalize-WdDosTarget '\Device\LanmanRedirector\;Z:0000000000012345\server\share'
+    $nLuid2 = Normalize-WdDosTarget '\Device\LanmanRedirector\;Z:0000000000099999\server\share'
+    $nOther = Normalize-WdDosTarget '\Device\LanmanRedirector\;Z:0000000000012345\server\other'
+    Check 'Note 6: Normalize-WdDosTarget strips logon-session LUID while distinguishing different shares' ((-not [string]::IsNullOrEmpty($nLuid1)) -and ($nLuid1 -ceq $nLuid2) -and ($nLuid1 -cne $nOther)) ('luid1=' + $nLuid1 + ' luid2=' + $nLuid2 + ' other=' + $nOther)
+  }
+  foreach ($dep in @('Clean-Text', 'Get-StringSha', 'Test-WdBadSegmentChars', 'Test-WdStrictReparseSegments', 'ConvertTo-WdCleanWinDir', 'Resolve-WdDriveStep', 'Get-WdNetworkHash')) {
+    if ($fnByName.ContainsKey($dep)) { Invoke-Expression $fnByName[$dep].Extent.Text }
+  }
+  Check 'Note 6: Get-WdNetworkHash function exists in trailmark-watchdog.ps1' ($fnByName.ContainsKey('Get-WdNetworkHash')) ('found ' + $(if ($fnByName.ContainsKey('Get-WdNetworkHash')) { 1 } else { 0 }))
+  if ($fnByName.ContainsKey('Get-WdNetworkHash')) {
+    $longUnc1 = '\\server\share\' + ('a' * 305) + '\v1'
+    $longUnc2 = '\\server\share\' + ('a' * 305) + '\v2'
+    $hLong1 = Get-WdNetworkHash $longUnc1
+    $hLong2 = Get-WdNetworkHash $longUnc2
+    Check 'Note 6: Get-WdNetworkHash distinguishes >320-char UNC paths sharing a 310-char prefix' (($hLong1 -cne $hLong2) -and (-not [string]::IsNullOrEmpty($hLong1)) -and (-not [string]::IsNullOrEmpty($hLong2))) ('h1=' + $hLong1 + ' h2=' + $hLong2)
+  }
+  $fnPathNetAst = @($wdAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Test-PathOrAncestorIsNetwork' }, $true))
+  Check 'Note 6: Test-PathOrAncestorIsNetwork uses multi-hop Resolve-WdLocalParent on the full path' (($fnPathNetAst.Count -eq 1) -and ($fnPathNetAst[0].Extent.Text -match 'Resolve-WdLocalParent\s*\(\$full\s*\+\s*''\\x''\)')) ''
+}
+
+# 6e. Network -ClaudeDir fires HIGH in both cache ('network path not checked') and settings (settingsReadable = $false) without walking.
+$n6NetClaude = '\\127.0.0.1\nonexistent-q256-share\claude'
+$n6NetClaudeState = Join-Path $q256 'n6-state-netclaude'
+$rNcInit = Run-WdRaw @('-Init', '-Root', $n4Root, '-Yes', '-StateDir', $n6NetClaudeState, '-ClaudeDir', $n6NetClaude, '-AntigravityDir', $n6Missing, '-NoDefender', '-DryRunAlert')
+$bNc = [IO.File]::ReadAllText((Join-Path $n6NetClaudeState 'baseline.json')) | ConvertFrom-Json
+$r = Run-WdRaw @('-Scan', '-StateDir', $n6NetClaudeState, '-ClaudeDir', $n6NetClaude, '-AntigravityDir', $n6Missing, '-NoDefender', '-DryRunAlert')
+$s = Read-Scan $n6NetClaudeState
+Check 'Note 6: network -ClaudeDir records settingsReadable=false and cacheIncomplete without walking' (($rNcInit.Code -eq 0) -and ($bNc.outside.settingsReadable -eq $false) -and ([string]$bNc.outside.cacheIncomplete -eq 'network path not checked')) ('init=' + $rNcInit.Code + ' settingsReadable=' + $bNc.outside.settingsReadable + ' cacheIncomplete=' + $bNc.outside.cacheIncomplete)
+Check 'Note 6: network -ClaudeDir fires HIGH in both cache and settings on scan' (($r.Code -eq 1) -and (Has $s 'HIGH' 'cache' '<claude>/plugins/cache' '*network path not checked*') -and (Has $s 'HIGH' 'settings' '<claude>/settings' '*network path not checked*')) ('exit ' + $r.Code + ' / ' + (Show $s))
+
+Step 'Q256 Note 7: strict hooks.json allowlists for Claude, Codex, and Antigravity'
+$n7Root = Join-Path $q256 'n7-root'
+$n7State = Join-Path $q256 'n7-state'
+$n7Claude = Join-Path $q256 'n7-claude'
+$n7Agy = Join-Path $q256 'n7-missing-agy'
+New-Item -ItemType Directory -Path (Join-Path $n7Claude 'plugins\cache') -Force | Out-Null
+New-Item -ItemType Directory -Path (Join-Path $n7Root '.claude-plugin') -Force | Out-Null
+New-Item -ItemType Directory -Path (Join-Path $n7Root 'plugins\trailmark\hooks') -Force | Out-Null
+New-Item -ItemType Directory -Path (Join-Path $n7Root 'plugins\trailmark-codex\hooks') -Force | Out-Null
+New-Item -ItemType Directory -Path (Join-Path $n7Root 'plugins\trailmark-antigravity') -Force | Out-Null
+New-Item -ItemType Directory -Path (Join-Path $n7Root 'tools') -Force | Out-Null
+$n7ClaudeRel = 'plugins/trailmark/hooks/hooks.json'
+$n7CodexRel  = 'plugins/trailmark-codex/hooks/hooks.json'
+$n7AgyRel    = 'plugins/trailmark-antigravity/hooks.json'
+$n7PkgRel    = 'tools/package.json'
+$n7MarketRel = '.claude-plugin/marketplace.json'
+$n7ClaudePath = Join-Path $n7Root 'plugins\trailmark\hooks\hooks.json'
+$n7CodexPath  = Join-Path $n7Root 'plugins\trailmark-codex\hooks\hooks.json'
+$n7AgyPath    = Join-Path $n7Root 'plugins\trailmark-antigravity\hooks.json'
+$n7PkgPath    = Join-Path $n7Root 'tools\package.json'
+$n7MarketPath = Join-Path $n7Root '.claude-plugin\marketplace.json'
+Copy-Item -LiteralPath (Join-Path $rel '.claude-plugin\marketplace.json') -Destination $n7MarketPath
+Copy-Item -LiteralPath (Join-Path $rel 'tools\package.json') -Destination $n7PkgPath
+Copy-Item -LiteralPath (Join-Path $rel 'plugins\trailmark\hooks\hooks.json') -Destination $n7ClaudePath
+Copy-Item -LiteralPath (Join-Path $rel 'plugins\trailmark-codex\hooks\hooks.json') -Destination $n7CodexPath
+Copy-Item -LiteralPath (Join-Path $rel 'plugins\trailmark-antigravity\hooks.json') -Destination $n7AgyPath
+$n7OrigClaude = [IO.File]::ReadAllText($n7ClaudePath)
+$n7OrigCodex  = [IO.File]::ReadAllText($n7CodexPath)
+$n7OrigAgy    = [IO.File]::ReadAllText($n7AgyPath)
+$n7OrigPkg    = [IO.File]::ReadAllText($n7PkgPath)
+$n7OrigMarket = [IO.File]::ReadAllText($n7MarketPath)
+
+$env:JBWD_SAVE = 'replace'
+try {
+  # 7a. All 3 REAL repo hooks.json files pass with zero hook-structure findings.
+  $r = Run-WdRaw @('-Init', '-Root', $n7Root, '-Yes', '-StateDir', $n7State, '-ClaudeDir', $n7Claude, '-AntigravityDir', $n7Agy, '-NoDefender', '-DryRunAlert')
+  Check 'Note 7: all 3 real repo hooks.json files pass -Init summary with no ! marks' (($r.Code -eq 0) -and ($r.Out -match 'Hooks in plugins\\trailmark\\hooks\\hooks\.json:') -and ($r.Out -match 'Hooks in plugins\\trailmark-codex\\hooks\\hooks\.json:') -and ($r.Out -match 'Hooks in plugins\\trailmark-antigravity\\hooks\.json:') -and ($r.Out -notmatch '    ! ')) $r.Out
+  [IO.File]::WriteAllText($n7ClaudePath, ($n7OrigClaude + "`n "), $qUtf8)
+  [IO.File]::WriteAllText($n7CodexPath,  ($n7OrigCodex + "`n "), $qUtf8)
+  [IO.File]::WriteAllText($n7AgyPath,    ($n7OrigAgy + "`n "), $qUtf8)
+  $r = Run-WdRaw @('-Scan', '-StateDir', $n7State, '-ClaudeDir', $n7Claude, '-AntigravityDir', $n7Agy, '-NoDefender', '-DryRunAlert')
+  $s = Read-Scan $n7State
+  Check 'Note 7: all 3 real repo hooks.json files produce zero hook-structure findings on change scan' ((Has $s 'HIGH' 'changed' $n7ClaudeRel) -and (Has $s 'HIGH' 'changed' $n7CodexRel) -and (Has $s 'HIGH' 'changed' $n7AgyRel) -and (-not (Has-HookStructNote $s $n7ClaudeRel)) -and (-not (Has-HookStructNote $s $n7CodexRel)) -and (-not (Has-HookStructNote $s $n7AgyRel))) (Show $s)
+  [IO.File]::WriteAllText($n7ClaudePath, $n7OrigClaude, $qUtf8)
+  [IO.File]::WriteAllText($n7CodexPath,  $n7OrigCodex, $qUtf8)
+  [IO.File]::WriteAllText($n7AgyPath,    $n7OrigAgy, $qUtf8)
+
+  # Derive exact Codex launcher prefix from real plugins\trailmark-codex\hooks\hooks.json.
+  $n7CodexObj = $n7OrigCodex | ConvertFrom-Json
+  $n7CodexSessCmd = [string]$n7CodexObj.hooks.SessionStart[0].hooks[0].command
+  $n7CodexPfx = $n7CodexSessCmd -replace 'session-start$', ''
+  $cxSess  = ConvertTo-Json ($n7CodexPfx + 'session-start')
+  $cxExtra = ConvertTo-Json ($n7CodexPfx + 'session-start extra')
+  $cxEvil  = ConvertTo-Json ($n7CodexPfx + 'milestone evil')
+
+  $claudeCases = @(
+    @{ Name = 'Claude: unknown handler prop env';            Json = '{"description":"test","hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"node","args":["${CLAUDE_PLUGIN_ROOT}/scripts/trailmark.js","--hook","session-start"],"timeout":10,"env":{"NODE_OPTIONS":"--require ./x.js"}}]}]}}' },
+    @{ Name = 'Claude: unknown handler prop shell';          Json = '{"description":"test","hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"node","args":["${CLAUDE_PLUGIN_ROOT}/scripts/trailmark.js","--hook","session-start"],"timeout":10,"shell":"cmd"}]}]}}' },
+    @{ Name = 'Claude: unknown handler prop async';          Json = '{"description":"test","hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"node","args":["${CLAUDE_PLUGIN_ROOT}/scripts/trailmark.js","--hook","session-start"],"timeout":10,"async":true}]}]}}' },
+    @{ Name = 'Claude: unknown handler prop statusMessage';  Json = '{"description":"test","hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"node","args":["${CLAUDE_PLUGIN_ROOT}/scripts/trailmark.js","--hook","session-start"],"timeout":10,"statusMessage":"hi"}]}]}}' },
+    @{ Name = 'Claude: wrong-case handler prop Timeout';     Json = '{"description":"test","hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"node","args":["${CLAUDE_PLUGIN_ROOT}/scripts/trailmark.js","--hook","session-start"],"Timeout":10}]}]}}' },
+    @{ Name = 'Claude: wrong-case handler prop If';          Json = '{"description":"test","hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"node","args":["${CLAUDE_PLUGIN_ROOT}/scripts/trailmark.js","--hook","commit-start"],"timeout":10,"If":"Bash(git *)"}]}]}}' },
+    @{ Name = 'Claude: unknown group prop env';              Json = '{"description":"test","hooks":{"SessionStart":[{"env":{"X":"1"},"hooks":[{"type":"command","command":"node","args":["${CLAUDE_PLUGIN_ROOT}/scripts/trailmark.js","--hook","session-start"],"timeout":10}]}]}}' },
+    @{ Name = 'Claude: wrong-case group prop Matcher';       Json = '{"description":"test","hooks":{"PreToolUse":[{"Matcher":"Bash","hooks":[{"type":"command","command":"node","args":["${CLAUDE_PLUGIN_ROOT}/scripts/trailmark.js","--hook","commit-start"],"timeout":10}]}]}}' },
+    @{ Name = 'Claude: non-string matcher';                  Json = '{"description":"test","hooks":{"PreToolUse":[{"matcher":123,"hooks":[{"type":"command","command":"node","args":["${CLAUDE_PLUGIN_ROOT}/scripts/trailmark.js","--hook","commit-start"],"timeout":10}]}]}}' },
+    @{ Name = 'Claude: trailing extra arg after hook name';  Json = '{"description":"test","hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"node","args":["${CLAUDE_PLUGIN_ROOT}/scripts/trailmark.js","--hook","session-start","--extra"],"timeout":10}]}]}}' },
+    @{ Name = 'Claude: milestone with missing 4th arg';      Json = '{"description":"test","hooks":{"PostToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"node","args":["${CLAUDE_PLUGIN_ROOT}/scripts/trailmark.js","--hook","milestone"],"timeout":10}]}]}}' },
+    @{ Name = 'Claude: milestone with invalid 4th arg evil'; Json = '{"description":"test","hooks":{"PostToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"node","args":["${CLAUDE_PLUGIN_ROOT}/scripts/trailmark.js","--hook","milestone","evil"],"timeout":10}]}]}}' },
+    @{ Name = 'Claude: non-array event value';               Json = '{"description":"test","hooks":{"SessionStart":{"hooks":[{"type":"command","command":"node","args":["${CLAUDE_PLUGIN_ROOT}/scripts/trailmark.js","--hook","session-start"],"timeout":10}]}}}' },
+    @{ Name = 'Claude: non-array hooks value';               Json = '{"description":"test","hooks":{"SessionStart":[{"hooks":{"type":"command","command":"node","args":["${CLAUDE_PLUGIN_ROOT}/scripts/trailmark.js","--hook","session-start"],"timeout":10}}]}}' },
+    @{ Name = 'Claude: non-array args value';                Json = '{"description":"test","hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"node","args":"${CLAUDE_PLUGIN_ROOT}/scripts/trailmark.js","timeout":10}]}]}}'; Match = "*non-array 'args'*" },
+    @{ Name = 'Claude: root empty array []';                 Json = '[]'; Match = '*hooks.json root must be a JSON object*' },
+    @{ Name = 'Claude: root null';                           Json = 'null'; Match = '*hooks.json root must be a JSON object*' },
+    @{ Name = 'Claude: root 1-element array';                Json = '[{"description":"test","hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"node","args":["${CLAUDE_PLUGIN_ROOT}/scripts/trailmark.js","--hook","session-start"],"timeout":10}]}]}}]'; Match = '*hooks.json root must be a JSON object*' },
+    @{ Name = 'Claude: non-string args element [123]';       Json = '{"description":"test","hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"node","args":[123],"timeout":10}]}]}}'; Match = "*non-string entry in 'args'*" },
+    @{ Name = 'Claude: non-string if true';                  Json = '{"description":"test","hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"node","args":["${CLAUDE_PLUGIN_ROOT}/scripts/trailmark.js","--hook","commit-start"],"timeout":10,"if":true}]}]}}'; Match = "*non-string 'if'*" },
+    @{ Name = 'Claude: non-string description 123';          Json = '{"description":123,"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"node","args":["${CLAUDE_PLUGIN_ROOT}/scripts/trailmark.js","--hook","session-start"],"timeout":10}]}]}}'; Match = "*non-string 'description'*" },
+    @{ Name = 'Claude: null handler inside hooks array';     Json = '{"description":"test","hooks":{"SessionStart":[{"hooks":[null]}]}}'; Match = '*invalid hook handler*' }
+  )
+  $codexCases = @(
+    @{ Name = 'Codex: unknown handler prop env';             Json = ('{"description":"test","hooks":{"SessionStart":[{"hooks":[{"type":"command","command":' + $cxSess + ',"timeout":10,"env":{"X":"1"}}]}]}}') },
+    @{ Name = 'Codex: unknown handler prop if';              Json = ('{"description":"test","hooks":{"SessionStart":[{"hooks":[{"type":"command","command":' + $cxSess + ',"timeout":10,"if":"Bash"}]}]}}') },
+    @{ Name = 'Codex: unknown handler prop args []';         Json = ('{"description":"test","hooks":{"SessionStart":[{"hooks":[{"type":"command","command":' + $cxSess + ',"args":[],"timeout":10}]}]}}') },
+    @{ Name = 'Codex: unknown group prop env';               Json = ('{"description":"test","hooks":{"SessionStart":[{"env":{"X":"1"},"hooks":[{"type":"command","command":' + $cxSess + ',"timeout":10}]}]}}') },
+    @{ Name = 'Codex: extra word on non-milestone hook';     Json = ('{"description":"test","hooks":{"SessionStart":[{"hooks":[{"type":"command","command":' + $cxExtra + ',"timeout":10}]}]}}') },
+    @{ Name = 'Codex: milestone with invalid arg evil';      Json = ('{"description":"test","hooks":{"PostToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":' + $cxEvil + ',"timeout":10}]}]}}') },
+    @{ Name = 'Codex: non-array event value';                Json = ('{"description":"test","hooks":{"SessionStart":{"hooks":[{"type":"command","command":' + $cxSess + ',"timeout":10}]}}}') },
+    @{ Name = 'Codex: non-array hooks value';                Json = ('{"description":"test","hooks":{"SessionStart":[{"hooks":{"type":"command","command":' + $cxSess + ',"timeout":10}}]}}') },
+    @{ Name = 'Codex: string timeout "10"';                  Json = ('{"description":"test","hooks":{"SessionStart":[{"hooks":[{"type":"command","command":' + $cxSess + ',"timeout":"10"}]}]}}'); Match = "*invalid 'timeout'*" },
+    @{ Name = 'Codex: zero timeout 0';                       Json = ('{"description":"test","hooks":{"SessionStart":[{"hooks":[{"type":"command","command":' + $cxSess + ',"timeout":0}]}]}}'); Match = "*invalid 'timeout'*" },
+    @{ Name = 'Codex: negative timeout -1';                  Json = ('{"description":"test","hooks":{"SessionStart":[{"hooks":[{"type":"command","command":' + $cxSess + ',"timeout":-1}]}]}}'); Match = "*invalid 'timeout'*" },
+    @{ Name = 'Codex: null hooks list';                      Json = '{"description":"test","hooks":{"SessionStart":[{"hooks":null}]}}'; Match = '*null hooks list*' },
+    @{ Name = 'Codex: null handler inside hooks array';      Json = '{"description":"test","hooks":{"SessionStart":[{"hooks":[null]}]}}'; Match = '*invalid hook handler*' },
+    @{ Name = 'Codex: non-string description 123';           Json = ('{"description":123,"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":' + $cxSess + ',"timeout":10}]}]}}'); Match = "*non-string 'description'*" },
+    @{ Name = 'Codex: root 1-element array';                 Json = ('[{"description":"test","hooks":{"SessionStart":[{"hooks":[{"type":"command","command":' + $cxSess + ',"timeout":10}]}]}}]'); Match = '*hooks.json root must be a JSON object*' }
+  )
+  $agyCases = @(
+    @{ Name = 'Antigravity: unknown handler prop env';       Json = '{"trailmark":{"SessionStart":[{"type":"command","command":"node ./scripts/trailmark.js --hook session-start","timeout":10,"env":{"X":"1"}}]}}' },
+    @{ Name = 'Antigravity: unknown handler prop if';        Json = '{"trailmark":{"SessionStart":[{"type":"command","command":"node ./scripts/trailmark.js --hook session-start","timeout":10,"if":"Bash"}]}}' },
+    @{ Name = 'Antigravity: unknown handler prop args []';   Json = '{"trailmark":{"SessionStart":[{"type":"command","command":"node ./scripts/trailmark.js --hook session-start","args":[],"timeout":10}]}}' },
+    @{ Name = 'Antigravity: unknown group prop env';         Json = '{"trailmark":{"SessionStart":[{"env":{"X":"1"},"hooks":[{"type":"command","command":"node ./scripts/trailmark.js --hook session-start","timeout":10}]}]}}' },
+    @{ Name = 'Antigravity: milestone with missing arg';     Json = '{"trailmark":{"PostToolUse":[{"type":"command","command":"node ./scripts/trailmark.js --hook milestone","timeout":10}]}}' },
+    @{ Name = 'Antigravity: milestone with invalid arg';     Json = '{"trailmark":{"PostToolUse":[{"type":"command","command":"node ./scripts/trailmark.js --hook milestone evil","timeout":10}]}}' },
+    @{ Name = 'Antigravity: extra arg on non-milestone';     Json = '{"trailmark":{"SessionStart":[{"type":"command","command":"node ./scripts/trailmark.js --hook session-start auto","timeout":10}]}}' },
+    @{ Name = 'Antigravity: non-array event value';          Json = '{"trailmark":{"SessionStart":{"type":"command","command":"node ./scripts/trailmark.js --hook session-start","timeout":10}}}' },
+    @{ Name = 'Antigravity: non-array hooks value';          Json = '{"trailmark":{"SessionStart":[{"hooks":{"type":"command","command":"node ./scripts/trailmark.js --hook session-start","timeout":10}}]}}' },
+    @{ Name = 'Antigravity: root empty array []';            Json = '[]'; Match = '*hooks.json root must be a JSON object*' },
+    @{ Name = 'Antigravity: root null';                      Json = 'null'; Match = '*hooks.json root must be a JSON object*' },
+    @{ Name = 'Antigravity: root 1-element array';           Json = '[{"trailmark":{"SessionStart":[{"type":"command","command":"node ./scripts/trailmark.js --hook session-start","timeout":10}]}}]'; Match = '*hooks.json root must be a JSON object*' },
+    @{ Name = 'Antigravity: string timeout "10"';            Json = '{"trailmark":{"SessionStart":[{"type":"command","command":"node ./scripts/trailmark.js --hook session-start","timeout":"10"}]}}'; Match = "*invalid 'timeout'*" },
+    @{ Name = 'Antigravity: zero timeout 0';                 Json = '{"trailmark":{"SessionStart":[{"type":"command","command":"node ./scripts/trailmark.js --hook session-start","timeout":0}]}}'; Match = "*invalid 'timeout'*" },
+    @{ Name = 'Antigravity: negative timeout -1';            Json = '{"trailmark":{"SessionStart":[{"type":"command","command":"node ./scripts/trailmark.js --hook session-start","timeout":-1}]}}'; Match = "*invalid 'timeout'*" }
+  )
+
+  # 7b. End-to-end -Scan smoke rejection across Claude, Codex, Antigravity, package.json, and marketplace.json.
+  $e2eClaude = '{"description":"test","hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"node","args":["${CLAUDE_PLUGIN_ROOT}/scripts/trailmark.js","--hook","session-start"],"timeout":10,"env":{"NODE_OPTIONS":"--require ./x.js"}},{"type":"command","command":"node","args":["${CLAUDE_PLUGIN_ROOT}/scripts/trailmark.js","--hook","session-start","--extra"],"timeout":10}]}]}}'
+  $e2eCodex  = '{"description":"test","hooks":{"SessionStart":[{"hooks":[{"type":"command","command":' + $cxSess + ',"args":[],"timeout":10},{"type":"command","command":' + $cxExtra + ',"timeout":10}]}]}}'
+  $e2eAgy    = '{"trailmark":{"PostToolUse":[{"type":"command","command":"node ./scripts/trailmark.js --hook milestone","timeout":10}]}}'
+  [IO.File]::WriteAllText($n7ClaudePath, $e2eClaude, $qUtf8)
+  [IO.File]::WriteAllText($n7CodexPath,  $e2eCodex,  $qUtf8)
+  [IO.File]::WriteAllText($n7AgyPath,    $e2eAgy,    $qUtf8)
+  [IO.File]::WriteAllText($n7PkgPath,    '[{"private":true,"type":"commonjs"}]', $qUtf8)
+  [IO.File]::WriteAllText($n7MarketPath, '[]', $qUtf8)
+  $r = Run-WdRaw @('-Scan', '-StateDir', $n7State, '-ClaudeDir', $n7Claude, '-AntigravityDir', $n7Agy, '-NoDefender', '-DryRunAlert')
+  $s = Read-Scan $n7State
+  Check 'Note 7: end-to-end -Scan rejects Claude hooks.json (env + trailing arg)' ((Has-HookStructNote $s $n7ClaudeRel) -and (Has $s 'HIGH' 'changed' $n7ClaudeRel "*unexpected property 'env'*") -and (Has $s 'HIGH' 'changed' $n7ClaudeRel '*unexpected extra hook arguments*')) (Show $s)
+  Check 'Note 7: end-to-end -Scan rejects Codex hooks.json (args [] + extra word)' ((Has-HookStructNote $s $n7CodexRel) -and (Has $s 'HIGH' 'changed' $n7CodexRel "*unexpected property 'args'*") -and (Has $s 'HIGH' 'changed' $n7CodexRel '*unexpected extra hook arguments*')) (Show $s)
+  Check 'Note 7: end-to-end -Scan rejects Antigravity hooks.json (milestone missing arg)' ((Has-HookStructNote $s $n7AgyRel) -and (Has $s 'HIGH' 'changed' $n7AgyRel '*unexpected milestone hook arguments*')) (Show $s)
+  Check 'Note 7: package.json 1-element array [{"private":true,"type":"commonjs"}] is rejected' (Has $s 'HIGH' 'changed' $n7PkgRel '! package.json is not a JSON object*') (Show $s)
+  Check 'Note 7: marketplace.json empty array [] is rejected' (Has $s 'HIGH' 'changed' $n7MarketRel '! marketplace.json root must be a JSON object*') (Show $s)
+  [IO.File]::WriteAllText($n7ClaudePath, $n7OrigClaude, $qUtf8)
+  [IO.File]::WriteAllText($n7CodexPath,  $n7OrigCodex,  $qUtf8)
+  [IO.File]::WriteAllText($n7AgyPath,    $n7OrigAgy,    $qUtf8)
+  [IO.File]::WriteAllText($n7PkgPath,    $n7OrigPkg,    $qUtf8)
+  [IO.File]::WriteAllText($n7MarketPath, $n7OrigMarket, $qUtf8)
+
+  # 7c. Run all 52 granular hooks.json rejection cases directly in-process via AST-extracted Get-StructureNotes/Get-HookLines.
+  & {
+    $constVars = @('AllMarketPrefixes', 'MarketPrefixes', 'KnownPlugins', 'CodexHookPrefix', 'ClaudeHookNames', 'CodexHookNames', 'AgyHookNames', 'HookNamesByCopy', 'HookScript', 'TextScanMax')
+    foreach ($stmt in @($wdAst.EndBlock.Statements)) {
+      if ($stmt -isnot [System.Management.Automation.Language.AssignmentStatementAst]) { continue }
+      $lhsVar = ''
+      if ($stmt.Left -is [System.Management.Automation.Language.VariableExpressionAst]) {
+        $lhsVar = $stmt.Left.VariablePath.UserPath
+      } elseif ($stmt.Left -is [System.Management.Automation.Language.IndexExpressionAst] -and $stmt.Left.Target -is [System.Management.Automation.Language.VariableExpressionAst]) {
+        $lhsVar = $stmt.Left.Target.VariablePath.UserPath
+      }
+      if ($constVars -contains $lhsVar) { Invoke-Expression $stmt.Extent.Text }
+    }
+    $fnNeed = @('Clean-Text', 'Test-InMarket', 'Get-HookLines', 'Get-StructureNotes')
+    $fnLoaded = @{}
+    foreach ($fn in @($wdAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true))) {
+      if (($fnNeed -contains $fn.Name) -and (-not $fnLoaded.ContainsKey($fn.Name))) {
+        Invoke-Expression $fn.Extent.Text
+        $fnLoaded[$fn.Name] = $true
+      }
+    }
+    $fnMissing = @($fnNeed | Where-Object { -not $fnLoaded.ContainsKey($_) })
+    Check 'Note 7: AST-extracted Get-HookLines and Get-StructureNotes loaded cleanly' ($fnMissing.Count -eq 0) ('missing: ' + ($fnMissing -join ', '))
+    if ($fnMissing.Count -eq 0) {
+      $cleanNotes = @(
+        foreach ($n in (Get-StructureNotes $n7ClaudeRel $n7ClaudePath)) { [string]$n }
+        foreach ($n in (Get-StructureNotes $n7CodexRel  $n7CodexPath))  { [string]$n }
+        foreach ($n in (Get-StructureNotes $n7AgyRel    $n7AgyPath))    { [string]$n }
+      )
+      Check 'Note 7: in-process Get-StructureNotes accepts all 3 real repo hooks.json files cleanly' ($cleanNotes.Count -eq 0) ($cleanNotes -join ' | ')
+      $runStructCases = {
+        param($Cases, [string]$RelPath, [string]$FilePath)
+        foreach ($c in $Cases) {
+          [IO.File]::WriteAllText($FilePath, $c.Json, $qUtf8)
+          $notes = @(foreach ($n in (Get-StructureNotes $RelPath $FilePath)) { [string]$n })
+          $hasStruct = (@($notes | Where-Object { $_ -and ($_ -notlike '*not valid JSON*') -and ($_ -notlike '*too large or unreadable*') }).Count -gt 0)
+          $hasMatch = (-not $c.ContainsKey('Match')) -or (@($notes | Where-Object { $_ -like $c.Match }).Count -gt 0)
+          Check ('Note 7: ' + $c.Name + ' is rejected') ($hasStruct -and $hasMatch) ($notes -join ' | ')
+        }
+      }
+      & $runStructCases $claudeCases $n7ClaudeRel $n7ClaudePath
+      & $runStructCases $codexCases  $n7CodexRel  $n7CodexPath
+      & $runStructCases $agyCases    $n7AgyRel    $n7AgyPath
+    }
+  }
+} finally {
+  Remove-Item Env:\JBWD_SAVE -ErrorAction SilentlyContinue
+  [IO.File]::WriteAllText($n7ClaudePath, $n7OrigClaude, $qUtf8)
+  [IO.File]::WriteAllText($n7CodexPath,  $n7OrigCodex,  $qUtf8)
+  [IO.File]::WriteAllText($n7AgyPath,    $n7OrigAgy,    $qUtf8)
+  [IO.File]::WriteAllText($n7PkgPath,    $n7OrigPkg,    $qUtf8)
+  [IO.File]::WriteAllText($n7MarketPath, $n7OrigMarket, $qUtf8)
+}
+
+Step 'Q256 Note 8: Clean-Text control, line-sep, bidi, invisible format, and unpaired surrogate scrubbing'
+& {
+  $fnCleanAst = @($wdAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Clean-Text' }, $true))
+  Check 'Note 8: Clean-Text function exists in trailmark-watchdog.ps1' ($fnCleanAst.Count -eq 1) ('found ' + $fnCleanAst.Count)
+  if ($fnCleanAst.Count -eq 1) {
+    Invoke-Expression $fnCleanAst[0].Extent.Text
+    $n8BadCodes = @(0x2028, 0x2029, 0x061C, 0x2060, 0x2061, 0x2062, 0x2063, 0x2064, 0x2065, 0x200B, 0x202E, 0xFEFF, 0x0007, 0x009B)
+    $n8Missed = @()
+    foreach ($cp in $n8BadCodes) {
+      $cleaned = Clean-Text ('a' + [char]$cp + 'b')
+      if ($cleaned -cne 'a?b') { $n8Missed += ('U+' + $cp.ToString('X4')) }
+    }
+    Check 'Note 8: Clean-Text replaces U+2028/2029/061C/2060-2065/200B/202E/FEFF/0007/009B with ?' ($n8Missed.Count -eq 0) ('missed: ' + ($n8Missed -join ', '))
+    $n8Safe = 'hello-123-' + [char]0x00E9
+    Check 'Note 8: Clean-Text preserves printable ASCII and accented Unicode' ((Clean-Text $n8Safe) -ceq $n8Safe) (Clean-Text $n8Safe)
+    $n8Emoji = [char]::ConvertFromUtf32(0x1F600)
+    $n8WithEmoji = 'hi-' + $n8Emoji + '-ok'
+    Check 'Note 8: Clean-Text preserves valid surrogate-pair emoji intact' ((Clean-Text $n8WithEmoji) -ceq $n8WithEmoji) (Clean-Text $n8WithEmoji)
+    $n8LoneHigh = 'a' + [char]0xD800 + 'b'
+    $n8LoneLow  = 'a' + [char]0xDC00 + 'b'
+    Check 'Note 8: Clean-Text replaces unpaired high and low surrogates with ?' (((Clean-Text $n8LoneHigh) -ceq 'a?b') -and ((Clean-Text $n8LoneLow) -ceq 'a?b')) ((Clean-Text $n8LoneHigh) + ' / ' + (Clean-Text $n8LoneLow))
+  }
+}
 
 Step 'PowerShell 7'
 $pwsh = Get-Command pwsh -ErrorAction SilentlyContinue
