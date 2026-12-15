@@ -19471,6 +19471,37 @@ test('[Q256] Note 8: trace-handoff-writes.ps1 scrubs line-sep, bidi, invisible f
       };
       fs.writeFileSync(stateFile, JSON.stringify(stateObj, null, 2));
 
+      const nowIso = new Date().toISOString();
+      const txPath = path.join(tmpProjects, '11111111-aaaa-bbbb-cccc-111111111111.jsonl');
+      const txLines = [
+        JSON.stringify({
+          type: 'assistant',
+          timestamp: nowIso,
+          message: {
+            content: [
+              {
+                type: 'tool_use',
+                id: 'tu1',
+                name: 'Bash',
+                input: {
+                  command: 'cd r\n\tnode trailmark.js write-handoff' + String.fromCharCode(0x001B, 0x2028) + 'ok',
+                },
+              },
+              {
+                type: 'tool_use',
+                id: 'tu2',
+                name: 'Edit',
+                input: {
+                  file_path: 'handoff.md',
+                  new_string: 'Updated: 2026-12-15 12:00\r\nbody',
+                },
+              },
+            ],
+          },
+        }),
+      ];
+      fs.writeFileSync(txPath, txLines.join('\n') + '\n', 'utf8');
+
       const rTrace = spawnSync('pwsh', [
         '-NoProfile',
         '-ExecutionPolicy', 'Bypass',
@@ -19478,6 +19509,8 @@ test('[Q256] Note 8: trace-handoff-writes.ps1 scrubs line-sep, bidi, invisible f
         '-Repo', tmpRepo,
         '-Session', '11111111',
         '-ProjectsDir', tmpProjects,
+        '-From', '00:00',
+        '-To', '23:59',
         '-NoPause',
       ], {
         cwd: tmpBase,
@@ -19504,6 +19537,14 @@ test('[Q256] Note 8: trace-handoff-writes.ps1 scrubs line-sep, bidi, invisible f
       assert.ok(
         out.includes('version V<' + '?'.repeat(verCodes.length) + '>V'),
         `expected scrubbed version with ? substitutions in stdout:\n${out}`
+      );
+      assert.ok(
+        out.includes('cd r node trailmark.js write-handoff??ok'),
+        `Short() must collapse tab/LF to space while scrubbing ESC and U+2028 to ?:\n${out}`
+      );
+      assert.ok(
+        out.includes('Updated: 2026-12-15 12:00') && !out.includes('Updated: 2026-12-15 12:00?'),
+        `Short() must trim CRLF without turning CR into ?:\n${out}`
       );
       const logPath = path.join(tmpWinTools, 'trace-handoff-writes.log');
       assert.ok(fs.existsSync(logPath), 'trace-handoff-writes.ps1 must write its log file');

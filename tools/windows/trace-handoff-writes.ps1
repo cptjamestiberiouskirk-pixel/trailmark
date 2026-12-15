@@ -67,7 +67,8 @@ function Clean([string]$s) {
   return ($s -replace $badCtrl, '?')
 }
 function Short([string]$s, [int]$n) {
-  $s = ((Clean $s) -replace '\s+', ' ').Trim()
+  if (-not $s) { return '' }
+  $s = (Clean ($s -replace '[ \t\r\n]+', ' ')).Trim()
   if ($s.Length -gt $n) { $s = $s.Substring(0, $n) + '...' }
   return $s
 }
@@ -138,12 +139,12 @@ if (-not $memDir -or -not (Test-Path -LiteralPath $memDir)) {
     $w = $state.lastWriter
     $wPatch = ''
     if ($w.PSObject.Properties['patch'] -and $w.patch) {
-      $wPatch = Short ([string]$w.patch) 40
+      $wPatch = Short (Clean ([string]$w.patch)) 40
     }
     $what = $(if ($w.PSObject.Properties['undo'] -and $w.undo) { 'undo-handoff' } elseif ($w.PSObject.Properties['rotate'] -and $w.rotate) { 'rotate' } elseif ($wPatch) { $wPatch } else { 'write-handoff' })
     $wAt = FromMs $w.at
     $wSid = Clean (Get-ShortSid ([string]$w.session))
-    $wVer = Short ([string]$w.version) 20
+    $wVer = Short (Clean ([string]$w.version)) 20
     Write-Host ('  last write the state file records: ' + $what + ' by session ' + $wSid + ' at ' + $(if ($wAt) { T $wAt } else { 'unknown' }) + ', version ' + $wVer)
   } else { Write-Host '  the state file records no handoff write' }
   $hist = [IO.Path]::Combine($memDir, 'archive', 'handoff-history')
