@@ -47,6 +47,7 @@ These files must be identical in all three copies, and CI fails when one differs
 
 ```text
 LICENSE
+package.json
 scripts/hook-milestone.js
 scripts/hook-precompact.js
 scripts/lib/commands.js
@@ -56,6 +57,7 @@ scripts/lib/health.js
 scripts/lib/hookio.js
 scripts/lib/pausewords.js
 scripts/lib/plainfile.js
+scripts/mcp-server.js
 tests/handoff-checks.test.js
 ```
 

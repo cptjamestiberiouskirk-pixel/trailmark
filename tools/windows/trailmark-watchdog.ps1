@@ -82,6 +82,7 @@ param(
   [string]$Root = '',
   [string]$StateDir = '',
   [string]$ClaudeDir = '',
+  [string]$AntigravityDir = '',
   [ValidateSet('', 'root', 'nested')]
   [string]$SetLayout = ''
 )
@@ -105,6 +106,8 @@ $OnWindows = ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT)
 if (-not $StateDir) { $StateDir = Join-Path $env:LOCALAPPDATA 'trailmark-watchdog' }
 # Claude Code's own folder, for the checks outside the watched folder.
 if (-not $ClaudeDir) { $ClaudeDir = $(if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path ([string]$env:USERPROFILE) '.claude' }) }
+# Antigravity's installed plugin copy, checked outside the watched folder.
+if (-not $AntigravityDir -and $env:USERPROFILE) { $AntigravityDir = Join-Path ([string]$env:USERPROFILE) '.gemini\config\plugins\trailmark-antigravity' }
 $StateDir = [IO.Path]::GetFullPath($StateDir)
 
 $BaselinePath = Join-Path $StateDir 'baseline.json'
@@ -136,16 +139,19 @@ $AllMarketPrefixes = @('.claude-plugin/', 'plugins/', '.agents/', 'jb-memory-mar
 $MarketPrefixes = $AllMarketPrefixes
 $MarketManifest = 'jb-memory-marketplace/.claude-plugin/marketplace.json'
 $PluginRel      = 'jb-memory-marketplace/plugins/jb-memory'
+$AgyPluginRel   = 'jb-memory-marketplace/plugins/trailmark-antigravity'
 function Set-Layout([string]$Name) {
   if ($Name -eq $LayoutRoot) {
     $script:Layout = $LayoutRoot
     $script:MarketManifest = '.claude-plugin/marketplace.json'
     $script:PluginRel      = 'plugins/trailmark'
+    $script:AgyPluginRel   = 'plugins/trailmark-antigravity'
     $script:HookScript     = '${CLAUDE_PLUGIN_ROOT}/scripts/trailmark.js'
   } else {
     $script:Layout = $LayoutNested
     $script:MarketManifest = 'jb-memory-marketplace/.claude-plugin/marketplace.json'
     $script:PluginRel      = 'jb-memory-marketplace/plugins/jb-memory'
+    $script:AgyPluginRel   = 'jb-memory-marketplace/plugins/trailmark-antigravity'
     # A nested folder is from before the rename: its hooks run jbm.js.
     $script:HookScript     = '${CLAUDE_PLUGIN_ROOT}/scripts/jbm.js'
   }
@@ -155,7 +161,7 @@ function Find-Layout([string]$RootFull) {
   if (Test-Path -LiteralPath (Join-Path $RootFull '.claude-plugin\marketplace.json') -PathType Leaf) { return $LayoutRoot }
   return $LayoutNested
 }
-$KnownPlugins = @('trailmark', 'trailmark-codex', 'jb-memory', 'jb-memory-codex')
+$KnownPlugins = @('trailmark', 'trailmark-codex', 'trailmark-antigravity', 'jb-memory', 'jb-memory-codex')
 # Copies in the plugin cache under these names are watched; jb-memory is the
 # name before 0.5.0, and a copy left from then would run every hook again.
 $CopyNames = @('trailmark', 'jb-memory')
@@ -167,17 +173,35 @@ function Test-HasLauncher([string]$Dir) {
 # The Codex copy's hooks run one command string; anything but this exact
 # launcher followed by "jbm --hook <name> [<word>]" is reported.
 $CodexHookPrefix = 'node -e "const p=require(''path''),r=process.env.PLUGIN_ROOT;(r&&p.isAbsolute(r)&&/^(?:[A-Za-z]:|[/][A-Za-z0-9._~-])/.test(r))||process.exit(0);process.argv[1]=p.join(r,''scripts'',''trailmark.js'');require(process.argv[1])" trailmark --hook '
-# The hook events trailmark uses, and the trailmark.js --hook name each one runs.
+# The hook events each plugin copy uses, and the trailmark.js --hook names each
+# event runs, scoped per copy with case-sensitive event names.
 # PreToolUse (commit-start) and PostToolUseFailure came with trailmark 0.3.4.
-# A hook outside this list, or trailmark.js with another --hook name for its event,
-# is reported as a structure change.
-$AllowedHookEvents = @('SessionStart', 'PreCompact', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure')
-$HookNames = @{
-  SessionStart       = @('session-start')
-  PreCompact         = @('precompact')
-  PreToolUse         = @('commit-start')
-  PostToolUse        = @('milestone')
-  PostToolUseFailure = @('milestone')
+# A hook outside its copy's list, or trailmark.js with another --hook name for
+# its event, is reported as a structure change.
+$ClaudeHookNames = New-Object System.Collections.Hashtable ([StringComparer]::Ordinal)
+$ClaudeHookNames['SessionStart']       = @('session-start')
+$ClaudeHookNames['PreCompact']         = @('precompact')
+$ClaudeHookNames['PreToolUse']         = @('commit-start')
+$ClaudeHookNames['PostToolUse']        = @('milestone', 'context-watch')
+$ClaudeHookNames['PostToolUseFailure'] = @('milestone')
+$ClaudeHookNames['UserPromptSubmit']   = @('context-watch', 'pause-watch')
+
+$CodexHookNames = New-Object System.Collections.Hashtable ([StringComparer]::Ordinal)
+$CodexHookNames['SessionStart']     = @('session-start')
+$CodexHookNames['PreCompact']       = @('precompact')
+$CodexHookNames['PreToolUse']       = @('commit-start')
+$CodexHookNames['PostToolUse']      = @('milestone')
+$CodexHookNames['UserPromptSubmit'] = @('pause-watch')
+
+$AgyHookNames = New-Object System.Collections.Hashtable ([StringComparer]::Ordinal)
+$AgyHookNames['SessionStart']  = @('session-start')
+$AgyHookNames['PostToolUse']   = @('milestone', 'queue-reminder')
+$AgyHookNames['PreInvocation'] = @('pause-watch')
+
+$HookNamesByCopy = @{
+  claude      = $ClaudeHookNames
+  codex       = $CodexHookNames
+  antigravity = $AgyHookNames
 }
 $HookScript = '${CLAUDE_PLUGIN_ROOT}/scripts/trailmark.js'
 $ProgramExt = '.exe .dll .sys .scr .com .pif .msi .msp .jar .node .cpl .ocx .appx .msix .msixbundle .application .chm'.Split(' ')
@@ -640,32 +664,175 @@ function Get-RuleHits($Lines, [string]$Rel) {
   return , $hits
 }
 
-function Get-HookLines($Json) {
+function Get-HookLines($Json, [string]$Rel = '') {
   # One line per hook handler: "<event>: <command> <args>".
+  # Scope top-level keys and command syntax strictly to the copy identified by $Rel.
   $out = New-Object System.Collections.ArrayList
-  if (-not $Json -or -not $Json.PSObject.Properties['hooks']) { return , $out }
-  foreach ($ev in @($Json.hooks.PSObject.Properties)) {
-    foreach ($grp in @($ev.Value)) {
-      if (-not $grp -or -not $grp.PSObject.Properties['hooks']) { continue }
-      foreach ($h in @($grp.hooks)) {
-        if (-not $h) { continue }
-        $hargs = @()
-        if ($h.PSObject.Properties['args']) { $hargs = @($h.args | ForEach-Object { [string]$_ }) }
-        $type = ''; if ($h.PSObject.Properties['type']) { $type = [string]$h.type }
-        $cmd = ''; if ($h.PSObject.Properties['command']) { $cmd = [string]$h.command }
-        $first = ''; if ($hargs.Count -gt 0) { $first = $hargs[0] }
-        $runsJbm = ($type -eq 'command') -and ($cmd -eq 'node') -and ($first -eq $HookScript)
-        $named = ($hargs.Count -ge 3) -and ($hargs[1] -eq '--hook') -and ($HookNames.ContainsKey([string]$ev.Name)) -and (@($HookNames[[string]$ev.Name]) -contains $hargs[2])
-        if (-not $runsJbm -and $type -eq 'command' -and $hargs.Count -eq 0 -and $cmd.StartsWith($CodexHookPrefix, [StringComparison]::Ordinal)) {
+  if ($null -eq $Json) { return , $out }
+  $relNorm = ($Rel -replace '\\', '/').TrimStart('/')
+  $copyKind = 'unknown'
+  $expectedContainer = ''
+  $allowedMeta = @()
+  if ($relNorm -match '(?i)(?:^|/)plugins/trailmark-antigravity/hooks\.json$') {
+    $copyKind = 'antigravity'
+    $expectedContainer = 'trailmark'
+    $allowedMeta = @()
+  } elseif ($relNorm -match '(?i)(?:^|/)plugins/trailmark-codex/hooks/hooks\.json$') {
+    $copyKind = 'codex'
+    $expectedContainer = 'hooks'
+    $allowedMeta = @('description')
+  } elseif ($relNorm -match '(?i)(?:^|/)plugins/(?:trailmark|jb-memory)/hooks/hooks\.json$') {
+    $copyKind = 'claude'
+    $expectedContainer = 'hooks'
+    $allowedMeta = @('description')
+  }
+
+  $copyHooks = $(if ($HookNamesByCopy.ContainsKey($copyKind)) { $HookNamesByCopy[$copyKind] } else { $null })
+
+  $inspectHandler = {
+    param([string]$EvName, $H, [bool]$ForceBad, [string]$ExtraReason)
+    if ($null -eq $H -or $H -isnot [pscustomobject]) {
+      $badMsg = Clean-Text ('invalid hook handler in ' + $EvName) 600
+      [void]$out.Add([pscustomobject]@{ Event = $EvName; EventAllowed = $false; Ok = $false; RunsJbm = $false; Note = $badMsg; Text = $badMsg })
+      return
+    }
+    $evAllowed = ($null -ne $copyHooks) -and ($copyHooks.ContainsKey($EvName))
+    $type = ''; $typeExact = $false
+    $cmd = ''; $cmdExact = $false
+    $hargs = @(); $hasArgs = $false; $argsExact = $false
+    $hasUrlOrPrompt = $false; $extraShown = ''
+    foreach ($hp in @($H.PSObject.Properties)) {
+      if ($hp.Name -ieq 'type') { $type = [string]$hp.Value; if ($hp.Name -ceq 'type') { $typeExact = $true } }
+      elseif ($hp.Name -ieq 'command') { $cmd = [string]$hp.Value; if ($hp.Name -ceq 'command') { $cmdExact = $true } }
+      elseif ($hp.Name -ieq 'args') {
+        $hasArgs = $true
+        if ($hp.Name -ceq 'args') { $argsExact = $true }
+        if ($null -ne $hp.Value) { $hargs = @($hp.Value | ForEach-Object { [string]$_ }) }
+      }
+      elseif ($hp.Name -ieq 'url' -or $hp.Name -ieq 'prompt') {
+        $hasUrlOrPrompt = $true
+        if (-not $extraShown) { $extraShown = [string]$hp.Value }
+      }
+    }
+    $runsJbm = $false
+    $named = $false
+    $canMatch = (-not $ForceBad) -and (-not $hasUrlOrPrompt) -and $typeExact -and $cmdExact -and (-not $hasArgs -or $argsExact)
+    if ($canMatch) {
+      if ($copyKind -eq 'claude') {
+        $first = $(if ($hargs.Count -gt 0) { $hargs[0] } else { '' })
+        $runsJbm = ($type -ceq 'command') -and ($cmd -ceq 'node') -and ($first -ceq $HookScript)
+        $named = ($hargs.Count -ge 3) -and ($hargs[1] -ceq '--hook') -and $evAllowed -and (@($copyHooks[$EvName]) -ccontains $hargs[2])
+      } elseif ($copyKind -eq 'codex') {
+        if (($type -ceq 'command') -and ($hargs.Count -eq 0) -and $cmd.StartsWith($CodexHookPrefix, [StringComparison]::Ordinal)) {
           $rest = $cmd.Substring($CodexHookPrefix.Length)
-          if ($rest -cmatch '^([a-z][a-z-]{0,30})( [a-z][a-z-]{0,30})?$') {
+          if ($rest -cmatch '^([a-z][a-z-]{0,30})( [a-z][a-z-]{0,30})?\z') {
             $runsJbm = $true
-            $named = ($HookNames.ContainsKey([string]$ev.Name)) -and (@($HookNames[[string]$ev.Name]) -contains $Matches[1])
+            $named = $evAllowed -and (@($copyHooks[$EvName]) -ccontains $Matches[1])
             $cmd = 'node <codex launcher> trailmark --hook ' + $rest
           }
         }
-        $ok = $runsJbm -and ($AllowedHookEvents -contains $ev.Name) -and $named
-        [void]$out.Add([pscustomobject]@{ Event = $ev.Name; Ok = $ok; RunsJbm = $runsJbm; Text = Clean-Text ((($ev.Name + ': ' + $cmd + ' ' + ($hargs -join ' ')).Trim() -replace [regex]::Escape('${CLAUDE_PLUGIN_ROOT}'), '<plugin>') + $(if ($type -and $type -ne 'command') { ' (type ' + $type + ')' } else { '' })) 600 })
+      } elseif ($copyKind -eq 'antigravity') {
+        if (($type -ceq 'command') -and ($hargs.Count -eq 0) -and ($cmd -notmatch '[;|&><\r\n]')) {
+          if ($cmd -cmatch '^node (?:\./scripts/trailmark\.js|"\$\{PLUGIN_ROOT\}/scripts/trailmark\.js") --hook ([a-z][a-z-]{0,30})(?: (auto|commit|pr-merge|subagent))?\z') {
+            $hookName = $Matches[1]
+            $hookArg = $(if ($Matches[2]) { $Matches[2] } else { '' })
+            if (-not $hookArg -or $hookName -ceq 'milestone') {
+              $runsJbm = $true
+              $named = $evAllowed -and (@($copyHooks[$EvName]) -ccontains $hookName)
+            }
+          }
+        }
+      }
+    }
+    $ok = (-not $ForceBad) -and $runsJbm -and $evAllowed -and $named
+    $shownCmd = $(if ($cmd) { $cmd } else { $extraShown })
+    $dispText = (($EvName + ': ' + $shownCmd + ' ' + ($hargs -join ' ')).Trim() -replace [regex]::Escape('${CLAUDE_PLUGIN_ROOT}'), '<plugin>') -replace [regex]::Escape('${PLUGIN_ROOT}'), '<plugin>'
+    $fullDisp = Clean-Text ($dispText + $(if ($type -and $type -cne 'command') { ' (type ' + $type + ')' } else { '' })) 600
+    $noteText = $(if ($ExtraReason -and -not $ok) { Clean-Text ($ExtraReason + ': ' + $fullDisp) 600 } else { '' })
+    [void]$out.Add([pscustomobject]@{ Event = $EvName; EventAllowed = $evAllowed; Ok = $ok; RunsJbm = $runsJbm; Note = $noteText; Text = $fullDisp })
+  }
+
+  $inspectContainer = {
+    param($RootObj, [bool]$ForceBad, [string]$ContainerReason)
+    foreach ($ev in @($RootObj.PSObject.Properties)) {
+      $evName = [string]$ev.Name
+      if ($null -eq $ev.Value) {
+        $nullEvMsg = Clean-Text ('null hook list for ' + $evName) 600
+        [void]$out.Add([pscustomobject]@{ Event = $evName; EventAllowed = $false; Ok = $false; RunsJbm = $false; Note = $nullEvMsg; Text = $nullEvMsg })
+        continue
+      }
+      foreach ($grp in @($ev.Value)) {
+        if (-not $grp -or $grp -isnot [pscustomobject]) {
+          $grpMsg = Clean-Text ('invalid hook group in ' + $evName) 600
+          [void]$out.Add([pscustomobject]@{ Event = $evName; EventAllowed = $false; Ok = $false; RunsJbm = $false; Note = $grpMsg; Text = $grpMsg })
+          continue
+        }
+        $hooksProp = $null
+        $hasDirect = $false
+        foreach ($gp in @($grp.PSObject.Properties)) {
+          if ($gp.Name -ieq 'hooks') { $hooksProp = $gp }
+          if ($gp.Name -imatch '^(type|command|url|prompt|args)$') { $hasDirect = $true }
+        }
+        $hasHooks = ($null -ne $hooksProp)
+        $badHooksCase = ($hasHooks -and ($hooksProp.Name -cne 'hooks'))
+        if ($badHooksCase) {
+          $caseMsg = Clean-Text ("unexpected property '" + $hooksProp.Name + "' in hook group for " + $evName) 600
+          [void]$out.Add([pscustomobject]@{ Event = $evName; EventAllowed = $false; Ok = $false; RunsJbm = $false; Note = $caseMsg; Text = $caseMsg })
+        }
+        if ($hasHooks -and $hasDirect) {
+          $hybMsg = Clean-Text ('hybrid hook group in ' + $evName + ' mixes hooks array and direct handler fields') 600
+          [void]$out.Add([pscustomobject]@{ Event = $evName; EventAllowed = $false; Ok = $false; RunsJbm = $false; Note = $hybMsg; Text = $hybMsg })
+          & $inspectHandler $evName $grp $true ''
+          if ($null -ne $hooksProp.Value) {
+            foreach ($h in @($hooksProp.Value)) { & $inspectHandler $evName $h ($ForceBad -or $badHooksCase) $ContainerReason }
+          }
+        } elseif ($hasHooks) {
+          if ($null -eq $hooksProp.Value) {
+            $nullHMsg = Clean-Text ('null hooks list in ' + $evName) 600
+            [void]$out.Add([pscustomobject]@{ Event = $evName; EventAllowed = $false; Ok = $false; RunsJbm = $false; Note = $nullHMsg; Text = $nullHMsg })
+          } else {
+            foreach ($h in @($hooksProp.Value)) { & $inspectHandler $evName $h ($ForceBad -or $badHooksCase) $ContainerReason }
+          }
+        } elseif ($hasDirect) {
+          $flatBad = $ForceBad -or ($copyKind -ne 'antigravity')
+          $flatWhy = $(if ($copyKind -ne 'antigravity' -and -not $ContainerReason) { 'direct hook handler outside Antigravity hooks.json' } else { $ContainerReason })
+          & $inspectHandler $evName $grp $flatBad $flatWhy
+        } else {
+          $emptyMsg = Clean-Text ('hook group in ' + $evName + ' has no hooks or handler') 600
+          [void]$out.Add([pscustomobject]@{ Event = $evName; EventAllowed = $false; Ok = $false; RunsJbm = $false; Note = $emptyMsg; Text = $emptyMsg })
+        }
+      }
+    }
+  }
+
+  if ($Json -isnot [pscustomobject]) {
+    $rootMsg = 'hooks.json root must be a JSON object'
+    [void]$out.Add([pscustomobject]@{ Event = ''; EventAllowed = $false; Ok = $false; RunsJbm = $false; Note = $rootMsg; Text = $rootMsg })
+    return , $out
+  }
+  if ($copyKind -eq 'unknown') {
+    $pathMsg = Clean-Text ("unexpected hooks.json path '" + $relNorm + "'") 600
+    [void]$out.Add([pscustomobject]@{ Event = ''; EventAllowed = $false; Ok = $false; RunsJbm = $false; Note = $pathMsg; Text = $pathMsg })
+  }
+  foreach ($p in @($Json.PSObject.Properties)) {
+    $pk = [string]$p.Name
+    if ($copyKind -ne 'unknown' -and $pk -ceq $expectedContainer) {
+      if ($p.Value -is [pscustomobject]) {
+        & $inspectContainer $p.Value $false ''
+      } else {
+        $nonObjMsg = Clean-Text ("unexpected non-object '" + $pk + "' value in hooks.json") 600
+        [void]$out.Add([pscustomobject]@{ Event = ''; EventAllowed = $false; Ok = $false; RunsJbm = $false; Note = $nonObjMsg; Text = $nonObjMsg })
+      }
+    } elseif ($copyKind -ne 'unknown' -and ($allowedMeta -ccontains $pk)) {
+      if ($p.Value -isnot [string]) {
+        $nonStrMsg = Clean-Text ("unexpected non-string '" + $pk + "' value in hooks.json") 600
+        [void]$out.Add([pscustomobject]@{ Event = ''; EventAllowed = $false; Ok = $false; RunsJbm = $false; Note = $nonStrMsg; Text = $nonStrMsg })
+      }
+    } else {
+      $keyMsg = Clean-Text ("unexpected top-level key '" + $pk + "' in hooks.json") 600
+      [void]$out.Add([pscustomobject]@{ Event = ''; EventAllowed = $false; Ok = $false; RunsJbm = $false; Note = $keyMsg; Text = $keyMsg })
+      if ($p.Value -is [pscustomobject]) {
+        & $inspectContainer $p.Value $true ("under unexpected top-level key '" + $pk + "'")
       }
     }
   }
@@ -673,23 +840,51 @@ function Get-HookLines($Json) {
 }
 
 function Get-StructureNotes([string]$Rel, [string]$Full) {
-  # Plugin files that decide what Claude Code starts. Explains a change to them.
+  # Plugin files that decide what Claude Code or another host starts. Explains a change to them.
   $notes = New-Object System.Collections.ArrayList
-  if (-not (Test-InMarket $Rel)) { return , $notes }
   $name = [IO.Path]::GetFileName($Rel).ToLowerInvariant()
-  if (@('.mcp.json', '.lsp.json', 'monitors.json') -contains $name) {
-    [void]$notes.Add($name + ' in the plugin folder declares programs Claude Code would start with the plugin')
+  $inMarket = Test-InMarket $Rel
+  $isMcpName = (@('.mcp.json', 'mcp.json', 'mcp_config.json') -contains $name)
+  if (-not $inMarket -and $name -ne 'package.json' -and -not $isMcpName) { return , $notes }
+  if ($isMcpName -or ($inMarket -and (@('.lsp.json', 'monitors.json') -contains $name))) {
+    [void]$notes.Add($name + ' declares programs Claude Code or another host would start')
   }
-  if (@('hooks.json', 'plugin.json', 'marketplace.json') -notcontains $name) { return , $notes }
-  $j = $null
-  try { $j = [IO.File]::ReadAllText($Full) | ConvertFrom-Json } catch {
-    [void]$notes.Add($name + ' is not valid JSON, so Claude Code may not load the plugin')
+  if (@('hooks.json', 'plugin.json', 'marketplace.json', 'package.json') -notcontains $name) { return , $notes }
+  try {
+    if ((New-Object IO.FileInfo $Full).Length -gt $TextScanMax) {
+      [void]$notes.Add($name + ' is too large or unreadable to inspect')
+      return , $notes
+    }
+  } catch {
+    [void]$notes.Add($name + ' is too large or unreadable to inspect')
     return , $notes
   }
+  $j = $null
+  try { $j = [IO.File]::ReadAllText($Full) | ConvertFrom-Json } catch {
+    [void]$notes.Add($name + ' is not valid JSON, so Claude Code or Node may not load the plugin cleanly')
+    return , $notes
+  }
+  if ($name -eq 'package.json') {
+    $okPkg = $false
+    if ($j -is [pscustomobject]) {
+      $props = @($j.PSObject.Properties)
+      if ($props.Count -eq 2) {
+        $privProp = @($props | Where-Object { $_.Name -ceq 'private' })
+        $typeProp = @($props | Where-Object { $_.Name -ceq 'type' })
+        if ($privProp.Count -eq 1 -and $typeProp.Count -eq 1 -and ($privProp[0].Value -is [bool]) -and ($privProp[0].Value -eq $true) -and ($typeProp[0].Value -is [string]) -and ($typeProp[0].Value -ceq 'commonjs')) {
+          $okPkg = $true
+        }
+      }
+    }
+    if (-not $okPkg) {
+      [void]$notes.Add('package.json must contain only {"private":true,"type":"commonjs"} (extra keys such as scripts or dependencies can run code or change module loading)')
+    }
+  }
   if ($name -eq 'hooks.json') {
-    foreach ($h in (Get-HookLines $j)) {
+    foreach ($h in (Get-HookLines $j $Rel)) {
       if (-not $h.Ok) {
-        if ($AllowedHookEvents -notcontains $h.Event) { [void]$notes.Add('new hook event: ' + $h.Text) }
+        if ($h.PSObject.Properties['Note'] -and $h.Note) { [void]$notes.Add($h.Note) }
+        elseif (-not $h.EventAllowed) { [void]$notes.Add('new hook event: ' + $h.Text) }
         elseif ($h.RunsJbm) { [void]$notes.Add('trailmark.js hook with a --hook name its event does not use: ' + $h.Text) }
         else { [void]$notes.Add('hook runs something other than trailmark.js: ' + $h.Text) }
       }
@@ -866,6 +1061,7 @@ function Get-DefenderState([string]$RootFull) {
 function Get-Entries([string]$Dir, [int]$Max) {
   $items = New-Object System.Collections.ArrayList
   $full = $true
+  $err = ''
   try {
     foreach ($e in ([IO.DirectoryInfo]::new($Dir)).EnumerateFileSystemInfos()) {
       if ($items.Count -ge $Max) { $full = $false; break }
@@ -874,9 +1070,11 @@ function Get-Entries([string]$Dir, [int]$Max) {
   } catch {
     # A folder that is there but can't be listed (access denied, read error
     # part-way) is not an empty one.
-    if (Test-Path -LiteralPath $Dir) { $full = $false }
+    $exists = $true
+    try { $exists = [bool](Test-Path -LiteralPath $Dir -ErrorAction Stop) } catch { $exists = $true }
+    if ($exists) { $full = $false; $err = Format-Line $_.Exception.Message }
   }
-  return [pscustomobject]@{ Items = $items; Full = $full }
+  return [pscustomobject]@{ Items = $items; Full = $full; Error = $err }
 }
 
 function Test-Reparse($Item) { return ((([int]$Item.Attributes) -band 0x400) -ne 0) }
@@ -893,33 +1091,62 @@ function Get-LinkTarget([string]$Path) {
 # cut short gets a marker line, so it can never hash the same as a full one.
 # A file over 5 MB counts by size only. .orphaned_at, a marker Claude Code may
 # write into old version folders, is left out.
-function Get-CopyHash([string]$Dir) {
+function Get-CopyHashDetail([string]$Dir) {
   $lines = New-Object System.Collections.ArrayList
   $stack = New-Object System.Collections.Stack
   $stack.Push(@($Dir, 0))
   $seen = 0
   $cut = ''
+  $firstLink = ''
+  $reasons = New-Object System.Collections.ArrayList
   $until = (Get-Date).AddSeconds(20)
   while ($stack.Count -gt 0 -and -not $cut) {
-    if ((Get-Date) -gt $until) { $cut = 'time'; break }
+    if ((Get-Date) -gt $until) { $cut = 'time'; [void]$reasons.Add('walk took longer than 20 seconds'); break }
     $top = $stack.Pop(); $d = [string]$top[0]; $depth = [int]$top[1]
     $r = Get-Entries $d 2000
-    if (-not $r.Full) { $cut = 'entries' }
+    if (-not $r.Full) {
+      $cut = 'entries'
+      if ($r.Error) {
+        $dRel = $(if ($d -eq $Dir) { '<root>' } else { Get-Rel $Dir $d })
+        [void]$reasons.Add('could not list folder ' + (Clean-Text $dRel 120) + ': ' + $r.Error)
+      } else {
+        [void]$reasons.Add('more than 2000 entries')
+      }
+    }
     foreach ($e in $r.Items) {
-      if (++$seen -gt 2000) { $cut = 'entries'; break }
+      if (++$seen -gt 2000) {
+        $cut = 'entries'
+        if ($reasons -notcontains 'more than 2000 entries') { [void]$reasons.Add('more than 2000 entries') }
+        break
+      }
       $rel = Get-Rel $Dir $e.FullName
-      if (Test-Reparse $e) { [void]$lines.Add($rel + ':link:' + (Get-LinkTarget $e.FullName)); continue }
+      if (Test-Reparse $e) {
+        if (-not $firstLink) { $firstLink = $e.FullName }
+        [void]$lines.Add($rel + ':link:' + (Get-LinkTarget $e.FullName))
+        continue
+      }
       if ($e -is [IO.DirectoryInfo]) {
-        if ($depth -lt 8) { $stack.Push(@($e.FullName, ($depth + 1))) } else { [void]$lines.Add($rel + ':deep') }
+        if ($depth -lt 8) { $stack.Push(@($e.FullName, ($depth + 1))) }
+        else {
+          [void]$lines.Add($rel + ':deep')
+          [void]$reasons.Add('folder deeper than 8 levels (' + (Clean-Text $rel 120) + ')')
+        }
         continue
       }
       if ($e.Name -eq '.orphaned_at') { continue }
       $h = $(if ($e.Length -gt 5MB) { 'size' + $e.Length } else { Get-Sha $e.FullName })
+      if ($e.Length -le 5MB -and -not $h) { [void]$reasons.Add('could not read file ' + (Clean-Text $rel 120)) }
       [void]$lines.Add($rel + ':' + $h)
     }
   }
   if ($cut) { [void]$lines.Add('<cut short: ' + $cut + '>') }
-  return Get-StringSha ((@($lines) | Sort-Object) -join "`n")
+  $hash = Get-StringSha ((@($lines) | Sort-Object) -join "`n")
+  $reasonStr = ((@($reasons | Select-Object -Unique)) -join '; ')
+  return [pscustomobject]@{ Hash = $hash; Link = $firstLink; Incomplete = ($reasons.Count -gt 0); Reason = $reasonStr }
+}
+
+function Get-CopyHash([string]$Dir) {
+  return (Get-CopyHashDetail $Dir).Hash
 }
 
 # The folders Claude Code says it installed plugins to (installPath in
@@ -1155,6 +1382,160 @@ function Get-SettingsRunners {
   return [pscustomobject]@{ Ok = ($bad.Count -eq 0); Bad = @($bad); Lines = @($lines | Sort-Object -Unique) }
 }
 
+function Find-ReparseInDir([string]$Dir) {
+  $stack = New-Object System.Collections.Stack
+  $stack.Push(@($Dir, 0))
+  $seen = 0
+  $until = (Get-Date).AddSeconds(20)
+  $foundLink = ''
+  $reasons = New-Object System.Collections.ArrayList
+  while ($stack.Count -gt 0) {
+    if ((Get-Date) -gt $until) { [void]$reasons.Add('walk took longer than 20 seconds'); break }
+    $top = $stack.Pop(); $d = [string]$top[0]; $depth = [int]$top[1]
+    $r = Get-Entries $d 2000
+    if (-not $r.Full) {
+      if ($r.Error) {
+        $dRel = $(if ($d -eq $Dir) { '<root>' } else { Get-Rel $Dir $d })
+        [void]$reasons.Add('could not list folder ' + (Clean-Text $dRel 120) + ': ' + $r.Error)
+      } else {
+        [void]$reasons.Add('more than 2000 entries')
+      }
+    }
+    foreach ($e in $r.Items) {
+      if (++$seen -gt 2000) {
+        if ($reasons -notcontains 'more than 2000 entries') { [void]$reasons.Add('more than 2000 entries') }
+        return [pscustomobject]@{ Link = $foundLink; Incomplete = $true; Reason = ((@($reasons | Select-Object -Unique)) -join '; ') }
+      }
+      if (Test-Reparse $e) {
+        if (-not $foundLink) { $foundLink = $e.FullName }
+        continue
+      }
+      if ($e -is [IO.DirectoryInfo]) {
+        if ($depth -lt 8) { $stack.Push(@($e.FullName, ($depth + 1))) }
+        else { [void]$reasons.Add('folder deeper than 8 levels (' + (Clean-Text (Get-Rel $Dir $e.FullName) 120) + ')') }
+      }
+    }
+  }
+  return [pscustomobject]@{ Link = $foundLink; Incomplete = ($reasons.Count -gt 0); Reason = ((@($reasons | Select-Object -Unique)) -join '; ') }
+}
+
+function Get-AntigravityCopy([string]$MarketHash) {
+  if (-not $AntigravityDir) {
+    return [ordered]@{ dir = ''; present = $false; hash = ''; same = $false; link = $false; incomplete = $false; incompleteReason = '' }
+  }
+  if ($AntigravityDir -match '^(?:\\\\|//)') {
+    return [ordered]@{ dir = (Clean-Text $AntigravityDir 300); present = $false; hash = ''; same = $false; link = $false; incomplete = $true; incompleteReason = 'network path not checked' }
+  }
+  $full = ''
+  try { $full = [IO.Path]::GetFullPath($AntigravityDir) } catch {
+    return [ordered]@{ dir = (Clean-Text $AntigravityDir 300); present = $false; hash = ''; same = $false; link = $false; incomplete = $true; incompleteReason = ('invalid path: ' + (Format-Line $_.Exception.Message)) }
+  }
+  if ($full -match '^(?:\\\\|//)') {
+    return [ordered]@{ dir = (Clean-Text $full 300); present = $false; hash = ''; same = $false; link = $false; incomplete = $true; incompleteReason = 'network path not checked' }
+  }
+  $root = [IO.Path]::GetPathRoot($full)
+  if ($full.Length -gt $root.Length) { $full = $full.TrimEnd([char[]]@('\', '/')) }
+  $relPart = $full.Substring($root.Length).TrimStart([char[]]@('\', '/'))
+  $cur = $root
+  if ($relPart) {
+    foreach ($seg in @($relPart -split '[\\/]')) {
+      if (-not $seg) { continue }
+      $cur = Join-Path $cur $seg
+      $it = $null
+      $ancErr = ''
+      try {
+        $it = Get-Item -LiteralPath $cur -Force -ErrorAction Stop
+      } catch {
+        $ex = $_.Exception
+        if ($ex -is [System.Management.Automation.ItemNotFoundException] -or $ex -is [IO.FileNotFoundException] -or $ex -is [IO.DirectoryNotFoundException]) {
+          $fullMaybe = $false
+          try { $fullMaybe = [bool](Test-Path -LiteralPath $full -ErrorAction Stop) } catch { $fullMaybe = $true }
+          if ($fullMaybe) { $ancErr = 'could not inspect ancestor ' + (Clean-Text $cur 200) }
+          else { break }
+        } else {
+          $ancErr = 'could not inspect ancestor ' + (Clean-Text $cur 200) + ': ' + (Format-Line $ex.Message)
+        }
+      }
+      if ($ancErr) {
+        return [ordered]@{ dir = $full; present = $true; hash = ''; same = $false; link = $false; incomplete = $true; incompleteReason = $ancErr }
+      }
+      if (-not $it) {
+        $fullMaybe = $false
+        try { $fullMaybe = [bool](Test-Path -LiteralPath $full -ErrorAction Stop) } catch { $fullMaybe = $true }
+        if ($fullMaybe) {
+          return [ordered]@{ dir = $full; present = $true; hash = ''; same = $false; link = $false; incomplete = $true; incompleteReason = ('could not inspect ancestor ' + (Clean-Text $cur 200)) }
+        }
+        break
+      }
+      if (Test-Reparse $it) {
+        return [ordered]@{ dir = $full; present = $true; hash = 'link:' + (Get-LinkTarget $cur); same = $false; link = $true; linkPath = $cur; incomplete = $false; incompleteReason = '' }
+      }
+    }
+  }
+  $item = $null
+  try {
+    $item = Get-Item -LiteralPath $full -Force -ErrorAction Stop
+  } catch {
+    $ex = $_.Exception
+    if ($ex -is [System.Management.Automation.ItemNotFoundException] -or $ex -is [IO.FileNotFoundException] -or $ex -is [IO.DirectoryNotFoundException]) {
+      $stillThere = $false
+      try { $stillThere = [bool](Test-Path -LiteralPath $full -ErrorAction Stop) } catch { $stillThere = $true }
+      if (-not $stillThere) {
+        return [ordered]@{ dir = $full; present = $false; hash = ''; same = $false; link = $false; incomplete = $false; incompleteReason = '' }
+      }
+    }
+    return [ordered]@{ dir = $full; present = $true; hash = ''; same = $false; link = $false; incomplete = $true; incompleteReason = ('could not inspect Antigravity folder: ' + (Format-Line $ex.Message)) }
+  }
+  if (-not $item) {
+    return [ordered]@{ dir = $full; present = $false; hash = ''; same = $false; link = $false; incomplete = $false; incompleteReason = '' }
+  }
+  if (Test-Reparse $item) {
+    return [ordered]@{ dir = $full; present = $true; hash = 'link:' + (Get-LinkTarget $full); same = $false; link = $true; linkPath = $full; incomplete = $false; incompleteReason = '' }
+  }
+  if ($item -isnot [IO.DirectoryInfo]) {
+    $fsha = Get-Sha $full
+    if (-not $fsha) {
+      return [ordered]@{ dir = $full; present = $true; hash = ''; same = $false; link = $false; incomplete = $true; incompleteReason = 'Antigravity path is an unreadable file' }
+    }
+    return [ordered]@{ dir = $full; present = $true; hash = 'file:' + $fsha; same = $false; link = $false; incomplete = $false; incompleteReason = '' }
+  }
+  $hd = Get-CopyHashDetail $full
+  $rd = Find-ReparseInDir $full
+  $reasons = New-Object System.Collections.ArrayList
+  if ($hd.Incomplete -and $hd.Reason) { [void]$reasons.Add($hd.Reason) }
+  if ($rd.Incomplete -and $rd.Reason -and ($reasons -notcontains $rd.Reason)) { [void]$reasons.Add($rd.Reason) }
+  $inc = [bool]($hd.Incomplete -or $rd.Incomplete)
+  $incReason = (@($reasons) -join '; ')
+  $innerLink = $(if ($rd.Link) { [string]$rd.Link } else { [string]$hd.Link })
+  if ($innerLink) {
+    return [ordered]@{ dir = $full; present = $true; hash = 'link:' + (Get-Rel $full $innerLink) + '->' + (Get-LinkTarget $innerLink) + ':' + $hd.Hash; same = $false; link = $true; linkPath = $innerLink; incomplete = $inc; incompleteReason = $incReason }
+  }
+  if ($inc) {
+    return [ordered]@{ dir = $full; present = $true; hash = $hd.Hash; same = $false; link = $false; incomplete = $true; incompleteReason = $incReason }
+  }
+  $same = [bool]($MarketHash -and $hd.Hash -eq $MarketHash)
+  return [ordered]@{ dir = $full; present = $true; hash = $hd.Hash; same = $same; link = $false; incomplete = $false; incompleteReason = '' }
+}
+
+function Test-PlainSubdir([string]$BaseDir, [string]$RelPath) {
+  if (-not $BaseDir -or $BaseDir -match '^(?:\\\\|//)') { return $false }
+  try {
+    $it = Get-Item -LiteralPath $BaseDir -Force -ErrorAction Stop
+    if (-not $it -or (Test-Reparse $it) -or -not $it.PSIsContainer) { return $false }
+    $cur = $BaseDir
+    foreach ($seg in @($RelPath -split '[/\\]')) {
+      if (-not $seg) { continue }
+      if ($seg -eq '.' -or $seg -eq '..') { return $false }
+      $cur = Join-Path $cur $seg
+      $it = Get-Item -LiteralPath $cur -Force -ErrorAction Stop
+      if (-not $it -or (Test-Reparse $it) -or -not $it.PSIsContainer) { return $false }
+    }
+    return $true
+  } catch {
+    return $false
+  }
+}
+
 function Get-OutsideState([string]$RootFull, $Baseline = $null) {
   $sh = Get-SettingsRunners
   $hints = @()
@@ -1163,9 +1544,13 @@ function Get-OutsideState([string]$RootFull, $Baseline = $null) {
   }
   $mh = ''
   $plug = Join-Path $RootFull ($PluginRel -replace '/', '\')
-  if (Test-Path -LiteralPath $plug -PathType Container) { $mh = Get-CopyHash $plug }
+  if (Test-PlainSubdir $RootFull $PluginRel) { $mh = Get-CopyHash $plug }
   $cc = Get-CacheCopies $mh $hints
-  return [ordered]@{ claudeDir = $ClaudeDir; psMajor = [int]$PSVersionTable.PSVersion.Major; copies = $cc.copies; cacheIncomplete = [string]$cc.incomplete; settingsReadable = [bool]$sh.Ok; settingsBad = @($sh.Bad); settingsHooks = @($sh.Lines) }
+  $agyMh = ''
+  $agyPlug = Join-Path $RootFull ($AgyPluginRel -replace '/', '\')
+  if (Test-PlainSubdir $RootFull $AgyPluginRel) { $agyMh = Get-CopyHash $agyPlug }
+  $agy = Get-AntigravityCopy $agyMh
+  return [ordered]@{ claudeDir = $ClaudeDir; psMajor = [int]$PSVersionTable.PSVersion.Major; copies = $cc.copies; cacheIncomplete = [string]$cc.incomplete; settingsReadable = [bool]$sh.Ok; settingsBad = @($sh.Bad); settingsHooks = @($sh.Lines); antigravity = $agy }
 }
 
 function Get-OutsideFindings($State, $Baseline) {
@@ -1253,6 +1638,44 @@ function Get-OutsideFindings($State, $Baseline) {
       [void]$f.Add((New-Finding $sev 'settings' '<claude>/settings' $whyS $d))
     }
   }
+  $agy = $(if ($State.Contains('antigravity')) { $State.antigravity } else { $null })
+  if ($agy) {
+    $agyPath = '<antigravity>/trailmark-antigravity'
+    $hadOldAgy = [bool]($old -and $old.PSObject.Properties['antigravity'] -and $old.antigravity)
+    $oldAgy = $(if ($hadOldAgy) { $old.antigravity } else { $null })
+    $oldAgyPresent = [bool]($oldAgy -and $oldAgy.PSObject.Properties['present'] -and $oldAgy.present)
+    $oldAgyHash = $(if ($oldAgy -and $oldAgy.PSObject.Properties['hash']) { [string]$oldAgy.hash } else { '' })
+    $oldAgySame = [bool]($oldAgy -and $oldAgy.PSObject.Properties['same'] -and $oldAgy.same)
+    $oldAgyLink = [bool]($oldAgy -and $oldAgy.PSObject.Properties['link'] -and $oldAgy.link)
+    $agyIsLink = [bool]($agy.Contains('link') -and $agy.link)
+    $agyIncomplete = [bool]($agy.Contains('incomplete') -and $agy.incomplete)
+    $agyIncReason = $(if ($agy.Contains('incompleteReason') -and $agy.incompleteReason) { [string]$agy.incompleteReason } else { 'check did not finish' })
+    if ($agyIsLink) {
+      if (-not $hadOldAgy -or -not $oldAgyLink -or $oldAgyHash -ne [string]$agy.hash) {
+        [void]$f.Add((New-Finding 'HIGH' 'antigravity' $agyPath 'a link at or inside Antigravity''s installed trailmark copy; what it points to was not checked' @(Clean-Text ([string]$agy.hash) 400)))
+      }
+    }
+    if ($agyIncomplete) {
+      [void]$f.Add((New-Finding 'HIGH' 'antigravity' $agyPath 'the check of Antigravity''s installed trailmark copy stopped early or could not finish, so files past that point were not checked.' @(Clean-Text $agyIncReason 600)))
+    }
+    if (-not $agyIsLink -and -not $agyIncomplete) {
+      if (-not $agy.present) {
+        if ($hadOldAgy -and $oldAgyPresent) {
+          [void]$f.Add((New-Finding 'LOW' 'removed' $agyPath 'Antigravity''s installed trailmark copy is gone' @()))
+        }
+      } elseif (-not $agy.same) {
+        if (-not $hadOldAgy) {
+          [void]$f.Add((New-Finding 'MEDIUM' 'antigravity' $agyPath 'Antigravity''s installed trailmark copy was not recorded before and differs from the plugin in the watched folder; inspect it, then accept or reinstall with agy plugin install' @()))
+        } elseif (-not $oldAgyPresent) {
+          [void]$f.Add((New-Finding 'HIGH' 'antigravity' $agyPath 'Antigravity''s installed trailmark copy appeared and differs from the plugin in the watched folder' @()))
+        } elseif ($oldAgyHash -ne [string]$agy.hash) {
+          [void]$f.Add((New-Finding 'HIGH' 'antigravity' $agyPath 'Antigravity''s installed trailmark copy changed since it was accepted, and it differs from the plugin in the watched folder' @()))
+        } elseif ($oldAgySame) {
+          [void]$f.Add((New-Finding 'MEDIUM' 'antigravity' $agyPath 'the plugin in the watched folder changed, and Antigravity''s installed copy still holds the earlier code. Run agy plugin install, then scan again.' @()))
+        }
+      }
+    }
+  }
   return , $f
 }
 
@@ -1266,9 +1689,15 @@ function Get-ChangeFinding([string]$What, [string]$Rel, $Cur, $Old, [string]$Ful
   $kind = Get-Kind $Rel
   $inMarket = Test-InMarket $Rel
   $ext = Get-Ext $Rel
+  $leafName = [IO.Path]::GetFileName($Rel).ToLowerInvariant()
+  $isPkg = ($leafName -eq 'package.json')
+  $isMcpName = (@('.mcp.json', 'mcp.json', 'mcp_config.json') -contains $leafName)
+  $isStructural = $isPkg -or $isMcpName -or ($inMarket -and (@('hooks.json', 'plugin.json', 'marketplace.json', '.lsp.json', 'monitors.json') -contains $leafName))
   $sev = 'LOW'
   $why = 'not a program or script'
   if ($inMarket) { $sev = 'HIGH'; $why = 'part of the plugin Claude Code loads at every session start' }
+  elseif ($isPkg) { $sev = 'HIGH'; $why = 'package.json controls Node module loading and npm scripts' }
+  elseif ($isMcpName) { $sev = 'HIGH'; $why = 'MCP configuration file can declare servers a host starts automatically' }
   elseif ([long]$Cur.size -gt $HashFullMax) { $sev = 'HIGH'; $why = 'a very large file: only its start, end, size and time are checked, so a change in the middle could go unseen' }
   elseif ($kind -eq 'program') { $sev = 'HIGH'; $why = 'a program file' }
   elseif ($kind -eq 'script') { $sev = 'MEDIUM'; $why = 'a script' }
@@ -1280,6 +1709,10 @@ function Get-ChangeFinding([string]$What, [string]$Rel, $Cur, $Old, [string]$Ful
   try { $text = Read-TextFile $Full } catch { [void]$details.Add('could not read the file: ' + $_.Exception.Message) }
   if ($null -eq $text) {
     [void]$details.Add('binary or large file, content not checked')
+    if ($isStructural) {
+      $sev = 'HIGH'
+      [void]$details.Add('! ' + $leafName + ' is too large or unreadable to inspect')
+    }
   } else {
     $oldLines = @()
     $haveOld = $false
@@ -1385,6 +1818,7 @@ function Invoke-Evaluate($Baseline, [string]$RootFull) {
       if ($inv.files.ContainsKey($rel)) { continue }
       if (@($inv.unreadable) -contains $rel) { continue }
       if (Test-InMarket $rel) { [void]$findings.Add((New-Finding 'HIGH' 'removed' $rel 'removed from the plugin Claude Code loads, which changes what runs' @())) }
+      elseif ([IO.Path]::GetFileName($rel).ToLowerInvariant() -eq 'package.json') { [void]$findings.Add((New-Finding 'HIGH' 'removed' $rel 'removed a package.json boundary, so Node may look in parent folders when loading scripts' @())) }
       else { [void]$findings.Add((New-Finding 'LOW' 'removed' $rel '' @())) }
     }
     $knownLinks = New-PathMap
@@ -1403,7 +1837,7 @@ function Invoke-Evaluate($Baseline, [string]$RootFull) {
       if (-not $inv.reparse.ContainsKey($rel)) { [void]$findings.Add((New-Finding 'LOW' 'removed' $rel 'a known link was removed' @())) }
     }
     foreach ($rel in @($inv.unreadable)) {
-      if (Test-InMarket $rel) { [void]$findings.Add((New-Finding 'HIGH' 'unread' $rel 'could not be read, so it could not be checked; Claude Code may still load it' @())) }
+      if ((Test-InMarket $rel) -or (@('package.json', '.mcp.json', 'mcp.json', 'mcp_config.json') -contains [IO.Path]::GetFileName($rel).ToLowerInvariant())) { [void]$findings.Add((New-Finding 'HIGH' 'unread' $rel 'could not be read, so it could not be checked; Claude Code or Node may still load it' @())) }
       elseif (-not $base.ContainsKey($rel)) { [void]$findings.Add((New-Finding 'MEDIUM' 'unread' $rel 'new item that could not be read' @())) }
       elseif ((Get-Kind $rel) -ne 'other') { [void]$findings.Add((New-Finding 'MEDIUM' 'unread' $rel 'could not be read this scan, so it could not be checked' @())) }
       else { [void]$findings.Add((New-Finding 'LOW' 'unread' $rel 'could not be read this scan (in use?)' @())) }
@@ -1570,10 +2004,10 @@ function Get-Summary($Inv, $Def, $Outside = $null) {
   }
   [void]$out.Add('  Files:        ' + $Inv.files.Count + ' (plugin ' + $market + ', scripts ' + $scripts + ', programs ' + $programs + ', archives ' + $archives + ', other ' + $other + ')')
   foreach ($rel in @($Inv.files.Keys | Sort-Object)) {
-    if ((Test-InMarket $rel) -and $rel -match '(?i)/hooks/hooks\.json$') {
+    if ((Test-InMarket $rel) -and $rel -match '(?i)(?:^|/)hooks\.json$') {
       [void]$out.Add('  Hooks in ' + (Get-Disp $rel) + ':')
       try {
-        foreach ($h in (Get-HookLines ([IO.File]::ReadAllText($Inv.paths[$rel]) | ConvertFrom-Json))) {
+        foreach ($h in (Get-HookLines ([IO.File]::ReadAllText($Inv.paths[$rel]) | ConvertFrom-Json) $rel)) {
           [void]$out.Add('    ' + $(if ($h.Ok) { '' } else { '! ' }) + $h.Text)
         }
       } catch { [void]$out.Add('    ! not valid JSON') }
@@ -1596,6 +2030,18 @@ function Get-Summary($Inv, $Def, $Outside = $null) {
     $c = @($Outside.copies.Keys)
     [void]$out.Add('  Plugin cache: ' + $(if ($c.Count) { (@($c | ForEach-Object { $cp = $Outside.copies[$_]; $(if ($cp.same) { '' } else { '! ' }) + (Clean-Text (Get-Disp ('<claude>/' + $_)) 300) + $(if ($cp.Contains('link') -and $cp.link) { ' (link: ' + (Clean-Text ([string]$cp.hash) 300) + ')' } elseif ($cp.listed) { ' (listed as installed)' } elseif ($cp.same) { ' (same as the watched plugin)' } else { '' }) })) -join '; ' } else { 'no trailmark copies' }))
     if ($Outside.Contains('cacheIncomplete') -and $Outside.cacheIncomplete) { [void]$out.Add('  ! Plugin cache check stopped early: ' + (Clean-Text ([string]$Outside.cacheIncomplete) 600)) }
+    if ($Outside.Contains('antigravity') -and $Outside.antigravity) {
+      $ag = $Outside.antigravity
+      $agText = 'not installed'
+      if ($ag.Contains('link') -and $ag.link) { $agText = '! link (' + (Clean-Text ([string]$ag.hash) 300) + ')' }
+      elseif ($ag.Contains('incomplete') -and $ag.incomplete) { $agText = '! check stopped early (' + (Clean-Text ([string]$ag.incompleteReason) 300) + ')' }
+      elseif ($ag.present -and $ag.same) { $agText = 'installed (same as the watched plugin)' }
+      elseif ($ag.present) { $agText = '! installed (differs from the watched plugin)' }
+      if (($ag.Contains('link') -and $ag.link) -and ($ag.Contains('incomplete') -and $ag.incomplete)) {
+        $agText += '; check stopped early (' + (Clean-Text ([string]$ag.incompleteReason) 300) + ')'
+      }
+      [void]$out.Add('  Antigravity:  ' + $agText)
+    }
     if (-not $Outside.settingsReadable) { [void]$out.Add('  ! Settings not readable as JSON: ' + ((@($Outside.settingsBad) | ForEach-Object { Clean-Text ([string]$_) 60 }) -join ', ')) }
     if (@($Outside.settingsHooks).Count) { [void]$out.Add('  Settings run:'); foreach ($h in @($Outside.settingsHooks)) { [void]$out.Add('    ' + (Clean-Text ([string]$h) 700)) } }
     else { [void]$out.Add('  Settings run: nothing') }
@@ -1733,6 +2179,18 @@ function Show-Status($Res, $Baseline) {
   Write-Host ('  Known-good:   ' + (Get-Count @($Baseline.files.PSObject.Properties).Count 'file') + ', accepted ' + $Baseline.accepted)
   Write-Host ('  Scanned now:  ' + (Get-Count $Res.files 'file') + ', result ' + $Res.top)
   Write-Host ('  Defender:     real-time protection ' + $Res.defender)
+  if ($Res.Contains('outside') -and $Res.outside -and $Res.outside.Contains('antigravity') -and $Res.outside.antigravity) {
+    $ag = $Res.outside.antigravity
+    $agSt = 'not installed'
+    if ($ag.Contains('link') -and $ag.link) { $agSt = 'link (' + (Clean-Text ([string]$ag.hash) 300) + ')' }
+    elseif ($ag.Contains('incomplete') -and $ag.incomplete) { $agSt = 'check stopped early (' + (Clean-Text ([string]$ag.incompleteReason) 300) + ')' }
+    elseif ($ag.present -and $ag.same) { $agSt = 'installed (same as watched plugin)' }
+    elseif ($ag.present) { $agSt = 'installed (differs from watched plugin)' }
+    if (($ag.Contains('link') -and $ag.link) -and ($ag.Contains('incomplete') -and $ag.incomplete)) {
+      $agSt += '; check stopped early (' + (Clean-Text ([string]$ag.incompleteReason) 300) + ')'
+    }
+    Write-Host ('  Antigravity:  ' + $agSt)
+  }
   Write-Host ('  Not watched:  ' + $(if (@($Res.ignored).Count) { (@($Res.ignored | ForEach-Object { Get-Disp $_ })) -join '; ' } else { 'nothing' }))
   $a = $null
   try { $a = Read-Json $AlertPath } catch { }

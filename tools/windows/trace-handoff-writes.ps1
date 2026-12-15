@@ -131,9 +131,16 @@ if (-not $memDir -or -not (Test-Path -LiteralPath $memDir)) {
   try { $state = Get-Content -LiteralPath (Join-Path $memDir '.jbmem-state.json') -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop } catch { }
   if ($state -and $state.lastWriter) {
     $w = $state.lastWriter
-    $what = $(if ($w.undo) { 'undo-handoff' } elseif ($w.rotate) { 'rotate' } else { 'write-handoff' })
+    $badCtrl = '[\x00-\x1f\x7f-\x9f\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]'
+    $wPatch = ''
+    if ($w.PSObject.Properties['patch'] -and $w.patch) {
+      $wPatch = Short (([string]$w.patch) -replace $badCtrl, '?') 40
+    }
+    $what = $(if ($w.PSObject.Properties['undo'] -and $w.undo) { 'undo-handoff' } elseif ($w.PSObject.Properties['rotate'] -and $w.rotate) { 'rotate' } elseif ($wPatch) { $wPatch } else { 'write-handoff' })
     $wAt = FromMs $w.at
-    Write-Host ('  last write the state file records: ' + $what + ' by session ' + (Get-ShortSid ([string]$w.session)) + ' at ' + $(if ($wAt) { T $wAt } else { 'unknown' }) + ', version ' + [string]$w.version)
+    $wSid = (Get-ShortSid ([string]$w.session)) -replace $badCtrl, '?'
+    $wVer = Short (([string]$w.version) -replace $badCtrl, '?') 20
+    Write-Host ('  last write the state file records: ' + $what + ' by session ' + $wSid + ' at ' + $(if ($wAt) { T $wAt } else { 'unknown' }) + ', version ' + $wVer)
   } else { Write-Host '  the state file records no handoff write' }
   $hist = [IO.Path]::Combine($memDir, 'archive', 'handoff-history')
   if (Test-Path -LiteralPath $hist) {
@@ -164,7 +171,7 @@ if ($AllSessions) {
 Write-Host ('  transcripts to read: ' + $files.Count)
 if ($files.Count -eq 0) { Write-Host '  none found'; Done 0 }
 
-$relCmd = '(?i)write-handoff|undo-handoff|\brotate\b|(?:trailmark|jbm)\.js|memory\.js|handoff[^\s"''/\\]*\.md'
+$relCmd = '(?i)write-handoff|mark-done|add-decision|set-next|undo-handoff|\brotate\b|(?:trailmark|jbm)\.js|memory\.js|handoff[^\s"''/\\]*\.md'
 $found = 0
 foreach ($f in $files) {
   $sid = ''
@@ -238,7 +245,7 @@ foreach ($f in $files) {
         $detail = (Short ([string]$in.skill) 80) + $(if ($in.args) { ' ' + (Short ([string]$in.args) 80) } else { '' })
       } else {
         $raw = ($in | ConvertTo-Json -Compress -Depth 4)
-        $rel = $raw -match '(?i)handoff\.md|write-handoff'
+        $rel = $raw -match '(?i)handoff\.md|write-handoff|mark-done|add-decision|set-next'
         $detail = $(if ($rel) { Short $raw 300 } else { '' })
       }
       if ($rel) {

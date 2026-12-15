@@ -876,7 +876,7 @@ function verifyReleaseFolder() {
   const { nodeInside } = require(HEALTH_PATH);
   const insideMsg = nodeInside(process.execPath, [cwd]) || (realExec !== process.execPath ? nodeInside(realExec, [cwd]) : null);
   if (insideMsg) {
-    process.stderr.write(`trailmark: ${insideMsg}\n`);
+    process.stderr.write(`trailmark: ${sanitizeTextOneLine(insideMsg)}\n`);
     return false;
   }
   return true;
@@ -923,7 +923,7 @@ function resolveTargetRepo(repoOpt, cmdName, stderr = process.stderr) {
   const insideRepo = nodeInside(process.execPath, [raw])
     || (realExecRepo !== process.execPath ? nodeInside(realExecRepo, [raw]) : null);
   if (insideRepo) {
-    stderr.write(`trailmark ${cmdName}: ${insideRepo}\n`);
+    stderr.write(`trailmark ${cmdName}: ${sanitizeTextOneLine(insideRepo)}\n`);
     return '';
   }
   let rp;
@@ -1174,6 +1174,7 @@ module.exports = {
   isBlockingTty,
   checkInitAllowed,
   readLineBounded,
+  verifyReleaseFolder,
   resolveTargetRepo,
   runInit,
   runDoctor,

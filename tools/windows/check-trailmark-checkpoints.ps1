@@ -466,24 +466,34 @@ function Read-Transcript([string]$file) {
           [void]$ev.Add((NewEvent $t 'undo' ('undo-handoff: ' + $(if ($ok) { 'restored the previous version' } else { 'refused or failed' }))))
           continue
         }
+        $subName = $(if ($p.Sub) { [string]$p.Sub } else { 'write-handoff' })
         $force = $(if ($p.Force) { ' (--force)' } else { '' })
-        if ($line.Contains('handoff saved:')) {
+        $savedOk = $line.Contains('handoff saved:') -or ($line -match 'handoff updated \((mark-done|add-decision|set-next)\):')
+        if ($savedOk) {
           $size = ''
-          if ($line -match 'handoff saved: (\d+) lines, (\d+) chars \(~(\d+) tokens\)') { $size = $Matches[1] + ' lines, ~' + $Matches[3] + ' tokens' }
+          $how = 'checkpoint saved'
+          if ($line -match 'handoff updated \((mark-done|add-decision|set-next)\): (\d+) lines, (\d+) chars \(~(\d+) tokens\)') {
+            $how = 'checkpoint updated (' + $Matches[1] + ')'
+            $size = $Matches[2] + ' lines, ~' + $Matches[4] + ' tokens'
+          } elseif ($line -match 'handoff saved: (\d+) lines, (\d+) chars \(~(\d+) tokens\)') {
+            $size = $Matches[1] + ' lines, ~' + $Matches[3] + ' tokens'
+          }
           $arch = ''
           if ($line -match '\[done\] items: (\d+) archived') { $arch = ', ' + $Matches[1] + ' [done] archived' }
           if ($line.Contains('OVER BUDGET')) {
-            [void]$ev.Add((NewEvent $t 'saved-over' ('checkpoint saved OVER BUDGET: ' + $size + $arch + $force)))
+            [void]$ev.Add((NewEvent $t 'saved-over' ($how + ' OVER BUDGET: ' + $size + $arch + $force)))
           } else {
-            [void]$ev.Add((NewEvent $t 'saved' ('checkpoint saved: ' + $size + $arch + $force)))
+            [void]$ev.Add((NewEvent $t 'saved' ($how + ': ' + $size + $arch + $force)))
           }
+        } elseif ($line.Contains('decision already in handoff; nothing written.')) {
+          [void]$ev.Add((NewEvent $t 'noop' ($subName + ': decision already in handoff; nothing written')))
         } elseif ($line.Contains('REFUSED: the handoff changed')) {
           $by = ''
           if ($line -match 'Last written by session ([0-9a-f]{8})') { $by = ' by session ' + $Matches[1] }
           [void]$ev.Add((NewEvent $t 'refused' ('write refused (exit 3): handoff changed' + $by + ' after it was read')))
         } elseif ($line.Contains('another trailmark command is using') -or $line.Contains('could not create the lock file')) {
           [void]$ev.Add((NewEvent $t 'failed' 'write failed: memory folder lock busy'))
-        } elseif ($line.Contains('write-handoff needs --base')) {
+        } elseif ($line -match '(?:write-handoff|mark-done|add-decision|set-next) needs --base') {
           [void]$ev.Add((NewEvent $t 'failed' 'write failed: no --base version given'))
         } elseif ($line.Contains('"is_error":true')) {
           $why = ''
@@ -493,15 +503,15 @@ function Read-Transcript([string]$file) {
           # The start of what came back, so the reason can be read here.
           $what = ''
           if ($line -match '"(?:content|text)":"((?:[^"\\]|\\.){1,160})') { $what = ': ' + (Short (Unescape $Matches[1]) 140) }
-          [void]$ev.Add((NewEvent $t 'failed' ('write-handoff result not recognized' + $what)))
+          [void]$ev.Add((NewEvent $t 'failed' ($subName + ' result not recognized' + $what)))
         }
-        if ($p.Force) { [void]$ev.Add((NewEvent $t 'force' 'write-handoff ran with --force')) }
-        if ($p.Other) { [void]$ev.Add((NewEvent $t 'oddwrite' ('write-handoff ran from ' + (Short $p.Other 120) + ', not the installed plugin''s trailmark.js (the skills run only their own path)'))) }
-        elseif ($p.NoBase -and -not $p.Force -and $line.Contains('handoff saved:')) { [void]$ev.Add((NewEvent $t 'oddwrite' 'write-handoff saved without --base, so the version check was not made (the checkpoint skill always passes it; the installed trailmark.js refuses a write without it)')) }
+        if ($p.Force) { [void]$ev.Add((NewEvent $t 'force' ($subName + ' ran with --force'))) }
+        if ($p.Other) { [void]$ev.Add((NewEvent $t 'oddwrite' ($subName + ' ran from ' + (Short $p.Other 120) + ', not the installed plugin''s trailmark.js (the skills run only their own path)'))) }
+        elseif ($p.NoBase -and -not $p.Force -and $savedOk) { [void]$ev.Add((NewEvent $t 'oddwrite' ($subName + ' saved without --base, so the version check was not made (the checkpoint skill always passes it; the installed trailmark.js refuses a write without it)'))) }
       }
     }
 
-    $want = $line.Contains('trailmark.js') -or $line.Contains('write-handoff') -or $line.Contains('undo-handoff') -or $line.Contains('compact_boundary') -or $line.Contains('[trailmark] ') -or
+    $want = $line.Contains('trailmark.js') -or $line.Contains('write-handoff') -or $line.Contains('mark-done') -or $line.Contains('add-decision') -or $line.Contains('set-next') -or $line.Contains('undo-handoff') -or $line.Contains('compact_boundary') -or $line.Contains('[trailmark] ') -or
       $line.Contains('"name":"Agent"') -or $line.Contains('"name":"Task"') -or $line.Contains('"name":"Skill"') -or $line.Contains('<command-name>') -or
       (($line.Contains('"name":"Bash"') -or $line.Contains('"name":"PowerShell"')) -and $line.Contains('commit'))
     if (-not $want) { continue }
@@ -561,11 +571,12 @@ function Read-Transcript([string]$file) {
         # Only a command that runs write-handoff (node, then trailmark.js or
         # memory.js or a variable holding its path, then write-handoff), not
         # one that mentions it in a grep, a note or a commit message.
-        $wr = @($jrun | Where-Object { $_.Sub -eq 'write-handoff' })
+        $writeSubs = @('write-handoff', 'mark-done', 'add-decision', 'set-next')
+        $wr = @($jrun | Where-Object { $writeSubs -contains $_.Sub })
         $ud = @($jrun | Where-Object { $_.Sub -eq 'undo-handoff' })
         if ($wr.Count) {
           $w = $wr[0]
-          $pending[[string]$c.id] = @{ Kind = 'write'; T = $t; Force = ($w.Seg -match '(^|\s)--force\b'); NoBase = ($w.Seg -notmatch '(^|\s)--base='); Other = (OtherJbm $w.Path $cmd ($name -eq 'PowerShell')) }
+          $pending[[string]$c.id] = @{ Kind = 'write'; Sub = $w.Sub; T = $t; Force = ($w.Seg -match '(^|\s)--force\b'); NoBase = ($w.Seg -notmatch '(^|\s)--base='); Other = (OtherJbm $w.Path $cmd ($name -eq 'PowerShell')) }
         } elseif ($ud.Count) {
           $pending[[string]$c.id] = @{ Kind = 'undo'; T = $t }
         }
@@ -584,7 +595,7 @@ function Read-Transcript([string]$file) {
   }
   foreach ($id in @($pending.Keys)) {
     $p = $pending[$id]
-    if ($p.Kind -eq 'write') { [void]$ev.Add((NewEvent $p.T 'nores' 'write-handoff with no result recorded (still running, or interrupted)')) }
+    if ($p.Kind -eq 'write') { $sn = $(if ($p.Sub) { [string]$p.Sub } else { 'write-handoff' }); [void]$ev.Add((NewEvent $p.T 'nores' ($sn + ' with no result recorded (still running, or interrupted)'))) }
   }
   return [pscustomobject]@{ Events = $ev; Meta = $meta }
 }
@@ -816,7 +827,7 @@ foreach ($s in $sessions) {
     $later = @($savedAll | Where-Object { $_.T -gt $x.T -and $_.Kind -eq 'saved' })
     if ($later.Count -eq 0) { [void]$flags.Add('over-budget save at ' + (When $x.T) + ' never tightened (the skill says to rewrite it in the same turn)') }
   }
-  foreach ($x in @($ev | Where-Object { $_.Kind -eq 'force' })) { [void]$flags.Add('write-handoff --force at ' + (When $x.T) + ' (the skill says never; it skips the version check)') }
+  foreach ($x in @($ev | Where-Object { $_.Kind -eq 'force' })) { [void]$flags.Add($x.Text + ' at ' + (When $x.T) + ' (the skill says never; it skips the version check)') }
   foreach ($x in @($ev | Where-Object { $_.Kind -eq 'oddwrite' -or $_.Kind -eq 'oddskill' })) { [void]$flags.Add('at ' + (When $x.T) + ': ' + $x.Text) }
   # Only the latest start counts: an old Node earlier in the window that has
   # since been updated is history.

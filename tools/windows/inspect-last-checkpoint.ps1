@@ -63,12 +63,12 @@ if (Test-Path -LiteralPath $notesDir) {
   }
 }
 
-Step ('Transcripts from the last ' + $Hours + ' hours that ran write-handoff')
+Step ('Transcripts from the last ' + $Hours + ' hours that updated the handoff')
 $since = (Get-Date).AddHours(-$Hours)
 $cands = @(Get-ChildItem -LiteralPath $projectsDir -Directory -ErrorAction SilentlyContinue |
   ForEach-Object { Get-ChildItem -LiteralPath $_.FullName -Filter '*.jsonl' -File -ErrorAction SilentlyContinue } |
   Where-Object { $_.LastWriteTime -ge $since } |
-  Where-Object { Select-String -LiteralPath $_.FullName -SimpleMatch 'write-handoff' -List -Quiet } |
+  Where-Object { Select-String -LiteralPath $_.FullName -Pattern 'write-handoff|mark-done|add-decision|set-next' -List -Quiet } |
   Sort-Object LastWriteTime -Descending | Select-Object -First $Sessions)
 if ($cands.Count -eq 0) { Write-Host '  none found'; Done }
 
