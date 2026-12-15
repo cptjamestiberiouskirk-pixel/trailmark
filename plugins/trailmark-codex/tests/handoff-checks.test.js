@@ -19393,6 +19393,24 @@ test('[Q256] Note 8: trace-handoff-writes.ps1 scrubs line-sep, bidi, invisible f
       `trace-handoff-writes.ps1 $badCtrl must preserve safe character code ${okCh.charCodeAt(0)}`
     );
   }
+  assert.strictEqual(
+    /\\p\{Cs\}/.test(badCtrlMatch[1]),
+    false,
+    `trace-handoff-writes.ps1 $badCtrl must not use \\p{Cs} (strips valid UTF-16 surrogate pairs in .NET regex): ${badCtrlMatch[1]}`
+  );
+  assert.strictEqual(
+    badCtrlRe.test(String.fromCodePoint(0x1F600)),
+    false,
+    `trace-handoff-writes.ps1 $badCtrl must preserve valid surrogate-pair emoji U+1F600 (pattern: ${badCtrlMatch[1]})`
+  );
+  for (const loneSurr of [0xD800, 0xDC00]) {
+    const hex = loneSurr.toString(16).toUpperCase().padStart(4, '0');
+    assert.strictEqual(
+      badCtrlRe.test(String.fromCharCode(loneSurr)),
+      true,
+      `trace-handoff-writes.ps1 $badCtrl must match unpaired surrogate U+${hex} (pattern: ${badCtrlMatch[1]})`
+    );
+  }
 
   if (WIN) {
     const tmpBase = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'jbmem-q256-n8-')));

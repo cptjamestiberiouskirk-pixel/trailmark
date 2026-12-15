@@ -53,7 +53,7 @@ if (-not $Repo) { $Repo = (Get-Location).ProviderPath }
 $log  = Join-Path $root 'trace-handoff-writes.log'
 if (-not $ProjectsDir) { $ProjectsDir = [IO.Path]::Combine([string]$env:USERPROFILE, '.claude', 'projects') }
 $inv = [Globalization.CultureInfo]::InvariantCulture
-$badCtrl = '[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}\u2060-\u206F]'
+$badCtrl = '[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u2060-\u206F]|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])'
 
 Start-Transcript -Path $log -Force | Out-Null
 function Step([string]$t) { Write-Host ''; Write-Host "=== $t" }

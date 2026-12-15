@@ -727,6 +727,9 @@ try {
   $b5 = [IO.File]::ReadAllText((Join-Path $n5StateAnc 'baseline.json')) | ConvertFrom-Json
   $ag5 = $b5.outside.antigravity
   Check 'Note 5: local ancestor junction hashes Antigravity copy (link=false, real content hash)' (($r.Code -eq 0) -and ($ag5.present -eq $true) -and (-not $ag5.link) -and ([string]$ag5.hash -match '^[0-9a-f]{64}$')) ('present=' + $ag5.present + ' link=' + $ag5.link + ' hash=' + $ag5.hash)
+  $ag5Dir = $(if ($ag5 -and $ag5.PSObject.Properties['dir']) { [string]$ag5.dir } else { '' })
+  $ag5ResDir = $(if ($ag5 -and $ag5.PSObject.Properties['resolvedDir']) { [string]$ag5.resolvedDir } else { '' })
+  Check 'Note 5: local ancestor junction records resolvedDir differing from dir in baseline.json' ((-not [string]::IsNullOrEmpty($ag5ResDir)) -and ($ag5ResDir -ine $ag5Dir)) ('dir=' + $ag5Dir + ' resolvedDir=' + $ag5ResDir)
   $r = Run-WdRaw @('-Scan', '-StateDir', $n5StateAnc, '-ClaudeDir', $n5Claude, '-AntigravityDir', $n5AncAgyPath, '-NoDefender', '-DryRunAlert')
   $s = Read-Scan $n5StateAnc
   Check 'Note 5: scan through local ancestor junction matching watched plugin is OK' ($r.Code -eq 0 -and $s.top -eq 'OK') (Show $s)
@@ -776,36 +779,128 @@ try {
   Remove-SafeJunction $n5LeafAgy
 }
 
-Step 'Q256 Note 6: UNC AntigravityDir accept, -NoAntigravity, non-network incomplete, and network drive classifier'
+$wdTokens = $null; $wdParseErrs = $null
+$wdAst = [System.Management.Automation.Language.Parser]::ParseFile($wd, [ref]$wdTokens, [ref]$wdParseErrs)
+
+# 5d. Local \??\Volume{GUID}\ mount point vs bogus GUID via AST-extracted Read-WdReparseTarget.
+& {
+  $OnWindows = ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT)
+  $Utf8 = New-Object System.Text.UTF8Encoding $false
+  $k32Ast = @($wdAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.IfStatementAst] -and $n.Clauses.Count -gt 0 -and $n.Clauses[0].Item1.Extent.Text -match "'TmWatchdogKernel32Path'\s*-as\s*\[type\]" }, $true))
+  Check 'Note 5: TmWatchdogKernel32Path definition exists in trailmark-watchdog.ps1' ($k32Ast.Count -eq 1) ('found ' + $k32Ast.Count)
+  if ($k32Ast.Count -eq 1) { Invoke-Expression $k32Ast[0].Extent.Text }
+  $reqFns = @('Clean-Text', 'Get-StringSha', 'Test-DosTargetIsNetwork', 'Test-WdBadSegmentChars', 'Test-WdStrictReparseSegments', 'ConvertTo-WdCleanWinDir', 'Resolve-WdDriveStep', 'Test-IsNetworkPath', 'Read-WdReparseTarget')
+  $optFns = @('Normalize-WdDosTarget', 'Resolve-WdVolumeMount')
+  $loaded = @{}
+  foreach ($fn in @($wdAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true))) {
+    if (($reqFns -contains $fn.Name) -or ($optFns -contains $fn.Name) -or ($fn.Name -like '*-Wd*')) {
+      if (-not $loaded.ContainsKey($fn.Name)) {
+        Invoke-Expression $fn.Extent.Text
+        $loaded[$fn.Name] = $true
+      }
+    }
+  }
+  $missingReq = @($reqFns | Where-Object { -not $loaded.ContainsKey($_) })
+  Check 'Note 5: Read-WdReparseTarget and path helpers exist in trailmark-watchdog.ps1' ($missingReq.Count -eq 0) ('missing: ' + ($missingReq -join ', '))
+  if ($missingReq.Count -eq 0) {
+    $buildMountBuf = {
+      param([string]$SubName)
+      $subBytes = [Text.Encoding]::Unicode.GetBytes($SubName)
+      $subLen = $subBytes.Length
+      $buf = New-Object byte[] (16 + $subLen + 4)
+      # IO_REPARSE_TAG_MOUNT_POINT = 0xA0000003 (little-endian)
+      $buf[0] = 0x03; $buf[1] = 0x00; $buf[2] = 0x00; $buf[3] = 0xA0
+      [Array]::Copy([BitConverter]::GetBytes([uint16](8 + $subLen + 4)), 0, $buf, 4, 2)
+      [Array]::Copy([BitConverter]::GetBytes([uint16]0), 0, $buf, 8, 2)
+      [Array]::Copy([BitConverter]::GetBytes([uint16]$subLen), 0, $buf, 10, 2)
+      [Array]::Copy([BitConverter]::GetBytes([uint16]($subLen + 2)), 0, $buf, 12, 2)
+      [Array]::Copy([BitConverter]::GetBytes([uint16]0), 0, $buf, 14, 2)
+      [Array]::Copy($subBytes, 0, $buf, 16, $subLen)
+      return , $buf
+    }
+    $cVolId = ''
+    try {
+      $cVol = Get-CimInstance Win32_Volume -ErrorAction Stop | Where-Object { $_.DriveLetter -eq 'C:' } | Select-Object -First 1
+      if ($cVol -and $cVol.DeviceID) { $cVolId = ([string]$cVol.DeviceID) -replace '^\\\\\?\\', '\??\' }
+    } catch { }
+    if (-not $cVolId) {
+      try {
+        $mv = (& mountvol.exe C:\ /L 2>$null | Out-String).Trim()
+        if ($mv -match '^\\\\\?\\Volume\{[0-9a-fA-F-]+\}\\$') { $cVolId = $mv -replace '^\\\\\?\\', '\??\' }
+      } catch { }
+    }
+    Check 'Note 5: obtained C: local volume GUID for mount-point test' ($cVolId -match '^\\\?\?\\Volume\{[0-9a-fA-F-]+\}\\$') $cVolId
+    if ($cVolId) {
+      $bufOk = & $buildMountBuf $cVolId
+      $rtOk = Read-WdReparseTarget $bufOk ([uint32]$bufOk.Length) 'C:\'
+      Check 'Note 5: Read-WdReparseTarget returns State=volume for C: real local volume GUID mount point' ($rtOk -and ($rtOk.State -eq 'volume')) ('state=' + $rtOk.State + ' raw=' + $rtOk.Raw + ' guid=' + $cVolId)
+    }
+    $bufBad = & $buildMountBuf '\??\Volume{00000000-0000-0000-0000-000000000000}\'
+    $rtBad = Read-WdReparseTarget $bufBad ([uint32]$bufBad.Length) 'C:\'
+    Check 'Note 5: Read-WdReparseTarget returns State=error for nonexistent bogus volume GUID' ($rtBad -and ($rtBad.State -eq 'error')) ('state=' + $rtBad.State + ' raw=' + $rtBad.Raw)
+  }
+}
+
+Step 'Q256 Note 6: UNC AntigravityDir, persisted -NoAntigravity/-WatchAntigravity, non-network incomplete, and network drive helpers'
 $n6Claude = Join-Path $q256 'n6-claude'
 New-Item -ItemType Directory -Path (Join-Path $n6Claude 'plugins\cache') -Force | Out-Null
 $n6State = Join-Path $q256 'n6-state'
 $n6Missing = Join-Path $q256 'n6-missing-agy'
 [void](Run-WdRaw @('-Init', '-Root', $n4Root, '-Yes', '-StateDir', $n6State, '-ClaudeDir', $n6Claude, '-AntigravityDir', $n6Missing, '-NoDefender', '-DryRunAlert'))
 
-# 6a. UNC AntigravityDir fires HIGH once, accepts cleanly, re-scans OK for same UNC, fires HIGH again on different UNC.
+# 6a. UNC and \\?\UNC\ -AntigravityDir fire HIGH, and -Accept -Yes (without -NoAntigravity) MUST NOT silence future scans.
 $n6Unc1 = '\\127.0.0.1\nonexistent-q256-share\trailmark-antigravity'
 $n6Unc2 = '\\127.0.0.1\nonexistent-q256-share-2\trailmark-antigravity'
 $n6UncExt = '\\?\UNC\127.0.0.1\nonexistent-q256-share-ext\trailmark-antigravity'
 $r = Run-WdRaw @('-Scan', '-StateDir', $n6State, '-ClaudeDir', $n6Claude, '-AntigravityDir', $n6Unc1, '-NoDefender', '-DryRunAlert')
 $s = Read-Scan $n6State
-Check 'Note 6: UNC -AntigravityDir fires HIGH network path not checked' (Has $s 'HIGH' 'antigravity' '<antigravity>/trailmark-antigravity' '*network path not checked*') (Show $s)
+Check 'Note 6: UNC -AntigravityDir fires HIGH network path not checked' (($r.Code -eq 1) -and (Has $s 'HIGH' 'antigravity' '<antigravity>/trailmark-antigravity' '*network path not checked*')) ('exit ' + $r.Code + ' / ' + (Show $s))
 $rAcc = Run-WdRaw @('-Accept', '-Yes', '-StateDir', $n6State, '-ClaudeDir', $n6Claude, '-AntigravityDir', $n6Unc1, '-NoDefender', '-DryRunAlert')
 $r = Run-WdRaw @('-Scan', '-StateDir', $n6State, '-ClaudeDir', $n6Claude, '-AntigravityDir', $n6Unc1, '-NoDefender', '-DryRunAlert')
 $s = Read-Scan $n6State
-Check 'Note 6: after -Accept -Yes, re-scan with same UNC -AntigravityDir is OK' (($rAcc.Code -eq 0) -and ($r.Code -eq 0) -and ($s.top -eq 'OK')) ('accept=' + $rAcc.Code + ' scan=' + $r.Code + ' / ' + (Show $s))
+Check 'Note 6: -Accept -Yes (without -NoAntigravity) does NOT silence UNC -AntigravityDir on re-scan' (($r.Code -eq 1) -and (Has $s 'HIGH' 'antigravity' '<antigravity>/trailmark-antigravity' '*network path not checked*')) ('accept=' + $rAcc.Code + ' scan=' + $r.Code + ' / ' + (Show $s))
 $r = Run-WdRaw @('-Scan', '-StateDir', $n6State, '-ClaudeDir', $n6Claude, '-AntigravityDir', $n6Unc2, '-NoDefender', '-DryRunAlert')
 $s = Read-Scan $n6State
-Check 'Note 6: changing UNC -AntigravityDir to a different UNC path fires HIGH again' (Has $s 'HIGH' 'antigravity' '<antigravity>/trailmark-antigravity' '*network path not checked*') (Show $s)
+Check 'Note 6: different UNC -AntigravityDir also fires HIGH network path not checked' (($r.Code -eq 1) -and (Has $s 'HIGH' 'antigravity' '<antigravity>/trailmark-antigravity' '*network path not checked*')) ('exit ' + $r.Code + ' / ' + (Show $s))
 $r = Run-WdRaw @('-Scan', '-StateDir', $n6State, '-ClaudeDir', $n6Claude, '-AntigravityDir', $n6UncExt, '-NoDefender', '-DryRunAlert')
 $s = Read-Scan $n6State
-Check 'Note 6: extended \\?\UNC\ -AntigravityDir is caught as network path not checked' (Has $s 'HIGH' 'antigravity' '<antigravity>/trailmark-antigravity' '*network path not checked*') (Show $s)
+Check 'Note 6: extended \\?\UNC\ -AntigravityDir is caught as network path not checked' (($r.Code -eq 1) -and (Has $s 'HIGH' 'antigravity' '<antigravity>/trailmark-antigravity' '*network path not checked*')) ('exit ' + $r.Code + ' / ' + (Show $s))
 $rAccExt = Run-WdRaw @('-Accept', '-Yes', '-StateDir', $n6State, '-ClaudeDir', $n6Claude, '-AntigravityDir', $n6UncExt, '-NoDefender', '-DryRunAlert')
 $r = Run-WdRaw @('-Scan', '-StateDir', $n6State, '-ClaudeDir', $n6Claude, '-AntigravityDir', $n6UncExt, '-NoDefender', '-DryRunAlert')
 $s = Read-Scan $n6State
-Check 'Note 6: after -Accept -Yes, re-scan with same \\?\UNC\ -AntigravityDir is OK' (($rAccExt.Code -eq 0) -and ($r.Code -eq 0) -and ($s.top -eq 'OK')) ('accept=' + $rAccExt.Code + ' scan=' + $r.Code + ' / ' + (Show $s))
+Check 'Note 6: -Accept -Yes (without -NoAntigravity) does NOT silence \\?\UNC\ -AntigravityDir on re-scan' (($r.Code -eq 1) -and (Has $s 'HIGH' 'antigravity' '<antigravity>/trailmark-antigravity' '*network path not checked*')) ('accept=' + $rAccExt.Code + ' scan=' + $r.Code + ' / ' + (Show $s))
 
-# 6b. -NoAntigravity switch with UNC -AntigravityDir and UNC USERPROFILE (even after baseline had a local copy).
+# 6b. -NoAntigravity persistence (-Init and -Accept), plain scheduled-style -Scan with UNC USERPROFILE, -WatchAntigravity re-enable, and mutual exclusion.
+# 6b-i. -Init -NoAntigravity -Yes persists watchAntigravity=$false; subsequent plain -Scan WITHOUT -NoAntigravity stays OK even with UNC USERPROFILE.
+$n6InitOffState = Join-Path $q256 'n6-state-init-noagy'
+$rInitOff = Run-WdRaw @('-Init', '-Root', $n4Root, '-NoAntigravity', '-Yes', '-StateDir', $n6InitOffState, '-ClaudeDir', $n6Claude, '-AntigravityDir', $n6Unc1, '-NoDefender', '-DryRunAlert')
+$bInitOff = $null
+if (Test-Path -LiteralPath (Join-Path $n6InitOffState 'baseline.json')) {
+  $bInitOff = [IO.File]::ReadAllText((Join-Path $n6InitOffState 'baseline.json')) | ConvertFrom-Json
+}
+$initWatchFalse = ($null -ne $bInitOff) -and $bInitOff.PSObject.Properties['watchAntigravity'] -and ($bInitOff.watchAntigravity -eq $false)
+Check 'Note 6: -Init -NoAntigravity -Yes persists watchAntigravity=false in baseline.json' (($rInitOff.Code -eq 0) -and $initWatchFalse) ('exit ' + $rInitOff.Code + ' watchAntigravity=' + $(if ($bInitOff -and $bInitOff.PSObject.Properties['watchAntigravity']) { $bInitOff.watchAntigravity } else { '<missing>' }))
+$savedUp = $env:USERPROFILE
+try {
+  $env:USERPROFILE = '\\127.0.0.1\nonexistent-q256-profile'
+  $r = Run-WdRaw @('-Scan', '-StateDir', $n6InitOffState, '-ClaudeDir', $n6Claude, '-NoDefender', '-DryRunAlert')
+  $s = Read-Scan $n6InitOffState
+  $noAgyInit = @($s.findings | Where-Object { ([string]$_.Path) -eq '<antigravity>/trailmark-antigravity' }).Count -eq 0
+  Check 'Note 6: plain -Scan (without -NoAntigravity) after -Init -NoAntigravity with UNC USERPROFILE exits OK with zero Antigravity findings' (($r.Code -eq 0) -and ($s.top -eq 'OK') -and $noAgyInit) ('exit ' + $r.Code + ' / ' + (Show $s))
+} finally {
+  $env:USERPROFILE = $savedUp
+}
+
+# 6b-ii. -Accept -NoAntigravity -Yes on UNC baseline persists watchAntigravity=$false; subsequent plain -Scan exits OK.
+$rAccUncOff = Run-WdRaw @('-Accept', '-NoAntigravity', '-Yes', '-StateDir', $n6State, '-ClaudeDir', $n6Claude, '-AntigravityDir', $n6Unc1, '-NoDefender', '-DryRunAlert')
+$bUncOff = [IO.File]::ReadAllText((Join-Path $n6State 'baseline.json')) | ConvertFrom-Json
+$uncWatchFalse = $bUncOff.PSObject.Properties['watchAntigravity'] -and ($bUncOff.watchAntigravity -eq $false)
+$r = Run-WdRaw @('-Scan', '-StateDir', $n6State, '-ClaudeDir', $n6Claude, '-AntigravityDir', $n6Unc1, '-NoDefender', '-DryRunAlert')
+$s = Read-Scan $n6State
+$noAgyUncOff = @($s.findings | Where-Object { ([string]$_.Path) -eq '<antigravity>/trailmark-antigravity' }).Count -eq 0
+Check 'Note 6: -Accept -NoAntigravity -Yes on UNC baseline persists watchAntigravity=false and subsequent plain -Scan exits OK' (($rAccUncOff.Code -eq 0) -and $uncWatchFalse -and ($r.Code -eq 0) -and ($s.top -eq 'OK') -and $noAgyUncOff) ('accept=' + $rAccUncOff.Code + ' watch=' + $uncWatchFalse + ' scan=' + $r.Code + ' / ' + (Show $s))
+
+# 6b-iii. Local baseline with 0 other changes: -Accept -NoAntigravity -Yes saves watchAntigravity=$false, plain -Scan stays OK, then -Accept -WatchAntigravity -Yes re-enables and tampering triggers HIGH.
 $n6NoAgyState = Join-Path $q256 'n6-state-noagy'
 $n6LocalAgy = Join-Path $q256 'n6-local-agy'
 Copy-Item -LiteralPath (Join-Path $n4Root 'plugins\trailmark-antigravity') -Destination $n6LocalAgy -Recurse
@@ -813,16 +908,37 @@ Copy-Item -LiteralPath (Join-Path $n4Root 'plugins\trailmark-antigravity') -Dest
 $r = Run-WdRaw @('-Scan', '-NoAntigravity', '-StateDir', $n6NoAgyState, '-ClaudeDir', $n6Claude, '-AntigravityDir', $n6Unc1, '-NoDefender', '-DryRunAlert')
 $s = Read-Scan $n6NoAgyState
 $noAgyFindings = @($s.findings | Where-Object { ([string]$_.Path) -eq '<antigravity>/trailmark-antigravity' }).Count -eq 0
-Check 'Note 6: -Scan -NoAntigravity with UNC -AntigravityDir is OK with zero Antigravity findings (no false copy-is-gone LOW)' (($r.Code -eq 0) -and ($s.top -eq 'OK') -and $noAgyFindings) ('exit ' + $r.Code + ' / ' + $r.Out + ' / ' + (Show $s))
+Check 'Note 6: one-shot -Scan -NoAntigravity with UNC -AntigravityDir is OK with zero Antigravity findings (no false copy-is-gone LOW)' (($r.Code -eq 0) -and ($s.top -eq 'OK') -and $noAgyFindings) ('exit ' + $r.Code + ' / ' + $r.Out + ' / ' + (Show $s))
+$rAccLocOff = Run-WdRaw @('-Accept', '-NoAntigravity', '-Yes', '-StateDir', $n6NoAgyState, '-ClaudeDir', $n6Claude, '-AntigravityDir', $n6LocalAgy, '-NoDefender', '-DryRunAlert')
+$bLocOff = [IO.File]::ReadAllText((Join-Path $n6NoAgyState 'baseline.json')) | ConvertFrom-Json
+$locWatchFalse = $bLocOff.PSObject.Properties['watchAntigravity'] -and ($bLocOff.watchAntigravity -eq $false)
+Check 'Note 6: -Accept -NoAntigravity -Yes with 0 other changes persists watchAntigravity=false in baseline.json' (($rAccLocOff.Code -eq 0) -and $locWatchFalse) ('accept=' + $rAccLocOff.Code + ' watch=' + $locWatchFalse + ' / ' + $rAccLocOff.Out)
+$r = Run-WdRaw @('-Scan', '-StateDir', $n6NoAgyState, '-ClaudeDir', $n6Claude, '-AntigravityDir', $n6LocalAgy, '-NoDefender', '-DryRunAlert')
+$s = Read-Scan $n6NoAgyState
+$noAgyLocOff = @($s.findings | Where-Object { ([string]$_.Path) -eq '<antigravity>/trailmark-antigravity' }).Count -eq 0
+Check 'Note 6: plain -Scan after -Accept -NoAntigravity stays OK with zero appeared/gone Antigravity findings' (($r.Code -eq 0) -and ($s.top -eq 'OK') -and $noAgyLocOff) ('exit ' + $r.Code + ' / ' + (Show $s))
 $savedUp = $env:USERPROFILE
 try {
   $env:USERPROFILE = '\\127.0.0.1\nonexistent-q256-profile'
-  $r = Run-WdRaw @('-Scan', '-NoAntigravity', '-StateDir', $n6NoAgyState, '-ClaudeDir', $n6Claude, '-NoDefender', '-DryRunAlert')
+  $r = Run-WdRaw @('-Scan', '-StateDir', $n6NoAgyState, '-ClaudeDir', $n6Claude, '-NoDefender', '-DryRunAlert')
   $s = Read-Scan $n6NoAgyState
-  Check 'Note 6: -Scan -NoAntigravity with UNC USERPROFILE exits OK with zero Antigravity findings' (($r.Code -eq 0) -and ($s.top -eq 'OK')) ('exit ' + $r.Code + ' / ' + $r.Out + ' / ' + (Show $s))
+  $noAgyUp = @($s.findings | Where-Object { ([string]$_.Path) -eq '<antigravity>/trailmark-antigravity' }).Count -eq 0
+  Check 'Note 6: plain -Scan (without -NoAntigravity) after -Accept -NoAntigravity with UNC USERPROFILE exits OK with zero Antigravity findings' (($r.Code -eq 0) -and ($s.top -eq 'OK') -and $noAgyUp) ('exit ' + $r.Code + ' / ' + $r.Out + ' / ' + (Show $s))
 } finally {
   $env:USERPROFILE = $savedUp
 }
+$rAccLocOn = Run-WdRaw @('-Accept', '-WatchAntigravity', '-Yes', '-StateDir', $n6NoAgyState, '-ClaudeDir', $n6Claude, '-AntigravityDir', $n6LocalAgy, '-NoDefender', '-DryRunAlert')
+$bLocOn = [IO.File]::ReadAllText((Join-Path $n6NoAgyState 'baseline.json')) | ConvertFrom-Json
+$locWatchTrue = $bLocOn.PSObject.Properties['watchAntigravity'] -and ($bLocOn.watchAntigravity -eq $true)
+Check 'Note 6: -Accept -WatchAntigravity -Yes persists watchAntigravity=true in baseline.json' (($rAccLocOn.Code -eq 0) -and $locWatchTrue) ('accept=' + $rAccLocOn.Code + ' watch=' + $locWatchTrue + ' / ' + $rAccLocOn.Out)
+Add-Content -LiteralPath (Join-Path $n6LocalAgy 'scripts\trailmark.js') -Value '// n6 tampered after WatchAntigravity'
+$r = Run-WdRaw @('-Scan', '-StateDir', $n6NoAgyState, '-ClaudeDir', $n6Claude, '-AntigravityDir', $n6LocalAgy, '-NoDefender', '-DryRunAlert')
+$s = Read-Scan $n6NoAgyState
+Check 'Note 6: tampering inside Antigravity after -Accept -WatchAntigravity triggers HIGH again' (($r.Code -eq 1) -and (Has $s 'HIGH' 'antigravity' '<antigravity>/trailmark-antigravity')) ('exit ' + $r.Code + ' / ' + (Show $s))
+
+# 6b-iv. Passing both -NoAntigravity and -WatchAntigravity together is refused (exit 2).
+$rBoth = Run-WdRaw @('-Accept', '-NoAntigravity', '-WatchAntigravity', '-Yes', '-StateDir', $n6NoAgyState, '-ClaudeDir', $n6Claude, '-AntigravityDir', $n6LocalAgy, '-NoDefender', '-DryRunAlert')
+Check 'Note 6: passing both -NoAntigravity and -WatchAntigravity is refused with exit 2' ($rBoth.Code -eq 2) ('exit ' + $rBoth.Code + ' / ' + $rBoth.Out)
 
 # 6c. Non-network incomplete (depth > 8) STILL fires HIGH even after -Accept -Yes.
 $n6DeepState = Join-Path $q256 'n6-state-deep'
@@ -838,25 +954,52 @@ $r = Run-WdRaw @('-Scan', '-StateDir', $n6DeepState, '-ClaudeDir', $n6Claude, '-
 $s = Read-Scan $n6DeepState
 Check 'Note 6: non-network incomplete (depth > 8) still fires HIGH after -Accept -Yes' (Has $s 'HIGH' 'antigravity' '<antigravity>/trailmark-antigravity' '*deeper than 8 levels*') (Show $s)
 
-# 6d. Mapped network drive classifier Test-DosTargetIsNetwork extracted via AST.
-$wdTokens = $null; $wdParseErrs = $null
-$wdAst = [System.Management.Automation.Language.Parser]::ParseFile($wd, [ref]$wdTokens, [ref]$wdParseErrs)
-$fnNetAst = @($wdAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Test-DosTargetIsNetwork' }, $true))
-Check 'Note 6: Test-DosTargetIsNetwork function exists in trailmark-watchdog.ps1' ($fnNetAst.Count -eq 1) ('found ' + $fnNetAst.Count)
-if ($fnNetAst.Count -eq 1) {
-  Invoke-Expression $fnNetAst[0].Extent.Text
-  Check 'Note 6: Test-DosTargetIsNetwork flags LanmanRedirector (DriveType 4 and 3)' ((Test-DosTargetIsNetwork '\Device\LanmanRedirector\;Z:0000\server\share' 4) -and (Test-DosTargetIsNetwork '\Device\LanmanRedirector\;Z:0000\server\share' 3)) ''
-  Check 'Note 6: Test-DosTargetIsNetwork flags Mup, WebDavRedirector, MRxNfs, P9Rdr' ((Test-DosTargetIsNetwork '\Device\Mup\;Z:\server\share' 3) -and (Test-DosTargetIsNetwork '\Device\WebDavRedirector\;Z:0000\dav\share' 3) -and (Test-DosTargetIsNetwork '\Device\MRxNfs\;Z:0000\nfs\share' 3) -and (Test-DosTargetIsNetwork '\Device\P9Rdr\;Z:0000\wsl\share' 3)) ''
-  Check 'Note 6: Test-DosTargetIsNetwork flags non-\Device\ target (??)' (Test-DosTargetIsNetwork '??' 3) ''
-  Check 'Note 6: Test-DosTargetIsNetwork flags DriveType 4 (DRIVE_REMOTE) even with HarddiskVolume1' (Test-DosTargetIsNetwork '\Device\HarddiskVolume1' 4) ''
-  Check 'Note 6: Test-DosTargetIsNetwork flags DriveType 0 or 1 as unsafe/network' ((Test-DosTargetIsNetwork '\Device\HarddiskVolume1' 0) -and (Test-DosTargetIsNetwork '\Device\HarddiskVolume1' 1)) ''
-  Check 'Note 6: Test-DosTargetIsNetwork allows local HarddiskVolume3 with DriveType 3 (DRIVE_FIXED)' (-not (Test-DosTargetIsNetwork '\Device\HarddiskVolume3' 3)) ''
-}
-$fnIsNetAst = @($wdAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Test-IsNetworkPath' }, $true))
-Check 'Note 6: Test-IsNetworkPath function exists in trailmark-watchdog.ps1' ($fnIsNetAst.Count -eq 1) ('found ' + $fnIsNetAst.Count)
-if ($fnIsNetAst.Count -eq 1) {
-  Invoke-Expression $fnIsNetAst[0].Extent.Text
-  Check 'Note 6: Test-IsNetworkPath flags mixed-slash \/ and /\ paths and \\?\UNC\ / \\.\ prefixes' ((Test-IsNetworkPath '\/server\share\x') -and (Test-IsNetworkPath '/\server/share/x') -and (Test-IsNetworkPath '/\\server/share/x') -and (Test-IsNetworkPath '\\?\UNC\server\share') -and (Test-IsNetworkPath '\\.\C:\x')) ''
+# 6d. Mapped network drive classifier, Test-IsNetworkPath, Normalize-WdDosTarget, and Get-WdNetworkHash extracted via AST.
+& {
+  $OnWindows = ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT)
+  $Utf8 = New-Object System.Text.UTF8Encoding $false
+  $k32Ast = @($wdAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.IfStatementAst] -and $n.Clauses.Count -gt 0 -and $n.Clauses[0].Item1.Extent.Text -match "'TmWatchdogKernel32Path'\s*-as\s*\[type\]" }, $true))
+  if ($k32Ast.Count -eq 1) { Invoke-Expression $k32Ast[0].Extent.Text }
+  $fnByName = @{}
+  foreach ($fn in @($wdAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true))) {
+    if (-not $fnByName.ContainsKey($fn.Name)) { $fnByName[$fn.Name] = $fn }
+  }
+  Check 'Note 6: Test-DosTargetIsNetwork function exists in trailmark-watchdog.ps1' ($fnByName.ContainsKey('Test-DosTargetIsNetwork')) ('found ' + $(if ($fnByName.ContainsKey('Test-DosTargetIsNetwork')) { 1 } else { 0 }))
+  if ($fnByName.ContainsKey('Test-DosTargetIsNetwork')) {
+    Invoke-Expression $fnByName['Test-DosTargetIsNetwork'].Extent.Text
+    Check 'Note 6: Test-DosTargetIsNetwork flags LanmanRedirector (DriveType 4 and 3)' ((Test-DosTargetIsNetwork '\Device\LanmanRedirector\;Z:0000\server\share' 4) -and (Test-DosTargetIsNetwork '\Device\LanmanRedirector\;Z:0000\server\share' 3)) ''
+    Check 'Note 6: Test-DosTargetIsNetwork flags Mup, WebDavRedirector, MRxNfs, P9Rdr' ((Test-DosTargetIsNetwork '\Device\Mup\;Z:\server\share' 3) -and (Test-DosTargetIsNetwork '\Device\WebDavRedirector\;Z:0000\dav\share' 3) -and (Test-DosTargetIsNetwork '\Device\MRxNfs\;Z:0000\nfs\share' 3) -and (Test-DosTargetIsNetwork '\Device\P9Rdr\;Z:0000\wsl\share' 3)) ''
+    Check 'Note 6: Test-DosTargetIsNetwork flags non-\Device\ target (??)' (Test-DosTargetIsNetwork '??' 3) ''
+    Check 'Note 6: Test-DosTargetIsNetwork flags DriveType 4 (DRIVE_REMOTE) even with HarddiskVolume1' (Test-DosTargetIsNetwork '\Device\HarddiskVolume1' 4) ''
+    Check 'Note 6: Test-DosTargetIsNetwork flags DriveType 0 or 1 as unsafe/network' ((Test-DosTargetIsNetwork '\Device\HarddiskVolume1' 0) -and (Test-DosTargetIsNetwork '\Device\HarddiskVolume1' 1)) ''
+    Check 'Note 6: Test-DosTargetIsNetwork allows local HarddiskVolume3 with DriveType 3 (DRIVE_FIXED)' (-not (Test-DosTargetIsNetwork '\Device\HarddiskVolume3' 3)) ''
+  }
+  Check 'Note 6: Test-IsNetworkPath function exists in trailmark-watchdog.ps1' ($fnByName.ContainsKey('Test-IsNetworkPath')) ('found ' + $(if ($fnByName.ContainsKey('Test-IsNetworkPath')) { 1 } else { 0 }))
+  if ($fnByName.ContainsKey('Test-IsNetworkPath')) {
+    Invoke-Expression $fnByName['Test-IsNetworkPath'].Extent.Text
+    Check 'Note 6: Test-IsNetworkPath flags mixed-slash \/ and /\ paths and \\?\UNC\ / \\.\ prefixes' ((Test-IsNetworkPath '\/server\share\x') -and (Test-IsNetworkPath '/\server/share/x') -and (Test-IsNetworkPath '/\\server/share/x') -and (Test-IsNetworkPath '\\?\UNC\server\share') -and (Test-IsNetworkPath '\\.\C:\x')) ''
+  }
+  Check 'Note 6: Normalize-WdDosTarget function exists in trailmark-watchdog.ps1' ($fnByName.ContainsKey('Normalize-WdDosTarget')) ('found ' + $(if ($fnByName.ContainsKey('Normalize-WdDosTarget')) { 1 } else { 0 }))
+  if ($fnByName.ContainsKey('Normalize-WdDosTarget')) {
+    Invoke-Expression $fnByName['Normalize-WdDosTarget'].Extent.Text
+    $nLuid1 = Normalize-WdDosTarget '\Device\LanmanRedirector\;Z:0000000000012345\server\share'
+    $nLuid2 = Normalize-WdDosTarget '\Device\LanmanRedirector\;Z:0000000000099999\server\share'
+    $nOther = Normalize-WdDosTarget '\Device\LanmanRedirector\;Z:0000000000012345\server\other'
+    Check 'Note 6: Normalize-WdDosTarget strips logon-session LUID while distinguishing different shares' ((-not [string]::IsNullOrEmpty($nLuid1)) -and ($nLuid1 -ceq $nLuid2) -and ($nLuid1 -cne $nOther)) ('luid1=' + $nLuid1 + ' luid2=' + $nLuid2 + ' other=' + $nOther)
+  }
+  foreach ($dep in @('Clean-Text', 'Get-StringSha', 'Test-WdBadSegmentChars', 'Test-WdStrictReparseSegments', 'ConvertTo-WdCleanWinDir', 'Resolve-WdDriveStep', 'Get-WdNetworkHash')) {
+    if ($fnByName.ContainsKey($dep)) { Invoke-Expression $fnByName[$dep].Extent.Text }
+  }
+  Check 'Note 6: Get-WdNetworkHash function exists in trailmark-watchdog.ps1' ($fnByName.ContainsKey('Get-WdNetworkHash')) ('found ' + $(if ($fnByName.ContainsKey('Get-WdNetworkHash')) { 1 } else { 0 }))
+  if ($fnByName.ContainsKey('Get-WdNetworkHash')) {
+    $longUnc1 = '\\server\share\' + ('a' * 305) + '\v1'
+    $longUnc2 = '\\server\share\' + ('a' * 305) + '\v2'
+    $hLong1 = Get-WdNetworkHash $longUnc1
+    $hLong2 = Get-WdNetworkHash $longUnc2
+    Check 'Note 6: Get-WdNetworkHash distinguishes >320-char UNC paths sharing a 310-char prefix' (($hLong1 -cne $hLong2) -and (-not [string]::IsNullOrEmpty($hLong1)) -and (-not [string]::IsNullOrEmpty($hLong2))) ('h1=' + $hLong1 + ' h2=' + $hLong2)
+  }
+  $fnPathNetAst = @($wdAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Test-PathOrAncestorIsNetwork' }, $true))
+  Check 'Note 6: Test-PathOrAncestorIsNetwork uses multi-hop Resolve-WdLocalParent on the full path' (($fnPathNetAst.Count -eq 1) -and ($fnPathNetAst[0].Extent.Text -match 'Resolve-WdLocalParent\s*\(\$full\s*\+\s*''\\x''\)')) ''
 }
 
 # 6e. Network -ClaudeDir fires HIGH in both cache ('network path not checked') and settings (settingsReadable = $false) without walking.
@@ -983,39 +1126,73 @@ try {
     @{ Name = 'Antigravity: negative timeout -1';            Json = '{"trailmark":{"SessionStart":[{"type":"command","command":"node ./scripts/trailmark.js --hook session-start","timeout":-1}]}}'; Match = "*invalid 'timeout'*" }
   )
 
-  $rounds = [Math]::Max($claudeCases.Count, [Math]::Max($codexCases.Count, $agyCases.Count))
-  for ($ri = 0; $ri -lt $rounds; $ri++) {
-    if ($ri -lt $claudeCases.Count) { [IO.File]::WriteAllText($n7ClaudePath, $claudeCases[$ri].Json, $qUtf8) } else { [IO.File]::WriteAllText($n7ClaudePath, $n7OrigClaude, $qUtf8) }
-    if ($ri -lt $codexCases.Count)  { [IO.File]::WriteAllText($n7CodexPath,  $codexCases[$ri].Json,  $qUtf8) } else { [IO.File]::WriteAllText($n7CodexPath,  $n7OrigCodex,  $qUtf8) }
-    if ($ri -lt $agyCases.Count)    { [IO.File]::WriteAllText($n7AgyPath,    $agyCases[$ri].Json,    $qUtf8) } else { [IO.File]::WriteAllText($n7AgyPath,    $n7OrigAgy,    $qUtf8) }
-    $r = Run-WdRaw @('-Scan', '-StateDir', $n7State, '-ClaudeDir', $n7Claude, '-AntigravityDir', $n7Agy, '-NoDefender', '-DryRunAlert')
-    $s = Read-Scan $n7State
-    if ($ri -lt $claudeCases.Count) {
-      $cc = $claudeCases[$ri]
-      $okC = (Has-HookStructNote $s $n7ClaudeRel) -and ((-not $cc.ContainsKey('Match')) -or (Has $s 'HIGH' 'changed' $n7ClaudeRel $cc.Match))
-      Check ('Note 7: ' + $cc.Name + ' is rejected') $okC (Show $s)
-    }
-    if ($ri -lt $codexCases.Count) {
-      $cx = $codexCases[$ri]
-      $okX = (Has-HookStructNote $s $n7CodexRel) -and ((-not $cx.ContainsKey('Match')) -or (Has $s 'HIGH' 'changed' $n7CodexRel $cx.Match))
-      Check ('Note 7: ' + $cx.Name + ' is rejected') $okX (Show $s)
-    }
-    if ($ri -lt $agyCases.Count) {
-      $ag = $agyCases[$ri]
-      $okA = (Has-HookStructNote $s $n7AgyRel) -and ((-not $ag.ContainsKey('Match')) -or (Has $s 'HIGH' 'changed' $n7AgyRel $ag.Match))
-      Check ('Note 7: ' + $ag.Name + ' is rejected') $okA (Show $s)
-    }
-  }
-  # Non-object JSON roots for package.json (1-element array) and marketplace.json ([]).
-  [IO.File]::WriteAllText($n7ClaudePath, $n7OrigClaude, $qUtf8)
-  [IO.File]::WriteAllText($n7CodexPath,  $n7OrigCodex,  $qUtf8)
-  [IO.File]::WriteAllText($n7AgyPath,    $n7OrigAgy,    $qUtf8)
-  [IO.File]::WriteAllText($n7PkgPath, '[{"private":true,"type":"commonjs"}]', $qUtf8)
+  # 7b. End-to-end -Scan smoke rejection across Claude, Codex, Antigravity, package.json, and marketplace.json.
+  $e2eClaude = '{"description":"test","hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"node","args":["${CLAUDE_PLUGIN_ROOT}/scripts/trailmark.js","--hook","session-start"],"timeout":10,"env":{"NODE_OPTIONS":"--require ./x.js"}},{"type":"command","command":"node","args":["${CLAUDE_PLUGIN_ROOT}/scripts/trailmark.js","--hook","session-start","--extra"],"timeout":10}]}]}}'
+  $e2eCodex  = '{"description":"test","hooks":{"SessionStart":[{"hooks":[{"type":"command","command":' + $cxSess + ',"args":[],"timeout":10},{"type":"command","command":' + $cxExtra + ',"timeout":10}]}]}}'
+  $e2eAgy    = '{"trailmark":{"PostToolUse":[{"type":"command","command":"node ./scripts/trailmark.js --hook milestone","timeout":10}]}}'
+  [IO.File]::WriteAllText($n7ClaudePath, $e2eClaude, $qUtf8)
+  [IO.File]::WriteAllText($n7CodexPath,  $e2eCodex,  $qUtf8)
+  [IO.File]::WriteAllText($n7AgyPath,    $e2eAgy,    $qUtf8)
+  [IO.File]::WriteAllText($n7PkgPath,    '[{"private":true,"type":"commonjs"}]', $qUtf8)
   [IO.File]::WriteAllText($n7MarketPath, '[]', $qUtf8)
   $r = Run-WdRaw @('-Scan', '-StateDir', $n7State, '-ClaudeDir', $n7Claude, '-AntigravityDir', $n7Agy, '-NoDefender', '-DryRunAlert')
   $s = Read-Scan $n7State
+  Check 'Note 7: end-to-end -Scan rejects Claude hooks.json (env + trailing arg)' ((Has-HookStructNote $s $n7ClaudeRel) -and (Has $s 'HIGH' 'changed' $n7ClaudeRel "*unexpected property 'env'*") -and (Has $s 'HIGH' 'changed' $n7ClaudeRel '*unexpected extra hook arguments*')) (Show $s)
+  Check 'Note 7: end-to-end -Scan rejects Codex hooks.json (args [] + extra word)' ((Has-HookStructNote $s $n7CodexRel) -and (Has $s 'HIGH' 'changed' $n7CodexRel "*unexpected property 'args'*") -and (Has $s 'HIGH' 'changed' $n7CodexRel '*unexpected extra hook arguments*')) (Show $s)
+  Check 'Note 7: end-to-end -Scan rejects Antigravity hooks.json (milestone missing arg)' ((Has-HookStructNote $s $n7AgyRel) -and (Has $s 'HIGH' 'changed' $n7AgyRel '*unexpected milestone hook arguments*')) (Show $s)
   Check 'Note 7: package.json 1-element array [{"private":true,"type":"commonjs"}] is rejected' (Has $s 'HIGH' 'changed' $n7PkgRel '! package.json is not a JSON object*') (Show $s)
   Check 'Note 7: marketplace.json empty array [] is rejected' (Has $s 'HIGH' 'changed' $n7MarketRel '! marketplace.json root must be a JSON object*') (Show $s)
+  [IO.File]::WriteAllText($n7ClaudePath, $n7OrigClaude, $qUtf8)
+  [IO.File]::WriteAllText($n7CodexPath,  $n7OrigCodex,  $qUtf8)
+  [IO.File]::WriteAllText($n7AgyPath,    $n7OrigAgy,    $qUtf8)
+  [IO.File]::WriteAllText($n7PkgPath,    $n7OrigPkg,    $qUtf8)
+  [IO.File]::WriteAllText($n7MarketPath, $n7OrigMarket, $qUtf8)
+
+  # 7c. Run all 52 granular hooks.json rejection cases directly in-process via AST-extracted Get-StructureNotes/Get-HookLines.
+  & {
+    $constVars = @('AllMarketPrefixes', 'MarketPrefixes', 'KnownPlugins', 'CodexHookPrefix', 'ClaudeHookNames', 'CodexHookNames', 'AgyHookNames', 'HookNamesByCopy', 'HookScript', 'TextScanMax')
+    foreach ($stmt in @($wdAst.EndBlock.Statements)) {
+      if ($stmt -isnot [System.Management.Automation.Language.AssignmentStatementAst]) { continue }
+      $lhsVar = ''
+      if ($stmt.Left -is [System.Management.Automation.Language.VariableExpressionAst]) {
+        $lhsVar = $stmt.Left.VariablePath.UserPath
+      } elseif ($stmt.Left -is [System.Management.Automation.Language.IndexExpressionAst] -and $stmt.Left.Target -is [System.Management.Automation.Language.VariableExpressionAst]) {
+        $lhsVar = $stmt.Left.Target.VariablePath.UserPath
+      }
+      if ($constVars -contains $lhsVar) { Invoke-Expression $stmt.Extent.Text }
+    }
+    $fnNeed = @('Clean-Text', 'Test-InMarket', 'Get-HookLines', 'Get-StructureNotes')
+    $fnLoaded = @{}
+    foreach ($fn in @($wdAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true))) {
+      if (($fnNeed -contains $fn.Name) -and (-not $fnLoaded.ContainsKey($fn.Name))) {
+        Invoke-Expression $fn.Extent.Text
+        $fnLoaded[$fn.Name] = $true
+      }
+    }
+    $fnMissing = @($fnNeed | Where-Object { -not $fnLoaded.ContainsKey($_) })
+    Check 'Note 7: AST-extracted Get-HookLines and Get-StructureNotes loaded cleanly' ($fnMissing.Count -eq 0) ('missing: ' + ($fnMissing -join ', '))
+    if ($fnMissing.Count -eq 0) {
+      $cleanNotes = @(
+        foreach ($n in (Get-StructureNotes $n7ClaudeRel $n7ClaudePath)) { [string]$n }
+        foreach ($n in (Get-StructureNotes $n7CodexRel  $n7CodexPath))  { [string]$n }
+        foreach ($n in (Get-StructureNotes $n7AgyRel    $n7AgyPath))    { [string]$n }
+      )
+      Check 'Note 7: in-process Get-StructureNotes accepts all 3 real repo hooks.json files cleanly' ($cleanNotes.Count -eq 0) ($cleanNotes -join ' | ')
+      $runStructCases = {
+        param($Cases, [string]$RelPath, [string]$FilePath)
+        foreach ($c in $Cases) {
+          [IO.File]::WriteAllText($FilePath, $c.Json, $qUtf8)
+          $notes = @(foreach ($n in (Get-StructureNotes $RelPath $FilePath)) { [string]$n })
+          $hasStruct = (@($notes | Where-Object { $_ -and ($_ -notlike '*not valid JSON*') -and ($_ -notlike '*too large or unreadable*') }).Count -gt 0)
+          $hasMatch = (-not $c.ContainsKey('Match')) -or (@($notes | Where-Object { $_ -like $c.Match }).Count -gt 0)
+          Check ('Note 7: ' + $c.Name + ' is rejected') ($hasStruct -and $hasMatch) ($notes -join ' | ')
+        }
+      }
+      & $runStructCases $claudeCases $n7ClaudeRel $n7ClaudePath
+      & $runStructCases $codexCases  $n7CodexRel  $n7CodexPath
+      & $runStructCases $agyCases    $n7AgyRel    $n7AgyPath
+    }
+  }
 } finally {
   Remove-Item Env:\JBWD_SAVE -ErrorAction SilentlyContinue
   [IO.File]::WriteAllText($n7ClaudePath, $n7OrigClaude, $qUtf8)
@@ -1025,20 +1202,28 @@ try {
   [IO.File]::WriteAllText($n7MarketPath, $n7OrigMarket, $qUtf8)
 }
 
-Step 'Q256 Note 8: Clean-Text control, line-sep, bidi, and invisible format scrubbing'
-$fnCleanAst = @($wdAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Clean-Text' }, $true))
-Check 'Note 8: Clean-Text function exists in trailmark-watchdog.ps1' ($fnCleanAst.Count -eq 1) ('found ' + $fnCleanAst.Count)
-if ($fnCleanAst.Count -eq 1) {
-  Invoke-Expression $fnCleanAst[0].Extent.Text
-  $n8BadCodes = @(0x2028, 0x2029, 0x061C, 0x2060, 0x2061, 0x2062, 0x2063, 0x2064, 0x2065, 0x200B, 0x202E, 0xFEFF, 0x0007, 0x009B)
-  $n8Missed = @()
-  foreach ($cp in $n8BadCodes) {
-    $cleaned = Clean-Text ('a' + [char]$cp + 'b')
-    if ($cleaned -cne 'a?b') { $n8Missed += ('U+' + $cp.ToString('X4')) }
+Step 'Q256 Note 8: Clean-Text control, line-sep, bidi, invisible format, and unpaired surrogate scrubbing'
+& {
+  $fnCleanAst = @($wdAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Clean-Text' }, $true))
+  Check 'Note 8: Clean-Text function exists in trailmark-watchdog.ps1' ($fnCleanAst.Count -eq 1) ('found ' + $fnCleanAst.Count)
+  if ($fnCleanAst.Count -eq 1) {
+    Invoke-Expression $fnCleanAst[0].Extent.Text
+    $n8BadCodes = @(0x2028, 0x2029, 0x061C, 0x2060, 0x2061, 0x2062, 0x2063, 0x2064, 0x2065, 0x200B, 0x202E, 0xFEFF, 0x0007, 0x009B)
+    $n8Missed = @()
+    foreach ($cp in $n8BadCodes) {
+      $cleaned = Clean-Text ('a' + [char]$cp + 'b')
+      if ($cleaned -cne 'a?b') { $n8Missed += ('U+' + $cp.ToString('X4')) }
+    }
+    Check 'Note 8: Clean-Text replaces U+2028/2029/061C/2060-2065/200B/202E/FEFF/0007/009B with ?' ($n8Missed.Count -eq 0) ('missed: ' + ($n8Missed -join ', '))
+    $n8Safe = 'hello-123-' + [char]0x00E9
+    Check 'Note 8: Clean-Text preserves printable ASCII and accented Unicode' ((Clean-Text $n8Safe) -ceq $n8Safe) (Clean-Text $n8Safe)
+    $n8Emoji = [char]::ConvertFromUtf32(0x1F600)
+    $n8WithEmoji = 'hi-' + $n8Emoji + '-ok'
+    Check 'Note 8: Clean-Text preserves valid surrogate-pair emoji intact' ((Clean-Text $n8WithEmoji) -ceq $n8WithEmoji) (Clean-Text $n8WithEmoji)
+    $n8LoneHigh = 'a' + [char]0xD800 + 'b'
+    $n8LoneLow  = 'a' + [char]0xDC00 + 'b'
+    Check 'Note 8: Clean-Text replaces unpaired high and low surrogates with ?' (((Clean-Text $n8LoneHigh) -ceq 'a?b') -and ((Clean-Text $n8LoneLow) -ceq 'a?b')) ((Clean-Text $n8LoneHigh) + ' / ' + (Clean-Text $n8LoneLow))
   }
-  Check 'Note 8: Clean-Text replaces U+2028/2029/061C/2060-2065/200B/202E/FEFF/0007/009B with ?' ($n8Missed.Count -eq 0) ('missed: ' + ($n8Missed -join ', '))
-  $n8Safe = 'hello-123-' + [char]0x00E9
-  Check 'Note 8: Clean-Text preserves printable ASCII and accented Unicode' ((Clean-Text $n8Safe) -ceq $n8Safe) (Clean-Text $n8Safe)
 }
 
 Step 'PowerShell 7'

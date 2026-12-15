@@ -33,6 +33,9 @@
 #   -TestAlert  show a sample notification
 #   -SetLayout root|nested  with -Accept, switch the recorded plugin layout
 #   -NoAntigravity          skip checking Antigravity's installed copy
+#                           (persists when given with -Init or -Accept)
+#   -WatchAntigravity       re-enable watching Antigravity's installed copy
+#                           (persists when given with -Accept)
 #
 # Not watched: top-level *.log files (and *.log in tools\windows, where the
 # diagnostic scripts keep theirs), and the throwaway tm-roundtrip-* and
@@ -52,10 +55,13 @@
 #     can't hide a copy. Links are recorded with their target and never
 #     followed.
 #   - Antigravity's installed trailmark-antigravity copy
-#     (%USERPROFILE%\.gemini\config\plugins\trailmark-antigravity, skipped
-#     with -NoAntigravity). Local ancestor links above it are resolved to
-#     inspect the copy; links at or inside it are recorded and never
-#     followed. Network paths (UNC or mapped drives) are never walked.
+#     (%USERPROFILE%\.gemini\config\plugins\trailmark-antigravity, turned off
+#     persistently with -Init/-Accept -NoAntigravity and re-enabled with
+#     -Accept -WatchAntigravity, or skipped for one run with -NoAntigravity).
+#     Local ancestor links (including local volume mount points) above it are
+#     resolved to inspect the copy; links at or inside it are recorded and
+#     never followed. Network paths (UNC, mapped drives, or links to a network
+#     share) are never walked and stay HIGH on every scan.
 #   - what Claude Code's user settings run (settings.json and
 #     settings.local.json there, and managed-settings.json under
 #     %ProgramFiles%\ClaudeCode): hooks (every field, hashed), statusLine,
@@ -88,6 +94,7 @@ param(
   [switch]$DryRunAlert,
   [switch]$NoDefender,
   [switch]$NoAntigravity,
+  [switch]$WatchAntigravity,
   [string]$Root = '',
   [string]$StateDir = '',
   [string]$ClaudeDir = '',
@@ -110,15 +117,19 @@ if ($PSVersionTable.PSVersion.Major -lt 6 -and $env:PSModulePath) {
 }
 
 $ErrorActionPreference = 'Stop'
+if ($NoAntigravity -and $WatchAntigravity) {
+  Write-Host 'Cannot use -NoAntigravity and -WatchAntigravity together.'
+  exit 2
+}
 $WatchdogVersion = '1.7.0'
 $OnWindows = ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT)
 if (-not $StateDir) { $StateDir = Join-Path $env:LOCALAPPDATA 'trailmark-watchdog' }
 # Claude Code's own folder, for the checks outside the watched folder.
 if (-not $ClaudeDir) { $ClaudeDir = $(if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path ([string]$env:USERPROFILE) '.claude' }) }
 # Antigravity's installed plugin copy, checked outside the watched folder.
-$AntigravityDisabled = [bool]$NoAntigravity
-if ($AntigravityDisabled) { $AntigravityDir = '' }
-elseif (-not $AntigravityDir -and $env:USERPROFILE) { $AntigravityDir = Join-Path ([string]$env:USERPROFILE) '.gemini\config\plugins\trailmark-antigravity' }
+# Default from USERPROFILE inside Get-AntigravityCopy only when watching is on,
+# so a persisted watchAntigravity=$false baseline never probes USERPROFILE.
+if ($NoAntigravity) { $AntigravityDir = '' }
 $StateDir = [IO.Path]::GetFullPath($StateDir)
 
 $BaselinePath = Join-Path $StateDir 'baseline.json'
@@ -572,9 +583,9 @@ function Test-Ignored([string]$Rel, [bool]$IsDir) {
 # Text from files (hook commands, folder names) is shown and logged only
 # after this: control characters (Cc), format/bidi/zero-width/invisible
 # controls (Cf and U+2060..U+206F), line/paragraph separators (Zl, Zp), and
-# surrogate code units (Cs) become '?'.
+# unpaired surrogates (valid surrogate pairs preserved) become '?'.
 function Clean-Text([string]$Text, [int]$Max = 400) {
-  $t = $Text -replace '[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}\u2060-\u206F]', '?'
+  $t = $Text -replace '[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u2060-\u206F]|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])', '?'
   if ($t.Length -gt $Max) { $t = $t.Substring(0, $Max) + '...' }
   return $t
 }
@@ -1351,10 +1362,18 @@ function Test-IsNetworkPath([string]$RawPath) {
   return $true
 }
 
+function Normalize-WdDosTarget([string]$Target) {
+  if (-not $Target) { return '' }
+  return ($Target -replace '(?i)^(\\Device\\(?:LanmanRedirector|WebDavRedirector|MRxNfs|P9Rdr|Mup)\\;[A-Za-z]:)[0-9a-f]+(\\.+)$', '$1$2')
+}
+
 function Get-WdNetworkHash([string]$RawPath) {
-  $base = 'network:' + (Clean-Text ([string]$RawPath) 300)
-  if (-not $OnWindows -or -not $RawPath) { return $base }
-  $p = $RawPath
+  $rawStr = [string]$RawPath
+  if (-not $OnWindows -or -not $rawStr) {
+    $fullId0 = $rawStr + [char]0
+    return ('network:' + (Clean-Text $rawStr 240) + ' #' + (Get-StringSha $fullId0))
+  }
+  $p = $rawStr
   if ($p -match '^(?:\\\\|//)\?[\\/][A-Za-z]:(?:[\\/]|$)') {
     $p = $p.Substring(4)
   } elseif ($p -match '^\\\?\?\\[A-Za-z]:(?:[\\/]|$)') {
@@ -1362,12 +1381,15 @@ function Get-WdNetworkHash([string]$RawPath) {
   } elseif ($p -notmatch '^[A-Za-z]:' -and $p -notmatch '^[\\/]{2}' -and $p -notmatch '^\\\?\?\\') {
     try { $p = [IO.Path]::GetFullPath($p) } catch { }
   }
-  if ($p -notmatch '^[A-Za-z]:') { return $base }
+  if ($p -notmatch '^[A-Za-z]:') {
+    $fullIdU = $rawStr + [char]0
+    return ('network:' + (Clean-Text $rawStr 240) + ' #' + (Get-StringSha $fullIdU))
+  }
   $cur = $p.Substring(0, 2) + '\'
   $chain = New-Object System.Collections.ArrayList
   for ($hop = 0; $hop -le 40; $hop++) {
     $ds = Resolve-WdDriveStep $cur
-    $t = [string]$ds.Target
+    $t = Normalize-WdDosTarget ([string]$ds.Target)
     if ($t -and ($chain -notcontains $t)) { [void]$chain.Add($t) }
     if ($ds.State -eq 'subst') {
       if (-not $ds.Subst -or $ds.Subst.Length -lt 2 -or $ds.Subst -notmatch '^[A-Za-z]:') { break }
@@ -1376,8 +1398,37 @@ function Get-WdNetworkHash([string]$RawPath) {
     }
     break
   }
-  $dosTarget = $(if ($chain.Count -gt 0) { (@($chain) -join '->') } else { $cur.Substring(0, 2) })
-  return ($base + '->' + (Clean-Text $dosTarget 180))
+  $normDos = $(if ($chain.Count -gt 0) { (@($chain) -join '->') } else { $cur.Substring(0, 2) })
+  $fullId = $rawStr + [char]0 + $normDos
+  $shown = (Clean-Text $rawStr 240) + '->' + (Clean-Text $normDos 140)
+  return ('network:' + $shown + ' #' + (Get-StringSha $fullId))
+}
+
+function Resolve-WdVolumeMount([string]$SubName) {
+  if (-not $SubName) { return @{ State = 'error'; Path = ''; Target = ''; Raw = '' } }
+  if ($SubName -notmatch '^(?:\\\?\?\\|\\\\\?\\)(Volume\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\})\\?\z') {
+    return @{ State = 'error'; Path = ''; Target = ''; Raw = $SubName }
+  }
+  $volName = $Matches[1]
+  if (-not $OnWindows) { return @{ State = 'error'; Path = ''; Target = ''; Raw = $SubName } }
+  $qbuf = New-Object char[] 4096
+  $ql = [TmWatchdogKernel32Path]::QueryDosDeviceW($volName, $qbuf, [uint32]$qbuf.Length)
+  if ($ql -eq 0 -or $ql -gt [uint32]$qbuf.Length) {
+    return @{ State = 'error'; Path = ''; Target = ''; Raw = $SubName }
+  }
+  $qs = ([string]::new($qbuf, 0, [int]$ql)).Split([char]0)[0]
+  if (-not $qs) {
+    return @{ State = 'error'; Path = ''; Target = ''; Raw = $SubName }
+  }
+  $dt = [uint32][TmWatchdogKernel32Path]::GetDriveTypeW('\\?\' + $volName + '\')
+  $isNet = Test-DosTargetIsNetwork $qs ([int]$dt)
+  if (-not $isNet) {
+    return @{ State = 'volume'; Path = ''; Target = ('\\?\' + $volName + '\'); Raw = $SubName }
+  }
+  if ($qs -match '^\\Device\\(LanmanRedirector|Mup|WebDavRedirector|MRxNfs|RdpDr|P9Rdr)(?:\\|$)' -or $dt -eq [uint32]4) {
+    return @{ State = 'network'; Path = ''; Target = $SubName; Raw = $SubName }
+  }
+  return @{ State = 'error'; Path = ''; Target = ''; Raw = $SubName }
 }
 
 function Read-WdReparseTarget([byte[]]$Buf, [uint32]$BytesRet, [string]$ParentDir) {
@@ -1419,6 +1470,9 @@ function Read-WdReparseTarget([byte[]]$Buf, [uint32]$BytesRet, [string]$ParentDi
     $subLen = [int][BitConverter]::ToUInt16($Buf, 10)
     if ($subLen -le 0 -or ($subLen % 2) -ne 0 -or (16 + $subOff + $subLen) -gt [int]$BytesRet) { return @{ State = 'error'; Path = ''; Raw = '' } }
     $sub = [Text.Encoding]::Unicode.GetString($Buf, 16 + $subOff, $subLen)
+    if ($sub -match '^(?:\\\?\?\\|\\\\\?\\)Volume\{') {
+      return (Resolve-WdVolumeMount $sub)
+    }
     if ($sub -match '^(?:\\\?\?\\UNC\\|\\\\\?\\UNC\\|\\\\|//)' -or $sub -match '^\\Device\\(LanmanRedirector|Mup|WebDavRedirector|MRxNfs|RdpDr|P9Rdr)(?:\\|$)') {
       return @{ State = 'network'; Path = ''; Raw = $sub }
     }
@@ -1519,17 +1573,19 @@ function Resolve-WdLocalParent([string]$FullPath) {
           if (-not $isInPlaceCloudDir) {
             $rt = Read-WdReparseTarget $repBuf $bytesRet $parentAt
             if ($rt.State -eq 'network') { return @{ State = 'network'; LinkFrom = $at; Target = $rt.Raw } }
-            if ($rt.State -ne 'local' -or -not $rt.Path) { return @{ State = 'error'; Reason = ('unsupported reparse point at ancestor ' + (Clean-Text $at 200)) } }
-            if (-not $isLast) {
-              $remList = New-Object System.Collections.Generic.List[string]
-              for ($r = $idx; $r -lt $parts.Length; $r++) { $remList.Add($parts[$r]) }
-              $cur = ConvertTo-WdCleanWinDir ($rt.Path.TrimEnd('\'[0]) + '\' + [string]::Join('\', $remList))
-            } else {
-              $cur = $rt.Path
+            if ($rt.State -ne 'volume') {
+              if ($rt.State -ne 'local' -or -not $rt.Path) { return @{ State = 'error'; Reason = ('unsupported reparse point at ancestor ' + (Clean-Text $at 200)) } }
+              if (-not $isLast) {
+                $remList = New-Object System.Collections.Generic.List[string]
+                for ($r = $idx; $r -lt $parts.Length; $r++) { $remList.Add($parts[$r]) }
+                $cur = ConvertTo-WdCleanWinDir ($rt.Path.TrimEnd('\'[0]) + '\' + [string]::Join('\', $remList))
+              } else {
+                $cur = $rt.Path
+              }
+              if (-not $cur) { return @{ State = 'error'; Reason = ('invalid link target at ancestor ' + (Clean-Text $at 200)) } }
+              $relinked = $true
+              break
             }
-            if (-not $cur) { return @{ State = 'error'; Reason = ('invalid link target at ancestor ' + (Clean-Text $at 200)) } }
-            $relinked = $true
-            break
           }
         }
         if (($attr -band 0x10) -eq 0) { return @{ State = 'missing' } }
@@ -1543,6 +1599,25 @@ function Resolve-WdLocalParent([string]$FullPath) {
     if (-not $relinked) { return @{ State = 'error'; Reason = ('could not resolve ancestor for ' + (Clean-Text $FullPath 200)) } }
   }
   return @{ State = 'error'; Reason = ('too many link hops in ancestor of ' + (Clean-Text $FullPath 200)) }
+}
+
+function Test-PathOrAncestorIsNetwork([string]$RawPath) {
+  if (-not $RawPath) { return $false }
+  if (Test-IsNetworkPath $RawPath) { return $true }
+  $norm = $RawPath
+  if ($norm -match '^(?:\\\\|//)\?[\\/][A-Za-z]:(?:[\\/]|$)') {
+    $norm = $norm.Substring(4)
+    if ($norm.Length -eq 2) { $norm += '\' }
+  }
+  $full = ''
+  try { $full = [IO.Path]::GetFullPath($norm) } catch { return $false }
+  if (Test-IsNetworkPath $full) { return $true }
+  if (-not $OnWindows) { return $false }
+  $root = [IO.Path]::GetPathRoot($full)
+  if ($full.Length -gt $root.Length) { $full = $full.TrimEnd([char[]]@('\', '/')) }
+  if ($full.Length -le $root.Length) { return $false }
+  $par = Resolve-WdLocalParent ($full + '\x')
+  return ($par.State -eq 'network')
 }
 
 # A folder's entries, read one at a time and at most $Max of them, so a
@@ -1571,8 +1646,12 @@ function Test-Reparse($Item) { return ((([int]$Item.Attributes) -band 0x400) -ne
 
 # Where a link points, read from the link itself, never followed (a target
 # such as \\server\share would connect to that server).
+function Get-LinkTargetRaw([string]$Path) {
+  try { return ((@((Get-Item -LiteralPath $Path -Force -ErrorAction Stop).Target) | ForEach-Object { [string]$_ }) -join ',') } catch { return '?' }
+}
+
 function Get-LinkTarget([string]$Path) {
-  try { return Clean-Text ((@((Get-Item -LiteralPath $Path -Force -ErrorAction Stop).Target) | ForEach-Object { [string]$_ }) -join ',') 300 } catch { return '?' }
+  return (Clean-Text (Get-LinkTargetRaw $Path) 300)
 }
 
 # One hash over a plugin copy's files, walked by hand: a junction or link
@@ -1612,7 +1691,7 @@ function Get-CopyHashDetail([string]$Dir) {
       $rel = Get-Rel $Dir $e.FullName
       if (Test-Reparse $e) {
         if (-not $firstLink) { $firstLink = $e.FullName }
-        [void]$lines.Add($rel + ':link:' + (Get-LinkTarget $e.FullName))
+        [void]$lines.Add($rel + ':link:' + (Get-LinkTargetRaw $e.FullName))
         continue
       }
       if ($e -is [IO.DirectoryInfo]) {
@@ -1678,15 +1757,17 @@ function Get-CacheCopies([string]$MarketHash, [string[]]$Hints = @()) {
   $out = [ordered]@{}
   $why = New-Object System.Collections.ArrayList
   if (-not $ClaudeDir) { return @{ copies = $out; incomplete = '' } }
-  if (Test-IsNetworkPath $ClaudeDir) { return @{ copies = $out; incomplete = 'network path not checked' } }
+  if (Test-PathOrAncestorIsNetwork $ClaudeDir) { return @{ copies = $out; incomplete = 'network path not checked' } }
   $cache = Join-Path (Join-Path $ClaudeDir 'plugins') 'cache'
+  if (Test-PathOrAncestorIsNetwork $cache) { return @{ copies = $out; incomplete = 'network path not checked' } }
   if (-not (Test-Path -LiteralPath $cache -PathType Container)) { return @{ copies = $out; incomplete = '' } }
   $installed = Get-InstallPaths
   $until = (Get-Date).AddSeconds(90)
   $max = 200
   $addLink = {
     param($Item, $Key)
-    $out[$Key] = [ordered]@{ hash = 'link:' + (Get-LinkTarget $Item.FullName); installed = $false; listed = $false; same = $false; link = $true }
+    $rawTgt = Get-LinkTargetRaw $Item.FullName
+    $out[$Key] = [ordered]@{ hash = 'link:' + (Clean-Text $rawTgt 300) + ' #' + (Get-StringSha ($Key + [char]0 + $rawTgt)); installed = $false; listed = $false; same = $false; link = $true }
   }
   $mk = Get-Entries $cache $max
   if (-not $mk.Full) { [void]$why.Add('more than ' + $max + ' folders in plugins\cache') }
@@ -1830,7 +1911,7 @@ function Get-RunnerLines([string]$Name, $J) {
 }
 
 function Get-SettingsRunners {
-  if ($ClaudeDir -and (Test-IsNetworkPath $ClaudeDir)) {
+  if ($ClaudeDir -and (Test-PathOrAncestorIsNetwork $ClaudeDir)) {
     return [pscustomobject]@{ Ok = $false; Bad = @('network path not checked'); Lines = @() }
   }
   $files = [ordered]@{
@@ -1914,42 +1995,62 @@ function Find-ReparseInDir([string]$Dir) {
   return [pscustomobject]@{ Link = $foundLink; Incomplete = ($reasons.Count -gt 0); Reason = ((@($reasons | Select-Object -Unique)) -join '; ') }
 }
 
-function Get-AntigravityCopy([string]$MarketHash) {
-  if ($AntigravityDisabled) {
-    return [ordered]@{ disabled = $true; dir = ''; present = $false; hash = ''; same = $false; link = $false; network = $false; incomplete = $false; incompleteReason = '' }
+function Get-WatchAntigravity($Baseline) {
+  if ($NoAntigravity) { return $false }
+  if ($WatchAntigravity) { return $true }
+  if ($Baseline -and $Baseline.PSObject.Properties['watchAntigravity']) { return [bool]$Baseline.watchAntigravity }
+  return $true
+}
+
+function Get-RecordedWatchAntigravity($Baseline) {
+  if ($NoAntigravity) { return $false }
+  if ($WatchAntigravity) { return $true }
+  if ($Baseline -and $Baseline.PSObject.Properties['watchAntigravity']) { return [bool]$Baseline.watchAntigravity }
+  return $true
+}
+
+function Get-AntigravityCopy([string]$MarketHash, [bool]$WatchAgy = $true) {
+  if (-not $WatchAgy) {
+    return [ordered]@{ disabled = $true; dir = ''; resolvedDir = ''; present = $false; hash = ''; same = $false; link = $false; network = $false; incomplete = $false; incompleteReason = '' }
   }
-  if (-not $AntigravityDir) {
-    return [ordered]@{ dir = ''; present = $false; hash = ''; same = $false; link = $false; network = $false; incomplete = $false; incompleteReason = '' }
+  $agyTarget = $AntigravityDir
+  if (-not $agyTarget -and $env:USERPROFILE) {
+    $agyTarget = Join-Path ([string]$env:USERPROFILE) '.gemini\config\plugins\trailmark-antigravity'
   }
-  if (Test-IsNetworkPath $AntigravityDir) {
-    $netDisp = Clean-Text $AntigravityDir 300
-    return [ordered]@{ dir = $netDisp; present = $false; hash = (Get-WdNetworkHash $AntigravityDir); same = $false; link = $false; network = $true; incomplete = $true; incompleteReason = 'network path not checked' }
+  if (-not $agyTarget) {
+    return [ordered]@{ dir = ''; resolvedDir = ''; present = $false; hash = ''; same = $false; link = $false; network = $false; incomplete = $false; incompleteReason = '' }
   }
-  $normInput = $AntigravityDir
+  if (Test-IsNetworkPath $agyTarget) {
+    $netDisp = Clean-Text $agyTarget 300
+    return [ordered]@{ dir = $netDisp; resolvedDir = ''; present = $false; hash = (Get-WdNetworkHash $agyTarget); same = $false; link = $false; network = $true; incomplete = $true; incompleteReason = 'network path not checked' }
+  }
+  $normInput = $agyTarget
   if ($normInput -match '^(?:\\\\|//)\?[\\/][A-Za-z]:(?:[\\/]|$)') {
     $normInput = $normInput.Substring(4)
     if ($normInput.Length -eq 2) { $normInput += '\' }
   }
   $full = ''
   try { $full = [IO.Path]::GetFullPath($normInput) } catch {
-    return [ordered]@{ dir = (Clean-Text $AntigravityDir 300); present = $false; hash = ''; same = $false; link = $false; network = $false; incomplete = $true; incompleteReason = ('invalid path: ' + (Format-Line $_.Exception.Message)) }
+    return [ordered]@{ dir = (Clean-Text $agyTarget 300); resolvedDir = ''; present = $false; hash = ''; same = $false; link = $false; network = $false; incomplete = $true; incompleteReason = ('invalid path: ' + (Format-Line $_.Exception.Message)) }
   }
   if (Test-IsNetworkPath $full) {
     $netDisp = Clean-Text $full 300
-    return [ordered]@{ dir = $netDisp; present = $false; hash = (Get-WdNetworkHash $full); same = $false; link = $false; network = $true; incomplete = $true; incompleteReason = 'network path not checked' }
+    return [ordered]@{ dir = $netDisp; resolvedDir = ''; present = $false; hash = (Get-WdNetworkHash $full); same = $false; link = $false; network = $true; incomplete = $true; incompleteReason = 'network path not checked' }
   }
   $root = [IO.Path]::GetPathRoot($full)
   if ($full.Length -gt $root.Length) { $full = $full.TrimEnd([char[]]@('\', '/')) }
   $par = Resolve-WdLocalParent $full
   if ($par.State -eq 'missing') {
-    return [ordered]@{ dir = $full; present = $false; hash = ''; same = $false; link = $false; network = $false; incomplete = $false; incompleteReason = '' }
+    return [ordered]@{ dir = $full; resolvedDir = ''; present = $false; hash = ''; same = $false; link = $false; network = $false; incomplete = $false; incompleteReason = '' }
   }
   if ($par.State -eq 'network') {
-    $netHash = 'network-link:' + (Clean-Text ([string]$par.LinkFrom) 140) + '->' + (Clean-Text ([string]$par.Target) 140)
-    return [ordered]@{ dir = $full; present = $false; hash = $netHash; same = $false; link = $false; network = $true; incomplete = $true; incompleteReason = 'network path not checked' }
+    $rawLinkFrom = [string]$par.LinkFrom
+    $rawTarget = Normalize-WdDosTarget ([string]$par.Target)
+    $netHash = 'network-link:' + (Clean-Text $rawLinkFrom 140) + '->' + (Clean-Text $rawTarget 140) + ' #' + (Get-StringSha ($rawLinkFrom + [char]0 + $rawTarget))
+    return [ordered]@{ dir = $full; resolvedDir = ''; present = $false; hash = $netHash; same = $false; link = $false; network = $true; incomplete = $true; incompleteReason = 'network path not checked' }
   }
   if ($par.State -ne 'ok') {
-    return [ordered]@{ dir = $full; present = $true; hash = ''; same = $false; link = $false; network = $false; incomplete = $true; incompleteReason = [string]$par.Reason }
+    return [ordered]@{ dir = $full; resolvedDir = ''; present = $true; hash = ''; same = $false; link = $false; network = $false; incomplete = $true; incompleteReason = [string]$par.Reason }
   }
   $leafPath = [string]$par.LeafPath
   $item = $null
@@ -1961,23 +2062,28 @@ function Get-AntigravityCopy([string]$MarketHash) {
       $stillThere = $false
       try { $stillThere = [bool](Test-Path -LiteralPath $leafPath -ErrorAction Stop) } catch { $stillThere = $true }
       if (-not $stillThere) {
-        return [ordered]@{ dir = $full; present = $false; hash = ''; same = $false; link = $false; network = $false; incomplete = $false; incompleteReason = '' }
+        return [ordered]@{ dir = $full; resolvedDir = ''; present = $false; hash = ''; same = $false; link = $false; network = $false; incomplete = $false; incompleteReason = '' }
       }
     }
-    return [ordered]@{ dir = $full; present = $true; hash = ''; same = $false; link = $false; network = $false; incomplete = $true; incompleteReason = ('could not inspect Antigravity folder: ' + (Format-Line $ex.Message)) }
+    return [ordered]@{ dir = $full; resolvedDir = ''; present = $true; hash = ''; same = $false; link = $false; network = $false; incomplete = $true; incompleteReason = ('could not inspect Antigravity folder: ' + (Format-Line $ex.Message)) }
   }
   if (-not $item) {
-    return [ordered]@{ dir = $full; present = $false; hash = ''; same = $false; link = $false; network = $false; incomplete = $false; incompleteReason = '' }
+    return [ordered]@{ dir = $full; resolvedDir = ''; present = $false; hash = ''; same = $false; link = $false; network = $false; incomplete = $false; incompleteReason = '' }
   }
   if ((Test-Reparse $item) -and (-not (Test-IsInPlaceCloudDir $leafPath))) {
-    return [ordered]@{ dir = $full; present = $true; hash = 'link:' + (Get-LinkTarget $leafPath); same = $false; link = $true; linkPath = $leafPath; network = $false; incomplete = $false; incompleteReason = '' }
+    $leafRawTgt = Get-LinkTargetRaw $leafPath
+    if (Test-PathOrAncestorIsNetwork $leafPath) {
+      $netLeafHash = 'network-link:' + (Clean-Text $leafPath 120) + '->' + (Clean-Text $leafRawTgt 140) + ' #' + (Get-StringSha ($leafPath + [char]0 + $leafRawTgt))
+      return [ordered]@{ dir = $full; resolvedDir = $leafPath; present = $false; hash = $netLeafHash; same = $false; link = $false; network = $true; incomplete = $true; incompleteReason = 'network path not checked' }
+    }
+    return [ordered]@{ dir = $full; resolvedDir = $leafPath; present = $true; hash = 'link:' + (Clean-Text $leafRawTgt 300) + ' #' + (Get-StringSha ($leafPath + [char]0 + $leafRawTgt)); same = $false; link = $true; linkPath = $leafPath; network = $false; incomplete = $false; incompleteReason = '' }
   }
   if ($item -isnot [IO.DirectoryInfo]) {
     $fsha = Get-Sha $leafPath
     if (-not $fsha) {
-      return [ordered]@{ dir = $full; present = $true; hash = ''; same = $false; link = $false; network = $false; incomplete = $true; incompleteReason = 'Antigravity path is an unreadable file' }
+      return [ordered]@{ dir = $full; resolvedDir = $leafPath; present = $true; hash = ''; same = $false; link = $false; network = $false; incomplete = $true; incompleteReason = 'Antigravity path is an unreadable file' }
     }
-    return [ordered]@{ dir = $full; present = $true; hash = 'file:' + $fsha; same = $false; link = $false; network = $false; incomplete = $false; incompleteReason = '' }
+    return [ordered]@{ dir = $full; resolvedDir = $leafPath; present = $true; hash = 'file:' + $fsha; same = $false; link = $false; network = $false; incomplete = $false; incompleteReason = '' }
   }
   $hd = Get-CopyHashDetail $leafPath
   $rd = Find-ReparseInDir $leafPath
@@ -1988,27 +2094,30 @@ function Get-AntigravityCopy([string]$MarketHash) {
   $incReason = (@($reasons) -join '; ')
   $innerLink = $(if ($rd.Link) { [string]$rd.Link } else { [string]$hd.Link })
   if ($innerLink) {
-    return [ordered]@{ dir = $full; present = $true; hash = 'link:' + (Get-Rel $leafPath $innerLink) + '->' + (Get-LinkTarget $innerLink) + ':' + $hd.Hash; same = $false; link = $true; linkPath = $innerLink; network = $false; incomplete = $inc; incompleteReason = $incReason }
+    $innerRel = Get-Rel $leafPath $innerLink
+    $innerRawTgt = Get-LinkTargetRaw $innerLink
+    $innerHash = 'link:' + (Clean-Text $innerRel 160) + '->' + (Clean-Text $innerRawTgt 200) + ':' + $hd.Hash + ' #' + (Get-StringSha ($innerRel + [char]0 + $innerRawTgt + [char]0 + $hd.Hash))
+    return [ordered]@{ dir = $full; resolvedDir = $leafPath; present = $true; hash = $innerHash; same = $false; link = $true; linkPath = $innerLink; network = $false; incomplete = $inc; incompleteReason = $incReason }
   }
   if ($inc) {
-    return [ordered]@{ dir = $full; present = $true; hash = $hd.Hash; same = $false; link = $false; network = $false; incomplete = $true; incompleteReason = $incReason }
+    return [ordered]@{ dir = $full; resolvedDir = $leafPath; present = $true; hash = $hd.Hash; same = $false; link = $false; network = $false; incomplete = $true; incompleteReason = $incReason }
   }
   $same = [bool]($MarketHash -and $hd.Hash -eq $MarketHash)
-  return [ordered]@{ dir = $full; present = $true; hash = $hd.Hash; same = $same; link = $false; network = $false; incomplete = $false; incompleteReason = '' }
+  return [ordered]@{ dir = $full; resolvedDir = $leafPath; present = $true; hash = $hd.Hash; same = $same; link = $false; network = $false; incomplete = $false; incompleteReason = '' }
 }
 
 function Test-PlainSubdir([string]$BaseDir, [string]$RelPath) {
-  if (-not $BaseDir -or (Test-IsNetworkPath $BaseDir)) { return $false }
+  if (-not $BaseDir -or (Test-PathOrAncestorIsNetwork $BaseDir)) { return $false }
   try {
     $it = Get-Item -LiteralPath $BaseDir -Force -ErrorAction Stop
-    if (-not $it -or (Test-Reparse $it) -or -not $it.PSIsContainer) { return $false }
+    if (-not $it -or ((Test-Reparse $it) -and (-not (Test-IsInPlaceCloudDir $BaseDir))) -or -not $it.PSIsContainer) { return $false }
     $cur = $BaseDir
     foreach ($seg in @($RelPath -split '[/\\]')) {
       if (-not $seg) { continue }
       if ($seg -eq '.' -or $seg -eq '..') { return $false }
       $cur = Join-Path $cur $seg
       $it = Get-Item -LiteralPath $cur -Force -ErrorAction Stop
-      if (-not $it -or (Test-Reparse $it) -or -not $it.PSIsContainer) { return $false }
+      if (-not $it -or ((Test-Reparse $it) -and (-not (Test-IsInPlaceCloudDir $cur))) -or -not $it.PSIsContainer) { return $false }
     }
     return $true
   } catch {
@@ -2026,10 +2135,13 @@ function Get-OutsideState([string]$RootFull, $Baseline = $null) {
   $plug = Join-Path $RootFull ($PluginRel -replace '/', '\')
   if (Test-PlainSubdir $RootFull $PluginRel) { $mh = Get-CopyHash $plug }
   $cc = Get-CacheCopies $mh $hints
+  $watchAgy = Get-WatchAntigravity $Baseline
   $agyMh = ''
-  $agyPlug = Join-Path $RootFull ($AgyPluginRel -replace '/', '\')
-  if (Test-PlainSubdir $RootFull $AgyPluginRel) { $agyMh = Get-CopyHash $agyPlug }
-  $agy = Get-AntigravityCopy $agyMh
+  if ($watchAgy) {
+    $agyPlug = Join-Path $RootFull ($AgyPluginRel -replace '/', '\')
+    if (Test-PlainSubdir $RootFull $AgyPluginRel) { $agyMh = Get-CopyHash $agyPlug }
+  }
+  $agy = Get-AntigravityCopy $agyMh $watchAgy
   return [ordered]@{ claudeDir = $ClaudeDir; psMajor = [int]$PSVersionTable.PSVersion.Major; copies = $cc.copies; cacheIncomplete = [string]$cc.incomplete; settingsReadable = [bool]$sh.Ok; settingsBad = @($sh.Bad); settingsHooks = @($sh.Lines); antigravity = $agy }
 }
 
@@ -2127,20 +2239,17 @@ function Get-OutsideFindings($State, $Baseline) {
     $oldAgyHash = $(if ($oldAgy -and $oldAgy.PSObject.Properties['hash']) { [string]$oldAgy.hash } else { '' })
     $oldAgySame = [bool]($oldAgy -and $oldAgy.PSObject.Properties['same'] -and $oldAgy.same)
     $oldAgyLink = [bool]($oldAgy -and $oldAgy.PSObject.Properties['link'] -and $oldAgy.link)
-    $oldAgyNetwork = [bool]($oldAgy -and $oldAgy.PSObject.Properties['network'] -and $oldAgy.network)
     $agyIsLink = [bool]($agy.Contains('link') -and $agy.link)
     $agyNetwork = [bool]($agy.Contains('network') -and $agy.network)
     $agyIncomplete = [bool]($agy.Contains('incomplete') -and $agy.incomplete)
     $agyIncReason = $(if ($agy.Contains('incompleteReason') -and $agy.incompleteReason) { [string]$agy.incompleteReason } else { 'check did not finish' })
     if ($agyIsLink) {
       if (-not $hadOldAgy -or -not $oldAgyLink -or $oldAgyHash -ne [string]$agy.hash) {
-        [void]$f.Add((New-Finding 'HIGH' 'antigravity' $agyPath 'a link at or inside Antigravity''s installed trailmark copy; what it points to was not checked' @(Clean-Text ([string]$agy.hash) 400)))
+        [void]$f.Add((New-Finding 'HIGH' 'antigravity' $agyPath 'a link at or inside Antigravity''s installed trailmark copy; what it points to was not checked' @(Clean-Text ([string]$agy.hash) 600)))
       }
     }
     if ($agyNetwork) {
-      if (-not $hadOldAgy -or -not $oldAgyNetwork -or $oldAgyHash -ne [string]$agy.hash) {
-        [void]$f.Add((New-Finding 'HIGH' 'antigravity' $agyPath 'Antigravity''s installed trailmark copy is on a network path and was not checked' @((Clean-Text $agyIncReason 600), (Clean-Text ([string]$agy.hash) 400))))
-      }
+      [void]$f.Add((New-Finding 'HIGH' 'antigravity' $agyPath 'Antigravity''s installed trailmark copy is on a network path and was not checked; move it to a local folder, or opt out of watching Antigravity with -Accept -NoAntigravity' @((Clean-Text $agyIncReason 600), (Clean-Text ([string]$agy.hash) 600))))
     } elseif ($agyIncomplete) {
       [void]$f.Add((New-Finding 'HIGH' 'antigravity' $agyPath 'the check of Antigravity''s installed trailmark copy stopped early or could not finish, so files past that point were not checked.' @(Clean-Text $agyIncReason 600)))
     }
@@ -2276,13 +2385,13 @@ function Invoke-Evaluate($Baseline, [string]$RootFull) {
     unreadable = New-Object System.Collections.ArrayList
     ignored = New-Object System.Collections.ArrayList
   }
-  if (Test-IsNetworkPath $RootFull) {
+  if (Test-PathOrAncestorIsNetwork $RootFull) {
     [void]$findings.Add((New-Finding 'HIGH' 'network' '' 'the watched folder is on a network path and was not checked' @()))
   } elseif (-not (Test-Path -LiteralPath $RootFull -PathType Container)) {
     [void]$findings.Add((New-Finding 'HIGH' 'missing' '' 'the watched folder is missing or was moved' @()))
   } else {
     $rootItem = Get-Item -LiteralPath $RootFull -Force
-    if (Test-Reparse $rootItem) {
+    if ((Test-Reparse $rootItem) -and (-not (Test-IsInPlaceCloudDir $RootFull))) {
       [void]$findings.Add((New-Finding 'HIGH' 'link' '' 'the watched folder itself is now a link to somewhere else' @()))
     } else {
       $inv = Get-Inventory $RootFull
@@ -2539,7 +2648,7 @@ function Get-Summary($Inv, $Def, $Outside = $null) {
     if ($Outside.Contains('antigravity') -and $Outside.antigravity) {
       $ag = $Outside.antigravity
       $agText = 'not installed'
-      if ($ag.Contains('disabled') -and $ag.disabled) { $agText = 'off (-NoAntigravity)' }
+      if ($ag.Contains('disabled') -and $ag.disabled) { $agText = 'off (-NoAntigravity; re-enable with -Accept -WatchAntigravity)' }
       elseif ($ag.Contains('network') -and $ag.network) { $agText = 'not checked (network path)' }
       elseif ($ag.Contains('link') -and $ag.link) { $agText = '! link (' + (Clean-Text ([string]$ag.hash) 300) + ')' }
       elseif ($ag.Contains('incomplete') -and $ag.incomplete) { $agText = '! check stopped early (' + (Clean-Text ([string]$ag.incompleteReason) 300) + ')' }
@@ -2547,6 +2656,9 @@ function Get-Summary($Inv, $Def, $Outside = $null) {
       elseif ($ag.present) { $agText = '! installed (differs from the watched plugin)' }
       if (($ag.Contains('link') -and $ag.link) -and ($ag.Contains('incomplete') -and $ag.incomplete)) {
         $agText += '; check stopped early (' + (Clean-Text ([string]$ag.incompleteReason) 300) + ')'
+      }
+      if ($ag.present -and $ag.Contains('resolvedDir') -and $ag.resolvedDir -and ($ag.resolvedDir -ine $ag.dir)) {
+        $agText += ' (via local link -> ' + (Clean-Text ([string]$ag.resolvedDir) 200) + ')'
       }
       [void]$out.Add('  Antigravity:  ' + $agText)
     }
@@ -2563,7 +2675,7 @@ function Remove-Snapshot([string]$Dir) {
   if (Test-Path -LiteralPath (Join-Path $Dir $SnapMarker) -PathType Leaf) { Remove-Item -LiteralPath $Dir -Recurse -Force }
 }
 
-function Save-Baseline($Res, [string]$RootFull, $Previous) {
+function Save-Baseline($Res, [string]$RootFull, $Previous, [bool]$WatchAgy = $true) {
   $inv = $Res.inventory
   if (@($inv.caseClash).Count) { throw ('names that differ only by case can''t be recorded: ' + (@($inv.caseClash) -join '; ') + '. Remove one of each pair, then accept again.') }
   # Snapshot text files first, checking each copy matches what was reviewed.
@@ -2602,7 +2714,7 @@ function Save-Baseline($Res, [string]$RootFull, $Previous) {
   $links = [ordered]@{}
   foreach ($k in @($inv.reparse.Keys | Sort-Object)) { $links[$k] = $inv.reparse[$k] }
   $b = [ordered]@{
-    tool = 'trailmark-watchdog'; version = $WatchdogVersion; root = $RootFull; layout = $Layout; accepted = (Get-Now)
+    tool = 'trailmark-watchdog'; version = $WatchdogVersion; root = $RootFull; layout = $Layout; watchAntigravity = [bool]$WatchAgy; accepted = (Get-Now)
     watchdog = $SelfPath; watchdogSha256 = $selfSha
     defenderRealtime = $realtime; defenderSeen = @($seen)
     reparse = $links; files = $files
@@ -2622,10 +2734,10 @@ function Invoke-Record($Baseline) {
   # Only -Init moves it (the installer runs -Init): -Accept always compares
   # against the recorded folder and shows what changed.
   if ($Baseline -and $Root -and $Init) {
-    if (Test-IsNetworkPath $Root) { Write-Host ('  ' + (Clean-Text $Root 300) + ' is on a network path; give a local folder.'); return 2 }
+    if (Test-PathOrAncestorIsNetwork $Root) { Write-Host ('  ' + (Clean-Text $Root 300) + ' is on a network path; give a local folder.'); return 2 }
     $want = [IO.Path]::GetFullPath($Root).TrimEnd([char[]]@('\', '/'))
-    if (Test-IsNetworkPath $want) { Write-Host ('  ' + (Clean-Text $want 300) + ' is on a network path; give a local folder.'); return 2 }
-    try { if (Test-Reparse (Get-Item -LiteralPath $want -Force)) { Write-Host ('  ' + (Clean-Text $want 300) + ' is a link; give the folder itself.'); return 2 } } catch { }
+    if (Test-PathOrAncestorIsNetwork $want) { Write-Host ('  ' + (Clean-Text $want 300) + ' is on a network path; give a local folder.'); return 2 }
+    try { $wi = Get-Item -LiteralPath $want -Force; if ((Test-Reparse $wi) -and (-not (Test-IsInPlaceCloudDir $want))) { Write-Host ('  ' + (Clean-Text $want 300) + ' is a link; give the folder itself.'); return 2 } } catch { }
     if ($want -ine ([string]$Baseline.root).TrimEnd([char[]]@('\', '/'))) {
       Write-Host ''
       Write-Host ('! The watched folder changes from ' + (Clean-Text ([string]$Baseline.root) 300) + ' to ' + (Clean-Text $want 300) + '.')
@@ -2636,12 +2748,12 @@ function Invoke-Record($Baseline) {
   }
   if ($Baseline) { $rootFull = [string]$Baseline.root } else {
     if (-not $Root) { Write-Host 'Give the folder to watch with -Root.'; return 2 }
-    if (Test-IsNetworkPath $Root) { Write-Host ('  ' + (Clean-Text $Root 300) + ' is on a network path; give a local folder.'); return 2 }
+    if (Test-PathOrAncestorIsNetwork $Root) { Write-Host ('  ' + (Clean-Text $Root 300) + ' is on a network path; give a local folder.'); return 2 }
     $rootFull = [IO.Path]::GetFullPath($Root).TrimEnd([char[]]@('\', '/'))
   }
-  if (Test-IsNetworkPath $rootFull) { Write-Host ('  ' + (Clean-Text $rootFull 300) + ' is on a network path; give a local folder.'); return 2 }
+  if (Test-PathOrAncestorIsNetwork $rootFull) { Write-Host ('  ' + (Clean-Text $rootFull 300) + ' is on a network path; give a local folder.'); return 2 }
   if (-not (Test-Path -LiteralPath $rootFull -PathType Container)) { Write-Host ('Folder not found: ' + (Clean-Text $rootFull 300)); return 2 }
-  try { if (Test-Reparse (Get-Item -LiteralPath $rootFull -Force)) { Write-Host ('  ' + (Clean-Text $rootFull 300) + ' is a link; give the folder itself.'); return 2 } } catch { }
+  try { $ri = Get-Item -LiteralPath $rootFull -Force; if ((Test-Reparse $ri) -and (-not (Test-IsInPlaceCloudDir $rootFull))) { Write-Host ('  ' + (Clean-Text $rootFull 300) + ' is a link; give the folder itself.'); return 2 } } catch { }
   $found = $(if ($SetLayout) { $SetLayout } else { Find-Layout $rootFull })
   if ($found -ne $Layout) {
     if ($Baseline -and -not $SetLayout) {
@@ -2653,19 +2765,28 @@ function Invoke-Record($Baseline) {
       Set-Layout $found
     }
   }
+  $oldWatchAgy = $(if ($Baseline -and $Baseline.PSObject.Properties['watchAntigravity']) { [bool]$Baseline.watchAntigravity } else { $true })
+  $newWatchAgy = Get-RecordedWatchAntigravity $Baseline
+  $watchAgyChanged = [bool]($Baseline -and ($newWatchAgy -ne $oldWatchAgy))
+  if ($watchAgyChanged) {
+    Write-Host ''
+    Write-Host ('! Antigravity watch changes from ' + $(if ($oldWatchAgy) { 'on to off (-NoAntigravity)' } else { 'off to on (-WatchAntigravity)' }) + '.')
+  }
   $res = Invoke-Evaluate $Baseline $rootFull
   Write-Host ''
   Write-Host ('trailmark-watchdog ' + $WatchdogVersion + ', watching ' + $rootFull)
   foreach ($l in (Get-Summary $res.inventory $res.defender $res.outside)) { Write-Host $l }
   if ($Baseline) {
     Write-Host ''
-    if ($res.findings.Count -eq 0) {
+    if ($res.findings.Count -eq 0 -and -not $watchAgyChanged) {
       Write-Host ('Nothing changed since the known-good list was recorded (' + $Baseline.accepted + ').')
       return 0
     }
-    Write-Host ('Changes since ' + $Baseline.accepted + ':')
-    foreach ($l in (Format-Findings $res.findings)) { Write-Host $l }
-    if ($res.top -eq 'HIGH') { Write-Host ''; Write-Host 'This includes HIGH findings. Make sure you know where each one came from before accepting.' }
+    if ($res.findings.Count -gt 0) {
+      Write-Host ('Changes since ' + $Baseline.accepted + ':')
+      foreach ($l in (Format-Findings $res.findings)) { Write-Host $l }
+      if ($res.top -eq 'HIGH') { Write-Host ''; Write-Host 'This includes HIGH findings. Make sure you know where each one came from before accepting.' }
+    }
     $question = 'Type yes to record the folder as it is now as known-good'
   } else {
     $question = 'Type yes to record these ' + (Get-Count $res.files 'file') + ' as known-good'
@@ -2675,7 +2796,7 @@ function Invoke-Record($Baseline) {
     $answer = Read-Host $question
     if ($answer -ne 'yes') { Write-Host 'Not recorded.'; return 3 }
   }
-  Save-Baseline $res $rootFull $previous
+  Save-Baseline $res $rootFull $previous $newWatchAgy
   $verb = $(if ($Baseline) { 'accepted ' + (Get-Count $res.findings.Count 'finding') } else { 'recorded first known-good list' })
   Write-Log ((Get-Now) + '  ' + ('{0,-7}' -f 'record') + '  ' + $verb + ', ' + (Get-Count $res.files 'file'))
   Write-Host ('Recorded ' + (Get-Count $res.files 'file') + ' as known-good.')
@@ -2695,7 +2816,7 @@ function Show-Status($Res, $Baseline) {
   if ($Res.Contains('outside') -and $Res.outside -and $Res.outside.Contains('antigravity') -and $Res.outside.antigravity) {
     $ag = $Res.outside.antigravity
     $agSt = 'not installed'
-    if ($ag.Contains('disabled') -and $ag.disabled) { $agSt = 'off (-NoAntigravity)' }
+    if ($ag.Contains('disabled') -and $ag.disabled) { $agSt = 'off (-NoAntigravity; re-enable with -Accept -WatchAntigravity)' }
     elseif ($ag.Contains('network') -and $ag.network) { $agSt = 'not checked (network path)' }
     elseif ($ag.Contains('link') -and $ag.link) { $agSt = 'link (' + (Clean-Text ([string]$ag.hash) 300) + ')' }
     elseif ($ag.Contains('incomplete') -and $ag.incomplete) { $agSt = 'check stopped early (' + (Clean-Text ([string]$ag.incompleteReason) 300) + ')' }
@@ -2703,6 +2824,9 @@ function Show-Status($Res, $Baseline) {
     elseif ($ag.present) { $agSt = 'installed (differs from watched plugin)' }
     if (($ag.Contains('link') -and $ag.link) -and ($ag.Contains('incomplete') -and $ag.incomplete)) {
       $agSt += '; check stopped early (' + (Clean-Text ([string]$ag.incompleteReason) 300) + ')'
+    }
+    if ($ag.present -and $ag.Contains('resolvedDir') -and $ag.resolvedDir -and ($ag.resolvedDir -ine $ag.dir)) {
+      $agSt += ' (via local link -> ' + (Clean-Text ([string]$ag.resolvedDir) 200) + ')'
     }
     Write-Host ('  Antigravity:  ' + $agSt)
   }
