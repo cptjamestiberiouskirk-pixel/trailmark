@@ -178,9 +178,9 @@ f9f4e7dead83298e9a5f23c6c7edbb6026f6981db5af8b6cb0867036480f4771 *./tools/window
 f07ed429e0e07759a130f67a9237924fbb794f366154d45d397ab1d03c5c86dc *./tools/windows/test-node-lookup.ps1
 b6bf54e2ed8cb0e626b1ad0122cc62fed8aac8ac2df91e08051ec30382a5b10a *./tools/windows/test-trailmark-roundtrip.ps1
 d878258b218ecf10ce9c891b225bbc58685ae0f56483673a61a4cfed1b5b9d0f *./tools/windows/test-trailmark-sessions.ps1
-6405d3cbc4e8d3f27b4ede14502c3e6cc5ff024467eba07c77cafa90931d10df *./tools/windows/test-trailmark-watchdog.ps1
+0daa5656437deedff929940bc34fadf7ad59996ad574bfb4c777810f044eeec5 *./tools/windows/test-trailmark-watchdog.ps1
 51270690c3b1123227b5b8546ba1cc7513781af87cc9ccea8d3c2d35ae980699 *./tools/windows/trace-handoff-writes.ps1
-4c6e56ed294f727fbbcdc145f2cef16398e6d59608ae9397d27e68224f6a6534 *./tools/windows/trailmark-watchdog.ps1
+a19c0013160c788d7f8da0d50df3bd89479c0ded94d48abf76427af040f121aa *./tools/windows/trailmark-watchdog.ps1
 08d23fabea006f3eaae0827679da68d15281d78f4d4352acc81290611e6bcde2 *./tools/windows/verify-trailmark-hooks.ps1
 471532e5c9fa9bf8d72849969630bc1a3e0b80c3fe75f9eeec359f55b9682dd6 *./trailmark
 f4e3a3fbea791b38a6dc68ede80865cdec7842b04094c0dfefbcc9957d3f3288 *./trailmark.cmd
