@@ -582,17 +582,26 @@ function Test-Ignored([string]$Rel, [bool]$IsDir) {
 
 # Text from files (hook commands, folder names) is shown and logged only
 # after this: control characters (Cc), format/bidi/zero-width/invisible
-# controls (Cf and U+2060..U+206F), line/paragraph separators (Zl, Zp), and
-# unpaired surrogates (valid surrogate pairs preserved) become '?'.
+# controls (Cf and U+2060..U+206F), line/paragraph separators (Zl, Zp),
+# XML-illegal noncharacters (U+FFFE..U+FFFF), and unpaired surrogates
+# (valid surrogate pairs preserved and never split on truncation) become '?'.
 function Clean-Text([string]$Text, [int]$Max = 400) {
-  $t = $Text -replace '[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u2060-\u206F]|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])', '?'
-  if ($t.Length -gt $Max) { $t = $t.Substring(0, $Max) + '...' }
+  $t = $Text -replace '[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u2060-\u206F\uFFFE\uFFFF]|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])', '?'
+  if ($t.Length -gt $Max) {
+    $cut = $Max
+    if ($cut -gt 0 -and [char]::IsHighSurrogate($t[$cut - 1])) { $cut-- }
+    $t = $t.Substring(0, $cut) + '...'
+  }
   return $t
 }
 
 function Format-Line([string]$Text) {
   $t = (Clean-Text $Text 100000).Trim()
-  if ($t.Length -gt 160) { $t = $t.Substring(0, 160) + '...' }
+  if ($t.Length -gt 160) {
+    $cut = 160
+    if ($cut -gt 0 -and [char]::IsHighSurrogate($t[$cut - 1])) { $cut-- }
+    $t = $t.Substring(0, $cut) + '...'
+  }
   return $t
 }
 
@@ -2489,6 +2498,9 @@ function Format-Findings($Findings) {
 # ---------------------------------------------------------------- alerts
 
 function Send-Alert([string]$Title, [string]$Body, [string]$Footer, [switch]$Sticky) {
+  $Title = Clean-Text $Title 200
+  $Body = Clean-Text $Body 600
+  $Footer = Clean-Text $Footer 400
   if ($DryRunAlert -or -not $OnWindows) {
     $how = $(if ($Sticky) { 'dry run, stays on screen' } else { 'dry run' })
     Write-Log ('    alert (' + $how + '): ' + $Title + ' | ' + $Body + ' | ' + $Footer)
@@ -2581,14 +2593,16 @@ function Invoke-Alert($Res) {
   }
   $top = @($alertable | Sort-Object { - $Rank[$_.Sev] })
   $items = @($top | Select-Object -First 2 | ForEach-Object {
-    $where = $(if ($_.Path) { Get-ShortPath $_.Path } else { $_.Why })
-    $_.Sev + ' ' + $_.What + ' ' + $where })
+    $where = Clean-Text $(if ($_.Path) { Get-ShortPath $_.Path } else { [string]$_.Why }) 200
+    (Clean-Text ([string]$_.Sev) 40) + ' ' + (Clean-Text ([string]$_.What) 60) + ' ' + $where })
   $more = ''
   if ($alertable.Count -gt 2) { $more = ' (+' + ($alertable.Count - 2) + ' more)' }
-  $title = 'trailmark-watchdog: ' + $Res.top + ' in ' + (Split-Path -Leaf $Res.root)
-  if ($repeat) { $title = 'trailmark-watchdog reminder: ' + $Res.top + ' still waiting in ' + (Split-Path -Leaf $Res.root) }
+  $topLabel = Clean-Text ([string]$Res.top) 40
+  $leaf = Clean-Text $(if ($Res.root) { [string](Split-Path -Leaf ([string]$Res.root)) } else { '' }) 120
+  $title = 'trailmark-watchdog: ' + $topLabel + ' in ' + $leaf
+  if ($repeat) { $title = 'trailmark-watchdog reminder: ' + $topLabel + ' still waiting in ' + $leaf }
   # HIGH findings and anything shown at logon or unlock stay until dismissed.
-  $method = Send-Alert $title (($items -join '; ') + $more) ('Details: ' + $LogPath) -Sticky:(($Res.top -eq 'HIGH') -or [bool]$Remind)
+  $method = Send-Alert $title (($items -join '; ') + $more) ('Details: ' + (Clean-Text ([string]$LogPath) 350)) -Sticky:(($Res.top -eq 'HIGH') -or [bool]$Remind)
   # A notification that could not be shown is tried again on the next scan.
   if ($method -notlike 'none*') {
     if ($Remind) { $lastRemind = Get-Now }
@@ -2610,14 +2624,14 @@ function Get-Summary($Inv, $Def, $Outside = $null) {
   [void]$out.Add('  Files:        ' + $Inv.files.Count + ' (plugin ' + $market + ', scripts ' + $scripts + ', programs ' + $programs + ', archives ' + $archives + ', other ' + $other + ')')
   foreach ($rel in @($Inv.files.Keys | Sort-Object)) {
     if ((Test-InMarket $rel) -and $rel -match '(?i)(?:^|/)hooks\.json$') {
-      [void]$out.Add('  Hooks in ' + (Get-Disp $rel) + ':')
+      [void]$out.Add('  Hooks in ' + (Clean-Text (Get-Disp $rel) 300) + ':')
       try {
         $hRaw = [IO.File]::ReadAllText($Inv.paths[$rel])
         $hTrim = $hRaw.TrimStart((" `t`r`n" + [char]0xFEFF).ToCharArray())
         $hParsed = $hRaw | ConvertFrom-Json
         $hObj = $(if ($hTrim.StartsWith('{')) { $hParsed } else { $null })
         foreach ($h in (Get-HookLines $hObj $rel)) {
-          [void]$out.Add('    ' + $(if ($h.Ok) { '' } else { '! ' }) + $h.Text)
+          [void]$out.Add('    ' + $(if ($h.Ok) { '' } else { '! ' }) + (Clean-Text ([string]$h.Text) 700))
         }
       } catch { [void]$out.Add('    ! not valid JSON') }
     }
@@ -2626,21 +2640,40 @@ function Get-Summary($Inv, $Def, $Outside = $null) {
         $mRaw = [IO.File]::ReadAllText($Inv.paths[$rel])
         $mTrim = $mRaw.TrimStart((" `t`r`n" + [char]0xFEFF).ToCharArray())
         $m = $mRaw | ConvertFrom-Json
-        if (-not $mTrim.StartsWith('{') -or ($m -isnot [pscustomobject])) {
+        if (-not $mTrim.StartsWith('{') -or ($m -isnot [System.Management.Automation.PSCustomObject])) {
           [void]$out.Add('  ! marketplace.json root must be a JSON object')
-        } else {
-          foreach ($p in @($m.plugins)) { if ($p) { [void]$out.Add('  Marketplace entry: ' + $p.name + ' -> ' + $(if ($p.source -is [string]) { $p.source } else { ConvertTo-Json -InputObject $p.source -Compress })) } }
+        } elseif ($m.PSObject.Properties['plugins']) {
+          foreach ($p in @($m.plugins)) {
+            if ($null -eq $p) { continue }
+            if ($p -isnot [System.Management.Automation.PSCustomObject]) {
+              if ($p -is [string]) { $rawEntry = $p }
+              else { $rawEntry = ConvertTo-Json -InputObject $p -Compress -Depth 5 -WarningAction SilentlyContinue }
+              [void]$out.Add('  Marketplace entry: ' + (Clean-Text ([string]$rawEntry) 400))
+              continue
+            }
+            $nameVal = $null
+            if ($p.PSObject.Properties['name']) { $nameVal = $p.name }
+            $srcVal = $null
+            if ($p.PSObject.Properties['source']) { $srcVal = $p.source }
+            if ($null -eq $nameVal) { $nameText = '' }
+            elseif ($nameVal -is [string]) { $nameText = $nameVal }
+            else { $nameText = ConvertTo-Json -InputObject $nameVal -Compress -Depth 5 -WarningAction SilentlyContinue }
+            if ($null -eq $srcVal) { $srcText = '' }
+            elseif ($srcVal -is [string]) { $srcText = $srcVal }
+            else { $srcText = ConvertTo-Json -InputObject $srcVal -Compress -Depth 5 -WarningAction SilentlyContinue }
+            [void]$out.Add('  Marketplace entry: ' + (Clean-Text ([string]$nameText) 200) + ' -> ' + (Clean-Text ([string]$srcText) 400))
+          }
         }
       } catch { [void]$out.Add('  ! marketplace.json is not valid JSON') }
     }
   }
-  $streams = @($Inv.files.Keys | Where-Object { $Inv.files[$_].streams } | Sort-Object | ForEach-Object { (Get-Disp $_) + ' [' + $Inv.files[$_].streams + ']' })
+  $streams = @($Inv.files.Keys | Where-Object { $Inv.files[$_].streams } | Sort-Object | ForEach-Object { (Clean-Text (Get-Disp $_) 300) + ' [' + (Clean-Text ([string]$Inv.files[$_].streams) 300) + ']' })
   [void]$out.Add('  Data streams: ' + $(if ($streams.Count) { $streams -join '; ' } else { 'none' }))
-  $flagged = @($Inv.files.Keys | Where-Object { $Inv.files[$_].attrs } | Sort-Object | ForEach-Object { (Get-Disp $_) + ' [' + $Inv.files[$_].attrs + ']' })
+  $flagged = @($Inv.files.Keys | Where-Object { $Inv.files[$_].attrs } | Sort-Object | ForEach-Object { (Clean-Text (Get-Disp $_) 300) + ' [' + (Clean-Text ([string]$Inv.files[$_].attrs) 100) + ']' })
   [void]$out.Add('  Hidden/system: ' + $(if ($flagged.Count) { $flagged -join '; ' } else { 'none' }))
-  [void]$out.Add('  Links:        ' + $(if ($Inv.reparse.Count) { (@($Inv.reparse.Keys | Sort-Object | ForEach-Object { (Get-Disp $_) + ' -> ' + $Inv.reparse[$_] })) -join '; ' } else { 'none' }))
-  [void]$out.Add('  Not watched:  ' + $(if ($Inv.ignored.Count) { (@($Inv.ignored | ForEach-Object { Get-Disp $_ })) -join '; ' } else { 'nothing' }))
-  [void]$out.Add('  Defender:     real-time protection ' + $Def)
+  [void]$out.Add('  Links:        ' + $(if ($Inv.reparse.Count) { (@($Inv.reparse.Keys | Sort-Object | ForEach-Object { (Clean-Text (Get-Disp $_) 300) + ' -> ' + (Clean-Text ([string]$Inv.reparse[$_]) 300) })) -join '; ' } else { 'none' }))
+  [void]$out.Add('  Not watched:  ' + $(if ($Inv.ignored.Count) { (@($Inv.ignored | ForEach-Object { Clean-Text (Get-Disp $_) 300 })) -join '; ' } else { 'nothing' }))
+  [void]$out.Add('  Defender:     real-time protection ' + (Clean-Text ([string]$Def) 200))
   if ($Outside) {
     $c = @($Outside.copies.Keys)
     [void]$out.Add('  Plugin cache: ' + $(if ($c.Count) { (@($c | ForEach-Object { $cp = $Outside.copies[$_]; $(if ($cp.same) { '' } else { '! ' }) + (Clean-Text (Get-Disp ('<claude>/' + $_)) 300) + $(if ($cp.Contains('link') -and $cp.link) { ' (link: ' + (Clean-Text ([string]$cp.hash) 300) + ')' } elseif ($cp.listed) { ' (listed as installed)' } elseif ($cp.same) { ' (same as the watched plugin)' } else { '' }) })) -join '; ' } else { 'no trailmark copies' }))
@@ -2756,12 +2789,14 @@ function Invoke-Record($Baseline) {
   try { $ri = Get-Item -LiteralPath $rootFull -Force; if ((Test-Reparse $ri) -and (-not (Test-IsInPlaceCloudDir $rootFull))) { Write-Host ('  ' + (Clean-Text $rootFull 300) + ' is a link; give the folder itself.'); return 2 } } catch { }
   $found = $(if ($SetLayout) { $SetLayout } else { Find-Layout $rootFull })
   if ($found -ne $Layout) {
+    $foundSafe = Clean-Text ([string]$found) 100
+    $layoutSafe = Clean-Text ([string]$Layout) 100
     if ($Baseline -and -not $SetLayout) {
       Write-Host ''
-      Write-Host ('! The folder now looks like the ' + $found + ' layout, but the known-good list says ' + $Layout + '. Keeping ' + $Layout + '.')
-      Write-Host ('  If you moved the files yourself, accept with -SetLayout ' + $found + '.')
+      Write-Host ('! The folder now looks like the ' + $foundSafe + ' layout, but the known-good list says ' + $layoutSafe + '. Keeping ' + $layoutSafe + '.')
+      Write-Host ('  If you moved the files yourself, accept with -SetLayout ' + $foundSafe + '.')
     } else {
-      if ($Baseline) { Write-Host ''; Write-Host ('! The layout changes from ' + $Layout + ' to ' + $found + ' (-SetLayout).') }
+      if ($Baseline) { Write-Host ''; Write-Host ('! The layout changes from ' + $layoutSafe + ' to ' + $foundSafe + ' (-SetLayout).') }
       Set-Layout $found
     }
   }
@@ -2774,16 +2809,16 @@ function Invoke-Record($Baseline) {
   }
   $res = Invoke-Evaluate $Baseline $rootFull
   Write-Host ''
-  Write-Host ('trailmark-watchdog ' + $WatchdogVersion + ', watching ' + $rootFull)
+  Write-Host ('trailmark-watchdog ' + $WatchdogVersion + ', watching ' + (Clean-Text $rootFull 300))
   foreach ($l in (Get-Summary $res.inventory $res.defender $res.outside)) { Write-Host $l }
   if ($Baseline) {
     Write-Host ''
     if ($res.findings.Count -eq 0 -and -not $watchAgyChanged) {
-      Write-Host ('Nothing changed since the known-good list was recorded (' + $Baseline.accepted + ').')
+      Write-Host ('Nothing changed since the known-good list was recorded (' + (Clean-Text ([string]$Baseline.accepted) 100) + ').')
       return 0
     }
     if ($res.findings.Count -gt 0) {
-      Write-Host ('Changes since ' + $Baseline.accepted + ':')
+      Write-Host ('Changes since ' + (Clean-Text ([string]$Baseline.accepted) 100) + ':')
       foreach ($l in (Format-Findings $res.findings)) { Write-Host $l }
       if ($res.top -eq 'HIGH') { Write-Host ''; Write-Host 'This includes HIGH findings. Make sure you know where each one came from before accepting.' }
     }
@@ -2808,11 +2843,11 @@ function Invoke-Record($Baseline) {
 function Show-Status($Res, $Baseline) {
   Write-Host ''
   Write-Host ('trailmark-watchdog ' + $WatchdogVersion)
-  Write-Host ('  Watching:     ' + $Res.root)
-  Write-Host ('  Layout:       ' + $Layout + ' (plugin at ' + ($PluginRel -replace '/', '\') + ')')
-  Write-Host ('  Known-good:   ' + (Get-Count @($Baseline.files.PSObject.Properties).Count 'file') + ', accepted ' + $Baseline.accepted)
-  Write-Host ('  Scanned now:  ' + (Get-Count $Res.files 'file') + ', result ' + $Res.top)
-  Write-Host ('  Defender:     real-time protection ' + $Res.defender)
+  Write-Host ('  Watching:     ' + (Clean-Text ([string]$Res.root) 300))
+  Write-Host ('  Layout:       ' + (Clean-Text ([string]$Layout) 100) + ' (plugin at ' + (Clean-Text ([string]($PluginRel -replace '/', '\')) 200) + ')')
+  Write-Host ('  Known-good:   ' + (Get-Count @($Baseline.files.PSObject.Properties).Count 'file') + ', accepted ' + (Clean-Text ([string]$Baseline.accepted) 100))
+  Write-Host ('  Scanned now:  ' + (Get-Count $Res.files 'file') + ', result ' + (Clean-Text ([string]$Res.top) 40))
+  Write-Host ('  Defender:     real-time protection ' + (Clean-Text ([string]$Res.defender) 200))
   if ($Res.Contains('outside') -and $Res.outside -and $Res.outside.Contains('antigravity') -and $Res.outside.antigravity) {
     $ag = $Res.outside.antigravity
     $agSt = 'not installed'
@@ -2830,10 +2865,14 @@ function Show-Status($Res, $Baseline) {
     }
     Write-Host ('  Antigravity:  ' + $agSt)
   }
-  Write-Host ('  Not watched:  ' + $(if (@($Res.ignored).Count) { (@($Res.ignored | ForEach-Object { Get-Disp $_ })) -join '; ' } else { 'nothing' }))
+  Write-Host ('  Not watched:  ' + $(if (@($Res.ignored).Count) { (@($Res.ignored | ForEach-Object { Clean-Text (Get-Disp $_) 300 })) -join '; ' } else { 'nothing' }))
   $a = $null
   try { $a = Read-Json $AlertPath } catch { }
-  if ($a) { Write-Host ('  Last alert:   ' + $a.time + ' by ' + $a.method) }
+  if ($a -is [System.Management.Automation.PSCustomObject]) {
+    $aTime = $(if ($a.PSObject.Properties['time']) { [string]$a.time } else { '' })
+    $aMethod = $(if ($a.PSObject.Properties['method']) { [string]$a.method } else { '' })
+    Write-Host ('  Last alert:   ' + (Clean-Text $aTime 100) + ' by ' + (Clean-Text $aMethod 100))
+  }
   if ($OnWindows) {
     try {
       $t = Get-ScheduledTask -TaskName 'trailmark-watchdog' -ErrorAction Stop
@@ -2881,7 +2920,7 @@ try {
   if ($TestAlert) {
     $m = Send-Alert 'trailmark-watchdog test' 'This is what a HIGH alert looks like: it stays until you dismiss it.' ('Details go to ' + $LogPath) -Sticky
     Write-Log ((Get-Now) + '  ' + ('{0,-7}' -f 'test') + '  test notification sent by: ' + $m)
-    Write-Host ('Test notification sent by: ' + $m)
+    Write-Host ('Test notification sent by: ' + (Clean-Text ([string]$m) 200))
   } else {
     # A scheduled scan that finds another run going just steps aside. A command
     # you typed waits up to 30 seconds for it to finish.
