@@ -66,7 +66,7 @@
 # PowerShell(gh pr merge *) or Agent.
 # Log: verify-trailmark-hooks.log next to this file.
 
-param([switch]$Keep, [string]$Model = 'claude-opus-5-5')
+param([switch]$Keep, [string]$Model = 'claude-opus-5-6')
 
 $ErrorActionPreference = 'Continue'
 # Text piped to node (hook payloads, handoff text) goes as UTF-8, so a temp

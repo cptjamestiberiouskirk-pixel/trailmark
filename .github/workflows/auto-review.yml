@@ -34,10 +34,10 @@ permissions:
 env:
   # Pin to an exact version. A new version is a high-tier change like any other.
   CLI_VERSION: 2.1.319
-  MODEL_REGRESSION: claude-opus-5-5
+  MODEL_REGRESSION: claude-opus-5-6
   MODEL_SECURITY: claude-fable-5-2
-  MODEL_DOCS: claude-opus-5-5
-  MODEL_VERIFY: claude-opus-5-5
+  MODEL_DOCS: claude-opus-5-6
+  MODEL_VERIFY: claude-opus-5-6
   VERIFIERS: '2'
   # Reviewers read the workspace only. These may be made stricter, never looser.
   # TOOLS is the whole built-in set the CLI loads (--tools); --restricted is
