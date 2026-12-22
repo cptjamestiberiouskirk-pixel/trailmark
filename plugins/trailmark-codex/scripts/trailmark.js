@@ -886,9 +886,12 @@ function sweepFacts(loc, session, homeCwd, budgetMs) {
   // is read no further back than the window of the command that added it;
   // the session's own folder from the session's start.
   const joined = rec.commitDirsAt && typeof rec.commitDirsAt === 'object' && !Array.isArray(rec.commitDirsAt) ? rec.commitDirsAt : {};
+  // The earlier of the two: a hook can make the record (rec.first) before the
+  // session start is recorded (rec.start), and commits fall in between.
+  let start = Number.isFinite(rec.start) ? rec.start : NaN;
+  if (Number.isFinite(rec.first) && !(rec.first >= start)) start = rec.first;
   // A loop, not Math.min(...): the state file is untrusted, and a spread of
   // a record with enough entries throws (review round 1, S1).
-  let start = Number.isFinite(rec.start) ? rec.start : (Number.isFinite(rec.first) ? rec.first : NaN);
   if (!Number.isFinite(rec.start)) {
     for (const v of Object.values(joined)) {
       if (Array.isArray(v) && Number.isFinite(v[0]) && !(v[0] >= start)) start = v[0];
@@ -1140,7 +1143,8 @@ function cliMode(args) {
   // A sweep with no start to read from, said here: memory.js reports only a
   // sweep that ran or ran out of time. This write records when the session
   // is known from (store.js, rec.first), so the next sweep starts there.
-  if (code === 0 && facts && facts.sweep && facts.sweep.stopped === 'no-start') {
+  // memory.js exits 2 for a save over budget: saved all the same.
+  if ((code === 0 || code === 2) && facts && facts.sweep && facts.sweep.stopped === 'no-start') {
     console.log('[trailmark] commit sweep skipped: this session\'s start isn\'t recorded, so commits no hook logged before now can\'t be looked for. Later sweeps start from this checkpoint.');
   }
   process.exit(code);
