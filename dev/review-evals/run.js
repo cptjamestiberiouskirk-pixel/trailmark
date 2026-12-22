@@ -10,7 +10,10 @@
 //   node dev/review-evals/run.js <cases.json> <work dir> [case id ...]
 // Environment: CLAUDE_BIN, MODEL_REGRESSION, TOOLS, READ_TOOLS, DENY_TOOLS
 // (the workflow's values), EVAL_JOBS (cases at once, default 3).
-// Writes <work dir>/results.json and a summary (also to GITHUB_STEP_SUMMARY).
+// Writes <work dir>/results.json and a summary (also to GITHUB_STEP_SUMMARY),
+// and for each case the reviewer ran on <work dir>/answer-<id>.json: its
+// findings, with secrets and email addresses taken out. raw-<id>.json and
+// err-<id>.txt there hold what the CLI printed as it was: don't share those.
 // Exit 0 at or above "evalFloor" of dev/risk-tiers.json, 1 below it, 2 when
 // any case could not run (no PR text, no usable output): a partial run is no
 // score. It removes each worktree it made, and on Ctrl+C stops the reviewers
@@ -203,6 +206,74 @@ function caught(c, findings) {
     && Number.isInteger(f.line) && c.lines.some((l) => Math.abs(l - f.line) <= NEAR));
 }
 
+// The saved answers leave the machine (review-evals.yml uploads them), and the
+// reviewer's text can quote what it was given. Taken out: the values of
+// environment variables named like a secret, also as a JSON string holds them
+// (longest first, so one that starts another leaves no tail), the token shapes
+// of clean() in dev/review-gate.js, and email addresses. Nothing else is
+// changed or cut. The counts in EMAIL bound each try, so a crafted text stays
+// linear; its last label is letters, so `pkg@1.2.3` stays.
+const SECRET_NAME = /(TOKEN|SECRET|KEY|PASSWORD)$/i;
+const EMAIL = /[\p{L}\p{N}._%+-]{1,64}(?:@|%40)[\p{L}\p{N}.-]{1,253}\.\p{L}{2,}/gu;
+function scrub(text, env) {
+  const values = Object.keys(env).filter((k) => SECRET_NAME.test(k) && typeof env[k] === 'string' && env[k].length >= 8)
+    .flatMap((k) => [env[k], JSON.stringify(env[k]).slice(1, -1)]).sort((a, b) => b.length - a.length);
+  let s = String(text);
+  for (const v of values) s = s.split(v).join('[removed]');
+  return s.replace(/sk-ant-[A-Za-z0-9_-]+/g, '[removed]')
+    .replace(/(github_pat_|gh[oprsu]_)[A-Za-z0-9_]{20,}/g, '[removed]')
+    .replace(EMAIL, '[removed]');
+}
+const answerPath = (work, id) => path.join(work, `answer-${id}.json`);
+// Keeps what the reviewer found, for reading after the run. `r` is the case's
+// result (its id and noResult), `out` the parsed answer. A finding keeps the
+// fields REVIEW.md names, a number or null as it is and an object or a list as
+// its JSON text. An answer that is not a JSON object gives id and noResult only.
+// The score does not depend on this file, so an error is printed, not thrown.
+function writeAnswer(work, r, out, env) {
+  try {
+    const text = (v) => (v === undefined || v === null || Number.isFinite(v) ? v : scrub(typeof v === 'string' ? v : JSON.stringify(v), env));
+    const finding = (f) => (f && typeof f === 'object' && !Array.isArray(f)
+      ? Object.fromEntries(['severity', 'path', 'line', 'title', 'evidence', 'repro'].map((k) => [k, text(f[k])])) : text(f));
+    const answer = { id: r.id, noResult: r.noResult };
+    if (out && typeof out === 'object') {
+      answer.findings = Array.isArray(out.findings) ? out.findings.map(finding) : text(out.findings);
+      answer.checkedClean = Array.isArray(out.checkedClean) ? out.checkedClean.map(text) : text(out.checkedClean);
+    }
+    fs.writeFileSync(answerPath(work, r.id), JSON.stringify(answer, null, 2) + '\n', { flag: 'wx' });
+    return true;
+  } catch (e) {
+    console.error(`the answer of ${r.id} was not saved: ${e.code || e.name}`);
+    return false;
+  }
+}
+
+// One case, from its worktree to its result. `opts.prepare` and
+// `opts.runReviewer` stand in for the two in tests.
+async function runCase(c, work, env, opts = {}) {
+  const ws = path.join(work, c.id);
+  try { fs.rmSync(answerPath(work, c.id), { force: true }); } catch (e) { console.error(`an old answer of ${c.id} was not removed: ${e.code || e.name}`); }
+  let result;
+  let out;
+  try {
+    (opts.prepare || prepare)(c, work);
+    const run = await (opts.runReviewer || runReviewer)(c, ws, env, work);
+    out = parseResult(fs.readFileSync(path.join(work, `raw-${c.id}.json`), 'utf8'));
+    const findings = out && Array.isArray(out.findings) ? out.findings : null;
+    result = { id: c.id, caught: findings ? caught(c, findings) : false, noResult: !findings, exit: run.code,
+      blocking: (findings || []).filter((f) => f.severity === 'blocking').map((f) => ({ path: normPath(f.path), line: f.line, title: String(f.title || '').slice(0, 200) })) };
+  } catch (e) {
+    result = { id: c.id, caught: false, noResult: true, error: e.message };
+  } finally {
+    if (live.has(ws)) {
+      try { dropWorktree(ws); } catch (e) { console.error(`worktree ${ws} not removed: ${e.message}`); }
+    }
+  }
+  // `out` is undefined when the case stopped before there was an answer to read.
+  if (out !== undefined) writeAnswer(work, result, out, env);
+  return result;
+}
+
 // 2 when any case has no result (or there are none): a partial run is no
 // score. Otherwise 0 at or above the floor, 1 below it.
 function exitCode(results, floor) {
@@ -238,24 +309,7 @@ async function main() {
   process.on('SIGINT', stop);
   let next = 0;
   const one = async () => {
-    while (next < cases.length) {
-      const c = cases[next++];
-      const ws = path.join(work, c.id);
-      try {
-        prepare(c, work);
-        const run = await runReviewer(c, ws, env, work);
-        const out = parseResult(fs.readFileSync(path.join(work, `raw-${c.id}.json`), 'utf8'));
-        const findings = out && Array.isArray(out.findings) ? out.findings : null;
-        results.push({ id: c.id, caught: findings ? caught(c, findings) : false, noResult: !findings, exit: run.code,
-          blocking: (findings || []).filter((f) => f.severity === 'blocking').map((f) => ({ path: normPath(f.path), line: f.line, title: String(f.title || '').slice(0, 200) })) });
-      } catch (e) {
-        results.push({ id: c.id, caught: false, noResult: true, error: e.message });
-      } finally {
-        if (live.has(ws)) {
-          try { dropWorktree(ws); } catch (e) { console.error(`worktree ${ws} not removed: ${e.message}`); }
-        }
-      }
-    }
+    while (next < cases.length) results.push(await runCase(cases[next++], work, env));
   };
   await Promise.all(Array.from({ length: Math.max(1, Number(env.EVAL_JOBS) || 3) }, one));
   results.sort((a, b) => a.id.localeCompare(b.id));
@@ -270,6 +324,6 @@ async function main() {
   process.exit(exitCode(results, floor));
 }
 
-module.exports = { reviewerPrompt, reviewerArgs, caught, normPath, parseResult, prText, prepare, noLinks, dropWorktree, live, checkId, exitCode, writeHead, stop };
+module.exports = { reviewerPrompt, reviewerArgs, caught, normPath, parseResult, prText, prepare, noLinks, dropWorktree, live, checkId, exitCode, writeHead, stop, scrub, writeAnswer, runCase };
 
 if (require.main === module) main().catch((e) => { console.error(e.stack || e.message); process.exit(2); });
