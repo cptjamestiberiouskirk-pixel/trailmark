@@ -9030,6 +9030,73 @@ test('sweep: huge swept, commitDirsAt and commitDirs in a state file cost the la
   assert.doesNotMatch(notes, /by a script \(found later\)/);
 }));
 
+// The line about a sweep with no start came only with exit 0, so a save over
+// budget (exit 2) recorded the session's start and never said it.
+test('commit sweep: a save over budget says a sweep with no start was skipped, once, and a refused write does not say it (next version)', () => {
+  const s = sandbox();
+  const skipped = /^\[trailmark\] commit sweep skipped: this session's start isn't recorded, .* Later sweeps start from this checkpoint\.$/m;
+  const noStart = () => S.updateState(s.memdir, SA, (state, rec) => { delete rec.first; delete rec.start; });
+  const big = `# H\n${'- a line of the handoff that is long enough\n'.repeat(400)}`;
+  noStart();
+  const refused = s.jbm(['write-handoff', '--base=000000000000', `--session=${SA}`], big);
+  assert.strictEqual(refused.status, 3, refused.stdout + refused.stderr);
+  assert.doesNotMatch(refused.stdout, skipped);
+  noStart();
+  const over = s.write(big);
+  assert.strictEqual(over.status, 2, over.stdout + over.stderr);
+  assert.match(over.stdout, /^OVER BUDGET /m);
+  assert.match(over.stdout, skipped);
+  const next = s.write(`${big}- one more\n`);
+  assert.strictEqual(next.status, 2, next.stdout + next.stderr);
+  assert.doesNotMatch(next.stdout, /start isn't recorded/);
+});
+
+// A record made by a hook before the session-start record existed has only
+// `first`; a session start whose sweep ran out of time then set `start`, and
+// the next sweep read from there, past every commit in between.
+test('commit sweep: a session start recorded late does not hide the commits made since the session was first known (next version)', startTest(() => {
+  const wait = (n) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, n * 1100);
+  const recOf = (s) => JSON.parse(fs.readFileSync(path.join(s.memdir, '.jbmem-state.json'), 'utf8')).sessions[SA];
+  const notesOf = (s) => fs.readdirSync(path.join(s.memdir, 'notes')).map(f => fs.readFileSync(path.join(s.memdir, 'notes', f), 'utf8')).join('\n');
+  // A sweep that ran out of time reads nothing: the write is made again.
+  const swept = (s) => {
+    const until = Date.now() + 90000;
+    while (/commit sweep skipped: out of time/.test(s.write('# H\n- state\n').stdout)) {
+      assert.ok(Date.now() < until, 'every sweep for 90 s ran out of time');
+    }
+    return notesOf(s);
+  };
+  const s = sandbox();
+  s.g('commit', '-q', '--allow-empty', '-m', 'before it was known');
+  wait(3);
+  S.updateState(s.memdir, SA, () => {});
+  assert.ok(Number.isFinite(recOf(s).first) && recOf(s).start === undefined, JSON.stringify(recOf(s)));
+  wait(2);
+  s.g('commit', '-q', '--allow-empty', '-m', 'while start was missing');
+  wait(2);
+  s.env.JBMEM_TEST_SWEEP_MS = '1000';
+  const started = s.start();
+  delete s.env.JBMEM_TEST_SWEEP_MS;
+  assert.match(started.context + started.message, /commit sweep skipped: out of time/);
+  assert.ok(recOf(s).start - recOf(s).first > 4000, JSON.stringify(recOf(s)));
+  const late = swept(s);
+  assert.match(late, /while start was missing \(found later\)/);
+  assert.doesNotMatch(late, /before it was known/);
+  // A record from before `first` existed has only `start`, and is still read
+  // from there.
+  const old = sandbox();
+  old.g('commit', '-q', '--allow-empty', '-m', 'before the start');
+  wait(3);
+  S.updateState(old.memdir, SA, (state, rec) => { delete rec.first; rec.start = Date.now(); });
+  assert.strictEqual(recOf(old).first, undefined);
+  wait(2);
+  old.g('commit', '-q', '--allow-empty', '-m', 'after the start');
+  wait(1);
+  const notes = swept(old);
+  assert.match(notes, /after the start \(found later\)/);
+  assert.doesNotMatch(notes, /before the start/);
+}));
+
 // RS-F2b: rec.swept kept 12 entries, so a folder dropped past six and joined
 // after 12 newer sweeps got its command's start and a commit made there in
 // between was never found.

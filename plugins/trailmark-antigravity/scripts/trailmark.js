@@ -584,7 +584,10 @@ function sweepFacts(loc, session, homeCwd, budgetMs) {
   if (!rec) return undefined;
   const now = Date.now();
   const joined = rec.commitDirsAt && typeof rec.commitDirsAt === 'object' && !Array.isArray(rec.commitDirsAt) ? rec.commitDirsAt : {};
-  let start = Number.isFinite(rec.start) ? rec.start : (Number.isFinite(rec.first) ? rec.first : NaN);
+  // The earlier of the two: a hook can make the record (rec.first) before the
+  // session start is recorded (rec.start), and commits fall in between.
+  let start = Number.isFinite(rec.start) ? rec.start : NaN;
+  if (Number.isFinite(rec.first) && !(rec.first >= start)) start = rec.first;
   if (!Number.isFinite(rec.start)) {
     for (const v of Object.values(joined)) {
       if (Array.isArray(v) && Number.isFinite(v[0]) && !(v[0] >= start)) start = v[0];
@@ -771,7 +774,8 @@ function cliMode(args) {
   }
   const code = run('memory.js', childArgs, { dir: loc.dir, method: loc.method, root: loc.root, cwd, stdin, from, reads, writes, facts, dirMissing, agyRoots: verifiedAgyRoots });
   if (code === 0 && dropFile && S.isEnabled(loc.dir)) { try { fs.unlinkSync(dropFile); } catch { /* left in place */ } }
-  if (code === 0 && facts && facts.sweep && facts.sweep.stopped === 'no-start') {
+  // memory.js exits 2 for a save over budget: saved all the same.
+  if ((code === 0 || code === 2) && facts && facts.sweep && facts.sweep.stopped === 'no-start') {
     console.log('[trailmark] commit sweep skipped: this session\'s start isn\'t recorded, so commits no hook logged before now can\'t be looked for. Later sweeps start from this checkpoint.');
   }
   process.exit(code);

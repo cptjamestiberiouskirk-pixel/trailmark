@@ -1397,6 +1397,168 @@ test('evals: exit 2 when any case has no result or there are none, else 0 at the
   assert.equal(exitCode([{ caught: true }, { caught: false }], 0.5), 0);
   assert.equal(exitCode([{ caught: false }, { caught: false }], 0.5), 1);
 });
+// The saved answers become a workflow artifact, so secrets and addresses go.
+test('evals: scrub takes out secret values, token shapes and email addresses, and leaves the rest of a long text as it was', () => {
+  const { scrub } = require('./review-evals/run.js');
+  const X = '[removed]';
+  // Built here, so no token-shaped text is in this file.
+  const opaque = 'q7' + 'Zx'.repeat(12);
+  for (const name of ['GH_TOKEN', 'A_SECRET', 'some_key', 'DB_PASSWORD', 'TOKEN']) {
+    assert.equal(scrub(`a ${opaque} b ${opaque}.${opaque}`, { [name]: opaque }), `a ${X} b ${X}.${X}`, name);
+  }
+  // A value with a quote, as it is and as it stands inside a JSON text.
+  const quoted = 'ab"cd$&.ef';
+  assert.equal(scrub(`${quoted} ${JSON.stringify([quoted])}`, { K_KEY: quoted }), `${X} ["${X}"]`);
+  // A name that does not end in one of the words, and no value at all.
+  for (const env of [{ TOKEN_FILE: opaque }, { TOOLS: opaque }, { GH_TOKEN: undefined }, {}]) assert.equal(scrub(opaque, env), opaque);
+  // The shortest value taken out is 8 characters; an empty one would match everywhere.
+  assert.equal(scrub('12345678 x', { K_KEY: '12345678' }), `${X} x`);
+  assert.equal(scrub('1234567 x', { K_KEY: '1234567' }), '1234567 x');
+  assert.equal(scrub('abc', { K_KEY: '' }), 'abc');
+  // A value that starts another one leaves no tail of the longer one, in either order.
+  for (const env of [{ A_KEY: 'abcdefgh', B_KEY: 'abcdefgh-tail' }, { B_KEY: 'abcdefgh-tail', A_KEY: 'abcdefgh' }]) {
+    assert.equal(scrub('abcdefgh-tail abcdefgh', env), `${X} ${X}`);
+  }
+  // Token shapes, with no such value in the environment.
+  assert.equal(scrub('x sk-ant-' + 'oat01-Ab_9' + ' y', {}), `x ${X} y`);
+  for (const p of ['github_pat_', 'gho_', 'ghp_', 'ghr_', 'ghs_', 'ghu_']) {
+    assert.equal(scrub(`x ${p}${'a1'.repeat(10)} y`, {}), `x ${X} y`, p);
+    assert.equal(scrub(`x ${p}${'a'.repeat(19)} y`, {}), `x ${p}${'a'.repeat(19)} y`, p);
+  }
+  const accented = 'jos' + String.fromCharCode(0xe9);
+  for (const a of ['jim@example.com', 'first.last+tag@mail.example.co.uk', 'jim%40example.com', `${accented}@example.org`,
+    '1+jim@users.noreply.github.com', 'A@EXAMPLE.COM']) {
+    assert.equal(scrub(`by <${a}>, and`, {}), `by <${X}>, and`, a);
+  }
+  // A name longer than one match takes keeps no part next to the @.
+  assert.ok(!scrub('a'.repeat(65) + '@example.com', {}).includes('@'));
+  for (const s of ['pkg@1.2.3', 'actions/checkout@' + 'f'.repeat(40), '@scope/name', 'HEAD@{1}', 'a@b', 'skip & <b> "q" \\ @']) {
+    assert.equal(scrub(s, { GH_TOKEN: opaque }), s, s);
+  }
+  // No cut and no other change, past the 4,000 characters clean() stops at.
+  const long = 'if (a < b && c) return `x@y`;\n'.repeat(300);
+  assert.ok(long.length > 4000);
+  assert.equal(scrub(`${long}${opaque} jim@example.com\n${long}`, { GH_TOKEN: opaque }), `${long}${X} ${X}\n${long}`);
+});
+test('evals: scrub takes out a whole dotted ghs_ token, and addresses with any legal name or an IP address as host', () => {
+  const { scrub } = require('./review-evals/run.js');
+  const X = '[removed]';
+  // ghs_<id>_<jwt>: three dotted parts, with - and _ in them. The full stop after it stays.
+  const dotted = 'ghs_' + '123_ey' + 'Ab1'.repeat(8) + '.ey-' + 'Cd2'.repeat(4) + '.s_g-' + 'Ef3'.repeat(4);
+  assert.equal(scrub(`x ${dotted}. y`, {}), `x ${X}. y`);
+  // A first part shorter than the 20 characters a plain token needs.
+  assert.equal(scrub('x ghs_' + '12_ab.' + 'Cd2'.repeat(6) + '.ef y', {}), `x ${X} y`);
+  for (const s of ['ghs_notes.md', 'the ghs_ prefix. And more words after it']) assert.equal(scrub(s, {}), s);
+  // Each mark a name may hold without quotes (RFC 5322 "atext"), first, inside and next to the @.
+  for (const m of "!#$%&'*+-/=?^_`{|}~") {
+    for (const name of [`${m}ab`, `a${m}b`, `ab${m}`]) assert.equal(scrub(`by <${name}@example.com>`, {}), `by <${X}>`, name);
+  }
+  const accent = String.fromCharCode(0x301);
+  for (const a of [`jose${accent}@example.com`, `jose${accent}.x@example.com`, `jim@cafe${accent}.example.com`,
+    '"jim t"@example.com', '"a\\"b"@example.com', '"jim@home"%40example.com',
+    'jim@10.0.0.1', 'jim@[192.168.1.10]', 'jim%40[10.0.0.1]', 'jim@[IPv6:2001:db8::1]', 'jim@[ipv6:::1]', 'jim@[2001:db8::1]']) {
+    assert.equal(scrub(`by <${a}>, and`, {}), `by <${X}>, and`, a);
+  }
+  assert.equal(scrub('jim@example.com, "jim t"@example.com, jim@10.0.0.1', {}), `${X}, ${X}, ${X}`);
+  // A quoted name as it stands inside a JSON text.
+  for (const a of ['"jim t"@example.com', '"a\\"b"@example.com']) assert.equal(scrub(JSON.stringify({ a: `by ${a}` }), {}), `{"a":"by ${X}"}`, a);
+  for (const s of ['pkg@1.2.3', 'x/pkg@1.2.3-beta.1', 'pkg@^1.2.3', 'a@[0]', 'a@[dead]', '{"@scope/name":"1.2.3"}', '"q" @ "example.com"', '${user}@${host}.com']) {
+    assert.equal(scrub(s, {}), s, s);
+  }
+});
+test('evals: a saved answer holds the findings and checkedClean, scrubbed, and an answer that can\'t be read says so without its text', () => {
+  const { writeAnswer } = require('./review-evals/run.js');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'jbmem-evalanswer-'));
+  try {
+    const secret = 'q7' + 'Zx'.repeat(12);
+    const env = { GH_TOKEN: secret };
+    const save = (id, out, noResult) => {
+      assert.equal(writeAnswer(tmp, { id, noResult }, out, env), true);
+      const text = fs.readFileSync(path.join(tmp, `answer-${id}.json`), 'utf8');
+      assert.ok(!text.includes(secret) && !text.includes('@example.com'), id);
+      return JSON.parse(text);
+    };
+    const all = `see ${secret}, jim@example.com`;
+    const cut = 'see [removed], [removed]';
+    assert.deepEqual(save('full', { findings: [
+      { severity: 'blocking', path: all, line: 60, title: all, evidence: all, repro: all, other: 'x' },
+      { severity: 'note', path: 'a.js', line: null, title: 't', evidence: 'e'.repeat(9000), repro: '' }], checkedClean: [all, 'tests'] }, false),
+    { id: 'full', noResult: false, findings: [
+      { severity: 'blocking', path: cut, line: 60, title: cut, evidence: cut, repro: cut },
+      { severity: 'note', path: 'a.js', line: null, title: 't', evidence: 'e'.repeat(9000), repro: '' }], checkedClean: [cut, 'tests'] });
+    // A value of another type is kept as its JSON text, scrubbed too.
+    assert.deepEqual(save('types', { findings: [{ severity: 'note', line: '7', title: { a: all }, evidence: [all] }, null, all], checkedClean: { b: all } }, true),
+      { id: 'types', noResult: true, findings: [{ severity: 'note', line: '7', title: `{"a":"${cut}"}`, evidence: `["${cut}"]` }, null, cut], checkedClean: `{"b":"${cut}"}` });
+    assert.deepEqual(save('nolist', { findings: all }, true), { id: 'nolist', noResult: true, findings: cut });
+    assert.deepEqual(save('unread', null, true), { id: 'unread', noResult: true });
+    // A file already at the name is not written over, only named with the error's code.
+    const { error } = console;
+    const said = [];
+    console.error = (m) => said.push(String(m));
+    try { assert.equal(writeAnswer(tmp, { id: 'unread', noResult: false }, { findings: [] }, env), false); } finally { console.error = error; }
+    assert.deepEqual(said, ['the answer of unread was not saved: EEXIST']);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(tmp, 'answer-unread.json'), 'utf8')), { id: 'unread', noResult: true });
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+test('evals: a case saves its answer over a stale one, and an answer that can\'t be written leaves the result as it was', async () => {
+  const run = require('./review-evals/run.js');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'jbmem-evalcase-'));
+  const said = [];
+  const { error } = console;
+  console.error = (m) => said.push(String(m));
+  try {
+    const c = { id: 'some-case', causePr: 1, causeMerge: 'HEAD', file: 'a.js', lines: [50] };
+    const at = path.join(tmp, 'answer-some-case.json');
+    const saved = () => JSON.parse(fs.readFileSync(at, 'utf8'));
+    // Stand-ins: no worktree, and a reviewer that leaves this text as its raw output.
+    const go = (raw) => run.runCase(c, tmp, {}, { prepare: () => {},
+      runReviewer: async (x, ws, env, out) => { fs.writeFileSync(path.join(out, `raw-${x.id}.json`), raw); return { code: 0 }; } });
+    const answer = (o) => JSON.stringify({ result: JSON.stringify(o) });
+    const hit = answer({ findings: [{ severity: 'blocking', path: './a.js', line: 55, title: 't', evidence: 'why', repro: 'how' }], checkedClean: ['x'] });
+    const expected = { id: 'some-case', caught: true, noResult: false, exit: 0, blocking: [{ path: 'a.js', line: 55, title: 't' }] };
+    fs.writeFileSync(at, 'stale');
+    assert.deepEqual(await go(hit), expected);
+    assert.equal(saved().findings[0].evidence, 'why');
+    assert.deepEqual(said, []);
+    assert.deepEqual(await go('not JSON'), { id: 'some-case', caught: false, noResult: true, exit: 0, blocking: [] });
+    assert.deepEqual(saved(), { id: 'some-case', noResult: true });
+    // A null finding stops the score, as before, and its answer is still saved.
+    const bad = await go(answer({ findings: [null], checkedClean: [] }));
+    assert.deepEqual([bad.caught, bad.noResult, typeof bad.error], [false, true, 'string']);
+    assert.deepEqual(saved(), { id: 'some-case', noResult: true, findings: [null], checkedClean: [] });
+    // A case that stops before the reviewer runs leaves no answer, the stale one included.
+    assert.deepEqual(await run.runCase(c, tmp, {}, { prepare: () => { throw new Error('no PR text'); } }),
+      { id: 'some-case', caught: false, noResult: true, error: 'no PR text' });
+    assert.equal(fs.existsSync(at), false);
+    // A folder at the answer's name: neither the removal nor the write works.
+    fs.mkdirSync(at);
+    assert.deepEqual(said, []);
+    assert.deepEqual(await go(hit), expected);
+    assert.ok(fs.statSync(at).isDirectory());
+    assert.ok(said.length > 0 && said.every((m) => m.includes('some-case')), said.join('\n'));
+  } finally {
+    console.error = error;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+test('evals: the workflow uploads only the saved answers, by a pinned action, unless the run was cancelled, with no secret on the step', () => {
+  const wf = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'review-evals.yml'), 'utf8');
+  const steps = wf.split(/\n(?= {6}- )/).slice(1);
+  const up = steps.filter((s) => s.includes('actions/upload-artifact'));
+  assert.equal(up.length, 1);
+  assert.equal(steps.indexOf(up[0]), steps.findIndex((s) => s.includes('node dev/review-evals/run.js')) + 1);
+  const keys = up[0].split('\n').filter((l) => l.trim() && !l.trim().startsWith('#')).map((l) => l.trim());
+  assert.match(keys.find((l) => l.startsWith('uses: ')), /^uses: actions\/upload-artifact@[0-9a-f]{40} # v\d+\.\d+\.\d+$/);
+  assert.deepEqual(keys.filter((l) => !l.startsWith('uses: ') && !l.startsWith('- name: ')), [
+    'if: ${{ !cancelled() }}',
+    'continue-on-error: true',
+    'timeout-minutes: 5',
+    'with:',
+    'name: review-eval-answers-${{ github.run_attempt }}',
+    'path: ${{ runner.temp }}/evals/answer-*.json',
+    'retention-days: 30',
+  ]);
+});
 test('tier: shorthand with other keys, a call in a template or after a stray quote, and a CR line all lift', () => {
   const f = (patch) => t.classify([file('plugins/trailmark/tests/a.test.js', `@@\n+${patch}`)], rules);
   for (const l of ["it('x', { skip, timeout: 5 }, f)", "it('x', { timeout: 5, skip }, f)", "it('x', { todo }, f)",

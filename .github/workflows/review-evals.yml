@@ -62,3 +62,17 @@ jobs:
           # Read only: the causing PRs' titles and bodies.
           GH_TOKEN: ${{ github.token }}
         run: node dev/review-evals/run.js dev/review-evals/cases.json "$RUNNER_TEMP/evals"
+      # What the reviewer found in each case, also when the score is under the
+      # floor. run.js takes known secret values, token shapes and email addresses
+      # out of these files, and nothing else; the raw-*.json and err-*.txt beside
+      # them are not uploaded. A failed upload does not fail the run: the score
+      # is the check.
+      - name: Keep the reviewer's answers
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: review-eval-answers-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/evals/answer-*.json
+          retention-days: 30
