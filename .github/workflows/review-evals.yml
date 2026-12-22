@@ -25,7 +25,7 @@ permissions:
 
 env:
   CLI_VERSION: 2.1.319
-  MODEL_REGRESSION: claude-opus-5-5
+  MODEL_REGRESSION: claude-opus-5-6
   TOOLS: 'Read,Glob,Grep'
   READ_TOOLS: 'Read(./**),Glob,Grep'
   DENY_TOOLS: 'Bash,Write,Edit,NotebookEdit,WebFetch,WebSearch,Task,Agent,Skill,Read(//proc/**),Read(//sys/**),Read(//etc/**),Read(//tmp/**),Read(~/.*/**)'
