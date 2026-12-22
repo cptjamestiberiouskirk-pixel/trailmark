@@ -11,8 +11,9 @@
 // Environment: CLAUDE_BIN, MODEL_REGRESSION, TOOLS, READ_TOOLS, DENY_TOOLS
 // (the workflow's values), EVAL_JOBS (cases at once, default 3).
 // Writes <work dir>/results.json and a summary (also to GITHUB_STEP_SUMMARY),
-// and for each case the reviewer ran on <work dir>/answer-<id>.json: its
-// findings, with secrets and email addresses taken out. raw-<id>.json and
+// and for each case that got as far as starting the reviewer, also when the
+// CLI failed to launch, <work dir>/answer-<id>.json: its findings, with known
+// secret values, token shapes and email addresses taken out. raw-<id>.json and
 // err-<id>.txt there hold what the CLI printed as it was: don't share those.
 // Exit 0 at or above "evalFloor" of dev/risk-tiers.json, 1 below it, 2 when
 // any case could not run (no PR text, no usable output): a partial run is no
@@ -210,17 +211,26 @@ function caught(c, findings) {
 // reviewer's text can quote what it was given. Taken out: the values of
 // environment variables named like a secret, also as a JSON string holds them
 // (longest first, so one that starts another leaves no tail), the token shapes
-// of clean() in dev/review-gate.js, and email addresses. Nothing else is
-// changed or cut. The counts in EMAIL bound each try, so a crafted text stays
-// linear; its last label is letters, so `pkg@1.2.3` stays.
+// of clean() in dev/review-gate.js (a ghs_ token with its dotted parts, which
+// clean() leaves), and email addresses. Nothing else is changed or cut.
+// The name of an address is any character RFC 5322 allows without quotes, any
+// letter, digit or accent mark, or a quoted text (also with its quotes escaped,
+// as inside a JSON text), so an apostrophe or a `/` that touches the name goes
+// with it. The host ends in a label of letters, or is an IP address, bare (four
+// numbers) or in brackets: `pkg@1.2.3` stays. The counts bound each try, so a
+// crafted text stays linear.
 const SECRET_NAME = /(TOKEN|SECRET|KEY|PASSWORD)$/i;
-const EMAIL = /[\p{L}\p{N}._%+-]{1,64}(?:@|%40)[\p{L}\p{N}.-]{1,253}\.\p{L}{2,}/gu;
+const EMAIL_NAME = /[\p{L}\p{M}\p{N}.!#$%&'*+/=?^_`{|}~-]{1,64}|"(?:[^"\\\n]|\\.){1,64}"|\\"(?:[^"\\\n]|\\\\(?:\\.|[^\\\n])){1,64}\\"/u.source;
+const EMAIL_HOST = /[\p{L}\p{M}\p{N}.-]{1,253}\.\p{L}{2,}|(?:\d{1,3}\.){3}\d{1,3}|\[(?:IPv6:)?[0-9A-Fa-f]{0,4}[:.][0-9A-Fa-f:.]{1,60}\]/u.source;
+const EMAIL = new RegExp(`(?:${EMAIL_NAME})(?:@|%40)(?:${EMAIL_HOST})`, 'giu');
+const GHS = /ghs_(?=[A-Za-z0-9._-]{20})[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*/g;
 function scrub(text, env) {
   const values = Object.keys(env).filter((k) => SECRET_NAME.test(k) && typeof env[k] === 'string' && env[k].length >= 8)
     .flatMap((k) => [env[k], JSON.stringify(env[k]).slice(1, -1)]).sort((a, b) => b.length - a.length);
   let s = String(text);
   for (const v of values) s = s.split(v).join('[removed]');
   return s.replace(/sk-ant-[A-Za-z0-9_-]+/g, '[removed]')
+    .replace(GHS, '[removed]')
     .replace(/(github_pat_|gh[oprsu]_)[A-Za-z0-9_]{20,}/g, '[removed]')
     .replace(EMAIL, '[removed]');
 }

@@ -858,8 +858,8 @@ function printedCommits(resp) {
 
 // The commit sweep for one session: its own folder and every folder its
 // commits went to, each from where its last sweep ended (or the session's
-// start, at most a day back). Needs a session record; returns undefined
-// with none. When the session-start record is missing (its hook was stopped,
+// start, or when its record was made (rec.first) if that was earlier; at most
+// a day back). Needs a session record; returns undefined with none. When the session-start record is missing (its hook was stopped,
 // or the lock was busy for its write), the start is the earliest time the
 // record knows: when it was made (rec.first) or a folder's join. With none of
 // them nothing can be swept, and the result says so (stopped: 'no-start',

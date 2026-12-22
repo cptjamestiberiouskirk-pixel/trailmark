@@ -1440,6 +1440,32 @@ test('evals: scrub takes out secret values, token shapes and email addresses, an
   assert.ok(long.length > 4000);
   assert.equal(scrub(`${long}${opaque} jim@example.com\n${long}`, { GH_TOKEN: opaque }), `${long}${X} ${X}\n${long}`);
 });
+test('evals: scrub takes out a whole dotted ghs_ token, and addresses with any legal name or an IP address as host', () => {
+  const { scrub } = require('./review-evals/run.js');
+  const X = '[removed]';
+  // ghs_<id>_<jwt>: three dotted parts, with - and _ in them. The full stop after it stays.
+  const dotted = 'ghs_' + '123_ey' + 'Ab1'.repeat(8) + '.ey-' + 'Cd2'.repeat(4) + '.s_g-' + 'Ef3'.repeat(4);
+  assert.equal(scrub(`x ${dotted}. y`, {}), `x ${X}. y`);
+  // A first part shorter than the 20 characters a plain token needs.
+  assert.equal(scrub('x ghs_' + '12_ab.' + 'Cd2'.repeat(6) + '.ef y', {}), `x ${X} y`);
+  for (const s of ['ghs_notes.md', 'the ghs_ prefix. And more words after it']) assert.equal(scrub(s, {}), s);
+  // Each mark a name may hold without quotes (RFC 5322 "atext"), first, inside and next to the @.
+  for (const m of "!#$%&'*+-/=?^_`{|}~") {
+    for (const name of [`${m}ab`, `a${m}b`, `ab${m}`]) assert.equal(scrub(`by <${name}@example.com>`, {}), `by <${X}>`, name);
+  }
+  const accent = String.fromCharCode(0x301);
+  for (const a of [`jose${accent}@example.com`, `jose${accent}.x@example.com`, `jim@cafe${accent}.example.com`,
+    '"jim t"@example.com', '"a\\"b"@example.com', '"jim@home"%40example.com',
+    'jim@10.0.0.1', 'jim@[192.168.1.10]', 'jim%40[10.0.0.1]', 'jim@[IPv6:2001:db8::1]', 'jim@[ipv6:::1]', 'jim@[2001:db8::1]']) {
+    assert.equal(scrub(`by <${a}>, and`, {}), `by <${X}>, and`, a);
+  }
+  assert.equal(scrub('jim@example.com, "jim t"@example.com, jim@10.0.0.1', {}), `${X}, ${X}, ${X}`);
+  // A quoted name as it stands inside a JSON text.
+  for (const a of ['"jim t"@example.com', '"a\\"b"@example.com']) assert.equal(scrub(JSON.stringify({ a: `by ${a}` }), {}), `{"a":"by ${X}"}`, a);
+  for (const s of ['pkg@1.2.3', 'x/pkg@1.2.3-beta.1', 'pkg@^1.2.3', 'a@[0]', 'a@[dead]', '{"@scope/name":"1.2.3"}', '"q" @ "example.com"', '${user}@${host}.com']) {
+    assert.equal(scrub(s, {}), s, s);
+  }
+});
 test('evals: a saved answer holds the findings and checkedClean, scrubbed, and an answer that can\'t be read says so without its text', () => {
   const { writeAnswer } = require('./review-evals/run.js');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'jbmem-evalanswer-'));
@@ -1525,6 +1551,7 @@ test('evals: the workflow uploads only the saved answers, by a pinned action, un
   assert.match(keys.find((l) => l.startsWith('uses: ')), /^uses: actions\/upload-artifact@[0-9a-f]{40} # v\d+\.\d+\.\d+$/);
   assert.deepEqual(keys.filter((l) => !l.startsWith('uses: ') && !l.startsWith('- name: ')), [
     'if: ${{ !cancelled() }}',
+    'continue-on-error: true',
     'timeout-minutes: 5',
     'with:',
     'name: review-eval-answers-${{ github.run_attempt }}',

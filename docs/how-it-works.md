@@ -172,7 +172,7 @@ A commit made by a script the command didn't write, by a git command the hooks' 
 
 The sweep reads the reflog of each folder the session used: the folder it started in, the one it is in, and the session's commit folders (up to six): those its logged commits went to, and those a commit may still be logged from (git timed out there, or a command sent to the background commits there). It logs entries that meet all of these:
 
-- written by `git commit` since that folder's last sweep, and before the second the sweep started. A folder not read yet starts at the session's start (or when a hook first made the session's record, if that was earlier) for the folders the session started in and is in, and for a commit folder at the start of the command that made it one (its window, as for a commit hook, or the session's start when neither a record nor `duration_ms` gives one); never more than a day back;
+- written by `git commit` since that folder's last sweep, and before the second the sweep started. A folder not read yet starts at the session's start (or when Trailmark first recorded the session, if that was earlier) for the folders the session started in and is in, and for a commit folder at the start of the command that made it one (its window, as for a commit hook, or the session's start when neither a record nor `duration_ms` gives one); never more than a day back;
 - still reachable from a ref (a branch, a tag, a remote, the stash, another worktree's `HEAD` or any other ref) and not amended away;
 - not already in a COMMIT line or the state file.
 

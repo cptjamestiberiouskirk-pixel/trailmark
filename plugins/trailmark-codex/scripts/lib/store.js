@@ -768,9 +768,9 @@ function updateStateLocked(dir, session, fn) {
   if (sid) {
     rec = state.sessions[sid] || (state.sessions[sid] = {});
     rec.seen = now;
-    // first: the earliest time this session is known at, for the commit
-    // sweep when its session-start record is missing (trailmark.js,
-    // sweepFacts).
+    // first: the earliest time this session is known at. The commit sweep
+    // (trailmark.js, sweepFacts) starts from it when the session's start is
+    // missing or later.
     if (!Number.isFinite(rec.first) && !Number.isFinite(rec.start)) rec.first = now;
   }
   const out = fn(state, rec);
