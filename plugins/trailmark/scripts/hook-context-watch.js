@@ -48,8 +48,8 @@
 //     and the settings that left the window to Claude Code. compactPoints is
 //     outside the session records, which are dropped after 14 days.
 //   - autoCompact in the session's record holds the settings key seen last and
-//     since when (a compaction from before that is not learned: another
-//     setting may have been behind it), the newest transcript entry handled,
+//     since when (a compaction from before that is not learned: another setting
+//     may have been behind it), the newest transcript entry handled,
 //     the last request to checkpoint, and a key whose learned point this
 //     session passed by more than a tenth.
 //   - With nothing measured, the point is an estimate (estimateWindow), and
@@ -71,6 +71,9 @@ const FORGET_BELOW = 0.75;
 // The measured points kept: this many for each key, and this many keys.
 const KEEP_POINTS = 8;
 const KEEP_KEYS = 20;
+// How far the newest entry handled moves before it is saved with nothing else
+// to save: the launcher reads the transcript back to the saved one each time.
+const READ_EVERY = 5 * 60 * 1000;
 // A request more than a tenth past a learned point shows that the point is
 // wrong for this session. In whole numbers, so the edge is exact.
 const passed = (base, point) => 10 * base > 11 * point;
@@ -96,6 +99,9 @@ function contextFacts() {
   out.key = out.auto ? keyOf(c.key) : '';
   out.version = version(c.version);
   out.last = when(c.last);
+  out.requestAt = when(c.requestAt);
+  out.settingsAt = when(c.settingsAt);
+  out.cap = count(c.cap) > 0 ? count(c.cap) : 0;
   out.cuts = (Array.isArray(c.cuts) ? c.cuts.slice(-MAX_CUTS) : []).filter(x => isObj(x) && when(x.at))
     .map(x => ({ at: x.at, size: cutSize(x.size), auto: x.auto === true && cutSize(x.size) > 0, version: version(x.version), key: keyOf(x.key) }));
   return out;
@@ -158,7 +164,7 @@ function learn(rec, saved, ctx, { session, since = 0, now }) {
         const list = points.get(c.key) || [];
         if (!list.some(p => p.at === c.at && p.size === c.size)) {
           list.push({ size: c.size, at: c.at, version: c.version, session });
-          points.set(c.key, list.sort((x, y) => y.at - x.at).slice(0, KEEP_POINTS));
+          points.set(c.key, list.sort((x, y) => y.at - x.at));
           added = true;
         }
       }
@@ -170,18 +176,33 @@ function learn(rec, saved, ctx, { session, since = 0, now }) {
   let changed = handled > 0 || !from.handled;
   if (ctx.last <= now + SKEW_MS) a.read = Math.max(a.read, ctx.last);
   if (!a.read) a.read = now;
+  if (a.read - from.at >= READ_EVERY) changed = true;
   if (a.key !== ctx.key || !a.since) {
     a.key = ctx.key;
     a.since = now;
     changed = true;
   }
-  let point = ctx.key ? pickPoint(points.get(ctx.key) || [], session, ctx.version) : 0;
-  if (point && passed(ctx.base, point) && a.over !== ctx.key) {
-    a.over = ctx.key;
-    changed = true;
+  // The transcript's model name doesn't show a 1M context chosen with [1m], so
+  // one key can hold points of two windows. A point bigger than the window this
+  // session can be shown to have is another window's. The last request shows it
+  // (ctx.cap), and so does a point this session measured itself.
+  const saves = points.get(ctx.key) || [];
+  const bigger = p => ctx.cap > 0 && p.size > ctx.cap;
+  const fits = saves.some(p => bigger(p) && session && p.session === session) ? saves : saves.filter(p => !bigger(p));
+  let point = ctx.key ? pickPoint(fits, session, ctx.version) : 0;
+  if (point && passed(ctx.base, point)) {
+    // For the rest of the session, unless the request may be from before the
+    // current settings: then only until the next one shows more. The settings
+    // files' own time counts too, since a size set and taken out again while
+    // the launcher left early was never seen here.
+    if (ctx.requestAt >= Math.max(a.since, past(ctx.settingsAt)) && a.over !== ctx.key) {
+      a.over = ctx.key;
+      changed = true;
+    }
+    point = 0;
   }
   if (ctx.key && a.over === ctx.key) point = 0;
-  const newest = [...points].sort((x, y) => y[1][0].at - x[1][0].at).slice(0, KEEP_KEYS);
+  const newest = [...points].sort((x, y) => y[1][0].at - x[1][0].at).slice(0, KEEP_KEYS).map(([key, list]) => [key, list.slice(0, KEEP_POINTS)]);
   return { a, points: added ? Object.fromEntries(newest) : null, point, missed, changed };
 }
 
@@ -268,8 +289,10 @@ function main() {
   if (!cfg.on) return;
   const now = Date.now();
   // The watch may have been off until .jbmem.json last changed, so nothing is
-  // read into a compaction from before that.
-  const since = when(plainMtime(path.join(dir, S.MARKER)));
+  // read into a compaction from before that. A file dated in the future says
+  // nothing.
+  const changedAt = when(plainMtime(path.join(dir, S.MARKER)));
+  const since = changedAt <= now + SKEW_MS ? changedAt : 0;
   const step = (state, rec) => {
     const l = learn(rec, state.compactPoints, ctx, { session, since, now });
     return { l, d: decide(rec && rec.contextWatch, rec, { ...ctx, point: l.point }, cfg, now) };
@@ -292,7 +315,8 @@ function main() {
     return; // busy or unreadable state: no request, so none is counted
   }
   if (!out) return;
-  // One line for each, numbers only: its size, and how long ago it was.
+  // One line for each, numbers only (S.note adds the session's short ID): its
+  // size, and how long ago it was.
   for (const m of out.missed) {
     try { S.note(dir, `CONTEXT_WATCH_MISSED tokens=${m.size} minutes_ago=${Math.max(0, Math.round((now - m.at) / 60000))}`, session); } catch (e) { if (e && e.code === 'ERR_ACCESS_DENIED') throw e; }
   }

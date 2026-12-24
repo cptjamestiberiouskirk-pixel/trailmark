@@ -19,9 +19,9 @@
 //     context window (documented). A session on "auto" compacted far below
 //     that (reported by the user, 2026-12-24), and the point moves with the
 //     settings and over time. So with no size set, the point is not worked out
-//     from the model's name: it is measured from the session's own
-//     compact_boundary entries (readCompactions), and until one was measured
-//     it is an estimate that says so (estimateWindow).
+//     from the model's name: it is measured from the compact_boundary entries
+//     of this repo's sessions (readCompactions), and until one was measured it
+//     is an estimate that says so (estimateWindow).
 //   - A compact_boundary entry's compactMetadata has the trigger ("auto", or
 //     "manual" for a typed /compact) and preTokens, the context size at that
 //     moment. It names no model and no setting.
@@ -50,10 +50,12 @@ const UNKNOWN_WINDOW = 200000;
 // How much of the transcript's end is read, in turn, to find the last request.
 const TAIL_SIZES = [1 << 20, 8 << 20, 32 << 20];
 const SETTINGS_MAX = 1 << 20;
+const MODEL_MAX = 200;
 
 // The steps and reserve the sandboxed hook may be configured with
 // (store.js CONFIG_RANGES.contextWatch): the launcher leaves before any
-// memory-folder lookup only below the earliest step any configuration allows.
+// memory-folder lookup only below the earliest step any configuration allows
+// (with no window size set, of the lowest estimate: fastPath).
 const LOWEST_STEP = 80;
 const MAX_RESERVE = 50000;
 
@@ -109,12 +111,14 @@ function parseWindow(v, { env = false } = {}) {
   return Math.round(Math.min(MAX_WINDOW, Math.max(MIN_WINDOW, n)));
 }
 
-// A settings file: a plain local file of at most 1 MB, parsed as JSON.
-function readSettings(file) {
+// A settings file: a plain local file of at most 1 MB, parsed as JSON. seen.at
+// is moved up to the time it was last changed.
+function readSettings(file, seen) {
   let fd;
   try {
     fd = openPlain(file);
-    const size = fs.fstatSync(fd).size;
+    const { size, mtimeMs } = fs.fstatSync(fd);
+    seen.at = Math.max(seen.at, Math.floor(mtimeMs));
     if (size > SETTINGS_MAX) return null;
     const buf = Buffer.alloc(size);
     const n = fs.readSync(fd, buf, 0, size, 0);
@@ -157,9 +161,10 @@ function autoKey(model, entry, top, env = process.env) {
 // The auto-compact window for this model and where it came from: env,
 // settings env (a settings file's env block, in case the hook doesn't inherit
 // it), settings, or model (no size set: "auto" or nothing; win is then the
-// model's own window by its name, which the watch no longer goes by, and key
-// is what a measured point is saved under). uncapped: the window without the
-// cap from the model's name (see fastPath).
+// model's own window by its name, used only to leave out points measured with a
+// bigger one; key is what a measured point is saved under, and settingsAt when
+// one of the settings files was last changed). uncapped: the window without
+// the cap from the model's name (see fastPath).
 function windowFor(model, { configDir, projectDir, env = process.env } = {}) {
   const cap = modelWindow(model, env);
   const capped = (w, source) => ({ win: Math.min(w, cap), source, uncapped: w });
@@ -170,13 +175,16 @@ function windowFor(model, { configDir, projectDir, env = process.env } = {}) {
   let envBlock = null;
   let entry; // the model's own entry and the top-level value, each from the last file that has it
   let top;
+  const seen = { at: 0 };
   for (const f of settingsFiles(configDir, projectDir)) {
-    const s = readSettings(f);
+    const s = readSettings(f, seen);
     if (!s) continue;
     if (s.env && typeof s.env === 'object' && Object.prototype.hasOwnProperty.call(s.env, ENV_WINDOW)) envBlock = parseWindow(s.env[ENV_WINDOW], { env: true });
     let v;
     const ms = s.modelSettings && typeof s.modelSettings === 'object' && !Array.isArray(s.modelSettings) ? s.modelSettings : {};
-    for (const k of Object.keys(ms).slice(0, 200)) {
+    // A name longer than any model's is passed over: canonical takes long on
+    // one made to be slow.
+    for (const k of Object.keys(ms).slice(0, 200).filter(n => n.length <= MODEL_MAX)) {
       const e = ms[k];
       if (want && canonical(k) === want && e && typeof e === 'object' && Object.prototype.hasOwnProperty.call(e, 'autoCompactWindow')) v = e.autoCompactWindow;
     }
@@ -190,7 +198,7 @@ function windowFor(model, { configDir, projectDir, env = process.env } = {}) {
   }
   if (envBlock) return capped(envBlock, 'settings env');
   if (win) return capped(win, 'settings');
-  return { win: cap, source: 'model', uncapped: MAX_WINDOW, key: autoKey(model, entry, top, env) };
+  return { win: cap, source: 'model', uncapped: MAX_WINDOW, key: autoKey(model, entry, top, env), settingsAt: seen.at };
 }
 
 // CLAUDE_AUTOCOMPACT_PCT_OVERRIDE as a whole percentage 1..100, or 0 when unset.
@@ -293,15 +301,15 @@ function readUsage(file, { since = 0 } = {}) {
 }
 
 // The main thread's compactions after a time (ms), oldest first, read from the
-// end of the transcript: { cuts, version, last }. A cut is { at, size, auto,
+// end of the transcript: { cuts, version, last, requestAt }. A cut is { at, size, auto,
 // version, model }: when it was, preTokens, whether Claude Code chose the
 // moment (a typed /compact is "manual": the user did), the version that wrote
 // it, and the model of the last main-thread request before it, since the entry
 // names none ('' when that request's name isn't usable, or isn't in the last
 // 32 MB). auto is false too for a size that isn't a whole number from 1,000 to
 // 1M. An entry with no time, or one from the future, is left out. version is
-// the newest request's, and last is the time of the newest entry read: a later
-// read starts there. At most MAX_CUTS cuts, the newest. null when the file
+// the newest request's and requestAt its time (0 with none usable), and last is
+// the time of the newest entry read: a later read starts there. At most MAX_CUTS cuts, the newest. null when the file
 // can't be read.
 const VERSION_RE = /^\d{1,4}\.\d{1,5}\.\d{1,6}(?:-[\w.]{1,20})?$/;
 const versionOf = o => (typeof o.version === 'string' && VERSION_RE.test(o.version) ? o.version : '');
@@ -325,6 +333,7 @@ function readCompactions(file, { after = 0 } = {}) {
       if (len < size) lines.shift(); // cut off by the read
       const cuts = [];
       let version = null;
+      let requestAt = 0;
       let last = 0;
       let reached = false;
       let open = 0; // cuts still without the request before them
@@ -350,12 +359,12 @@ function readCompactions(file, { after = 0 } = {}) {
         }
         const u = usageOf(o);
         if (!u) continue;
-        if (version === null) version = versionOf(o);
+        if (version === null) { version = versionOf(o); requestAt = timed ? at : 0; }
         for (; open > 0; open--) cuts[cuts.length - open].model = u.model;
         if (timed && at > last) last = at;
         if (timed && at <= after) reached = true;
       }
-      out = { cuts: cuts.reverse(), version: version || '', last };
+      out = { cuts: cuts.reverse(), version: version || '', last, requestAt };
       if ((reached && !open) || len >= size) break;
     }
   } catch {
@@ -431,7 +440,8 @@ function extraTokens(v, cap = MAX_EXTRA) {
 // The launcher's first step for this hook, run before it loads anything
 // else: reads the payload, and exits 0 (silent) unless this is a main-thread
 // tool call or prompt whose context could be past the earliest step any
-// configuration allows. Returns what the rest of the launcher needs.
+// configuration allows (with no window size set, of the lowest estimate).
+// Returns what the rest of the launcher needs.
 const SESSION_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function fastPath() {
   let raw;
@@ -452,14 +462,17 @@ function fastPath() {
   const cwd = typeof payload.cwd === 'string' && path.isAbsolute(payload.cwd) ? payload.cwd : process.cwd();
   const projectDir = process.env.CLAUDE_PROJECT_DIR && path.isAbsolute(process.env.CLAUDE_PROJECT_DIR) ? process.env.CLAUDE_PROJECT_DIR : cwd;
   const where = { configDir: configDir(), projectDir };
-  let { win, uncapped, source, key } = windowFor(last.model, where);
+  let { win, uncapped, source, key, settingsAt } = windowFor(last.model, where);
   const pct = pctOverride();
   const below = w => tokens < compactPoint(w, MAX_RESERVE, pct) * LOWEST_STEP / 100;
   if (source === 'model') {
     // No size set. The saved points are in the memory folder, which isn't
     // known here, so this leaves only below the lowest estimate's first step.
     if (below(UNKNOWN_WINDOW)) process.exit(0);
-    return { raw, payload, tp, cwd, where, context: { tokens, base: last.tokens, win: estimateWindow(last.tokens), pct, auto: true, key } };
+    // cap: the biggest window this session can be shown to have. A saved point
+    // above it was measured with a bigger one (learn).
+    const cap = last.tokens > win ? MAX_WINDOW : win;
+    return { raw, payload, tp, cwd, where, context: { tokens, base: last.tokens, win: estimateWindow(last.tokens), pct, auto: true, key, cap, settingsAt } };
   }
   // A size is capped at the model's own window, which is guessed from its
   // name, and that doesn't show a 1M context chosen with [1m] (transcripts

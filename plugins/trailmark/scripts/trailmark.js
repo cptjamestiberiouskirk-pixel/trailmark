@@ -438,8 +438,8 @@ function hookMode(name, extra) {
 // transcript is outside the sandbox's grants: the context size from the
 // transcript, the auto-compact window, and, once this session was asked, what
 // the transcript shows since (a compaction, the smallest size). Below the
-// earliest step any configuration allows, contextwatch.fastPath (top of this
-// file) has already exited, so those runs start no git and load little.
+// earliest step any configuration allows (with no window size set, of the
+// lowest estimate), contextwatch.fastPath (top of this file) has already exited, so those runs start no git and load little.
 // Also the main thread's compactions the hook hasn't seen yet, each with the
 // key its point is saved under: worked out here, since the settings files are
 // outside the grants too.
@@ -466,7 +466,7 @@ function contextWatch(early, left) {
     context.seenAt = seenAt;
   }
   // From the last entry the hook has seen, or from when the session was first
-  // known; with neither, only the newest request's version is needed.
+  // known; with neither, only the newest request's version and time are needed.
   const cuts = CW.readCompactions(tp, { after: CW.watchedFrom(rec).at || Date.now() });
   if (cuts) {
     const keys = new Map();
@@ -476,6 +476,7 @@ function contextWatch(early, left) {
     };
     context.version = cuts.version;
     context.last = cuts.last;
+    context.requestAt = cuts.requestAt;
     context.cuts = cuts.cuts.map(({ at, size, auto, version, model }) => ({ at, size, auto, version, key: auto && model ? keyFor(model) : '' }));
   }
   const opts = { dir: loc.dir, method: loc.method, root: loc.root, cwd, payload: hookInput(payload), reads: [PLUGIN_ROOT, loc.dir], writes: [loc.dir] };

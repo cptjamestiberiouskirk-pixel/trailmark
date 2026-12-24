@@ -61,7 +61,7 @@ const DEFAULTS = {
   // The context watch (hook-context-watch.js): steps in percent of the
   // compaction point, and the reserve Claude Code keeps below the auto-compact
   // window. When nothing sets the window, the point is measured, and the
-  // reserve is used only for the estimate before that (lib/contextwatch.js).
+  // reserve is used only for an estimate (lib/contextwatch.js).
   contextWatch: { on: true, steps: [85, 90, 95], reserve: 33000 },
   // The pause watch (hook-pause-watch.js): a prompt that says the user is
   // about to reboot or close the session asks for a checkpoint.

@@ -507,6 +507,7 @@ cp.execFileSync = function (file, a, opts) {
 
 // Every session ID, size and version below is invented. The sizes are the
 // markers the tests check, so no two meanings share a number in one test.
+const { spawn } = require('child_process');
 const { SB, SC, stateOf, notesOf } = require('./helpers.js');
 const { readCompactions, windowFor, estimateWindow, autoKey, watchedFrom, MAX_CUTS } = require('../scripts/lib/contextwatch.js');
 const { decide, learn, pickPoint, cleanPoints, KEEP_POINTS, KEEP_KEYS } = require('../scripts/hook-context-watch.js');
@@ -578,6 +579,13 @@ test('context watch: every combination of the four places a window can be set gi
     tried++;
   }
   assert.strictEqual(tried, 2 * 3 * 3 * 4 * 4);
+  // A name made to be slow to compare is passed over: comparing it takes
+  // time that grows with the square of its length.
+  fs.writeFileSync(user, JSON.stringify({ modelSettings: { ['['.repeat(900000)]: { autoCompactWindow: 430000 } } }));
+  fs.writeFileSync(project, '{}');
+  const t0 = process.hrtime.bigint();
+  assert.strictEqual(windowFor(OPUS, { configDir: base, projectDir: path.join(base, 'p'), env: {} }).key, keyText());
+  assert.ok(Number(process.hrtime.bigint() - t0) / 1e6 < 5000);
   // A name that isn't plain gives no key, and a [1m] name is not the plain one.
   for (const bad of ['', 'a b', 'x'.repeat(81), 'a"b', '\u00e9']) assert.strictEqual(autoKey(bad, undefined, undefined, {}), '', JSON.stringify(bad));
   assert.strictEqual(autoKey(`${OPUS}[1m]`, undefined, undefined, {}), keyText({ model: `${OPUS}[1m]` }));
@@ -652,6 +660,7 @@ test('context watch: every combination of what a compaction record can be is lea
     const again = learn({ ...rec, autoCompact: l.a }, l.points || {}, ctx, { session: SA, now: T + 6000 });
     assert.deepStrictEqual([again.points, again.missed, again.changed], [null, [], false], label);
     assert.strictEqual(l.a.read, T + 4000, 'the newest entry read is where the next read starts');
+    assert.strictEqual(read.requestAt, T + 4000);
     // A forked session's transcript holds the same record: saved once.
     if (learned) assert.strictEqual(learn(rec, l.points, ctx, { session: SB, now: T + 5000 }).points, null, label);
     if (learned) seen.learned++;
@@ -674,6 +683,7 @@ test('context watch: the hook checks every number and name the launcher hands it
   };
   const good = read({});
   assert.deepStrictEqual([good.auto, good.key, good.version, good.last, good.cuts], [true, keyText(), '2.1.0', now, [cut]]);
+  assert.deepStrictEqual([read({ requestAt: now, cap: 200000 }).requestAt, read({ requestAt: 'x', cap: 200000 }).requestAt, read({ cap: 200000 }).cap, read({ cap: -1 }).cap, read({ cap: 'x' }).cap], [now, 0, 200000, 0, 0]);
   assert.deepStrictEqual([read({ auto: 'yes' }).auto, read({ auto: 1 }).key], [false, '']);
   // One edit away from a good key, at every place: another character put in.
   const key = keyText({ pct: 95 });
@@ -694,6 +704,20 @@ test('context watch: the hook checks every number and name the launcher hands it
   const far = now + 3600000;
   const m = learn({ start: 1, autoCompact: { ...rec.autoCompact, since: far, asked: far } }, {}, { base: 130000, key: keyText(), version: '', last: now, cuts: [cut] }, { session: SA, now });
   assert.deepStrictEqual([m.points, m.missed.length, m.a.since, m.a.asked], [null, 1, now, 0]);
+  // With nothing else to save, where the next read starts is saved once it has
+  // moved five minutes, so a long session is not read back further each time.
+  const moved = ms => learn(rec, {}, { base: 130000, key: keyText(), version: '', last: rec.autoCompact.read + ms, cuts: [] }, { session: SA, now: now + ms }).changed;
+  assert.deepStrictEqual([moved(299999), moved(300000)], [false, true]);
+  for (const bad of [null, 'x', -1]) assert.strictEqual(read({ settingsAt: bad }).settingsAt, 0, JSON.stringify(bad));
+  assert.strictEqual(read({ settingsAt: now }).settingsAt, now);
+  // A request past the learned point by more than a tenth turns the session to
+  // the estimate for good only when it is from after both times: when the hook
+  // saw the settings, and when a settings file last changed.
+  const saved = { [keyText()]: [{ size: 200000, at: now - 9000, version: '', session: SB }] };
+  for (const [since, settingsAt, want] of [[100, 100, true], [101, 100, false], [100, 101, false], [101, 101, false]]) {
+    const o = learn({ start: 1, autoCompact: { key: keyText(), since, read: now, asked: 0, over: '' } }, saved, { base: 300000, key: keyText(), version: '', last: now, requestAt: 100, settingsAt, cuts: [] }, { session: SA, now });
+    assert.deepStrictEqual([o.point, o.a.over], [0, want ? keyText() : ''], `${since} ${settingsAt}`);
+  }
 });
 
 test('context watch: a transcript\'s compactions are read back past the first megabyte, at most the newest 20, each with its own request\'s model (Q213)', () => {
@@ -929,6 +953,104 @@ test('context watch, no size set: a request past a learned point by more than a 
   assert.match(askText(a.at(145000)), /about 167k \(estimate, not measured\)/, 'and for the rest of the session');
   const b = autoSession(c, { id: SB });
   assert.match(askText(b.at(172000)), /about 200k\./, 'another session still goes by it');
+  // A big request made while a size was set says nothing about the point under
+  // "auto", for that call or later: only a request made since does.
+  const settings = v => fs.writeFileSync(path.join(c.s.cfg, 'settings.json'), JSON.stringify(v));
+  const d = autoSession(c, { id: SC });
+  settings({ autoCompactWindow: 1000000 });
+  assert.strictEqual(d.at(300000), null);
+  settings({});
+  assert.strictEqual(d.run(), null, 'the estimate for a 300k request');
+  assert.strictEqual(d.run(), null, 'and again: still the same request');
+  assert.strictEqual(stateOf(c.s).sessions[SC].autoCompact.over, '');
+  d.cut(301000, { trigger: 'manual' });
+  assert.match(askText(d.at(172000)), /about 200k\./, 'the learned point still stands');
+  // The same when the hook had run before the size was set, and never while it
+  // was: the launcher leaves early below 760k then. The settings file's own
+  // time shows it. One dated in the future says nothing.
+  const e = autoSession(c, { id: '66666666-aaaa-4bbb-8ccc-000000000001' });
+  const over = () => stateOf(c.s).sessions['66666666-aaaa-4bbb-8ccc-000000000001'].autoCompact.over;
+  assert.strictEqual(e.at(QUIET), null);
+  settings({ autoCompactWindow: 1000000 });
+  assert.strictEqual(e.at(300000), null);
+  settings({});
+  assert.strictEqual(e.run(), null);
+  assert.strictEqual(over(), '');
+  e.cut(301000, { trigger: 'manual' });
+  assert.match(askText(e.at(172000)), /about 200k\./);
+  const ahead = new Date(Date.now() + 86400000);
+  fs.utimesSync(path.join(c.s.cfg, 'settings.json'), ahead, ahead);
+  assert.strictEqual(e.at(220001), null);
+  assert.strictEqual(over(), keyText());
+});
+
+test('context watch, no size set: a point measured with a bigger window than this session shows is left out until a request is that big (Q213)', () => {
+  // By its name this model has 200k. One session was given 1M with [1m], which
+  // the transcript doesn't show, so both sessions share a key.
+  const model = 'claude-sonnet-4-5';
+  const c = autoSetup();
+  const big = autoSession(c, { id: SB, model });
+  big.at(830000);
+  for (const n of [966000, 967000, 968000]) { big.cut(n); big.at(QUIET); }
+  assert.deepStrictEqual(sizesOf(c, keyText({ model })), [968000, 967000, 966000]);
+  assert.strictEqual(big.at(145000), null, 'its own points show its window, also after a compaction');
+  const small = autoSession(c, { model });
+  assert.match(askText(small.at(145000)), /about 167k \(estimate, not measured\)/);
+  small.cut(166000);
+  small.at(QUIET);
+  assert.match(askText(small.at(145000)), /about 166k\./, 'its own point, and not the median with the bigger window\'s');
+  // A request over 200k shows the bigger window, and then those count.
+  const other = autoSession(c, { id: SC, model, version: '2.2.0' });
+  assert.strictEqual(other.at(200001), null);
+  assert.match(askText(other.at(823000)), /about 967k\./);
+  // At the edge: 200k is still the smaller window, one more is not.
+  savePoints(c, { [keyText({ model })]: [{ size: 230000, at: Date.now(), version: '2.1.0', session: SB }] });
+  const edge = autoSession(c, { id: '77777777-aaaa-4bbb-8ccc-000000000002', model });
+  assert.match(askText(edge.at(200000)), /about 167k \(estimate, not measured\)/);
+  assert.match(askText(edge.at(200001)), /about 230k\./);
+  // A model that is 1M by its name needs no such sign.
+  savePoints(c, { [keyText()]: [{ size: 300000, at: Date.now(), version: '2.1.0', session: SB }] });
+  const native = autoSession(c, { id: '77777777-aaaa-4bbb-8ccc-000000000001' });
+  assert.strictEqual(native.at(145000), null);
+});
+
+test('context watch: hooks that wait on the lock at once save one point and one missed line, and an estimate without a usable model name says so (Q213)', async () => {
+  const S = require('../scripts/lib/store.js');
+  const c = autoSetup();
+  const a = autoSession(c);
+  a.at(QUIET);
+  a.cut(361000);
+  a.usage(QUIET);
+  // Four hooks start while this holds the lock, so each reads the state before
+  // any of them has saved. (On a machine too slow to start them in that time,
+  // the later ones read what the first saved, and the count is the same.)
+  const payload = JSON.stringify({ session_id: SA, transcript_path: a.file, cwd: c.s.repo, hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_response: { stdout: '' } });
+  // From a file: a pipe would reach them only once this lets go.
+  const file = path.join(c.s.base, 'payload.json');
+  fs.writeFileSync(file, payload);
+  const inputs = [0, 1, 2, 3].map(() => fs.openSync(file, 'r'));
+  const ends = [];
+  S.withLock(c.s.memdir, () => {
+    for (const input of inputs) {
+      const p = spawn(process.execPath, [JBM, '--hook', 'context-watch'], { cwd: c.s.repo, env: c.s.env, stdio: [input, 'ignore', 'ignore'] });
+      ends.push(new Promise(done => { p.on('close', done); }));
+    }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1200);
+  });
+  assert.deepStrictEqual(await Promise.all(ends), [0, 0, 0, 0]);
+  for (const fd of inputs) fs.closeSync(fd);
+  // Node closes the children's handles at the end of a turn of the event loop,
+  // and the tests after this one never give it a whole one.
+  await new Promise(done => { setImmediate(() => setImmediate(done)); });
+  a.run(); // had all four waited past their limit, this one saves it
+  assert.strictEqual(missedIn(c).length, 1, missedIn(c).join('\n'));
+  assert.deepStrictEqual(sizesOf(c), [361000]);
+  // No model name to save under: the estimate, labeled.
+  const b = autoSession(c, { id: SB, model: 'a b' });
+  assert.match(askText(b.at(145000)), /about 167k \(estimate, not measured\)/);
+  b.cut(362000);
+  b.at(QUIET);
+  assert.deepStrictEqual(Object.keys(pointsOf(c)), [keyText()]);
 });
 
 test('context watch: an automatic compaction with no request before it leaves one CONTEXT_WATCH_MISSED line, with numbers only (Q213)', () => {
@@ -1008,13 +1130,19 @@ test('context watch: no missed line and nothing learned while the watch is off, 
   a.at(QUIET);
   assert.deepStrictEqual(missedIn(c), []);
   assert.deepStrictEqual(pointsOf(c), {});
+  // A file dated in the future says nothing, or it would stay off until then.
+  const ahead = new Date(Date.now() + 86400000);
+  fs.utimesSync(cfgFile, ahead, ahead);
+  a.cut(363000);
+  a.at(QUIET);
+  assert.deepStrictEqual(sizesOf(c), [363000]);
   // The control: one made while it is on counts for both.
   fs.utimesSync(cfgFile, new Date(1e12), new Date(1e12));
   a.cut(362000);
   a.usage(QUIET);
   assert.strictEqual(grants(), true, 'and the script runs');
-  assert.strictEqual(missedIn(c).length, 1);
-  assert.deepStrictEqual(sizesOf(c), [362000]);
+  assert.strictEqual(missedIn(c).length, 2);
+  assert.deepStrictEqual(sizesOf(c), [362000, 363000]);
 });
 
 test('context watch, no size set: below 80% of the lowest estimate\'s point no git starts, and past it git does (Q213)', () => {
@@ -1073,6 +1201,11 @@ test('context watch: what is saved is checked and bounded, and outlives the sess
   assert.strictEqual(l.points[keys[3]].length, KEEP_POINTS);
   assert.strictEqual(l.points[keys[3]][0].size, 345678);
   assert.ok(!l.points[keys[3]].some(p => p.size === 300000), 'its oldest is gone');
+  // A key with too many (a file edited by hand) is cut too, though nothing is
+  // added there.
+  const many = Array.from({ length: 5 * KEEP_POINTS }, (_, j) => good(310000 + j, now - 5000 + j));
+  const cutToo = learn(rec, { ...saved, [keys[5]]: many }, { base: QUIET, key: keys[3], version: '2.1.0', last: now, cuts: [{ at: now - 10, size: 345678, auto: true, version: '2.1.0', key: keys[3] }] }, { session: SA, now });
+  assert.deepStrictEqual(cutToo.points[keys[5]], many.slice(-KEEP_POINTS).reverse());
   assert.deepStrictEqual(Object.keys(l.points).sort(), keys.slice(1).sort(), 'the key with the oldest points is gone');
   // Through the hook: a record of 15 days ago is dropped, its points stay, and
   // a session record that isn't one is no obstacle.
