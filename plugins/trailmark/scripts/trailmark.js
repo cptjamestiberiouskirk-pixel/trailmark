@@ -439,17 +439,23 @@ function hookMode(name, extra) {
 // transcript, the auto-compact window, and, once this session was asked, what
 // the transcript shows since (a compaction, the smallest size). Below the
 // earliest step any configuration allows, contextwatch.fastPath (top of this
-// file) has already exited, so most runs start no git and load little.
+// file) has already exited, so those runs start no git and load little.
+// Also the main thread's compactions the hook hasn't seen yet, each with the
+// key its point is saved under: worked out here, since the settings files are
+// outside the grants too.
 // See lib/contextwatch.js and hook-context-watch.js.
 // left: what is left of the hook's time for git, for finding the memory
 // folder (hookMemory).
 function contextWatch(early, left) {
   if (!early) process.exit(0);
   const CW = require('./lib/contextwatch');
-  const { payload, tp, cwd, context } = early;
+  const { payload, tp, cwd, where, context } = early;
   const session = S.cleanSession(payload.session_id);
   const loc = hookMemory(payload, cwd, undefined, left);
   if (!loc) process.exit(0); // repo not set up: stay silent
+  // Turned off: nothing more to read, and no script to start. The script
+  // checks it too.
+  if (!S.loadConfig(loc.dir).contextWatch.on) process.exit(0);
   let rec = null;
   try { rec = S.sessionRecord(loc.dir, session); } catch { rec = null; }
   const w = rec && rec.contextWatch;
@@ -458,6 +464,19 @@ function contextWatch(early, left) {
     const r = CW.readUsage(tp, { since: seenAt });
     context.since = r ? { min: r.min, boundary: r.boundary, reached: r.reached } : { reached: false };
     context.seenAt = seenAt;
+  }
+  // From the last entry the hook has seen, or from when the session was first
+  // known; with neither, only the newest request's version is needed.
+  const cuts = CW.readCompactions(tp, { after: CW.watchedFrom(rec).at || Date.now() });
+  if (cuts) {
+    const keys = new Map();
+    const keyFor = (m) => {
+      if (!keys.has(m)) keys.set(m, CW.windowFor(m, where).key || '');
+      return keys.get(m);
+    };
+    context.version = cuts.version;
+    context.last = cuts.last;
+    context.cuts = cuts.cuts.map(({ at, size, auto, version, model }) => ({ at, size, auto, version, key: auto && model ? keyFor(model) : '' }));
   }
   const opts = { dir: loc.dir, method: loc.method, root: loc.root, cwd, payload: hookInput(payload), reads: [PLUGIN_ROOT, loc.dir], writes: [loc.dir] };
   process.exit(run(HOOKS['context-watch'].script, [], { ...opts, facts: { context } }));
