@@ -471,13 +471,13 @@ function contextWatch(early, left) {
   if (cuts) {
     const keys = new Map();
     const keyFor = (m) => {
-      if (!keys.has(m)) keys.set(m, CW.windowFor(m, where).key || '');
+      if (!keys.has(m)) keys.set(m, (m && CW.windowFor(m, where).key) || '');
       return keys.get(m);
     };
     context.version = cuts.version;
     context.last = cuts.last;
     context.requestAt = cuts.requestAt;
-    context.cuts = cuts.cuts.map(({ at, size, auto, version, model }) => ({ at, size, auto, version, key: auto && model ? keyFor(model) : '' }));
+    context.cuts = CW.cutFacts(cuts.cuts, keyFor);
   }
   const opts = { dir: loc.dir, method: loc.method, root: loc.root, cwd, payload: hookInput(payload), reads: [PLUGIN_ROOT, loc.dir], writes: [loc.dir] };
   process.exit(run(HOOKS['context-watch'].script, [], { ...opts, facts: { context } }));

@@ -51,10 +51,16 @@
 //     since when (a compaction from before that, or from before a settings
 //     file last changed, is not learned: another setting may have been behind
 //     it), the newest transcript entry handled,
-//     the last request to checkpoint, and a key whose learned point this
-//     session passed by more than a tenth.
+//     the last request to checkpoint, the largest size the session was
+//     compacted at under that key since then (most), and a key whose learned
+//     point this session passed by more than a tenth, and when.
+//   - A session past a learned point goes by the estimate until it has
+//     measured two points of its own since.
+//   - A compaction that the next request follows with another model is not
+//     learned: a change to a smaller window may have caused it.
 //   - With nothing measured, the point is an estimate (estimateWindow), and
-//     both messages say so.
+//     both messages say so. It is at least the largest size the session was
+//     compacted at, since the session did get that far.
 // An automatic compaction that no request came before is logged as one
 // CONTEXT_WATCH_MISSED line in the day's log, with any window.
 // Normally started by trailmark.js under the sandbox.
@@ -72,6 +78,9 @@ const FORGET_BELOW = 0.75;
 // The measured points kept: this many for each key, and this many keys.
 const KEEP_POINTS = 8;
 const KEEP_KEYS = 20;
+// How many points of its own a session past a learned point has to measure
+// before learned points count for it again.
+const OWN_POINTS = 2;
 // How far the newest entry handled moves before it is saved with nothing else
 // to save: the launcher reads the transcript back to the saved one each time.
 const READ_EVERY = 5 * 60 * 1000;
@@ -104,7 +113,7 @@ function contextFacts() {
   out.settingsAt = when(c.settingsAt);
   out.cap = count(c.cap) > 0 ? count(c.cap) : 0;
   out.cuts = (Array.isArray(c.cuts) ? c.cuts.slice(-MAX_CUTS) : []).filter(x => isObj(x) && when(x.at))
-    .map(x => ({ at: x.at, size: cutSize(x.size), auto: x.auto === true && cutSize(x.size) > 0, version: version(x.version), key: keyOf(x.key) }));
+    .map(x => ({ at: x.at, size: cutSize(x.size), auto: x.auto === true && cutSize(x.size) > 0, version: version(x.version), key: keyOf(x.key), switched: x.switched === true }));
   return out;
 }
 
@@ -139,15 +148,15 @@ function pickPoint(list, session, ver) {
 // is. rec: this session's record; saved: compactPoints of the state file;
 // since: compactions from before this time say nothing (main). Returns the
 // new autoCompact, the points to save (null when none is new), the learned
-// point to go by (0: none), the missed compactions, and whether anything has
-// to be saved.
+// point to go by (0: none), the least an estimate may be, the missed
+// compactions, and whether anything has to be saved.
 function learn(rec, saved, ctx, { session, since = 0, now }) {
   const old = isObj(rec) && isObj(rec.autoCompact) ? rec.autoCompact : {};
   const from = watchedFrom(rec, now);
   // A time from the future (a clock set back since, or a file edited by hand)
   // counts as missing, or nothing would be learned until the clock got there.
   const past = v => (when(v) <= now + SKEW_MS ? when(v) : 0);
-  const a = { key: keyOf(old.key), since: past(old.since), read: from.at, asked: past(old.asked), over: keyOf(old.over) };
+  const a = { key: keyOf(old.key), since: past(old.since), read: from.at, asked: past(old.asked), over: keyOf(old.over), overAt: past(old.overAt), most: cutSize(old.most) };
   // Since when the settings are known: when this hook first saw them, or when a
   // settings file last changed if that is later, since a size set and taken
   // out again while the launcher left early was never seen here. (One that
@@ -165,8 +174,10 @@ function learn(rec, saved, ctx, { session, since = 0, now }) {
   for (const c of ctx.cuts) {
     if (!from.at || c.at <= from.at || c.at > now + SKEW_MS) continue;
     handled++;
+    const ours = Boolean(c.key && c.key === a.key && a.since && c.at >= known);
+    if (ours) a.most = Math.max(a.most, c.size);
     if (c.auto && c.at >= since) {
-      if (c.key && c.key === a.key && a.since && c.at >= known) {
+      if (ours && !c.switched) {
         const list = points.get(c.key) || [];
         if (!list.some(p => p.at === c.at && p.size === c.size)) {
           list.push({ size: c.size, at: c.at, version: c.version, session });
@@ -186,6 +197,7 @@ function learn(rec, saved, ctx, { session, since = 0, now }) {
   if (a.key !== ctx.key || !a.since) {
     a.key = ctx.key;
     a.since = now;
+    a.most = 0;
     changed = true;
   }
   // The transcript's model name doesn't show a 1M context chosen with [1m], so
@@ -195,19 +207,26 @@ function learn(rec, saved, ctx, { session, since = 0, now }) {
   const saves = points.get(ctx.key) || [];
   const bigger = p => ctx.cap > 0 && p.size > ctx.cap;
   const fits = saves.some(p => bigger(p) && session && p.session === session) ? saves : saves.filter(p => !bigger(p));
+  if (ctx.key && a.over === ctx.key && session && saves.filter(p => p.session === session && p.at > a.overAt).length >= OWN_POINTS) {
+    a.over = '';
+    a.overAt = 0;
+    changed = true;
+  }
   let point = ctx.key ? pickPoint(fits, session, ctx.version) : 0;
   if (point && passed(ctx.base, point)) {
-    // For the rest of the session, unless the request may be from before the
-    // current settings: then only until the next one shows more.
+    // Until the session has measured points of its own since, unless the
+    // request may be from before the current settings: then only until the
+    // next one shows more.
     if (ctx.requestAt >= Math.max(a.since, known) && a.over !== ctx.key) {
       a.over = ctx.key;
+      a.overAt = ctx.requestAt;
       changed = true;
     }
     point = 0;
   }
   if (ctx.key && a.over === ctx.key) point = 0;
   const newest = [...points].sort((x, y) => y[1][0].at - x[1][0].at).slice(0, KEEP_KEYS).map(([key, list]) => [key, list.slice(0, KEEP_POINTS)]);
-  return { a, points: added ? Object.fromEntries(newest) : null, point, missed, changed };
+  return { a, points: added ? Object.fromEntries(newest) : null, point, least: ctx.key ? a.most : 0, missed, changed };
 }
 
 // The new state for this session's record and whether to ask. Pure: run once
@@ -215,8 +234,9 @@ function learn(rec, saved, ctx, { session, since = 0, now }) {
 // under the lock.
 function decide(prev, rec, ctx, cfg, now) {
   let w = isObj(prev) ? { ...prev } : {};
-  // ctx.point: a learned point (learn), which is where it compacts.
-  const point = ctx.point > 0 ? ctx.point : compactPoint(ctx.win, cfg.reserve, ctx.pct);
+  // ctx.point: a learned point (learn), which is where it compacts. ctx.least:
+  // the least an estimate may be.
+  const point = ctx.point > 0 ? ctx.point : Math.max(compactPoint(ctx.win, cfg.reserve, ctx.pct), ctx.least || 0);
   const level = cfg.steps.filter(s => ctx.tokens >= point * s / 100).length;
   const seen = count(w.seen);
   const pt = Math.round(point);
@@ -299,7 +319,7 @@ function main() {
   const since = changedAt <= now + SKEW_MS ? changedAt : 0;
   const step = (state, rec) => {
     const l = learn(rec, state.compactPoints, ctx, { session, since, now });
-    return { l, d: decide(rec && rec.contextWatch, rec, { ...ctx, point: l.point }, cfg, now) };
+    return { l, d: decide(rec && rec.contextWatch, rec, { ...ctx, point: l.point, least: l.least }, cfg, now) };
   };
   const state0 = S.readState(dir);
   const first = step(state0, (isObj(state0.sessions) && state0.sessions[session]) || null);

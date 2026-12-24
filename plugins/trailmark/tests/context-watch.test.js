@@ -90,7 +90,7 @@ test('0.6.0 context watch: silent in a subagent, for other events, in a repo not
   assert.strictEqual(e.run(), null, 'only synthetic and sidechain entries');
 });
 
-test('0.6.0 context watch: the window comes from the variable, then a model\'s own settings entry (dated IDs match), then the top-level value; "auto" means the model\'s own window', () => {
+test('0.6.0 context watch: the window comes from the variable, then a model\'s own settings entry (dated IDs match), then the top-level value; "auto" on a 200k model means that model\'s own window', () => {
   // A dated model ID finds its modelSettings entry: 250k, so compaction near 217k.
   const d = contextWatchSetup({ model: 'claude-opus-5-5-20261001', settings: { autoCompactWindow: 400000, modelSettings: { 'claude-opus-5-5': { autoCompactWindow: 250000 } } } });
   d.usage(190000);
@@ -509,7 +509,7 @@ cp.execFileSync = function (file, a, opts) {
 // markers the tests check, so no two meanings share a number in one test.
 const { spawn } = require('child_process');
 const { SB, SC, stateOf, notesOf } = require('./helpers.js');
-const { readCompactions, windowFor, estimateWindow, autoKey, watchedFrom, MAX_CUTS } = require('../scripts/lib/contextwatch.js');
+const { readCompactions, cutFacts, windowFor, estimateWindow, autoKey, watchedFrom, MAX_CUTS } = require('../scripts/lib/contextwatch.js');
 const { decide, learn, pickPoint, cleanPoints, KEEP_POINTS, KEEP_KEYS } = require('../scripts/hook-context-watch.js');
 const OPUS = 'claude-opus-5-5';
 const SONNET = 'claude-sonnet-5-5';
@@ -633,12 +633,12 @@ test('context watch: every combination of what a compaction record can be is lea
   const yes = [true, false];
   let tried = 0;
   const seen = { learned: 0, missed: 0 };
-  for (const auto of yes) for (const main of yes) for (const sized of yes) for (const sameModel of yes) for (const sameSettings of yes) for (const afterNote of yes) for (const asked of yes) for (const fresh of yes) for (const on of yes) {
+  for (const auto of yes) for (const main of yes) for (const sized of yes) for (const sameModel of yes) for (const sameSettings of yes) for (const afterNote of yes) for (const asked of yes) for (const fresh of yes) for (const on of yes) for (const stays of yes) {
     const file = path.join(dir, `${tried}.jsonl`);
     const lines = [
       { type: 'assistant', timestamp: iso(T), version: '2.1.0', message: { model: sameModel ? OPUS : SONNET, usage: { input_tokens: 300000 } } },
       { type: 'system', subtype: 'compact_boundary', isSidechain: !main, timestamp: iso(T + 2000), version: '2.1.0', compactMetadata: { trigger: auto ? 'auto' : 'manual', preTokens: sized ? 345678 : -345678 } },
-      { type: 'assistant', timestamp: iso(T + 4000), version: '2.1.0', message: { model: OPUS, usage: { input_tokens: 130000 } } },
+      { type: 'assistant', timestamp: iso(T + 4000), version: '2.1.0', message: { model: stays ? OPUS : 'claude-haiku-5-5', usage: { input_tokens: 130000 } } },
     ];
     fs.writeFileSync(file, lines.map(l => JSON.stringify(l) + '\n').join(''));
     const now = keyText();
@@ -647,12 +647,15 @@ test('context watch: every combination of what a compaction record can be is lea
       autoCompact: { key: sameSettings ? now : keyText({ top: 'auto' }), since: afterNote ? T + 1000 : T + 3000, read: fresh ? T : T + 2000, asked: asked ? T + 1500 : 0, over: '' },
     };
     const read = readCompactions(file, { after: watchedFrom(rec).at });
-    const cuts = read.cuts.map(x => ({ ...x, key: x.auto ? keyText({ model: x.model }) : '' }));
+    const cuts = cutFacts(read.cuts, m => (m ? keyText({ model: m }) : ''));
     const ctx = { base: 130000, key: now, version: read.version, last: read.last, cuts };
     const l = learn(rec, {}, ctx, { session: SA, since: on ? 0 : T + 2500, now: T + 5000 });
-    const label = JSON.stringify({ auto, main, sized, sameModel, sameSettings, afterNote, asked, fresh, on });
+    const label = JSON.stringify({ auto, main, sized, sameModel, sameSettings, afterNote, asked, fresh, on, stays });
     const counts = auto && main && sized && fresh && on;
-    const learned = counts && sameModel && sameSettings && afterNote;
+    const learned = counts && sameModel && sameSettings && afterNote && stays;
+    // The size it reached is a lower bound for the estimate, also when the
+    // user or a change of model made the compaction.
+    assert.strictEqual(l.least, main && sized && fresh && sameModel && sameSettings && afterNote ? 345678 : 0, label);
     assert.deepStrictEqual(l.points, learned ? { [now]: [{ size: 345678, at: T + 2000, version: '2.1.0', session: SA }] } : null, label);
     assert.strictEqual(l.point, learned ? 345678 : 0, label);
     assert.deepStrictEqual(l.missed, counts && !asked ? [{ size: 345678, at: T + 2000 }] : [], label);
@@ -667,15 +670,15 @@ test('context watch: every combination of what a compaction record can be is lea
     if (l.missed.length) seen.missed++;
     tried++;
   }
-  // 512 combinations; five of the nine have to hold for a missed line (with
-  // no request), and eight for a learned point.
-  assert.deepStrictEqual({ tried, ...seen }, { tried: 512, learned: 2, missed: 8 });
+  // 1,024 combinations; five of the ten have to hold for a missed line (with
+  // no request), and nine for a learned point.
+  assert.deepStrictEqual({ tried, ...seen }, { tried: 1024, learned: 2, missed: 16 });
 });
 
 test('context watch: the hook checks every number and name the launcher hands it (Q213)', () => {
   const { contextFacts } = require('../scripts/hook-context-watch.js');
   const now = Date.now();
-  const cut = { at: now - 1000, size: 345678, auto: true, version: '2.1.0', key: keyText() };
+  const cut = { at: now - 1000, size: 345678, auto: true, version: '2.1.0', key: keyText(), switched: false };
   const read = (over) => {
     const saved = process.env.JBMEM_GIT;
     process.env.JBMEM_GIT = JSON.stringify({ context: { tokens: 130000, base: 130000, win: 200000, pct: 0, auto: true, key: keyText(), version: '2.1.0', last: now, cuts: [cut], ...over } });
@@ -694,6 +697,7 @@ test('context watch: the hook checks every number and name the launcher hands it
   for (const bad of [null, 'x', {}, 5]) assert.deepStrictEqual(read({ cuts: bad }).cuts, [], JSON.stringify(bad));
   for (const bad of [null, 5, [], { ...cut, at: 0 }, { ...cut, at: 'x' }]) assert.deepStrictEqual(read({ cuts: [bad, cut] }).cuts, [cut], JSON.stringify(bad));
   for (const bad of [{ size: 999 }, { size: '345678' }, { size: 1000001 }, { auto: 'auto' }]) assert.strictEqual(read({ cuts: [{ ...cut, ...bad }] }).cuts[0].auto, false, JSON.stringify(bad));
+  assert.deepStrictEqual([undefined, false, 'yes', true].map(switched => read({ cuts: [{ ...cut, switched }] }).cuts[0].switched), [false, false, false, true]);
   assert.strictEqual(read({ cuts: Array(MAX_CUTS + 5).fill(cut) }).cuts.length, MAX_CUTS);
   // A compaction from the future is not handled, so the next look at it can be.
   const rec = { start: 1, autoCompact: { key: keyText(), since: 1, read: now - 5000, asked: 0, over: '' } };
@@ -704,10 +708,25 @@ test('context watch: the hook checks every number and name the launcher hands it
   const far = now + 3600000;
   const m = learn({ start: 1, autoCompact: { ...rec.autoCompact, since: far, asked: far } }, {}, { base: 130000, key: keyText(), version: '', last: now, cuts: [cut] }, { session: SA, now });
   assert.deepStrictEqual([m.points, m.missed.length, m.a.since, m.a.asked], [null, 1, now, 0]);
+  // The lower bound is for an estimate: with a size set there is no key, and a
+  // record made by hand can't move the point. Only a size counts.
+  const bound = (key, most) => learn({ start: 1, autoCompact: { key, since: 1, read: now, asked: 0, over: '', most } }, {}, { base: 130000, key, version: '', last: now, cuts: [] }, { session: SA, now }).least;
+  assert.deepStrictEqual([bound(keyText(), 190000), bound('', 190000), ...[null, 'x', 999, 1000001, 190000.5].map(v => bound(keyText(), v))], [190000, 0, 0, 0, 0, 0, 0]);
   // With nothing else to save, where the next read starts is saved once it has
   // moved five minutes, so a long session is not read back further each time.
   const moved = ms => learn(rec, {}, { base: 130000, key: keyText(), version: '', last: rec.autoCompact.read + ms, cuts: [] }, { session: SA, now: now + ms }).changed;
   assert.deepStrictEqual([moved(299999), moved(300000)], [false, true]);
+  // Past a learned point: every number of points from before that request, from
+  // after it, and from another session. Two of its own from after it end it.
+  for (let old = 0; old <= 2; old++) for (let since = 0; since <= 3; since++) for (let other = 0; other <= 2; other++) {
+    const own = (n, size, from) => Array.from({ length: n }, (_, i) => ({ size: size + i, at: from + i, version: '', session: SA }));
+    const list = [...own(old, 200000, 100), ...own(since, 340000, 300), ...own(other, 200010, 400).map(p => ({ ...p, session: SB }))];
+    const o = learn({ start: 1, autoCompact: { key: keyText(), since: 1, read: now, asked: 0, over: keyText(), overAt: 200 } }, { [keyText()]: list }, { base: 130000, key: keyText(), version: '', last: now, requestAt: now, cuts: [] }, { session: SA, now });
+    const label = JSON.stringify({ old, since, other });
+    assert.strictEqual(o.a.over, since >= 2 ? '' : keyText(), label);
+    if (since < 2) assert.strictEqual(o.point, 0, label);
+    else assert.ok(o.point >= 340000, label);
+  }
   for (const bad of [null, 'x', -1]) assert.strictEqual(read({ settingsAt: bad }).settingsAt, 0, JSON.stringify(bad));
   assert.strictEqual(read({ settingsAt: now }).settingsAt, now);
   // A request past the learned point by more than a tenth turns the session to
@@ -731,7 +750,7 @@ test('context watch: a transcript\'s compactions are read back past the first me
   // megabyte before the end; the request read first is another model's.
   fs.writeFileSync(file, [req(T, 'claude-a-1'), filler, filler, cut(T + 10, 300001), filler, filler, req(T + 20, 'claude-b-1')].join('\n') + '\n');
   const r = readCompactions(file, { after: T });
-  assert.deepStrictEqual(r.cuts, [{ at: T + 10, size: 300001, auto: true, version: '2.1.0', model: 'claude-a-1' }]);
+  assert.deepStrictEqual(r.cuts, [{ at: T + 10, size: 300001, auto: true, version: '2.1.0', model: 'claude-a-1', next: 'claude-b-1' }]);
   assert.deepStrictEqual([r.version, r.last], ['2.1.0', T + 20]);
   assert.deepStrictEqual(readCompactions(file, { after: T + 10 }).cuts, [], 'its own time counts as handled');
   assert.strictEqual(readCompactions(file, { after: T + 9 }).cuts.length, 1);
@@ -741,6 +760,7 @@ test('context watch: a transcript\'s compactions are read back past the first me
   fs.writeFileSync(two, [req(T, 'claude-a-1'), cut(T + 1, 300001), cut(T + 2, 300002), req(T + 3, 'a b'), cut(T + 4, 300003)].join('\n') + '\n');
   assert.deepStrictEqual(readCompactions(two, { after: T - 1 }).cuts.map(x => x.model), ['claude-a-1', 'claude-a-1', '']);
   assert.deepStrictEqual(readCompactions(two, { after: T + 1 }).cuts.map(x => x.model), ['claude-a-1', ''], 'also when the read has got back to where it starts');
+  assert.deepStrictEqual(readCompactions(two, { after: T - 1 }).cuts.map(x => x.next), ['', '', null], 'the first request after each, none yet after the last');
   // Entries from the future are left out, and don't move where a read starts.
   const ahead = path.join(dir, 'ahead.jsonl');
   const far = Date.now() + 3600000;
@@ -757,7 +777,7 @@ test('context watch: a transcript\'s compactions are read back past the first me
   const many = path.join(dir, 'many.jsonl');
   fs.writeFileSync(many, Array.from({ length: MAX_CUTS + 5 }, (_, i) => [req(T + i * 10, `claude-m-${i}`), cut(T + i * 10 + 5, 300000 + i)]).flat().join('\n') + '\n');
   const m = readCompactions(many, { after: T - 1 }).cuts;
-  assert.deepStrictEqual(m.map(x => [x.size, x.model]), Array.from({ length: MAX_CUTS }, (_, i) => [300005 + i, `claude-m-${i + 5}`]));
+  assert.deepStrictEqual(m.map(x => [x.size, x.model, x.next]), Array.from({ length: MAX_CUTS }, (_, i) => [300005 + i, `claude-m-${i + 5}`, i + 1 < MAX_CUTS ? `claude-m-${i + 6}` : null]));
   assert.strictEqual(readCompactions(path.join(dir, 'none.jsonl'), { after: T }), null);
 });
 
@@ -830,7 +850,7 @@ test('context watch, no size set: a typed /compact, a subagent\'s compaction and
   const c = autoSetup();
   const a = autoSession(c);
   a.at(QUIET);
-  a.cut(201000, { trigger: 'manual' });
+  a.cut(151000, { trigger: 'manual' });
   a.at(QUIET);
   a.cut(202000, {}, { isSidechain: true });
   a.at(QUIET);
@@ -842,7 +862,9 @@ test('context watch, no size set: a typed /compact, a subagent\'s compaction and
   fs.appendFileSync(a.file, '{"type":"system","subtype":"compact_boundary","compactMetadata":{"trigger":"auto","preTokens":203000\n');
   assert.strictEqual(a.at(QUIET), null);
   assert.deepStrictEqual(pointsOf(c), {});
-  assert.match(askText(a.at(145000)), /about 167k \(estimate, not measured\)/, 'so the point is the estimate');
+  // 203k from the ones whose size is good and whose trigger isn't "auto".
+  assert.strictEqual(a.at(172000), null);
+  assert.match(askText(a.at(173000)), /about 203k \(estimate, not measured\)/, 'so the point is the estimate');
   // The control: the same session learns a good one, at both ends of the range.
   a.cut(1000);
   a.at(QUIET);
@@ -851,14 +873,32 @@ test('context watch, no size set: a typed /compact, a subagent\'s compaction and
   assert.deepStrictEqual(sizesOf(c), [1000000, 1000]);
 });
 
-test('context watch, no size set: a point is used only for its own model, the one of the request before the compaction (Q213)', () => {
+test('context watch, no size set: a point is used only for its own model, the one of the request before the compaction, and one that a change of model may have caused is not learned (Q213)', () => {
   const c = autoSetup();
   const a = autoSession(c);
   a.at(QUIET);
-  a.cut(368000);
-  // The next request is already another model's.
+  a.cut(301000);
+  // The next request is another model's: a smaller window may have caused the
+  // compaction, so it says nothing about the first model's.
   a.usage(QUIET, {}, SONNET);
   assert.strictEqual(a.run(), null);
+  assert.deepStrictEqual(pointsOf(c), {});
+  assert.strictEqual(missedIn(c).length, 1, 'it is still a compaction that no request came before');
+  a.usage(QUIET);
+  assert.strictEqual(a.run(), null, 'back on the first model');
+  // A dated name of the same model is no change.
+  a.cut(368000);
+  a.usage(QUIET, {}, `${OPUS}-20261001`);
+  assert.strictEqual(a.run(), null);
+  assert.deepStrictEqual(pointsOf(c)[keyText()].map(p => p.size), [368000]);
+  assert.deepStrictEqual(Object.keys(pointsOf(c)), [keyText()]);
+  // The model changes after the next request, before the hook runs: the
+  // compaction is still the first model's.
+  a.cut(368000);
+  a.usage(QUIET);
+  a.usage(QUIET, {}, SONNET);
+  assert.strictEqual(a.run(), null);
+  assert.deepStrictEqual(sizesOf(c), [368000, 368000]);
   assert.deepStrictEqual(Object.keys(pointsOf(c)), [keyText()]);
   a.usage(145000, {}, SONNET);
   assert.match(askText(a.run()), /about 167k \(estimate, not measured\)/, 'nothing measured for the other model');
@@ -964,8 +1004,8 @@ test('context watch, no size set: a request past a learned point by more than a 
   assert.strictEqual(a.at(220001), null, 'now the estimate: 367k, whose first step is not reached');
   assert.strictEqual(c.rec().autoCompact.over, keyText());
   assert.match(askText(a.at(313000)), /about 367k \(estimate, not measured\)/);
-  a.cut(321000, { trigger: 'manual' });
-  assert.match(askText(a.at(145000)), /about 167k \(estimate, not measured\)/, 'and for the rest of the session');
+  a.cut(150000, { trigger: 'manual' });
+  assert.match(askText(a.at(145000)), /about 167k \(estimate, not measured\)/, 'and after a compaction too');
   const b = autoSession(c, { id: SB });
   assert.match(askText(b.at(172000)), /about 200k\./, 'another session still goes by it');
   // A big request made while a size was set says nothing about the point under
@@ -978,7 +1018,7 @@ test('context watch, no size set: a request past a learned point by more than a 
   assert.strictEqual(d.run(), null, 'the estimate for a 300k request');
   assert.strictEqual(d.run(), null, 'and again: still the same request');
   assert.strictEqual(stateOf(c.s).sessions[SC].autoCompact.over, '');
-  d.cut(301000, { trigger: 'manual' });
+  d.cut(150000, { trigger: 'manual' });
   assert.match(askText(d.at(172000)), /about 200k\./, 'the learned point still stands');
   // The same when the hook had run before the size was set, and never while it
   // was: the launcher leaves early below 760k then. The settings file's own
@@ -991,12 +1031,76 @@ test('context watch, no size set: a request past a learned point by more than a 
   settings({});
   assert.strictEqual(e.run(), null);
   assert.strictEqual(over(), '');
-  e.cut(301000, { trigger: 'manual' });
+  e.cut(150000, { trigger: 'manual' });
   assert.match(askText(e.at(172000)), /about 200k\./);
   const ahead = new Date(Date.now() + 86400000);
   fs.utimesSync(path.join(c.s.cfg, 'settings.json'), ahead, ahead);
   assert.strictEqual(e.at(220001), null);
   assert.strictEqual(over(), keyText());
+});
+
+test('context watch, no size set: a session past a learned point goes by its own points again once it has measured two since (Q213)', () => {
+  const c = autoSetup();
+  savePoints(c, { [keyText()]: [{ size: 200000, at: Date.now(), version: '2.1.0', session: SC }] });
+  const a = autoSession(c);
+  a.at(QUIET);
+  a.at(220001);
+  assert.strictEqual(c.rec().autoCompact.over, keyText());
+  a.cut(341000);
+  a.at(QUIET);
+  assert.strictEqual(c.rec().autoCompact.over, keyText(), 'one is not enough');
+  assert.match(askText(a.at(313000)), /about 367k \(estimate, not measured\)/);
+  a.cut(343000);
+  a.at(QUIET);
+  assert.strictEqual(c.rec().autoCompact.over, '');
+  assert.match(askText(a.at(291000)), /about 341k\./, 'the median of 343k, 341k and the 200k it passed');
+  // Passing its own points by more than a tenth starts it again: the ones from
+  // before that don't count.
+  a.at(376000);
+  assert.strictEqual(c.rec().autoCompact.over, keyText());
+  a.cut(381000);
+  a.at(QUIET);
+  assert.strictEqual(c.rec().autoCompact.over, keyText());
+  a.cut(383000);
+  a.at(QUIET);
+  assert.strictEqual(c.rec().autoCompact.over, '');
+  assert.match(askText(a.at(325000)), /about 381k\./);
+});
+
+test('context watch, no size set: the largest size the session was compacted at is a lower bound for the estimate, and for nothing else (Q213)', () => {
+  const c = autoSetup();
+  const a = autoSession(c);
+  a.at(QUIET);
+  // Only /compact: nothing is learned, but the session did get this far.
+  a.cut(190000, { trigger: 'manual' });
+  assert.strictEqual(a.at(161000), null, 'under 85% of 190k (161,500), and past 85% of 167k');
+  assert.deepStrictEqual(pointsOf(c), {});
+  assert.match(askText(a.at(162000)), /about 190k \(estimate, not measured\)/);
+  a.cut(170000, { trigger: 'manual' });
+  assert.strictEqual(a.at(161000), null, 'the largest, not the last');
+  assert.match(askText(a.at(162000)), /about 190k \(estimate, not measured\)/);
+  // A bigger request's own window gives more than the bound, and then counts.
+  assert.strictEqual(a.at(201000), null);
+  assert.match(askText(a.at(313000)), /about 367k \(estimate, not measured\)/);
+  // Sizes that say nothing: no usable one, a subagent's, another model's.
+  a.cut(-250000, { trigger: 'manual' });
+  a.cut(260000, { trigger: 'manual' }, { isSidechain: true });
+  assert.match(askText(a.at(162000)), /about 190k \(estimate, not measured\)/);
+  // Another model or setting starts without it.
+  a.cut(150000, { trigger: 'manual' });
+  a.usage(145000, {}, SONNET);
+  assert.match(askText(a.run()), /about 167k \(estimate, not measured\)/);
+  // Not when it was reached before the settings now in force.
+  const b = autoSession(c, { id: SB });
+  b.usage(QUIET);
+  b.cut(191000, { trigger: 'manual' });
+  assert.match(askText(b.at(145000)), /about 167k \(estimate, not measured\)/);
+  // And a measured point stays as it is.
+  savePoints(c, { [keyText()]: [{ size: 180000, at: Date.now(), version: '2.1.0', session: SC }] });
+  const d = autoSession(c, { id: '88888888-aaaa-4bbb-8ccc-000000000001' });
+  d.at(QUIET);
+  d.cut(192000, { trigger: 'manual' });
+  assert.match(askText(d.at(155000)), /about 180k\./);
 });
 
 test('context watch, no size set: a point measured with a bigger window than this session shows is left out until a request is that big (Q213)', () => {
@@ -1014,6 +1118,7 @@ test('context watch, no size set: a point measured with a bigger window than thi
   small.cut(166000);
   small.at(QUIET);
   assert.match(askText(small.at(145000)), /about 166k\./, 'its own point, and not the median with the bigger window\'s');
+  assert.strictEqual(big.at(145000), null, 'and the first session still goes by its own');
   // A request over 200k shows the bigger window, and then those count.
   const other = autoSession(c, { id: SC, model, version: '2.2.0' });
   assert.strictEqual(other.at(200001), null);

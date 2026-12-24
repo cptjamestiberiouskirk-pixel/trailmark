@@ -302,16 +302,18 @@ function readUsage(file, { since = 0 } = {}) {
 }
 
 // The main thread's compactions after a time (ms), oldest first, read from the
-// end of the transcript: { cuts, version, last, requestAt }. A cut is { at, size, auto,
-// version, model }: when it was, preTokens, whether Claude Code chose the
-// moment (a typed /compact is "manual": the user did), the version that wrote
-// it, and the model of the last main-thread request before it, since the entry
-// names none ('' when that request's name isn't usable, or isn't in the last
-// 32 MB). auto is false too for a size that isn't a whole number from 1,000 to
-// 1M. An entry with no time, or one from the future, is left out. version is
-// the newest request's and requestAt its time (0 with none usable), and last is
-// the time of the newest entry read: a later read starts there. At most MAX_CUTS cuts, the newest. null when the file
-// can't be read.
+// end of the transcript: { cuts, version, last, requestAt }. A cut is { at,
+// size, auto, version, model, next }: when it was, preTokens (0 for anything
+// but a whole number from 1,000 to 1M), whether Claude Code chose the moment (a
+// typed /compact is "manual": the user did; false too without a size), the
+// version that wrote it, and the models of the last main-thread request before
+// it and the first one after it, since the entry names none ('' when that
+// request's name isn't usable, or the one before isn't in the last 32 MB; next
+// is null with none yet). An entry with no time, or one from the future, is
+// left out. version is the newest request's and requestAt its time (0 with
+// none usable), and last is the time of the newest entry read: a later read
+// starts there. At most MAX_CUTS cuts, the newest. null when the file can't be
+// read.
 const VERSION_RE = /^\d{1,4}\.\d{1,5}\.\d{1,6}(?:-[\w.]{1,20})?$/;
 const versionOf = o => (typeof o.version === 'string' && VERSION_RE.test(o.version) ? o.version : '');
 const MIN_CUT = 1000;
@@ -338,6 +340,7 @@ function readCompactions(file, { after = 0 } = {}) {
       let last = 0;
       let reached = false;
       let open = 0; // cuts still without the request before them
+      let next = null; // the model of the request read last
       for (let i = lines.length - 1; i >= 0 && !(reached && !open); i--) {
         const line = lines[i];
         // The same two kinds of line as readUsage, matched the same way.
@@ -353,8 +356,8 @@ function readCompactions(file, { after = 0 } = {}) {
           if (at > last) last = at;
           if (at <= after || cuts.length >= MAX_CUTS) { reached = true; continue; }
           const m = o.compactMetadata && typeof o.compactMetadata === 'object' ? o.compactMetadata : {};
-          const n = m.trigger === 'auto' ? cutSize(m.preTokens) : 0;
-          cuts.push({ at, size: n, auto: n > 0, version: versionOf(o), model: '' });
+          const n = cutSize(m.preTokens);
+          cuts.push({ at, size: n, auto: m.trigger === 'auto' && n > 0, version: versionOf(o), model: '', next });
           open++;
           continue;
         }
@@ -362,6 +365,7 @@ function readCompactions(file, { after = 0 } = {}) {
         if (!u) continue;
         if (version === null) { version = versionOf(o); requestAt = timed ? at : 0; }
         for (; open > 0; open--) cuts[cuts.length - open].model = u.model;
+        next = u.model;
         if (timed && at > last) last = at;
         if (timed && at <= after) reached = true;
       }
@@ -374,6 +378,17 @@ function readCompactions(file, { after = 0 } = {}) {
     if (fd !== undefined) try { fs.closeSync(fd); } catch { /* ignore */ }
   }
   return out;
+}
+
+// The cuts as the launcher hands them to the hook: each with the key of its
+// model instead of the model, and whether the next request was another
+// model's. Then a change to a smaller window may have caused the compaction.
+// keyFor: the key for a model's name, '' for one with none.
+function cutFacts(cuts, keyFor) {
+  return cuts.map(({ at, size, auto, version, model, next }) => {
+    const key = keyFor(model);
+    return { at, size, auto, version, key, switched: next !== null && keyFor(next) !== key };
+  });
 }
 
 // Where a session's record says to read compactions from: the newest entry the
@@ -489,5 +504,5 @@ module.exports = {
   ENV_WINDOW, ENV_PCT, LOWEST_STEP, MAX_RESERVE, MIN_WINDOW, MAX_WINDOW, UNKNOWN_WINDOW,
   canonical, nativeMillion, modelWindow, estimateWindow, parseWindow, autoKey, windowFor, pctOverride, compactPoint,
   KEY_RE, VERSION_RE, SKEW_MS, MAX_CUTS, cutSize, asTime,
-  transcriptFile, readUsage, readCompactions, watchedFrom, extraTokens, MAX_EXTRA, IMAGE_TOKENS,
+  transcriptFile, readUsage, readCompactions, cutFacts, watchedFrom, extraTokens, MAX_EXTRA, IMAGE_TOKENS,
 };
