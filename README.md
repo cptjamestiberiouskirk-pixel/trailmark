@@ -85,7 +85,7 @@ What's in the memory folder:
 | `archive/<date>.md` | One file per day, for example `archive/2026-12-12.md`. When an item in the note is marked finished, it moves here word for word, so it no longer takes room in the note. |
 | `archive/handoff-history/` | Copies of the last 20 versions of the note, one for each save. |
 | `parked/` | Side ideas you asked the agent to set aside for later. A new session is told only how many there are, not what they say. |
-| `notes/` | A log with one file per day: commits, saves, refused saves and reminders. Files older than 90 days are deleted. `"notes": false` in `.jbmem.json` turns the log off. |
+| `notes/` | A log with one file per day: commits, saves, refused saves, reminders, and automatic compactions that Trailmark made no request before. Files older than 90 days are deleted. `"notes": false` in `.jbmem.json` turns the log off. |
 | `snapshots/<session>.md` | The branch, `HEAD` and changed files at the moment before a compaction, one file per session. Kept for 7 days. |
 | `MEMORY.md` | Claude Code's own memory file, if Claude Code made one, with the other note files it points to. Trailmark searches them, measures them and checks the links in `MEMORY.md`. It changes `MEMORY.md` in one case: when memory-prune archives one of those note files with your approval, it removes that file's line from `MEMORY.md` and keeps the old copy as `MEMORY.md.prev`. |
 | `.jbmem-state.json` | Trailmark's own records: which sessions it has seen, which version of the note each one read, and where Claude Code's automatic compactions came (for the context watch). |

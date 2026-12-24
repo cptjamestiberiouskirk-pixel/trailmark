@@ -48,8 +48,9 @@
 //     and the settings that left the window to Claude Code. compactPoints is
 //     outside the session records, which are dropped after 14 days.
 //   - autoCompact in the session's record holds the settings key seen last and
-//     since when (a compaction from before that is not learned: another setting
-//     may have been behind it), the newest transcript entry handled,
+//     since when (a compaction from before that, or from before a settings
+//     file last changed, is not learned: another setting may have been behind
+//     it), the newest transcript entry handled,
 //     the last request to checkpoint, and a key whose learned point this
 //     session passed by more than a tenth.
 //   - With nothing measured, the point is an estimate (estimateWindow), and
@@ -147,6 +148,11 @@ function learn(rec, saved, ctx, { session, since = 0, now }) {
   // counts as missing, or nothing would be learned until the clock got there.
   const past = v => (when(v) <= now + SKEW_MS ? when(v) : 0);
   const a = { key: keyOf(old.key), since: past(old.since), read: from.at, asked: past(old.asked), over: keyOf(old.over) };
+  // Since when the settings are known: when this hook first saw them, or when a
+  // settings file last changed if that is later, since a size set and taken
+  // out again while the launcher left early was never seen here. (One that
+  // went with its whole file leaves no time to see.)
+  const known = Math.max(a.since, past(ctx.settingsAt));
   const points = cleanPoints(saved, now);
   const missed = [];
   let handled = 0;
@@ -160,7 +166,7 @@ function learn(rec, saved, ctx, { session, since = 0, now }) {
     if (!from.at || c.at <= from.at || c.at > now + SKEW_MS) continue;
     handled++;
     if (c.auto && c.at >= since) {
-      if (c.key && c.key === a.key && a.since && c.at >= a.since) {
+      if (c.key && c.key === a.key && a.since && c.at >= known) {
         const list = points.get(c.key) || [];
         if (!list.some(p => p.at === c.at && p.size === c.size)) {
           list.push({ size: c.size, at: c.at, version: c.version, session });
@@ -192,11 +198,8 @@ function learn(rec, saved, ctx, { session, since = 0, now }) {
   let point = ctx.key ? pickPoint(fits, session, ctx.version) : 0;
   if (point && passed(ctx.base, point)) {
     // For the rest of the session, unless the request may be from before the
-    // current settings: then only until the next one shows more. The settings
-    // files' own time counts too, since a size set and taken out again while
-    // the launcher left early was never seen here. (One that went with its
-    // whole file leaves no time to see.)
-    if (ctx.requestAt >= Math.max(a.since, past(ctx.settingsAt)) && a.over !== ctx.key) {
+    // current settings: then only until the next one shows more.
+    if (ctx.requestAt >= Math.max(a.since, known) && a.over !== ctx.key) {
       a.over = ctx.key;
       changed = true;
     }

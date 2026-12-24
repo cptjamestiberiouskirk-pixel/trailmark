@@ -914,12 +914,27 @@ test('context watch, no size set: a compaction from before the hook first saw th
   a.cut(367003);
   a.at(QUIET);
   assert.deepStrictEqual(sizesOf(c, keyText({ top: 'auto' })), [367003]);
+  // A size set, compacted under and taken out again between two runs: the
+  // launcher left early at 300k (below 760k), so only the settings file's own
+  // time shows it. 967k is what a 1M window gives.
+  settings({ autoCompactWindow: 1000000 });
+  assert.strictEqual(a.at(300000), null);
+  a.cut(967000);
+  settings({ autoCompactWindow: 'auto' });
+  // A file's time can lag a few ms behind the clock the cut took its time from.
+  const changed = new Date(Date.now() + 20);
+  fs.utimesSync(path.join(c.s.cfg, 'settings.json'), changed, changed);
+  a.at(QUIET);
+  assert.deepStrictEqual(sizesOf(c, keyText({ top: 'auto' })), [367003], 'made with a size set that the hook never saw');
+  a.cut(367005);
+  a.at(QUIET);
+  assert.deepStrictEqual(sizesOf(c, keyText({ top: 'auto' })), [367005, 367003], 'and the next one is learned');
   // A session's first run: what is in the transcript already is older.
   const b = autoSession(c, { id: SB });
   b.usage(QUIET);
   b.cut(367004);
   b.at(QUIET);
-  assert.deepStrictEqual(sizesOf(c, keyText({ top: 'auto' })), [367003]);
+  assert.deepStrictEqual(sizesOf(c, keyText({ top: 'auto' })), [367005, 367003]);
 });
 
 test('context watch, no size set: with nothing measured the point is an estimate that doubles with the requests, and both messages say so (Q213)', () => {
