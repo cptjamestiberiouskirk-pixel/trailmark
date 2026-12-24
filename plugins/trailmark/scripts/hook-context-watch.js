@@ -194,7 +194,8 @@ function learn(rec, saved, ctx, { session, since = 0, now }) {
     // For the rest of the session, unless the request may be from before the
     // current settings: then only until the next one shows more. The settings
     // files' own time counts too, since a size set and taken out again while
-    // the launcher left early was never seen here.
+    // the launcher left early was never seen here. (One that went with its
+    // whole file leaves no time to see.)
     if (ctx.requestAt >= Math.max(a.since, past(ctx.settingsAt)) && a.over !== ctx.key) {
       a.over = ctx.key;
       changed = true;

@@ -50,7 +50,10 @@ const UNKNOWN_WINDOW = 200000;
 // How much of the transcript's end is read, in turn, to find the last request.
 const TAIL_SIZES = [1 << 20, 8 << 20, 32 << 20];
 const SETTINGS_MAX = 1 << 20;
+// Longer names and values in a settings file are no model and no window, and
+// the patterns below could take long on one made to be slow.
 const MODEL_MAX = 200;
+const VALUE_MAX = 100;
 
 // The steps and reserve the sandboxed hook may be configured with
 // (store.js CONFIG_RANGES.contextWatch): the launcher leaves before any
@@ -100,7 +103,7 @@ function estimateWindow(base) {
 function parseWindow(v, { env = false } = {}) {
   let n = null;
   if (typeof v === 'number' && Number.isFinite(v)) n = v;
-  else if (typeof v === 'string') {
+  else if (typeof v === 'string' && v.length <= VALUE_MAX) {
     const m = /^\s*(\d+(?:\.\d+)?)\s*([km]?)\s*$/i.exec(v);
     if (m) n = Number(m[1]) * ({ k: 1e3, m: 1e6 }[m[2].toLowerCase()] || 1);
   } else return null;
@@ -182,8 +185,6 @@ function windowFor(model, { configDir, projectDir, env = process.env } = {}) {
     if (s.env && typeof s.env === 'object' && Object.prototype.hasOwnProperty.call(s.env, ENV_WINDOW)) envBlock = parseWindow(s.env[ENV_WINDOW], { env: true });
     let v;
     const ms = s.modelSettings && typeof s.modelSettings === 'object' && !Array.isArray(s.modelSettings) ? s.modelSettings : {};
-    // A name longer than any model's is passed over: canonical takes long on
-    // one made to be slow.
     for (const k of Object.keys(ms).slice(0, 200).filter(n => n.length <= MODEL_MAX)) {
       const e = ms[k];
       if (want && canonical(k) === want && e && typeof e === 'object' && Object.prototype.hasOwnProperty.call(e, 'autoCompactWindow')) v = e.autoCompactWindow;

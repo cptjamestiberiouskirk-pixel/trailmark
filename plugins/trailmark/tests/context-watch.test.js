@@ -579,12 +579,12 @@ test('context watch: every combination of the four places a window can be set gi
     tried++;
   }
   assert.strictEqual(tried, 2 * 3 * 3 * 4 * 4);
-  // A name made to be slow to compare is passed over: comparing it takes
+  // A name and a value made to be slow are passed over: comparing them takes
   // time that grows with the square of its length.
-  fs.writeFileSync(user, JSON.stringify({ modelSettings: { ['['.repeat(900000)]: { autoCompactWindow: 430000 } } }));
-  fs.writeFileSync(project, '{}');
+  fs.writeFileSync(user, JSON.stringify({ modelSettings: { ['['.repeat(200000)]: { autoCompactWindow: 430000 } } }));
+  fs.writeFileSync(project, JSON.stringify({ autoCompactWindow: `1${' '.repeat(200000)}x` }));
   const t0 = process.hrtime.bigint();
-  assert.strictEqual(windowFor(OPUS, { configDir: base, projectDir: path.join(base, 'p'), env: {} }).key, keyText());
+  assert.strictEqual(windowFor(OPUS, { configDir: base, projectDir: path.join(base, 'p'), env: {} }).key, keyText({ top: 'other' }));
   assert.ok(Number(process.hrtime.bigint() - t0) / 1e6 < 5000);
   // A name that isn't plain gives no key, and a [1m] name is not the plain one.
   for (const bad of ['', 'a b', 'x'.repeat(81), 'a"b', '\u00e9']) assert.strictEqual(autoKey(bad, undefined, undefined, {}), '', JSON.stringify(bad));
