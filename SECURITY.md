@@ -12,7 +12,7 @@ Please don't open a public issue for anything that lets a repo, a web page or an
 
 ## What runs, and with what rights
 
-Every hook and skill command enters through `plugins/trailmark/scripts/trailmark.js` (the launcher). The launcher leaves the memory files to the script it starts (its own few writes are listed below): it finds the repo's memory folder and collects a few git facts. For the context watch it also reads the end of the session's transcript and Claude Code's settings files. For the pause watch it reads the prompt in the hook's input. It then runs the real script under Node's permission model:
+Every hook and skill command enters through `plugins/trailmark/scripts/trailmark.js` (the launcher). The launcher leaves the memory files to the script it starts (its own few writes are listed below): it finds the repo's memory folder and collects a few git facts. For the context watch it also reads the end of the session's transcript, Claude Code's settings files and, in the memory folder, the session's record in the state file and `.jbmem.json` (whether the watch is on). For the pause watch it reads the prompt in the hook's input. It then runs the real script under Node's permission model:
 
 | Right | Granted |
 |---|---|
