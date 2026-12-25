@@ -472,6 +472,39 @@ test('tier: PLAYBOOK.md, which REVIEW.md names with CLAUDE.md as the reviewers\'
   }
 });
 
+test('tier: LESSONS.md and dev/release-state.md, the notes CLAUDE.md tells sessions to read, select the security lens (Q180, RS-G-rulesfiles)', () => {
+  // Each pattern is one whole path from the root, as REVIEW.md's and
+  // PLAYBOOK.md's are: CLAUDE.md names these two files and no copy of them.
+  for (const f of ['LESSONS.md', 'dev/release-state.md']) assert.ok(fs.existsSync(path.join(repoRoot, f)), f);
+  for (const f of ['LESSONS.md', 'lessons.md', 'dev/release-state.md', 'Dev/Release-State.MD']) assert.equal(lens(f), true, f);
+  // Neighbors stay out of the lens.
+  for (const f of ['docs/LESSONS.md', 'dev/LESSONS.md', 'LESSONS.md.bak', 'LESSONS-2.md', 'XLESSONS.md', 'lessons.mdx', 'lessonsXmd',
+    'dev/lessons.sh', 'release-state.md', 'docs/release-state.md', 'x/dev/release-state.md', 'dev/x/release-state.md',
+    'dev/release-state.md.bak', 'dev/release-states.md', 'dev/release-state.mdx', 'dev/release-stateXmd', 'dev/Xrelease-state.md',
+    'dev/testing-cases.md', 'dev/next-version-triage.md']) {
+    assert.equal(lensAlone(f), false, f);
+  }
+});
+
+test('tier: LESSONS.md and dev/release-state.md get the security lens and stay tier low, alone and in a low PR; they don\'t move a medium or high PR (Q180)', () => {
+  const pick = (...names) => { const c = t.classify(names.map((f) => file(f)), rules); return [c.tier, c.lenses.security]; };
+  for (const f of ['LESSONS.md', 'dev/release-state.md']) {
+    assert.equal(t.fileTier(f, rules), 'low', f);
+    assert.deepEqual(pick(f), ['low', true], f);
+    assert.deepEqual(pick('README.md', f, 'dev/x.js'), ['low', true], f);
+    // weird/new.bin and .gitattributes select no lens on their own.
+    assert.deepEqual(pick('weird/new.bin', f), ['medium', true], f);
+    assert.deepEqual(pick('.gitattributes', f), ['high', true], f);
+    // A rename away from the name lists the old path too.
+    const moved = t.classify([file('docs/old-notes.md', '', { previous_filename: f, status: 'renamed' })], rules);
+    assert.deepEqual([moved.tier, moved.lenses.security], ['low', true], f);
+  }
+  assert.deepEqual(pick('LESSONS.md', 'dev/release-state.md'), ['low', true]);
+  assert.deepEqual(pick('weird/new.bin'), ['medium', false]);
+  assert.deepEqual(pick('.gitattributes'), ['high', false]);
+  assert.deepEqual(pick('README.md', 'dev/x.js'), ['low', false]);
+});
+
 test('tier: every file under a .claude/ folder at any depth, the verify skill included, selects the security lens (Q157)', () => {
   // A project skill can run shell commands as it loads and pre-approve tools,
   // and a project settings file can add hooks. A nested .claude/ folder's
