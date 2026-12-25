@@ -70,7 +70,7 @@ Everything lives in Claude Code's own memory folder for the repo, under `~/.clau
 
 - `handoff.md` is the note itself, with the previous version kept for undo and a history of the last 20.
 - `archive/` and `parked/` hold finished items and parked ideas, which are never loaded unless you ask.
-- `notes/` is a daily log of events: session starts, commits (short SHA and subject), merges, compactions, refused handoff writes and writes that left another session's lines out. It keeps no prompt or reply text, each day's file is deleted after 90 days, and `"notes": false` in `.jbmem.json` turns it off.
+- `notes/` is a daily log of events: session starts, commits (short SHA and subject), merges, compactions (with a line of its own for an automatic one that the context watch made no request before), refused handoff writes and writes that left another session's lines out. It keeps no prompt or reply text, each day's file is deleted after 90 days, and `"notes": false` in `.jbmem.json` turns it off.
 
 To stop using Trailmark in a repo, delete `.jbmem.json` from its memory folder; that stops it for Codex and Antigravity in that repo too. To remove the plugin, run `claude plugin uninstall trailmark@trailmark-claude` and `claude plugin marketplace remove trailmark-claude`; your notes stay where they are.
 

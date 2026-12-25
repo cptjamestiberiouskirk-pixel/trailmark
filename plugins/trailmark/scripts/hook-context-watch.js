@@ -38,21 +38,63 @@
 //   - A request ignores hints.minMinutesBetween (it is the last chance before
 //     the compaction) and sets lastHintAt, so milestone hints don't follow it
 //     straight away.
+//
+// With a window size set, the compaction point is worked out from it, as
+// above. With none set ("auto" or nothing), Claude Code compacts where it
+// chooses, so the point comes from what was measured (learn and pickPoint):
+//   - Each automatic compaction of the main thread leaves its size in the
+//     transcript. The launcher passes the ones this hook hasn't handled, and
+//     each is saved once, in compactPoints of the state file, under its model
+//     and the settings that left the window to Claude Code. compactPoints is
+//     outside the session records, which are dropped after 14 days.
+//   - autoCompact in the session's record holds the settings key seen last and
+//     since when (a compaction from before that, or from before a settings
+//     file last changed, is not learned: another setting may have been behind
+//     it), the newest transcript entry handled, the first request to
+//     checkpoint since the last compaction handled (a later one can come after
+//     a compaction that ended while the hook ran), the largest size the
+//     session was compacted at under that key since then (most), and a key
+//     whose learned point this session passed by more than a tenth, and when.
+//   - A session past a learned point normally goes by the estimate until it
+//     has measured two points of its own since (docs/how-it-works.md).
+//   - A compaction that the next request follows with another model is not
+//     learned: a change to a smaller window may have caused it.
+//   - With nothing measured, the point is an estimate (estimateWindow), and
+//     both messages say so. It is at least most (above), since the session
+//     did get that far.
+// An automatic compaction that no request came before is logged as one
+// CONTEXT_WATCH_MISSED line in the day's log, with any window.
 // Normally started by trailmark.js under the sandbox.
 
 'use strict';
 
+const path = require('path');
 const S = require('./lib/store');
-const { compactPoint } = require('./lib/contextwatch');
+const { compactPoint, KEY_RE, VERSION_RE, SKEW_MS, MAX_CUTS, cutSize, asTime, watchedFrom } = require('./lib/contextwatch');
+const { plainMtime } = require('./lib/plainfile');
 const { readPayload, memoryDirOrExit, emit, guard } = require('./lib/hookio');
 
 const SHRINK = 0.8;
 const FORGET_BELOW = 0.75;
+// The measured points kept: this many for each key, and this many keys.
+const KEEP_POINTS = 8;
+const KEEP_KEYS = 20;
+// How many points of its own a session past a learned point has to measure
+// before learned points count for it again.
+const OWN_POINTS = 2;
+// How far the newest entry handled moves before it is saved with nothing else
+// to save: the launcher reads the transcript back to the saved one each time.
+const READ_EVERY = 5 * 60 * 1000;
+// A request more than a tenth past a learned point shows that the point is
+// wrong for this session. In whole numbers, so the edge is exact.
+const passed = (base, point) => 10 * base > 11 * point;
 
 const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const count = v => (Number.isFinite(v) && v >= 0 && v < 1e9 ? Math.round(v) : NaN);
 // A time in ms since 1970, or 0.
-const when = v => (Number.isFinite(v) && v > 0 && v < 1e14 ? v : 0);
+const when = asTime;
+const keyOf = v => (typeof v === 'string' && KEY_RE.test(v) ? v : '');
+const version = v => (typeof v === 'string' && VERSION_RE.test(v) ? v : '');
 
 // The launcher's numbers, checked: anything else ends the hook silently.
 function contextFacts() {
@@ -64,7 +106,129 @@ function contextFacts() {
   const s = isObj(c.since) ? c.since : null;
   out.since = s ? { min: count(s.min), boundary: s.boundary === true, reached: s.reached === true } : null;
   out.seenAt = when(c.seenAt);
+  out.auto = c.auto === true;
+  out.key = out.auto ? keyOf(c.key) : '';
+  out.version = version(c.version);
+  out.last = when(c.last);
+  out.requestAt = when(c.requestAt);
+  out.settingsAt = when(c.settingsAt);
+  out.cap = count(c.cap) > 0 ? count(c.cap) : 0;
+  out.cuts = (Array.isArray(c.cuts) ? c.cuts.slice(-MAX_CUTS) : []).filter(x => isObj(x) && when(x.at))
+    .map(x => ({ at: x.at, size: cutSize(x.size), auto: x.auto === true && cutSize(x.size) > 0, version: version(x.version), key: keyOf(x.key), switched: x.switched === true }));
   return out;
+}
+
+// The saved points, checked: the state file is data. Under each usable key,
+// the usable points, newest first; a point from the future is dropped, or it
+// would stay the newest for good.
+function cleanPoints(saved, now) {
+  const out = new Map();
+  if (!isObj(saved)) return out;
+  for (const key of Object.keys(saved).filter(keyOf).slice(0, 10 * KEEP_KEYS)) {
+    if (!Array.isArray(saved[key])) continue;
+    const list = saved[key].slice(0, 10 * KEEP_POINTS)
+      .filter(p => isObj(p) && cutSize(p.size) && when(p.at) && p.at <= now + SKEW_MS)
+      .map(p => ({ size: p.size, at: p.at, version: version(p.version), session: S.cleanSession(p.session) }));
+    if (list.length) out.set(key, list.sort((a, b) => b.at - a.at));
+  }
+  return out;
+}
+
+// The point to go by, from one key's points: this session's first, then those
+// from the same Claude Code version, then the others, each newest first. The
+// median of the first three, or the lower of two, so one that lies far off
+// among three doesn't decide. The size is the point itself: no reserve comes
+// off it. 0 with none.
+function pickPoint(list, session, ver) {
+  const rank = p => (session && p.session === session ? 0 : ver && p.version === ver ? 1 : 2);
+  const first = list.slice().sort((a, b) => rank(a) - rank(b) || b.at - a.at).slice(0, 3).map(p => p.size).sort((a, b) => a - b);
+  return first.length ? first[(first.length - 1) >> 1] : 0;
+}
+
+// Handles the compactions the launcher found. Pure, and run twice as decide
+// is. rec: this session's record; saved: compactPoints of the state file;
+// since: compactions from before this time are not learned from or logged as
+// missed, but count for the largest size (main). Returns the new autoCompact,
+// the points to save (null when none is new), the learned point to go by (0:
+// none), the least an estimate may be, the missed compactions, and whether
+// anything has to be saved.
+function learn(rec, saved, ctx, { session, since = 0, now }) {
+  const old = isObj(rec) && isObj(rec.autoCompact) ? rec.autoCompact : {};
+  const from = watchedFrom(rec, now);
+  // A time from the future (a clock set back since, or a file edited by hand)
+  // counts as missing, or nothing would be learned until the clock got there.
+  const past = v => (when(v) <= now + SKEW_MS ? when(v) : 0);
+  const a = { key: keyOf(old.key), since: past(old.since), read: from.at, asked: past(old.asked), over: keyOf(old.over), overAt: past(old.overAt), most: cutSize(old.most) };
+  // Since when the settings are known: when this hook first saw them, or when a
+  // settings file last changed if that is later, since a size set and taken
+  // out again while the launcher left early was never seen here. (One that
+  // went with its whole file leaves no time to see.)
+  const known = Math.max(a.since, past(ctx.settingsAt));
+  const points = cleanPoints(saved, now);
+  const missed = [];
+  let handled = 0;
+  let added = false;
+  // The first look at a session that was asked before this was kept: that
+  // request counts, and with its state possibly cleared since, a compaction
+  // before this look can't be told to be missed.
+  const before = isObj(rec) && rec.contextWatch !== undefined;
+  if (!from.handled && isObj(rec) && isObj(rec.contextWatch)) a.asked = past(rec.contextWatch.firstAt);
+  for (const c of ctx.cuts) {
+    if (!from.at || c.at <= from.at || c.at > now + SKEW_MS) continue;
+    handled++;
+    const ours = Boolean(c.key && c.key === a.key && a.since && c.at >= known);
+    if (ours) a.most = Math.max(a.most, c.size);
+    if (c.auto && c.at >= since) {
+      if (ours && !c.switched) {
+        const list = points.get(c.key) || [];
+        if (!list.some(p => p.at === c.at && p.size === c.size)) {
+          list.push({ size: c.size, at: c.at, version: c.version, session });
+          points.set(c.key, list.sort((x, y) => y.at - x.at));
+          added = true;
+        }
+      }
+      if (!(a.asked && a.asked <= c.at) && (from.handled || !before)) missed.push({ size: c.size, at: c.at });
+    }
+    if (a.asked <= c.at) a.asked = 0;
+    a.read = Math.max(a.read, c.at);
+  }
+  let changed = handled > 0 || !from.handled;
+  if (ctx.last <= now + SKEW_MS) a.read = Math.max(a.read, ctx.last);
+  if (!a.read) a.read = now;
+  if (a.read - from.at >= READ_EVERY) changed = true;
+  if (a.key !== ctx.key || !a.since) {
+    a.key = ctx.key;
+    a.since = now;
+    a.most = 0;
+    changed = true;
+  }
+  // The transcript's model name doesn't show a 1M context chosen with [1m], so
+  // one key can hold points of two windows. A point bigger than the window this
+  // session can be shown to have is another window's. The last request shows it
+  // (ctx.cap), and so does a point this session measured itself.
+  const saves = points.get(ctx.key) || [];
+  const bigger = p => ctx.cap > 0 && p.size > ctx.cap;
+  const fits = saves.some(p => bigger(p) && session && p.session === session) ? saves : saves.filter(p => !bigger(p));
+  if (ctx.key && a.over === ctx.key && session && saves.filter(p => p.session === session && p.at > a.overAt).length >= OWN_POINTS) {
+    a.over = '';
+    a.overAt = 0;
+    changed = true;
+  }
+  let point = ctx.key ? pickPoint(fits, session, ctx.version) : 0;
+  if (point && passed(ctx.base, point)) {
+    // Until the session has measured points of its own since, unless the
+    // request may be from before the current settings: then only until the
+    // next one shows more.
+    if (ctx.requestAt >= Math.max(a.since, known) && a.over !== ctx.key) {
+      a.over = ctx.key;
+      a.overAt = ctx.requestAt;
+      changed = true;
+    }
+    point = 0;
+  }
+  if (ctx.key && a.over === ctx.key) point = 0;
+  const newest = [...points].sort((x, y) => y[1][0].at - x[1][0].at).slice(0, KEEP_KEYS).map(([key, list]) => [key, list.slice(0, KEEP_POINTS)]);
+  return { a, points: added ? Object.fromEntries(newest) : null, point, least: ctx.key ? a.most : 0, missed, changed };
 }
 
 // The new state for this session's record and whether to ask. Pure: run once
@@ -72,7 +236,9 @@ function contextFacts() {
 // under the lock.
 function decide(prev, rec, ctx, cfg, now) {
   let w = isObj(prev) ? { ...prev } : {};
-  const point = compactPoint(ctx.win, cfg.reserve, ctx.pct);
+  // ctx.point: a learned point (learn), which is where it compacts. ctx.least:
+  // the least an estimate may be.
+  const point = ctx.point > 0 ? ctx.point : Math.max(compactPoint(ctx.win, cfg.reserve, ctx.pct), ctx.least || 0);
   const level = cfg.steps.filter(s => ctx.tokens >= point * s / 100).length;
   const seen = count(w.seen);
   const pt = Math.round(point);
@@ -148,32 +314,50 @@ function main() {
   const cfg = S.loadConfig(dir).contextWatch;
   if (!cfg.on) return;
   const now = Date.now();
-  const rec0 = S.sessionRecord(dir, session);
-  const first = decide(rec0 && rec0.contextWatch, rec0, ctx, cfg, now);
-  if (!first.changed) return;
+  // The watch may have been off until .jbmem.json last changed, so a
+  // compaction from before that is not learned from or logged as missed. A
+  // file dated in the future says nothing.
+  const changedAt = when(plainMtime(path.join(dir, S.MARKER)));
+  const since = changedAt <= now + SKEW_MS ? changedAt : 0;
+  const step = (state, rec) => {
+    const l = learn(rec, state.compactPoints, ctx, { session, since, now });
+    return { l, d: decide(rec && rec.contextWatch, rec, { ...ctx, point: l.point, least: l.least }, cfg, now) };
+  };
+  const state0 = S.readState(dir);
+  const first = step(state0, (isObj(state0.sessions) && state0.sessions[session]) || null);
+  if (!first.l.changed && !first.d.changed) return;
   let out = null;
   try {
     out = S.updateState(dir, session, (state, rec) => {
-      const d = decide(rec.contextWatch, rec, ctx, cfg, now);
-      rec.contextWatch = d.w;
-      if (d.ask) rec.lastHintAt = now;
-      return d;
+      const { l, d } = step(state, rec);
+      if (d.changed) rec.contextWatch = d.w;
+      if (d.ask) { rec.lastHintAt = now; l.a.asked = l.a.asked || now; }
+      rec.autoCompact = l.a;
+      if (l.points) state.compactPoints = l.points;
+      return { ...d, estimate: ctx.auto && !l.point, missed: l.missed };
     });
   } catch (e) {
     if (e && e.code === 'ERR_ACCESS_DENIED') throw e;
     return; // busy or unreadable state: no request, so none is counted
   }
-  if (!out || !out.ask) return;
+  if (!out) return;
+  // One line for each, numbers only (S.note adds the session's short ID): its
+  // size, and how long ago it was.
+  for (const m of out.missed) {
+    try { S.note(dir, `CONTEXT_WATCH_MISSED tokens=${m.size} minutes_ago=${Math.max(0, Math.round((now - m.at) / 60000))}`, session); } catch (e) { if (e && e.code === 'ERR_ACCESS_DENIED') throw e; }
+  }
+  if (!out.ask) return;
   const again = out.ask.repeat ? ' This session has not written the handoff since the first request.' : '';
+  const at = `${k(out.point)}${out.estimate ? ' (estimate, not measured)' : ''}`;
   emit({
-    systemMessage: `[trailmark] Context about ${k(ctx.tokens)} tokens, auto-compaction near ${k(out.point)}: asked Claude to checkpoint first.`,
+    systemMessage: `[trailmark] Context about ${k(ctx.tokens)} tokens, auto-compaction near ${at}: asked Claude to checkpoint first.`,
     hookSpecificOutput: {
       hookEventName: event,
-      additionalContext: `[trailmark] This session's context is about ${k(ctx.tokens)} tokens, and Claude Code auto-compacts it at about ${k(out.point)}.${again} Run the ${S.CHECKPOINT_SKILL} skill now, so this session's decisions and next steps are in the handoff before the compaction summarizes them. A step that is about to finish may finish first, but start no long operation before the checkpoint. ${S.SKILL_RULE}`,
+      additionalContext: `[trailmark] This session's context is about ${k(ctx.tokens)} tokens, and Claude Code auto-compacts it at about ${at}.${again} Run the ${S.CHECKPOINT_SKILL} skill now, so this session's decisions and next steps are in the handoff before the compaction summarizes them. A step that is about to finish may finish first, but start no long operation before the checkpoint. ${S.SKILL_RULE}`,
     },
   });
 }
 
 if (require.main === module) guard(main);
 
-module.exports = { decide, contextFacts };
+module.exports = { decide, contextFacts, learn, pickPoint, cleanPoints, KEEP_POINTS, KEEP_KEYS };
