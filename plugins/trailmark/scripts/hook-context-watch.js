@@ -55,13 +55,13 @@
 //     a compaction that ended while the hook ran), the largest size the
 //     session was compacted at under that key since then (most), and a key
 //     whose learned point this session passed by more than a tenth, and when.
-//   - A session past a learned point goes by the estimate until it has
-//     measured two points of its own since.
+//   - A session past a learned point normally goes by the estimate until it
+//     has measured two points of its own since (docs/how-it-works.md).
 //   - A compaction that the next request follows with another model is not
 //     learned: a change to a smaller window may have caused it.
 //   - With nothing measured, the point is an estimate (estimateWindow), and
-//     both messages say so. It is at least the largest size the session was
-//     compacted at, since the session did get that far.
+//     both messages say so. It is at least most (above), since the session
+//     did get that far.
 // An automatic compaction that no request came before is logged as one
 // CONTEXT_WATCH_MISSED line in the day's log, with any window.
 // Normally started by trailmark.js under the sandbox.
@@ -147,10 +147,11 @@ function pickPoint(list, session, ver) {
 
 // Handles the compactions the launcher found. Pure, and run twice as decide
 // is. rec: this session's record; saved: compactPoints of the state file;
-// since: compactions from before this time say nothing (main). Returns the
-// new autoCompact, the points to save (null when none is new), the learned
-// point to go by (0: none), the least an estimate may be, the missed
-// compactions, and whether anything has to be saved.
+// since: compactions from before this time are not learned from or logged as
+// missed, but count for the largest size (main). Returns the new autoCompact,
+// the points to save (null when none is new), the learned point to go by (0:
+// none), the least an estimate may be, the missed compactions, and whether
+// anything has to be saved.
 function learn(rec, saved, ctx, { session, since = 0, now }) {
   const old = isObj(rec) && isObj(rec.autoCompact) ? rec.autoCompact : {};
   const from = watchedFrom(rec, now);
@@ -313,9 +314,9 @@ function main() {
   const cfg = S.loadConfig(dir).contextWatch;
   if (!cfg.on) return;
   const now = Date.now();
-  // The watch may have been off until .jbmem.json last changed, so nothing is
-  // read into a compaction from before that. A file dated in the future says
-  // nothing.
+  // The watch may have been off until .jbmem.json last changed, so a
+  // compaction from before that is not learned from or logged as missed. A
+  // file dated in the future says nothing.
   const changedAt = when(plainMtime(path.join(dir, S.MARKER)));
   const since = changedAt <= now + SKEW_MS ? changedAt : 0;
   const step = (state, rec) => {
