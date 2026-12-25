@@ -4605,11 +4605,12 @@ const REMINDER_MAX = 6;
 const REMINDER_BG = 'A commit command was sent to the background; its commits are logged by a later sweep once it finishes.';
 const REMINDER_HINTS = {
   commit: 'Commit landed.',
+  'commit-unknown': 'A commit command ran in a folder that could not be worked out.',
   'pr-merge': 'PR merge command finished.',
   subagent: 'Subagent results came back.',
   bg: REMINDER_BG,
 };
-const REMINDER_CODE = /^(?:bg|refused|milestone|hint:(?:commit|pr-merge|subagent|bg)|(?:slow|unlogged):[1-9]\d{0,2})$/;
+const REMINDER_CODE = /^(?:bg|refused|milestone|hint:(?:commit|commit-unknown|pr-merge|subagent|bg)|(?:slow|unlogged):[1-9]\d{0,2})$/;
 
 function reminderText(code) {
   if (typeof code !== 'string' || !REMINDER_CODE.test(code)) return '';

@@ -53,9 +53,13 @@ const { commitFacts, windowStart, windowMs } = require('./lib/gitfacts');
 const BG_NOTE = 'A commit command was sent to the background; its commits are logged by a later sweep once it finishes.';
 const HINTS = {
   commit: 'Commit landed.',
+  'commit-unknown': 'A commit command ran in a folder that could not be worked out.', // never a kind of its own: see hintKind
   'pr-merge': 'PR merge command finished.',
   subagent: 'Subagent results came back.',
 };
+// The reasons that mean the folder itself isn't known (lib/commands.js WHY).
+// The others (lib/gitfacts.js) come with a folder that was worked out.
+const FOLDER_UNKNOWN = new Set(['unknown-folder', 'other-repo', 'unrecognized', 'nested', 'too-long']);
 
 function unresolvedLine(u) {
   return `COMMIT_UNRESOLVED why=${u.why}${u.dir ? ` in="${u.dir}"` : ''}`;
@@ -78,6 +82,19 @@ function failed(resp) {
   if (typeof resp.exit_code === 'number' && resp.exit_code !== 0) return true;
   if (typeof resp.exitCode === 'number' && resp.exitCode !== 0) return true;
   return false;
+}
+
+// What Claude is told: the timeout note, the reminder when one is due, or both.
+function tell(kind, background, slowText, hint) {
+  const hintText = hint
+    ? `[trailmark] ${kind === 'commit' && background ? BG_NOTE : HINTS[kind]} If this completes a milestone (deliverable produced or updated, decision landed, correction accepted, results that change the plan), run the ${S.CHECKPOINT_SKILL} skill before moving on. Skip it if nothing material changed. ${S.SKILL_RULE}`
+    : '';
+  emit({
+    hookSpecificOutput: {
+      hookEventName: 'PostToolUse',
+      additionalContext: [slowText, hintText].filter(Boolean).join(' '),
+    },
+  });
 }
 
 guard(() => {
@@ -185,6 +202,7 @@ guard(() => {
   // still written (checked against the log itself) and the reminder is
   // skipped: a hook that stalls the session is worse than either.
   let hint = false;
+  let landed = false;
   const done = new Set();
   let unresolvedDone = false;
   let mergeDone = false;
@@ -226,6 +244,7 @@ guard(() => {
         if (endLine && !again) S.note(dir, endLine, session);
         const fresh = logNew(loggedSet(state));
         if (fresh.length) {
+          landed = true;
           S.rememberCommits(state, fresh.map(e => e.sha));
           const last = fresh[fresh.length - 1];
           state.lastCommit = last.short; // what 0.3.2 reads, kept for a downgrade
@@ -283,14 +302,10 @@ guard(() => {
     ? `[trailmark] A commit was not logged yet: git was too slow (it timed out) in ${slow.length === 1 ? 'one folder' : `${slow.length} folders`}. The next commit sweep logs it, at a checkpoint or the next session start.`
     : '';
   if (afterFailure || (!hint && !slowText)) leave();
-  const hintText = hint
-    ? `[trailmark] ${kind === 'commit' && background ? BG_NOTE : HINTS[kind]} If this completes a milestone (deliverable produced or updated, decision landed, correction accepted, results that change the plan), run the ${S.CHECKPOINT_SKILL} skill before moving on. Skip it if nothing material changed. ${S.SKILL_RULE}`
-    : '';
-  emit({
-    hookSpecificOutput: {
-      hookEventName: 'PostToolUse',
-      additionalContext: [slowText, hintText].filter(Boolean).join(' '),
-    },
-  });
+  // "Commit landed." is not said when this run logged no commit and the
+  // command has one whose folder isn't known: it may not have landed at all.
+  const unknown = !landed && !background && commits.unresolved.some(u => FOLDER_UNKNOWN.has(u.why));
+  const hintKind = unknown ? 'commit-unknown' : kind;
+  tell(hintKind, background, slowText, hint);
   leave();
 });

@@ -111,7 +111,7 @@ test('0.3.3 commits: a folder that can\'t be known is logged as unresolved, neve
   s.g('commit', '-q', '--allow-empty', '-m', 'not mine');
   const w0 = head(wt);
   const r = hook(wt, SA, 'cd "$REPO" && git commit -q -m "x"');
-  assert.match(JSON.parse(r.stdout).hookSpecificOutput.additionalContext, /Commit landed/);
+  assert.match(JSON.parse(r.stdout).hookSpecificOutput.additionalContext, /A commit command ran in a folder that could not be worked out\./);
   assert.match(notesOf(s), /COMMIT_UNRESOLVED why=unknown-folder session=11111111/);
   hook(wt, SA, 'GIT_DIR=/elsewhere/.git git commit -m x');
   assert.match(notesOf(s), /COMMIT_UNRESOLVED why=other-repo session=11111111/);
