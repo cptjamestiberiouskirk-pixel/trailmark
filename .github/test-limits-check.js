@@ -16,6 +16,9 @@
 // runs from the repository's root (from a folder missing either the fixture
 // or run-tests.sh it exits 2 and makes nothing), needs bash on PATH, and
 // stops the processes the cases leave.
+// It also checks the count of each file's tests (Q290, dev/release-state.md):
+// a run that lost results must fail and give both counts, one that lost none
+// must pass, and stdout must hold nothing back for the exit to lose.
 // Usage: node .github/test-limits-check.js
 'use strict';
 const fs = require('fs');
@@ -60,6 +63,33 @@ const cases = [
   { name: 'spawnsync', status: 1, holds: [/^not ok \d+ - case spawnsync$/m, /spawnSync .*test-limits-fixture\.js stubborn was stopped by the test limit of 3000 ms .* at [^']*test-limits-fixture\.js:\d+/], says: [stopLine] },
   { name: 'orphan', status: 1, holds: [/^not ok \d+ - case orphan$/m, /execFileSync .*test-limits-fixture\.js orphan was stopped by the test limit of 3000 ms .* at [^']*test-limits-fixture\.js:\d+/], says: [stopLine] },
   { name: 'swallowed', status: 1, holds: [/^ok \d+ - case swallowed$/m, /2 call\(s\) stopped by the test limit; this file fails/], says: [/^::error title=calls stopped by the per-test limit \(2\)::execFileSync .*orphan a.nb.rc.u2028d.u2029e was stopped/m] },
+  // The cases of the count check (.github/test-counts.js, Q290). The fixture
+  // makes a test before the case and one after it.
+  { name: 'results', status: 0, holds: [/^ok \d+ - case results$/m, /^ok \d+ - case results 300$/m, /^ok \d+ - after the case$/m, /^# tests 303$/m, /^# fail 0$/m], says: [/^test counts: .*test-limits-fixture\.js: 303 made, 303 reported$/m] },
+  { name: 'shapes', status: 0, holds: [/^ok \d+ - after the case$/m, /^# fail 0$/m], says: [/^test counts: .*test-limits-fixture\.js: 12 made, 12 reported$/m] },
+  { name: 'lost', status: 1, holds: [/^ok \d+ - before the case$/m, /^# fail 0$/m], says: [/^::error title=test counts differ or are missing \(1\)::.*test-limits-fixture\.js: 7 tests made, only [1-6] reported$/m] },
+  { name: 'describe', status: 1, holds: [/^# fail 0$/m], says: [/^::error title=test counts differ .*test-limits-fixture\.js: calls describe\(\), which this check can't count/m] },
+  { name: 'exits', status: 1, holds: [/^# fail 0$/m], says: [/^::error title=test counts differ .*test-limits-fixture\.js: 4 tests made, only 0 reported$/m] },
+];
+
+// compare() of .github/test-counts.js on lists written here: [name, files,
+// records, results, the problems it must give]. The real runs above reach the
+// other answers.
+const { compare } = require('./test-counts.js');
+const made = (file, tests) => ({ file, tests, refused: '' });
+const got = (file, n) => Array.from({ length: n }, (_, i) => ({ name: `t${i}`, file }));
+const end = { done: true };
+const compares = [
+  ['equal', ['a.js', 'b.js'], [made('a.js', 2), made('b.js', 1)], [...got('a.js', 2), ...got('b.js', 1), end], []],
+  ['a file\'s own failure line is no test', ['a.js'], [made('a.js', 1)], [...got('a.js', 1), { name: 'a.js', file: 'a.js' }, end], []],
+  ['one file short', ['a.js', 'b.js'], [made('a.js', 2), made('b.js', 3)], [...got('a.js', 2), ...got('b.js', 1), end], [/^b\.js: 3 tests made, only 1 reported$/]],
+  ['one short, one over', ['a.js', 'b.js'], [made('a.js', 2), made('b.js', 2)], [...got('a.js', 3), ...got('b.js', 1), end], [/^a\.js: 2 tests made, but 3 reported$/, /^b\.js: 2 tests made, only 1 reported$/]],
+  ['no count left', ['a.js', 'b.js'], [made('a.js', 2)], [...got('a.js', 2), ...got('b.js', 4), end], [/^b\.js: left no count of its tests .*, 4 reported$/]],
+  ['no test counted', ['a.js'], [made('a.js', 0)], [...got('a.js', 4), end], [/^a\.js: made no test this check can count, 4 reported$/]],
+  ['no end line', ['a.js'], [made('a.js', 1)], got('a.js', 1), [/has no end line/]],
+  ['no test file', [], [], [end], [/^no test file was given$/]],
+  ['made through a helper', ['a.js'], [made('a.js', 3)], [...got('a.js', 1), ...got('helper.js', 2), end], []],
+  ['made through a helper, one lost', ['a.js'], [made('a.js', 4)], [...got('a.js', 1), ...got('helper.js', 2), end], [/^a\.js: 4 tests made, only 1 reported \(2 more/]],
 ];
 
 const start = Date.now();
@@ -69,6 +99,13 @@ const left = [];
 try {
   const v = spawnSync('bash', ['--version'], { encoding: 'utf8' });
   console.log(`node ${process.version}, ${(v.stdout || String(v.error)).split('\n')[0]}`);
+  for (const [name, files, records, results, want] of compares) {
+    ran++;
+    const { problems } = compare(files, records, results);
+    const good = problems.length === want.length && want.every((w, i) => w.test(problems[i]));
+    if (!good) bad++;
+    console.log(`${good ? 'ok  ' : 'FAIL'} counts, ${name}${good ? '' : `: gave ${JSON.stringify(problems)}`}`);
+  }
   fs.mkdirSync(path.dirname(parenCopy));
   fs.copyFileSync(FIXTURE, parenCopy);
   for (const c of cases) {
@@ -90,7 +127,7 @@ try {
     const why = r.error ? `guard stopped it (${r.error.code})` : r.status !== c.status ? `exit ${r.status}, expected ${c.status}`
       : misses.length ? `output lacks ${misses.join(', ')}` : unsaid.length ? `annotations lack ${unsaid.join(', ')}` : '';
     console.log(`${why ? 'FAIL' : 'ok  '} ${c.name}: exit ${r.status} after ${ms} ms${why ? `: ${why}` : ''}`);
-    if (why) { bad++; console.log(out.split(/\r?\n/).filter(l => /^\s*(not ok|ok) |^# |error:/.test(l)).slice(0, 20).map(l => `     ${l}`).join('\n')); }
+    if (why) { bad++; console.log(out.split(/\r?\n/).filter(l => /^\s*(not ok|ok) |^# |error:/.test(l)).slice(0, 20).map(l => `     ${l.slice(0, 300)}`).join('\n')); }
     left.push(...fs.readFileSync(pids, 'utf8').split('\n').filter(Boolean).map(Number));
   }
 } finally {
@@ -107,4 +144,5 @@ try {
   console.log(`processes the cases started: ${left.length}, kill signals delivered now: ${stopped}; temp folder removed ${removed}${removed ? '' : ` (${dir})`}`);
 }
 console.log(`${ran - bad} of ${ran} cases as expected`);
-process.exit(bad ? 1 : 0);
+// Not process.exit(), which drops what a pipe on Linux or macOS hasn't taken yet.
+process.exitCode = bad ? 1 : 0;
