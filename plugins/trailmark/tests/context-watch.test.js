@@ -781,6 +781,39 @@ test('context watch: a transcript\'s compactions are read back past the first me
   assert.strictEqual(readCompactions(path.join(dir, 'none.jsonl'), { after: T }), null);
 });
 
+// readCompactions says so where readUsage gives no size: at the same entries,
+// whatever their time.
+test('context watch: a compaction with no request after it is told apart from one with a request, wherever the read starts (Q213)', () => {
+  const { readUsage } = require('../scripts/lib/contextwatch.js');
+  const file = path.join(realTemp('jbmem-cw-'), 'ends.jsonl');
+  const T = Date.now() - 600000;
+  const iso = ms => new Date(ms).toISOString();
+  const req = { type: 'assistant', timestamp: iso(T), version: '2.1.0', message: { model: OPUS, usage: { input_tokens: 5000 } } };
+  const cut = { type: 'system', subtype: 'compact_boundary', timestamp: iso(T + 5), version: '2.1.0', compactMetadata: { trigger: 'auto', preTokens: 300004 } };
+  const large = { type: 'user', message: { content: `"compact_boundary" ${'x'.repeat(1200000)}` } };
+  const later = { ...req, timestamp: iso(T + 9) };
+  for (const [name, tail, want] of [
+    ['a request', [], false],
+    ['a compaction', [cut], true],
+    ['one with no usable time', [{ ...cut, timestamp: 'x' }], true],
+    ['one with no usable size', [{ ...cut, compactMetadata: null }], true],
+    ['a subagent\'s', [{ ...cut, isSidechain: true }], false],
+    ['a request after it', [cut, later], false],
+    ['a subagent\'s request after it', [cut, { ...later, isSidechain: true }], true],
+    ['one after a request after one', [cut, later, cut], true],
+    ['more than a megabyte after it', [cut, large], true],
+    ['more than a megabyte and a request after it', [cut, large, later], false],
+  ]) {
+    fs.writeFileSync(file, [req, ...tail].map(o => JSON.stringify(o) + '\n').join(''));
+    for (const after of [T - 1, T + 5, T + 20]) {
+      assert.deepStrictEqual([readCompactions(file, { after }).pending, readUsage(file) === null], [want, want], `${name}, read from ${after - T} ms`);
+    }
+  }
+  // Nothing says yet which model goes on: never taken for the same one.
+  const facts = next => cutFacts([{ at: T, size: 300004, auto: true, version: '', model: OPUS, next }], m => (m ? keyText({ model: m }) : ''))[0].switched;
+  assert.deepStrictEqual([OPUS, SONNET, '', null].map(facts), [false, true, true, true]);
+});
+
 test('context watch: a learned point decides as a window with that point does, at every size (Q213)', () => {
   const cfg = { on: true, steps: [85, 90, 95], reserve: 33000 };
   const LEARNED = 334000;
@@ -1228,6 +1261,61 @@ test('context watch: an automatic compaction with no request before it leaves on
   e.at(300000);
   assert.strictEqual(missedIn(d).length, 1);
   assert.deepStrictEqual(pointsOf(d), {}, 'and nothing is learned there');
+});
+
+// The hook takes a moment, and a compaction can end in it: after the launcher's
+// first read of the transcript and before its next (git runs in between), or
+// after its last one (as the sandboxed script starts).
+test('context watch: a compaction that ends while the hook runs counts as one that ended just before it, whichever read it falls after (Q213)', () => {
+  const c = autoSetup();
+  const a = autoSession(c);
+  const stateFile = path.join(c.s.memdir, '.jbmem-state.json');
+  const flag = path.join(c.s.base, 'compacted.txt');
+  const spy = path.join(c.s.base, 'compacts.cjs');
+  // Writes the compaction just before the launcher starts git, or the script.
+  fs.writeFileSync(spy, `const cp=require('child_process'),fs=require('fs');const E=process.env;for(const k of ['spawnSync','execFileSync','spawn','execFile']){const o=cp[k];cp[k]=function(...x){const git=/git/i.test(require('path').basename(String(x[0])));if(git===(E.CW_AT==='git')&&!fs.existsSync(E.CW_FLAG)){fs.writeFileSync(E.CW_FLAG,'');fs.appendFileSync(E.CW_FILE,JSON.stringify({...JSON.parse(E.CW_LINE),timestamp:new Date().toISOString()})+'\\n')}return o.apply(this,x)}}`);
+  const yes = [true, false];
+  let tried = 0;
+  for (const set of yes) for (const asked of yes) {
+    const env = set ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '200k' } : {};
+    // 145k is past the first step of 167k, the point of a 200k window and of
+    // the lowest estimate, and 151k is past the second.
+    fs.rmSync(stateFile, { force: true });
+    fs.writeFileSync(a.file, '');
+    assert.strictEqual(Boolean(a.at(asked ? 145000 : QUIET, env)), asked);
+    const start = [fs.readFileSync(stateFile, 'utf8'), fs.readFileSync(a.file, 'utf8')];
+    for (const auto of yes) for (const same of yes) {
+      const trigger = auto ? 'auto' : 'manual';
+      const session = (size, at, label) => {
+        fs.writeFileSync(stateFile, start[0]);
+        fs.writeFileSync(a.file, start[1]);
+        const missed = missedIn(c).length;
+        a.usage(size);
+        if (at) {
+          fs.rmSync(flag, { force: true });
+          const said = a.run({ ...env, NODE_OPTIONS: `--require ${JSON.stringify(spy)}`, CW_AT: at, CW_FLAG: flag, CW_FILE: a.file, CW_LINE: JSON.stringify({ type: 'system', subtype: 'compact_boundary', isSidechain: false, sessionId: SA, version: '2.1.0', compactMetadata: { trigger, preTokens: 163000 } }) });
+          assert.ok(fs.existsSync(flag), `${label}: the compaction ended during the run`);
+          if (at === 'git') {
+            assert.strictEqual(said, null, `${label}: nothing is said about a size from before the compaction`);
+            assert.strictEqual(fs.readFileSync(stateFile, 'utf8'), start[0], `${label}: nothing is saved`);
+          }
+        } else a.cut(163000, { trigger });
+        a.usage(QUIET, {}, same ? OPUS : SONNET);
+        assert.strictEqual(a.run(env), null, label);
+        return { sizes: Object.values(pointsOf(c)).flat().map(p => p.size), missed: missedIn(c).length - missed, most: stateOf(c.s).sessions[SA].autoCompact.most };
+      };
+      const facts = { set, asked, auto, same };
+      const before = session(QUIET, '', JSON.stringify(facts));
+      assert.deepStrictEqual([before.sizes, before.missed], [!set && auto && same ? [163000] : [], auto && !asked ? 1 : 0], JSON.stringify(facts));
+      // 125k would ask nothing, and 151k would.
+      for (const size of [QUIET, 151000]) for (const at of ['git', 'script']) {
+        const label = JSON.stringify({ ...facts, size, at });
+        assert.deepStrictEqual(session(size, at, label), before, `${label}: the same as for one that ended before the run`);
+        tried++;
+      }
+    }
+  }
+  assert.strictEqual(tried, 64);
 });
 
 test('context watch: no missed line and nothing learned while the watch is off, nor for that time once it is on again (Q213)', () => {

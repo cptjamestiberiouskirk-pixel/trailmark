@@ -50,10 +50,11 @@
 //   - autoCompact in the session's record holds the settings key seen last and
 //     since when (a compaction from before that, or from before a settings
 //     file last changed, is not learned: another setting may have been behind
-//     it), the newest transcript entry handled,
-//     the last request to checkpoint, the largest size the session was
-//     compacted at under that key since then (most), and a key whose learned
-//     point this session passed by more than a tenth, and when.
+//     it), the newest transcript entry handled, the first request to
+//     checkpoint since the last compaction handled (a later one can come after
+//     a compaction that ended while the hook ran), the largest size the
+//     session was compacted at under that key since then (most), and a key
+//     whose learned point this session passed by more than a tenth, and when.
 //   - A session past a learned point goes by the estimate until it has
 //     measured two points of its own since.
 //   - A compaction that the next request follows with another model is not
@@ -329,7 +330,7 @@ function main() {
     out = S.updateState(dir, session, (state, rec) => {
       const { l, d } = step(state, rec);
       if (d.changed) rec.contextWatch = d.w;
-      if (d.ask) { rec.lastHintAt = now; l.a.asked = now; }
+      if (d.ask) { rec.lastHintAt = now; l.a.asked = l.a.asked || now; }
       rec.autoCompact = l.a;
       if (l.points) state.compactPoints = l.points;
       return { ...d, estimate: ctx.auto && !l.point, missed: l.missed };

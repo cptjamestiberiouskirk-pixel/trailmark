@@ -468,6 +468,10 @@ function contextWatch(early, left) {
   // From the last entry the hook has seen, or from when the session was first
   // known; with neither, only the newest request's version and time are needed.
   const cuts = CW.readCompactions(tp, { after: CW.watchedFrom(rec).at || Date.now() });
+  // It compacted after fastPath read the size, so that size is out of date and
+  // no request shows yet which model goes on: left for the next run, as
+  // fastPath leaves a compaction it sees with no request after it.
+  if (cuts && cuts.pending) process.exit(0);
   if (cuts) {
     const keys = new Map();
     const keyFor = (m) => {
