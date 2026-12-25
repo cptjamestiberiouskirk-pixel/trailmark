@@ -243,6 +243,7 @@ guard(() => {
         else if (toolId) state.recentTools = tools.concat(toolId);
         if (endLine && !again) S.note(dir, endLine, session);
         const fresh = logNew(loggedSet(state));
+        if (again && commits.entries.length) landed = true; // the first run logged them
         if (fresh.length) {
           landed = true;
           S.rememberCommits(state, fresh.map(e => e.sha));

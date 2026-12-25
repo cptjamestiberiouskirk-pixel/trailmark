@@ -149,7 +149,11 @@ test('commit reminder: "Commit landed." only when a commit was logged or its fol
   assert.strictEqual(commitLines(s).length, 1, notesOf(s));
   // One commit logged and one in an unknown folder: a commit did land.
   gClone('commit', '-q', '--allow-empty', '-m', 'known two');
-  assert.strictEqual(said(`git -C "${clone}" commit -q -m "known two"; git -C "$REPO" commit -q -m x`), known);
+  const both = `git -C "${clone}" commit -q -m "known two"; git -C "$REPO" commit -q -m x`;
+  const id = { tool_use_id: `toolu_twice${process.pid}` };
+  assert.strictEqual(said(both, id), known);
+  // A command can match two `if` patterns: the hook runs again with the same ID.
+  assert.strictEqual(said(both, { ...id, pre: false }), known);
   assert.strictEqual(commitLines(s).length, 2, notesOf(s));
   // Sent to the background: its own note, as before.
   const command = 'git -C "$REPO" commit -q -m x';
