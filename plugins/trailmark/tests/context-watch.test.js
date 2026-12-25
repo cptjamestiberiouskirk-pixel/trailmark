@@ -943,6 +943,27 @@ test('context watch, no size set: a point is used only for its own model, the on
   assert.match(askText(d.at(313000)), /about 368k\./);
 });
 
+// Such a name has no key to save a point under. The usable one is the control.
+test('context watch, no size set: a compaction next to a request whose model name the watch can\'t use is not learned (Q213)', () => {
+  const names = { usable: OPUS, at: `${OPUS}@20261001`, colon: `eu.${OPUS}-v1:0`, slash: `models/${OPUS}`, space: 'a b', long: 'x'.repeat(81), empty: '' };
+  let tried = 0;
+  const c = autoSetup();
+  const a = autoSession(c);
+  for (const [name, model] of Object.entries(names)) for (const where of ['before', 'after', 'both']) {
+    fs.rmSync(path.join(c.s.memdir, '.jbmem-state.json'), { force: true });
+    fs.writeFileSync(a.file, '');
+    const label = `${name}, ${where}`;
+    a.usage(QUIET, {}, where === 'after' ? OPUS : model);
+    assert.strictEqual(a.run(), null, label);
+    a.cut(345678);
+    a.usage(QUIET, {}, where === 'before' ? OPUS : model);
+    assert.strictEqual(a.run(), null, label);
+    assert.deepStrictEqual(pointsOf(c), name === 'usable' ? { [keyText()]: [{ size: 345678, at: pointsOf(c)[keyText()]?.[0].at, version: '2.1.0', session: SA }] } : {}, label);
+    tried++;
+  }
+  assert.strictEqual(tried, 21);
+});
+
 test('context watch, no size set: a point measured under other settings is not used, whichever setting differs (Q213)', () => {
   const entry = v => ({ modelSettings: { [OPUS]: { autoCompactWindow: v } } });
   const cases = [

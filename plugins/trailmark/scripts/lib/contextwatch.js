@@ -386,9 +386,9 @@ function readCompactions(file, { after = 0 } = {}) {
 // The cuts as the launcher hands them to the hook: each with the key of its
 // model instead of the model, and whether the next request was another
 // model's. Then a change to a smaller window may have caused the compaction.
-// With no next request yet, a cut counts as switched, so it can't be learned
-// from; the launcher leaves those for a later run (pending). keyFor: the key
-// for a model's name, '' for one with none.
+// With no next request yet, a cut that has a key counts as switched, and one
+// without a key is never learned from; the launcher leaves both for a later
+// run (pending). keyFor: the key for a model's name, '' for one with none.
 function cutFacts(cuts, keyFor) {
   return cuts.map(({ at, size, auto, version, model, next }) => {
     const key = keyFor(model);
