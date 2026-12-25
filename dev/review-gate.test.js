@@ -740,7 +740,7 @@ test('tier: every require in a copy\'s scripts names a plain string, and each re
   // parentheses, a template literal with no ${} and a static import or
   // export ... from are read. Not read: a program started with a computed
   // path (child_process).
-  const { isBuiltin } = require('node:module');
+  const { builtinModules } = require('node:module');
   const calls = (s) => [
     ...[...s.matchAll(/\b(?:require|import)\s*\(\s*([^)]*?)\s*\)/g)].map((m) => m[1]),
     ...[...s.matchAll(/^[ \t]*(?:import|export)\b[^\n]*?\bfrom\s*(['"`][^'"`]*['"`])/gm)].map((m) => m[1]),
@@ -765,7 +765,7 @@ test('tier: every require in a copy\'s scripts names a plain string, and each re
         n++;
         if (!/^\.\.?(\/|$)/.test(m[2])) {
           const b = m[2].replace(/^node:/, '');
-          assert.ok(isBuiltin(m[2]) && !['module', 'vm', 'worker_threads'].includes(b), `${f}: ${m[2]}`);
+          assert.ok((builtinModules.includes(b) || m[2] === 'node:sqlite') && !['module', 'vm', 'worker_threads'].includes(b), `${f}: ${m[2]}`);
           continue;
         }
         const base = path.posix.join(path.posix.dirname(f), m[2]);
