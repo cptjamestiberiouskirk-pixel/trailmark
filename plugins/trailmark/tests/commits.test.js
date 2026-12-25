@@ -121,6 +121,37 @@ test('0.3.3 commits: a folder that can\'t be known is logged as unresolved, neve
   assert.ok(!notesOf(s).includes(w0));
 });
 
+test('commit reminder: "Commit landed." only when a commit was logged or its folder is known; the rest of the text stays', () => {
+  const { s, wt, clone, gClone, hook } = multiFolder();
+  const said = (command, extra = {}) => {
+    const r = hook(wt, SA, command, extra);
+    assert.strictEqual(r.status, 0, r.stderr);
+    return JSON.parse(r.stdout).hookSpecificOutput.additionalContext;
+  };
+  const UNKNOWN = 'A commit command ran in a folder that could not be worked out.';
+  gClone('commit', '-q', '--allow-empty', '-m', 'known one');
+  const known = said(`cd "${clone}" && git commit -q -m "known one"`);
+  assert.ok(known.startsWith('[trailmark] Commit landed. If this completes a milestone'), known);
+  assert.strictEqual(commitLines(s).length, 1, notesOf(s));
+  for (const [command, why] of [
+    ['git -C "$REPO" commit -q -m x', 'unknown-folder'],
+    ['GIT_DIR=/elsewhere/.git git commit -m x', 'other-repo'],
+    ['cmd /c "git commit -m x"', 'unrecognized'],
+  ]) {
+    assert.strictEqual(said(command), known.replace('Commit landed.', UNKNOWN), command);
+    assert.ok(notesOf(s).includes(`COMMIT_UNRESOLVED why=${why} session=11111111`), notesOf(s));
+  }
+  assert.strictEqual(commitLines(s).length, 1, notesOf(s));
+  // One commit logged and one in an unknown folder: a commit did land.
+  gClone('commit', '-q', '--allow-empty', '-m', 'known two');
+  assert.strictEqual(said(`git -C "${clone}" commit -q -m "known two"; git -C "$REPO" commit -q -m x`), known);
+  assert.strictEqual(commitLines(s).length, 2, notesOf(s));
+  // Sent to the background: its own note, as before.
+  const command = 'git -C "$REPO" commit -q -m x';
+  const bg = said(command, { tool_input: { command, run_in_background: true } });
+  assert.ok(bg.startsWith('[trailmark] A commit command was sent to the background;'), bg);
+});
+
 test('0.3.3 commits: the PowerShell tool\'s Set-Location and Push-Location are followed', () => {
   const { s, wt, clone, gClone, head, hook } = multiFolder();
   gClone('commit', '-q', '--allow-empty', '-m', 'from powershell');

@@ -166,7 +166,7 @@ Otherwise all of them stay. A quiet `git commit -q`, output cut short, or a comm
 
 - A commit in the session's own folder is logged as `COMMIT <sha> <subject>`.
 - A commit anywhere else is logged as `COMMIT <sha> in="<folder>" <subject>`, with the repo's top-level folder.
-- A commit whose folder can't be known is never logged as another folder's HEAD. It is logged as `COMMIT_UNRESOLVED why=<reason>`, and the reminder still comes.
+- A commit whose folder can't be known is never logged as another folder's HEAD. It is logged as `COMMIT_UNRESOLVED why=<reason>`, and the reminder still comes. For the reasons `unknown-folder`, `other-repo`, `unrecognized`, `nested` and `too-long` it starts with "A commit command ran in a folder that could not be worked out." in place of "Commit landed.", unless the hook also logged a commit of that command, or the command was sent to the background (that has its own note).
 
 | Reason | When |
 |---|---|
