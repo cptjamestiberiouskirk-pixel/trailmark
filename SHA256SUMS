@@ -3,7 +3,7 @@
 4b9c5ab735e56d350a36ea6146c7bf311deb13a702dafce7ac5fa88353992589 *./.gitattributes
 4cde21996082945121be34d0afab3735dbd95644b17ef242a241bcbbbe3bed88 *./.github/ISSUE_TEMPLATE/bug_report.md
 f81f737038bd2de241a3a63161e5921405dd786a885f2325ec1c7928b1405c05 *./.github/ISSUE_TEMPLATE/config.yml
-dd841a9fe5f5db0a3cc82a4577898503c4540aee30bfe0768f8024dea166bc21 *./.github/pull_request_template.md
+f7631da438ccd88eb233ab86f6e81978e7df6466918c5f911de153b31878d6b4 *./.github/pull_request_template.md
 6660e1f2f82760a41310351ad25d1c99595f28c9f23441441b3700db31fd65f7 *./.github/run-tests.sh
 5a5140bb240019800d583ad8023653222e4c241324f8105d87172f880dac4038 *./.github/tap-annotate.js
 74621ad634b999a008ad9f34835b40c951208c2a3ca469194f8060d20192950d *./.github/test-limits-check.js
@@ -17,9 +17,9 @@ f2ca1b0897a0192eccc0742b933c8042a8905891b44f0d0010eb385680824992 *./.github/work
 f31f76ba74260381fad218d7927387f314690a76a5a8dac8fbf4f269a3d7216a *./CHANGELOG.md
 9077a08659cbabe3a111ec53797d6c0e7f8721c0c04de0a141a79e3a67841330 *./CONTRIBUTING.md
 2d172f3f7cebcf8c0ffd6db4720e86ce14fd91a6b152e07dc6102eb3c2f6ffc4 *./LICENSE
-fb5b71cad927a28a3bb87593f9716ac65582dca5dd0eb2b2099f57b3ed67bff0 *./MANUAL.md
-8978007a6da09866c6b5e714b30991710c553f6b890edf57002207055f7894d3 *./README.md
-73896376fd0435ee57bf7538d3149138b1dd901c57f7448db70ff8c5a7f62811 *./SECURITY.md
+b4b7d32d5b8c519e14f1983f1a1cc5d25a5e28918900c5389bd0134bf4691efe *./MANUAL.md
+8642d54f1fcb0c135ecc84c7901a8279389ab324924f87c946c6a680d33deda3 *./README.md
+0daa0baddccea7e1bc842881dc53b930de3774a5739a70f45891ea3d881c016d *./SECURITY.md
 a84b42fb4f8a136e19f2f8b5e9a6c0467b66d4f023ea86a1bcdcbcbfa0dd8dcd *./docs/architecture-flow.svg
 e131aea550a2941b959490c7c6e970f5c9337374e6f72ccc9736e09487879795 *./docs/badges/agent-antigravity.svg
 2928c9f3e07547d4322fbb7f04cf0d69adbafe859a8b18781afccf6dfb3f9e48 *./docs/badges/agent-claude-code.svg
@@ -38,7 +38,7 @@ f9eb851831aa396f751f92c207c781f4f809d75d8fb0c111a4ab5e96493b7382 *./docs/screen-
 71b690b15ec0b8f77c4cbee65895e1b9cefae06d4effe68e9799e6c9993367bd *./migrate-from-jb-memory.cmd
 21bd0d410b5918c5f1f5bdfcc8cb5615e1e93e07c7d462d497ac02a6f32a9bf2 *./plugins/trailmark-antigravity/.antigravity-plugin/plugin.json
 2d172f3f7cebcf8c0ffd6db4720e86ce14fd91a6b152e07dc6102eb3c2f6ffc4 *./plugins/trailmark-antigravity/LICENSE
-9995329b72ad6c09e0217c160817e922dcb2ec718bdae82095fb65c79884c10c *./plugins/trailmark-antigravity/README.md
+e29b1e16800ca416b73e2cb40cee0306d7f018e9b162d3e619cc41312ba197be *./plugins/trailmark-antigravity/README.md
 d1a4bd9f54484831b3ac8c8d2e765171b5e73d0cd397611555b099e5754d1daa *./plugins/trailmark-antigravity/hooks.json
 c4639be388dedef69e648ff60ba7996d8007f34dc3c91fdc2395ba4b10c0bfaf *./plugins/trailmark-antigravity/icon.png
 a51bff776fdd53226e2e67d8f654d17dadfe3decc8bf8bf869cba3aff9813826 *./plugins/trailmark-antigravity/package.json

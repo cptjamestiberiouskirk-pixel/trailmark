@@ -49,7 +49,7 @@ Limit: a session follows this by hand. Only the format in step 5 is checked by a
 
 1. Read `dev/release-state.md`, then the code the change touches. Notes go stale: check them against the code. A deferred item's claim about another program (git) is checked by running that program on the item's shapes, with a control that has a known answer and with the settings a repo can change, before a fix is designed; the fix then covers what was seen and no more.
 2. Write the goal as a result you can check, and list what must not change.
-3. Keep one purpose per change. A shared file in `plugins/trailmark` means the same edit in `plugins/trailmark-codex` (the `for f in` list in `tests.yml`).
+3. Keep one purpose per change. A shared file in `plugins/trailmark` means the same edit in `plugins/trailmark-codex` and `plugins/trailmark-antigravity` (the `for f in` list in `tests.yml`).
 4. During a frozen release, only a CONFIRMED regression in the last diff gets in. Everything else goes to the deferred list with its label, commit and repro.
 5. Before a change inside a function is coded, or a sentence about its callers or about how far an input reaches is written: grep every caller of each function the change touches, in every file, and say for each what changes for it (its time budget, the size of the input it hands in, how it reads a new flag, return value or thrown reason). Grep the tests that call the function or count its work, and put their names in the `--only` pattern from the first run on. Before a change to what a failed lookup means, grep the tests for the calls and file modes involved as well, and run the whole test file on the system the change is for (WSL for Linux) before writing new tests.
 
@@ -82,7 +82,7 @@ Limit: a session follows this by hand. Only the format in step 5 is checked by a
 
 ## Testing
 
-1. New and changed tests: `dev/release-check.sh --only '<name pattern>'` (it runs both copies). A pattern run that stands for a set of tests counts for the set only once each name of the set is read in the kept TAP (`grep -c` of each name). A test in `dev/` runs with `--only <its file>`.
+1. New and changed tests: `dev/release-check.sh --only '<name pattern>'` (it runs all three copies). A pattern run that stands for a set of tests counts for the set only once each name of the set is read in the kept TAP (`grep -c` of each name). A test in `dev/` runs with `--only <its file>`.
 2. Then `dev/release-check.sh --sums --quick`. Started in the tool's background mode, a run gets no timeout parameter: its own start and end lines are what count. A doc edit after `--sums` needs `--sums --quick` again.
 3. Leave the full suites to CI (three systems, three Node versions).
 4. A failure: read the kept TAP output under `<temp>/trailmark-release-check/<run>` first, and copy the failed tests' lines into the notes folder at once. Compare its sign with the load-sensitive list. A sign not on the list is a new failure.

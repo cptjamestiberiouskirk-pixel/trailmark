@@ -260,6 +260,13 @@ Format:
 - Rule going forward: Every Markdown structure refusal (headings, fences, `---`, `Updated:`, `[done]`, leading `[...]` tags, empty checks) must test raw text, `escapeTags` text, and `TAG_INV`-stripped text (`patchVis`); section parsers over fenced Markdown must track `unclosedFence` and distinct `fenceId` values so item/section edits refuse open or split fences; and every `--only` pattern must be verified against the test names printed in `only.tap`.
 - Status: open
 
+## 2026-12-02: A cross-session message went to a session ID the session filled in itself
+
+- What went wrong: to report PR 183, the session called the message tool with a full session ID that it had completed from the ID's short form (its first 8 characters) instead of copying it, and the body was still a placeholder. The tool answered "session ... not found", so nothing was delivered. The next call copied the ID from the `from` attribute of the other session's own message and was delivered.
+- Why: a short session ID in a handover text looked like enough to build the full one. The message was also sent before its text was written.
+- Rule going forward: copy a session ID whole, from the `from` attribute of that session's own message or from a listing. Never complete one. Write a message's full text before the send call.
+- Status: open
+
 ## 2026-12-02: Same-second `sandbox()` `init` commit swept by setup `write-handoff` matched `/\(found later\)/` in a later non-sweep test
 
 - What went wrong: in `handoff-checks.test.js` (`patch commands: over-budget exit 2, lock busy exit 1, 5 chained patches, git facts without sweep...`), 1 of 3 copies failed during `dev/release-check.sh --sums --quick` (`20261202-234959-1954`) because `q69Log(s)` contained `- 23:49 COMMIT ade0a2c init (found later) session=11111111`, which tripped `assert.doesNotMatch(q69Log(s), /unlogged patch commit|\(found later\)/)` even though the post-checkpoint `unlogged patch commit` was never logged.
