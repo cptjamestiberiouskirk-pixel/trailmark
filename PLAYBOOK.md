@@ -2,7 +2,7 @@
 
 The current best way to do Trailmark's recurring work. For development only: `export-ignore` in `.gitattributes` keeps it out of the release zip and out of `SHA256SUMS`.
 
-Run the lessons check below before each significant step. `CLAUDE.md` holds the user's rules and `dev/release-state.md` holds where the release stands. When this file disagrees with either one, they win and this file gets fixed. `dev/release-state.md` wins on facts only (status, versions): it can't loosen a rule here (`CLAUDE.md`, the paragraph on notes).
+Run the lessons check below before each significant step. `CLAUDE.md` holds the user's rules and `dev/release-state.md` holds where the release stands. When this file disagrees with either one, they win and this file gets fixed. `dev/release-state.md` wins on facts (status, versions). It can't loosen a rule here, and a stricter line in it still counts (`CLAUDE.md`, the paragraph on notes).
 
 ## The lessons check
 
