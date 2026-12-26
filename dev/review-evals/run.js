@@ -15,6 +15,10 @@
 // CLI failed to launch, <work dir>/answer-<id>.json: its findings, with known
 // secret values, token shapes and email addresses taken out. raw-<id>.json and
 // err-<id>.txt there hold what the CLI printed as it was: don't share those.
+// An answer with no findings list is asked for once more, as the workflow asks
+// a lens, and the end of the CLI's stderr for each such answer goes to stderr
+// here once every case has ended (tail-<id>.txt holds it until then). A second
+// such answer is "no result".
 // Exit 0 at or above "evalFloor" of dev/risk-tiers.json, 1 below it, 2 when
 // any case could not run (no PR text, no usable output): a partial run is no
 // score. It removes each worktree it made, and on Ctrl+C stops the reviewers
@@ -25,12 +29,20 @@
 // verifiers must also confirm a finding.
 'use strict';
 const { execFileSync, spawn } = require('node:child_process');
+const { randomBytes } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const { stripVTControlCharacters } = require('node:util');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const NEAR = 10;
+// The tries of one case share this, as the workflow's two share the limit of
+// their step, so a second try makes no case longer than one try could be.
 const LIMIT_MS = 25 * 60 * 1000;
+// As run() in the workflow's "Find problems" step has them; a test compares them.
+const TRIES = 2;
+const TAIL_LINES = 20;
+const TAIL_CHARS = 300;
 
 // The reviewer's prompt, word for word as the workflow builds it for one lens.
 const reviewerPrompt = (lens, pr) => `You are the ${lens} reviewer for PR ${pr}. Follow REVIEW.md sections "Every reviewer" and "Lens: ${lens}" exactly. Your final message is the JSON object REVIEW.md describes and nothing else.`;
@@ -176,8 +188,9 @@ function prepare(c, work, opts = {}) {
   return ws;
 }
 
-function runReviewer(c, ws, env, out) {
+function runReviewer(c, ws, env, out, limitMs) {
   return new Promise((resolve) => {
+    let timedOut = false;
     const childEnv = { ...process.env };
     delete childEnv.CLAUDECODE;
     // The workflow gives the reviewer no GitHub token; neither does this.
@@ -188,9 +201,9 @@ function runReviewer(c, ws, env, out) {
     const p = spawn(env.CLAUDE_BIN, reviewerArgs(env, reviewerPrompt('regression', c.causePr)),
       { cwd: ws, env: childEnv, stdio: ['ignore', raw, err] });
     children.add(p);
-    const timer = setTimeout(() => p.kill('SIGKILL'), LIMIT_MS);
+    const timer = setTimeout(() => { timedOut = true; p.kill('SIGKILL'); }, limitMs);
     p.on('error', (e) => { clearTimeout(timer); children.delete(p); resolve({ code: null, error: e.message }); });
-    p.on('exit', (code, signal) => { clearTimeout(timer); children.delete(p); fs.closeSync(raw); fs.closeSync(err); resolve({ code, signal }); });
+    p.on('exit', (code, signal) => { clearTimeout(timer); children.delete(p); fs.closeSync(raw); fs.closeSync(err); resolve({ code, signal, timedOut }); });
   });
 }
 
@@ -224,11 +237,11 @@ const EMAIL_NAME = /[\p{L}\p{M}\p{N}.!#$%&'*+/=?^_`{|}~-]{1,64}|"(?:[^"\\\n]|\\.
 const EMAIL_HOST = /[\p{L}\p{M}\p{N}.-]{1,253}\.\p{L}{2,}|(?:\d{1,3}\.){3}\d{1,3}|\[(?:IPv6:)?[0-9A-Fa-f]{0,4}[:.][0-9A-Fa-f:.]{1,60}\]/u.source;
 const EMAIL = new RegExp(`(?:${EMAIL_NAME})(?:@|%40)(?:${EMAIL_HOST})`, 'giu');
 const GHS = /ghs_(?=[A-Za-z0-9._-]{20})[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*/g;
+const secretValues = (env) => Object.keys(env).filter((k) => SECRET_NAME.test(k) && typeof env[k] === 'string' && env[k].length >= 8)
+  .flatMap((k) => [env[k], JSON.stringify(env[k]).slice(1, -1)]).sort((a, b) => b.length - a.length);
 function scrub(text, env) {
-  const values = Object.keys(env).filter((k) => SECRET_NAME.test(k) && typeof env[k] === 'string' && env[k].length >= 8)
-    .flatMap((k) => [env[k], JSON.stringify(env[k]).slice(1, -1)]).sort((a, b) => b.length - a.length);
   let s = String(text);
-  for (const v of values) s = s.split(v).join('[removed]');
+  for (const v of secretValues(env)) s = s.split(v).join('[removed]');
   return s.replace(/sk-ant-[A-Za-z0-9_-]+/g, '[removed]')
     .replace(GHS, '[removed]')
     .replace(/(github_pat_|gh[oprsu]_)[A-Za-z0-9_]{20,}/g, '[removed]')
@@ -258,18 +271,79 @@ function writeAnswer(work, r, out, env) {
   }
 }
 
-// One case, from its worktree to its result. `opts.prepare` and
-// `opts.runReviewer` stand in for the two in tests.
+// The end of what the CLI wrote to stderr, for the job's log, which is public.
+// Terminal codes go first (one inside a value would hide it), then scrub() reads
+// the whole text, and only then is it cut: a cut through a value would leave a
+// part scrub() does not see. If PART characters in a row of a secret value are
+// still in what is left, read without white space and other marks that don't
+// print (a value broken over two lines), none of it is shown. A value in another
+// form (encoded, say) is not seen.
+const PART = 12;
+function stderrTail(text, env) {
+  const tail = scrub(stripVTControlCharacters(String(text)), env).trimEnd().split(/\r\n|\r|\n/)
+    .slice(-TAIL_LINES).map((l) => l.slice(0, TAIL_CHARS)).join('\n');
+  const printing = (s) => s.replace(/[^!-~]/g, '');
+  const flat = printing(tail);
+  for (const v of secretValues(env).map(printing)) {
+    const n = Math.min(PART, v.length);
+    for (let i = 0; n > 0 && i + n <= v.length; i++) {
+      if (flat.includes(v.slice(i, i + n))) return '(not shown: it holds a part of a secret value)';
+    }
+  }
+  return tail || '(empty)';
+}
+const tailPath = (work, id) => path.join(work, `tail-${id}.txt`);
+// Adds one unusable answer's text to the case's tail file. Like writeAnswer(),
+// it prints an error and does not throw: the score does not depend on it.
+function keepTail(work, id, attempt, run, env) {
+  try {
+    const how = run.error ? `did not run: ${stderrTail(run.error, env)}` : run.timedOut ? 'stopped at the time limit' : run.signal ? `ended by ${run.signal}` : `exit ${run.code}`;
+    let text;
+    try { text = stderrTail(fs.readFileSync(path.join(work, `err-${id}.txt`), 'utf8'), env); } catch (e) { text = `(could not be read: ${e.code || e.name})`; }
+    fs.appendFileSync(tailPath(work, id), `${id}: the regression reviewer gave no usable output (attempt ${attempt} of ${TRIES}, ${how}); stderr tail:\n${text}\n`);
+  } catch (e) { console.error(`the stderr tail of ${id} was not kept: ${e.code || e.name}`); }
+}
+// Prints each case's tail file, once every case has ended, as the workflow's
+// tails() does. The runner reads stderr for `::command::` lines, so each text
+// sits between stop-commands and a random resume token made after the text was
+// written, which the text therefore cannot hold. It waits for each write: main()
+// ends in process.exit(), which drops what a full pipe has not taken yet.
+async function printTails(work, ids) {
+  for (const id of ids) {
+    let text;
+    try { text = fs.readFileSync(tailPath(work, id), 'utf8').trimEnd(); } catch (e) {
+      if (e.code !== 'ENOENT') console.error(`the stderr tail of ${id} was not read: ${e.code || e.name}`);
+      continue;
+    }
+    const token = randomBytes(16).toString('hex');
+    await new Promise((done) => { process.stderr.write(`::stop-commands::${token}\n${text}\n::${token}::\n`, done); });
+  }
+}
+
+// One case, from its worktree to its result. `opts.prepare`, `opts.runReviewer`
+// and `opts.limitMs` stand in for the two and for LIMIT_MS in tests.
 async function runCase(c, work, env, opts = {}) {
   const ws = path.join(work, c.id);
   try { fs.rmSync(answerPath(work, c.id), { force: true }); } catch (e) { console.error(`an old answer of ${c.id} was not removed: ${e.code || e.name}`); }
+  try { fs.rmSync(tailPath(work, c.id), { force: true }); } catch (e) { console.error(`an old stderr tail of ${c.id} was not removed: ${e.code || e.name}`); }
   let result;
   let out;
   try {
     (opts.prepare || prepare)(c, work);
-    const run = await (opts.runReviewer || runReviewer)(c, ws, env, work);
-    out = parseResult(fs.readFileSync(path.join(work, `raw-${c.id}.json`), 'utf8'));
-    const findings = out && Array.isArray(out.findings) ? out.findings : null;
+    const limitMs = opts.limitMs || LIMIT_MS;
+    const began = performance.now();
+    let run;
+    let findings = null;
+    // An answer with a findings list ends it, the check `lens-ok` makes in the
+    // workflow. A stop at the limit ends it too: no time is left to ask again.
+    for (let attempt = 1; attempt <= TRIES; attempt++) {
+      run = await (opts.runReviewer || runReviewer)(c, ws, env, work, limitMs - (performance.now() - began));
+      out = parseResult(fs.readFileSync(path.join(work, `raw-${c.id}.json`), 'utf8'));
+      findings = out && Array.isArray(out.findings) ? out.findings : null;
+      if (findings) break;
+      keepTail(work, c.id, attempt, run, env);
+      if (run.timedOut) break;
+    }
     result = { id: c.id, caught: findings ? caught(c, findings) : false, noResult: !findings, exit: run.code,
       blocking: (findings || []).filter((f) => f.severity === 'blocking').map((f) => ({ path: normPath(f.path), line: f.line, title: String(f.title || '').slice(0, 200) })) };
   } catch (e) {
@@ -323,6 +397,7 @@ async function main() {
   };
   await Promise.all(Array.from({ length: Math.max(1, Number(env.EVAL_JOBS) || 3) }, one));
   results.sort((a, b) => a.id.localeCompare(b.id));
+  await printTails(work, results.map((r) => r.id));
   const hits = results.filter((r) => r.caught).length;
   const rate = hits / results.length;
   const floor = JSON.parse(fs.readFileSync(path.join(ROOT, 'dev', 'risk-tiers.json'), 'utf8')).evalFloor;
@@ -334,6 +409,6 @@ async function main() {
   process.exit(exitCode(results, floor));
 }
 
-module.exports = { reviewerPrompt, reviewerArgs, caught, normPath, parseResult, prText, prepare, noLinks, dropWorktree, live, checkId, exitCode, writeHead, stop, scrub, writeAnswer, runCase };
+module.exports = { reviewerPrompt, reviewerArgs, caught, normPath, parseResult, prText, prepare, noLinks, dropWorktree, live, checkId, exitCode, writeHead, stop, scrub, writeAnswer, runCase, runReviewer, stderrTail, printTails, TRIES, TAIL_LINES, TAIL_CHARS };
 
 if (require.main === module) main().catch((e) => { console.error(e.stack || e.message); process.exit(2); });

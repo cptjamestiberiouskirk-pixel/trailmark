@@ -14,6 +14,20 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
+## 2026-12-26: A test of a secret broken in two always left a piece long enough to be found
+
+- What went wrong: the test of `stderrTail` (`dev/review-evals/run.js`) broke a 50-character token in two at every place, by a line break and by marks that don't print. With the code changed to skip white space only, it still passed.
+- Why: the check looks for 12 characters in a row, and one of two pieces of 50 characters always has 12. So the case never needed the pieces to be joined, which is the part it was written for.
+- Rule going forward: a test of a check that joins pieces has a case where no piece is long enough alone (here: pieces of 11). The mutation list changes what is taken out between them, for each class of mark.
+- Status: open
+
+## 2026-12-26: `--sums` on Linux rewrote every line of SHA256SUMS
+
+- What went wrong: `dev/release-check.sh --sums --quick` in a Linux container changed all 188 lines of `SHA256SUMS`, on a branch that changes no file on that list. Its summary said PASS.
+- Why: the committed list has ` *` between hash and name (the mark for binary mode, INFERRED to come from `sha256sum` on Windows); `sha256sum` here wrote two spaces. The hashes were the same, and `sha256sum -c` passed on both lists.
+- Rule going forward: after `--sums`, read `git diff --stat -- SHA256SUMS`. When more lines changed than listed files, compare the two lists without the mark, and on a branch that changes no listed file put the committed list back and check it with `sha256sum -c`.
+- Status: open
+
 ## 2026-12-25: CI passed runs whose test results never arrived (Q290)
 
 - What went wrong: `dev/review-gate.test.js` has 131 tests, and CI's gate step counted 104, 117 and 126 on three heads of PR #207, each with 0 failed. Nothing compared the count with the file.
