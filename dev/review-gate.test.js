@@ -3043,6 +3043,7 @@ test('release-check.sh: a list of ended files that a test wrote, that is cut sho
       "test('case forges', () => {",
       "  if (!fs.existsSync(list)) throw new Error('no list at ' + list);",
       "  const { FORGE, FORGE_TEXT } = process.env;",
+      "  if (FORGE === 'name') { for (const f of ['name', 'slug']) fs.writeFileSync(list.replace(/ended$/, f), FORGE_TEXT); process.exit(0); }",
       "  if (FORGE !== 'over') fs.rmSync(list);",
       "  if (FORGE !== 'gone') fs.writeFileSync(list, FORGE === 'long' ? 'cut ' + 's'.repeat(100000) : FORGE_TEXT);",
       '  process.exit(0);', '});', ''].join('\n'));
@@ -3077,6 +3078,13 @@ test('release-check.sh: a list of ended files that a test wrote, that is cut sho
     check('control characters', 'case', { FORGE: 'new', FORGE_TEXT: codes }, [0, pass, [named(2, '?[2Kx???y???; z'), unsure]]);
     // Longer than the script reads, and one line. Made in the test file: Windows takes no variable that long.
     check('a long list', 'case', { FORGE: 'long' }, [0, pass, [named(1, 's'.repeat(300)), unsure]]);
+    // The suite's name and the name of its kept output are not read from a file the tests can write.
+    const other = { FORGE: 'name', FORGE_TEXT: `../../../forged${String.fromCodePoint(0x1b)}[2K\n` };
+    const sees = "plugins/trailmark/tests/forges.test.js";
+    check('name and slug', 'case', other, [0, /^PASS  --only \(tests named like \/case\/, every test file\): 3\/3 pass, 0 skipped \(\d+ s\)$/,
+      [`1 test file(s) did not report their end (a process.exit() call, a crash, or no test made), so results can be missing, a failed test's too: ${sees}`]]);
+    const kept = path.join(tmp, 't', 'trailmark-release-check');
+    for (const run of fs.readdirSync(kept)) assert.ok(fs.existsSync(path.join(kept, run, 'only.tap')), run);
     // Written into the reporter's own file: what the reporter writes last does not cover all of it.
     const over = 'checked 7\n'.repeat(100);
     check('written over', 'case', { FORGE: 'over', FORGE_TEXT: over }, [0, pass, [named(1, 'plugins/trailmark/tests/forges.test.js'), unsure]]);
@@ -3089,6 +3097,13 @@ test('release-check.sh: a list of ended files that a test wrote, that is cut sho
     check('cut short, no seal', 'other', {}, [0, pass, [named(1, 'a.test.js'), unsure]]);
     put('.github/test-ended.js', real.replace(last, "list += 'cut a.test.js\\n';"));
     check('cut short, sealed', 'other', {}, [0, pass, [named(1, 'a.test.js'), unsure]]);
+
+    // A list with the right seal that checked no file, or that knows nothing.
+    put('.github/test-ended.js', real.replace(last, "list += 'checked 0\\n';"));
+    check('checked no file, sealed', 'other', {}, [0, pass, [unsure]]);
+    assert.equal(real.split('if (!run)').length, 2);
+    put('.github/test-ended.js', real.replace('if (!run)', 'if (run)'));
+    check('unknown, sealed', 'other', {}, [0, pass, [unsure]]);
 
     // Without the reporter's file the suite still runs, and its result is still told.
     fs.rmSync(path.join(repo, '.github/test-ended.js'));

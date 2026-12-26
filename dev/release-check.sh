@@ -218,6 +218,10 @@ keep_suite() { # slug, output, the suite's folder, 1 if the suite passed
 # start_suite starts one in the background; finish_suites waits for them all
 # and reports each in the order started.
 SUITES=()
+# Each suite's name and slug, in the order of SUITES: kept here and not in the
+# suite's folder, where its tests could change what is printed and which file
+# the kept output goes to.
+SUITE_NAMES=(); SUITE_SLUGS=()
 # The key of each suite's list of test files that did not report their end, in
 # the order of SUITES. The tests can write to that list ($TMPDIR/../ended), so
 # the reporter seals it with this key (.github/test-ended.js) and read_ended
@@ -227,8 +231,6 @@ ENDED_KEYS=()
 start_suite() { # name, slug for the kept output, then node --test arguments
   local name="$1" slug="$2"; shift 2
   local d="$T/s$(( ${#SUITES[@]} + 1 ))"; mkdir -p "$d/tmp"
-  printf '%s\n' "$slug" > "$d/slug"
-  printf '%s\n' "$name" > "$d/name"
   local dt="$d/tmp"; command -v cygpath >/dev/null 2>&1 && dt="$(cygpath -w "$d/tmp")"
   # TAP named: newer Node prints the spec reporter even into a pipe. The second
   # reporter names each file that did not report its end, for report_suite. When
@@ -252,7 +254,7 @@ start_suite() { # name, slug for the kept output, then node --test arguments
     echo $(( $(date +%s) - s )) > "$d/secs"
   ) &
   set +m
-  SUITES+=("$d")
+  SUITES+=("$d"); SUITE_NAMES+=("$name"); SUITE_SLUGS+=("$slug")
   ENDED_KEYS+=("$key")
 }
 # Reads a suite's list of test files that did not report their end into EARLY
@@ -283,12 +285,14 @@ read_ended() { # the list, its key
 }
 finish_suites() {
   wait
-  local d i=0
+  local d secs i=0
   for d in ${SUITES[@]+"${SUITES[@]}"}; do
-    report_suite "$(cat "$d/name")" "$(cat "$d/slug")" "$d" "$(cat "$d/secs" 2>/dev/null)" "${ENDED_KEYS[i]}"
+    # The tests can write this file too: a whole number or nothing.
+    secs=''; [ -f "$d/secs" ] && secs="$(head -c 20 "$d/secs" 2>/dev/null | LC_ALL=C tr -cd '0-9')"
+    report_suite "${SUITE_NAMES[i]}" "${SUITE_SLUGS[i]}" "$d" "$secs" "${ENDED_KEYS[i]}"
     i=$((i + 1))
   done
-  SUITES=(); ENDED_KEYS=()
+  SUITES=(); SUITE_NAMES=(); SUITE_SLUGS=(); ENDED_KEYS=()
 }
 report_suite() { # name, slug, the suite's folder, seconds, the key of its list of ended files
   local name="$1" slug="$2" dir="$3" secs="${4:-?}" out; out="$(cat "$dir/out")"
