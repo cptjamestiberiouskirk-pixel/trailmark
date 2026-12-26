@@ -2896,3 +2896,130 @@ test('workflow decide step: with no running review to wait for, the gate still w
   assert.equal(broken.statusPosts.length, 1);
   assert.match(broken.r.stdout, /^::warning::statuses\.json holds no list of statuses/m);
 });
+test('release-check.sh: a test file that stops before its tests are done is named, with --only <pattern> too (Q290)', (t) => {
+  if (!hasBash()) return t.skip('bash is needed');
+  const sh = (p) => p.replace(/\\/g, '/');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'jbmem-stops-'));
+  try {
+    // A repo with the script, the files it gives to node --test, and a few small test files.
+    const repo = path.join(tmp, 'repo');
+    const put = (rel, text) => { fs.mkdirSync(path.dirname(path.join(repo, rel)), { recursive: true }); fs.writeFileSync(path.join(repo, rel), text); };
+    const root = path.join(__dirname, '..');
+    for (const f of ['dev/release-check.sh', '.github/test-limits.js', '.github/test-ended.js']) {
+      if (fs.existsSync(path.join(root, f))) put(f, fs.readFileSync(path.join(root, f)));
+    }
+    const quick = (name) => `'use strict';\nconst test = require('node:test');\ntest('${name}', () => {});\n`;
+    for (const c of ['trailmark', 'trailmark-codex', 'trailmark-antigravity']) {
+      put(`plugins/${c}/tests/handoff-checks.test.js`, quick('case quick'));
+      put(`plugins/${c}/tests/other.test.js`, quick('other'));
+    }
+    const stops = 'plugins/trailmark/tests/stops.test.js';
+    put(stops, ["'use strict';", "const test = require('node:test');",
+      "test('case fails', () => { throw new Error('on purpose'); });",
+      "test('case stops', () => { if (process.env.STOPS === '1') process.exit(0); });", ''].join('\n'));
+    const init = spawnSync('git', ['init', '-q', repo], { encoding: 'utf8', timeout: 60000 });
+    assert.equal(init.status, 0, init.stderr);
+    fs.mkdirSync(path.join(tmp, 't'));
+    // Runs the script and checks its exit code, its PASS or FAIL line, and the files its one WARN names.
+    const check = (what, only, extra, [status, result, named]) => {
+      const env = { ...process.env, TMPDIR: sh(path.join(tmp, 't')) };
+      // This test runs under node --test itself, in CI's gate step with a count of its own tests
+      // (.github/run-tests.sh). Left in, NODE_TEST_CONTEXT makes the node --test started here run
+      // nothing, and TRAILMARK_TEST_COUNTS makes each of its files fail.
+      for (const k of Object.keys(env)) if (k === 'NODE_TEST_CONTEXT' || k.startsWith('TRAILMARK_TEST_')) delete env[k];
+      const r = spawnSync('bash', ['dev/release-check.sh', '--only', only], { cwd: repo, encoding: 'utf8', timeout: 120000, env: { ...env, ...extra } });
+      const said = `${what}\n${r.stdout}${r.stderr}`;
+      const lines = r.stdout.split('\n').filter((l) => /^(PASS|FAIL|WARN) /.test(l));
+      assert.equal(r.status, status, said);
+      assert.match(lines[0], result, said);
+      if (named instanceof RegExp) return assert.match(lines.slice(1).join('\n'), named, said);
+      // Sorted on both sides: the script's globs list the files in the locale's order.
+      const warned = lines.slice(1).map((l) => {
+        const m = /^WARN .*?: (\d+) test file\(s\) did not report their end \(.*\), so results can be missing, a failed test's too: (.*)$/.exec(l);
+        return m ? { count: Number(m[1]), files: m[2].split('; ').sort() } : l;
+      });
+      assert.deepEqual(warned, named.length ? [{ count: named.length, files: [...named].sort() }] : [], said);
+    };
+    // Every combination of: the file gets to its end or stops after its failed test; its tests are
+    // picked by name, not picked, or run as one file; with and without the per-test limit. A stopped
+    // file still reads PASS and exits 0 when picked by name: the WARN only reports for now.
+    const want = {
+      'whole, picked by name': [1, /^FAIL .*: 1 failed of 5 /, []],
+      'whole, not picked': [0, /^PASS .*: 3\/3 pass, /, []],
+      'whole, one file': [1, /^FAIL .*: 1 failed of 2 /, []],
+      'stops, picked by name': [0, /^PASS .*: 3\/3 pass, /, [stops]],
+      'stops, not picked': [0, /^PASS .*: 3\/3 pass, /, []],
+      'stops, one file': [1, /^FAIL .*: no test ran /, [stops]],
+    };
+    for (const limit of [{}, { TRAILMARK_TEST_LIMIT_MS: '0' }]) {
+      for (const [how, end] of [['whole', {}], ['stops', { STOPS: '1' }]]) {
+        for (const [pick, only] of [['picked by name', 'case'], ['not picked', 'other'], ['one file', stops]]) {
+          const what = `${how}, ${pick}`;
+          check(`${what}, ${JSON.stringify(limit)}`, only, { ...end, ...limit }, want[what]);
+        }
+      }
+    }
+    // Each way a file ends, in one run: the WARN names all of those with no end, not the first few.
+    const ways = {
+      after: ["test('many', () => {}); test.after(() => process.exit(0));", true],
+      afterfail: ["test('many', () => { throw new Error('x'); }); test.after(() => process.exit(0));", true],
+      exit0: ["test('many', () => { throw new Error('x'); }); test('many 2', () => process.exit(0));", true],
+      exit3: ["test('many', () => process.exit(3));", true],
+      fails: ["test('many', () => { throw new Error('x'); });", false],
+      killed: ["test('many', () => process.kill(process.pid, 'SIGKILL'));", true],
+      none: ['', true],
+      passes: ["test('many', () => {});", false],
+      skips: ["test('many', { skip: true }, () => {});", false],
+      throws: ["test('many', () => {}); throw new Error('x');", true],
+    };
+    const at = (w) => `plugins/trailmark/tests/way-${w}.test.js`;
+    for (const [w, [text]] of Object.entries(ways)) put(at(w), `'use strict';\nconst test = require('node:test');\n${text}\n`);
+    check('each way', 'many', {}, [1, /^FAIL /, Object.keys(ways).filter((w) => ways[w][1]).map(at)]);
+    for (const w of Object.keys(ways)) fs.rmSync(path.join(repo, at(w)));
+    // A list that never came, and one that checked no file, are said and not taken for a clean one.
+    for (const text of ['', "yield 'unknown\\n';", "yield 'checked 0\\n';"]) {
+      put('.github/test-ended.js', `'use strict';\nmodule.exports = async function* (s) { for await (const e of s) void e; ${text} };\n`);
+      check(`list: ${text}`, 'other', {}, [0, /^PASS .*: 3\/3 pass, /, /^WARN .*: could not check that each test file got to its end$/]);
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+test('test-ended.js: names the files of the command line that gave no summary, and says when the run gave none (Q290)', async () => {
+  const ended = require('../.github/test-ended.js');
+  const [a, b] = [path.resolve('a.test.js'), path.resolve('b.test.js')];
+  const summary = (file) => ({ type: 'test:summary', data: { file } });
+  // A result with a file's path is no summary of it.
+  const result = (file) => ({ type: 'test:pass', data: { file, name: 'x', nesting: 0 } });
+  const list = async (files, events) => {
+    const argv = process.argv;
+    process.argv = [argv[0], ...files];
+    try {
+      let out = '';
+      for await (const s of ended((async function* () { yield* events; })())) out += s;
+      return out;
+    } finally { process.argv = argv; }
+  };
+  const run = summary(undefined);
+  const cases = [
+    [[a, b], [summary(a), summary(b), run], 'checked 2\n'],
+    [[a, b], [summary(b), summary(a), run], 'checked 2\n'],
+    [[a, b], [summary(a), result(b), run], `cut ${b}\nchecked 2\n`],
+    [[a, b], [result(a), summary(b), run], `cut ${a}\nchecked 2\n`],
+    [[a, b], [result(a), result(b), run], `cut ${a}\ncut ${b}\nchecked 2\n`],
+    // No summary of the run: nothing is known, whatever the files gave.
+    [[a, b], [summary(a), summary(b)], 'unknown\n'],
+    [[a, b], [summary(a), result(b)], 'unknown\n'],
+    [[a, b], [], 'unknown\n'],
+    [[], [run], 'checked 0\n'],
+    // As the command line names it, compared by the file it is.
+    [['a.test.js', './b.test.js'], [summary(a), run], 'cut ./b.test.js\nchecked 2\n'],
+    // A letter outside ASCII stays as it is.
+    [[`${String.fromCodePoint(0xe9)}.test.js`], [run], `cut ${String.fromCodePoint(0xe9)}.test.js\nchecked 1\n`],
+    // One character of each kind that could start a line of its own, or change what a terminal shows:
+    // line feed, escape, delete, 8-bit escape sequence, next line, the two separators, right-to-left override.
+    ...[0x0a, 0x1b, 0x7f, 0x9b, 0x85, 0x2028, 0x2029, 0x202e].map((c) =>
+      [[`x${String.fromCodePoint(c)}cut y.test.js`], [run], 'cut x?cut y.test.js\nchecked 1\n']),
+  ];
+  for (const [files, events, want] of cases) assert.equal(await list(files, events), want, JSON.stringify([files, events]));
+});

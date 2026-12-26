@@ -36,9 +36,15 @@
 # followed by a WARN that names it.
 # TRAILMARK_TEST_LIMIT_MS sets the limit in ms, up to 2147483647; the default
 # is 400000, CI's limit on Windows, its largest; 0 runs the suites with no
-# limit, with neither --test-force-exit nor the preload, so with no WARN
+# limit, with neither --test-force-exit nor the preload, so without that WARN
 # either. The summary's first line names the limit (RS-T-localhang,
 # dev/release-state.md).
+#
+# A test file whose process stops before its tests are done (a test calls
+# process.exit(0), say) can lose results, a failed test's too, and its suite
+# can still read PASS. A WARN after the suite's line names each file that did
+# not report its end, with or without a limit, and another says when that
+# could not be checked. Neither fails the run yet (Q290, dev/release-state.md).
 set -u
 cd "$(git rev-parse --show-toplevel)" || exit 2
 
@@ -222,8 +228,11 @@ start_suite() { # name, slug for the kept output, then node --test arguments
   (
     export TMPDIR="$d/tmp" TEMP="$dt" TMP="$dt"
     s=$(date +%s)
-    # TAP named: newer Node prints the spec reporter even into a pipe.
-    node --test --test-reporter=tap ${LIMIT_FLAGS[@]+"${LIMIT_FLAGS[@]}"} "$@" > "$d/out" 2>&1
+    # TAP named: newer Node prints the spec reporter even into a pipe. The
+    # second reporter names each file that did not report its end, for report_suite.
+    node --test --test-reporter=tap --test-reporter-destination=stdout \
+      --test-reporter=./.github/test-ended.js --test-reporter-destination="$(shown "$d/ended")" \
+      ${LIMIT_FLAGS[@]+"${LIMIT_FLAGS[@]}"} "$@" > "$d/out" 2>&1
     echo $(( $(date +%s) - s )) > "$d/secs"
   ) &
   set +m
@@ -279,6 +288,20 @@ report_suite() { # name, slug, the suite's folder, seconds
   if [ -n "$open" ]; then
     n="$(grep -c . <<<"$open")"
     record WARN "$name: $n test file(s) left something open at exit: $(awk 'NR > 1 { s = s "; " } { s = s $0 } END { if (length(s) > 300) s = substr(s, 1, 297) "..."; print s }' <<<"$open")"
+  fi
+  # A test file that did not report its end, because a test called
+  # process.exit(0) for one: its results can be missing, a failed test's too,
+  # and the counts above can't show it (.github/test-ended.js, Q290). Every
+  # such file is named: the kept TAP doesn't tell them from files with no
+  # matching test. It only reports for now (PLAYBOOK "Pushing and CI" step 3).
+  # No list, or one that checked no file, is said too.
+  local ended early
+  ended="$(cat "$dir/ended" 2>/dev/null)"
+  early="$(sed -n 's/^cut //p' <<<"$ended")"
+  if [ -n "$early" ]; then
+    record WARN "$name: $(grep -c . <<<"$early") test file(s) did not report their end (a process.exit() call, a crash, or no test made), so results can be missing, a failed test's too: $(awk 'NR > 1 { printf "; " } { printf "%s", $0 }' <<<"$early")"
+  elif ! grep -q '^checked [1-9]' <<<"$ended"; then
+    record WARN "$name: could not check that each test file got to its end"
   fi
   # Kept when the suite failed, and always with --only: a skip's reason is in it too.
   if [ $ok = 0 ] || [ -n "$ONLY" ]; then keep_suite "$slug" "$out" "$dir" $ok; fi
