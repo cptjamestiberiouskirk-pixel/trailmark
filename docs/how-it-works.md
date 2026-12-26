@@ -359,7 +359,7 @@ Files on disk cost nothing until something reads them. Two things load every ses
 
 Each budget in `.jbmem.json` must be a number. Values outside their allowed range are clamped (`injectChars` to `2,000..9,500` in the Claude Code plugin, and `2,000..8,500` in the Codex and Antigravity copies under their `9,000`-character hook caps), and non-numeric values fall back to the default.
 
-The whole injection, the commit list and any warnings included, stays inside the injection budget. When the handoff has to give way, the cut ends with a line saying how much was shown, which sections were left out (the rest of the one it stopped in, then up to five more by heading) and the full file's path, so Claude knows to read it.
+The whole injection, the commit list and any warnings included, stays inside the injection budget. When it doesn't all fit, Trailmark's own notes go to a short form first (300 characters at most), one at a time and only as many as it takes. If that isn't enough, the handoff is cut from its end, down to 300 characters, and after that the other parts are shortened or left out. So a handoff inside its own 7,000 characters arrives whole beside one long note and the snapshot of a clean tree. It can still lose its end beside more than that: a second long note, a long note with ten new commits, or a long note with a snapshot of many changed files. When the handoff has to give way, the cut ends with a line saying how much was shown, which sections were left out (the rest of the one it stopped in, then up to five more by heading) and the full file's path, so Claude knows to read it.
 
 ## What it runs, writes and sends
 

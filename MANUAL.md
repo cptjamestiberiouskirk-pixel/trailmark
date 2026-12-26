@@ -316,7 +316,7 @@ Keep the `CONFIRMED` / `INFERRED` / `HYPOTHESIZED` evidence labels unless you ha
 |---|---|---|---|
 | `budgets.handoffChars` | 7000 | 500 to 100000 | Handoff size limit in characters |
 | `budgets.handoffLines` | 120 | 10 to 5000 | Handoff size limit in lines |
-| `budgets.injectChars` | 8500 | 2000 to 9500 (2000 to 8500 in the Codex and Antigravity copies) | Maximum characters in the `SessionStart` injection. Claude Code truncates hook output past 10,000 characters; Codex moves hook output past ~2,500 tokens (~10,000 characters) to a file, and both the Codex and Antigravity copies cap hook output at 9,000 characters |
+| `budgets.injectChars` | 8500 | 2000 to 9500 (2000 to 8500 in the Codex and Antigravity copies) | Maximum characters in the `SessionStart` injection. When it doesn't all fit, Trailmark's own notes are shortened first (to 300 characters at most), then the handoff is cut from its end. Claude Code truncates hook output past 10,000 characters; Codex moves hook output past ~2,500 tokens (~10,000 characters) to a file, and both the Codex and Antigravity copies cap hook output at 9,000 characters |
 | `budgets.memoryMdLines` | 150 | 10 to 1000 | Warning level for Claude Code's own MEMORY.md |
 | `budgets.memoryMdBytes` | 20000 | 1000 to 200000 | Same, in bytes |
 | `hints.minMinutesBetween` | 20 | 0 to 1440 | Least time between checkpoint reminders |

@@ -4452,9 +4452,7 @@ function buildInjection(dir, { source = 'startup', now = Date.now(), session = '
   const plainBody = splitFrontmatter(raw).body.trim();
   const body = framed(plainBody);
   const stamp = handoffStamp(raw);
-  // The reserve covers the framing, a snapshot and the closing lines.
-  const room = Math.min(cfg.budgets.injectChars, CC_CONTEXT_CHARS - 500) - 1100;
-  let { text: shown, cut } = truncateAt(body, Math.max(room, 1000));
+  let shown = body, cut = false;
   const m = /^[0-9a-f]{8}$/.test(marker) ? marker : frameMarker();
   const cutNote = (n) => `[truncated: ${n} of ${body.length} chars shown, over budget.${omittedNote(body, n)} Full file: ${handoffFile}. Run the trailmark:memory-prune skill.]`;
 
@@ -4466,11 +4464,12 @@ function buildInjection(dir, { source = 'startup', now = Date.now(), session = '
   const endLine = `--- END HANDOFF ${m} ---`;
 
   // What follows the handoff. Each item has a rank: when the whole doesn't
-  // fit, the handoff gives way first, then items go lowest rank first. An
-  // item with a short form is shortened before it goes; one marked keep is
-  // only ever shortened. The compaction reminder is never cut.
+  // fit, those marked note go to their short form first, then the handoff
+  // gives way, then items go lowest rank first. An item with a short form is
+  // shortened before it goes; one marked keep is only ever shortened. The
+  // compaction reminder is never cut.
   const rest = [];
-  const add = (text, rank, { short = '', keep = false } = {}) => rest.push({ text, rank, short, keep });
+  const add = (text, rank, { short = '', keep = false, note = false } = {}) => rest.push({ text, rank, short, keep, note });
   const sinceFacts = checkSinceFacts(since);
   const sinceLines = sinceSection(sinceFacts, plainBody, m, now);
   // Written with no facts from git and no HEAD: no commits since it can
@@ -4485,7 +4484,7 @@ function buildInjection(dir, { source = 'startup', now = Date.now(), session = '
   // first, so the line does not push other kept notes into that cut
   // (auto-review round 3 on PR 128: a note lost its "never run it").
   const NO_HEAD_SHORT = 'The handoff has no HEAD, so the commits since it are not listed. Don\'t run git for this: Trailmark may have kept git out of this folder.';
-  if (stamp.git === 'no facts' && !stamp.head) add('The handoff has no HEAD, so the commits since it are not listed. Don\'t run git for this: Trailmark may have kept git out of this folder. Git gave no facts when the handoff was written (it ran out of time, was not found or was kept out of this folder, or this is not a git repo). Before redoing work, check the next steps against the files or ask the user.', 5, { short: NO_HEAD_SHORT, keep: true });
+  if (stamp.git === 'no facts' && !stamp.head) add('The handoff has no HEAD, so the commits since it are not listed. Don\'t run git for this: Trailmark may have kept git out of this folder. Git gave no facts when the handoff was written (it ran out of time, was not found or was kept out of this folder, or this is not a git repo). Before redoing work, check the next steps against the files or ask the user.', 5, { short: NO_HEAD_SHORT, keep: true, note: true });
   if (sinceLines.length) {
     // Kept when there are commits, or when git ran out of time before it
     // could say (one line, cut to 150 characters last, the sign first).
@@ -4530,21 +4529,37 @@ function buildInjection(dir, { source = 'startup', now = Date.now(), session = '
   if (ho.overChars || ho.overLines) {
     add(`Budget: handoff is ${ho.chars} chars / ${ho.lines} lines, over its budget (${cfg.budgets.handoffChars} chars / ${cfg.budgets.handoffLines} lines). Archive completed items before adding more.`, 3);
   }
-  for (const n of extra) add(n, 100, { short: n.length > 300 ? shortNote(n, 300) : '', keep: true });
+  for (const n of extra) add(n, 100, { short: n.length > 300 ? shortNote(n, 300) : '', keep: true, note: true });
 
   // Claude Code replaces hook context over its cap with a short preview, so
   // whatever the budgets say, the whole stays inside injectChars (8,500 by
   // default) and under the cap.
   const limit = Math.min(cfg.budgets.injectChars, CC_CONTEXT_CHARS - 100);
   const assemble = () => [...head, shown, ...(cut ? [cutNote(shown.length)] : []), endLine, ...rest.map(r => r.text)].join('\n');
+  const shorten = (r) => { r.text = r.short; r.short = ''; if (r.keep) r.rank = Infinity; };
   let text = assemble();
-  // The handoff gives way first, down to 300 characters; a cut note added
-  // now needs room as well (its longest form is the one for a cut at 0).
+  // Notes go to their short form before any of the handoff is cut (Q101), and
+  // only as many as it takes: lowest rank first, and of one rank the last
+  // first, since in the Codex and Antigravity copies the first note names the
+  // launcher. The commit list isn't marked note: its short form lists no
+  // commit, so the handoff gives way before it does.
+  while (text.length > limit) {
+    const long = rest.filter(r => r.note && r.short);
+    if (!long.length) break;
+    shorten(long.reduce((a, b) => (b.rank <= a.rank ? b : a)));
+    text = assemble();
+  }
+  // Then the handoff gives way, down to 300 characters. Its room is measured:
+  // the limit less all the text around it, then less the cut note, once that
+  // is there to measure.
+  if (text.length > limit) {
+    ({ text: shown, cut } = truncateAt(body, Math.max(limit - (text.length - shown.length), 300)));
+    text = assemble();
+  }
   for (let i = 0; i < 4 && text.length > limit && shown.length > 300; i++) {
-    const t2 = truncateAt(body, Math.max(shown.length - (text.length - limit) - (cut ? 20 : cutNote(0).length + 20), 300));
+    const t2 = truncateAt(body, Math.max(shown.length - (text.length - limit) - 20, 300));
     if (t2.text.length >= shown.length) break;
     shown = t2.text;
-    cut = true;
     text = assemble();
   }
   // Then what follows it, lowest rank first.
@@ -4552,7 +4567,7 @@ function buildInjection(dir, { source = 'startup', now = Date.now(), session = '
     const can = rest.filter(r => r.rank !== Infinity && (!r.keep || r.short));
     if (!can.length) break;
     const r = can.reduce((a, b) => (b.rank < a.rank ? b : a));
-    if (r.short) { r.text = r.short; r.short = ''; if (r.keep) r.rank = Infinity; } else rest.splice(rest.indexOf(r), 1);
+    if (r.short) shorten(r); else rest.splice(rest.indexOf(r), 1);
     text = assemble();
   }
   // Last, at a budget too small for the rest: less of the handoff, down to

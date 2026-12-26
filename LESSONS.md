@@ -14,6 +14,34 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
+## 2026-12-26: An existing test broke with the fix and was found only by the full handoff-checks run
+
+- What went wrong: the Q101 fix was written, mutated, probed in a host and documented before `--sums --quick` showed that `commits since the handoff: no hint names a git command, full or short` fails with it. Its set-up counts on the old order, in which the commit list is dropped while two long notes are still whole.
+- Why: only the new tests were in the `--only` pattern. `PLAYBOOK.md` "Planning a change" step 5 says to grep the tests that call the function and put their names in the pattern from the first run on; 9 lines of the file on d83140a call `buildInjection`, this test's among them.
+- Rule going forward: before the first run of a change to a function, the names of the tests that call it are listed with a grep and run with the new tests.
+- Status: open
+
+## 2026-12-26: A wildcard pathspec showed an empty diff after a real change
+
+- What went wrong: `git diff -- 'plugins/*/scripts'` printed nothing after `store.js` had changed in the three copies. The same pathspec had been used just before as the check that the scripts were unchanged for the run on the parent, so that check had read nothing. `git status --short` beside it is what showed that only the test files had changed.
+- Why: with a wildcard in it, git (2.43.0) matches the pathspec against whole file paths, so `plugins/*/scripts` names no file: 0 files, where `plugins/*/scripts/*` gave 3 and `plugins/trailmark/scripts` gave 1. A folder's name stands for the files under it only when it is written out.
+- Rule going forward: a check that something did not change names the folders in full, or uses `git status --short`, and prints how many files it looked at (`PLAYBOOK.md` "Writing" step 21).
+- Status: open
+
+## 2026-12-26: Code and test edits went in through a script, and rule names were cited from memory
+
+- What went wrong: the Q101 change to two of the three `store.js`, and later one assertion's bound in a new test, went in through a script of old/new pairs, where `PLAYBOOK.md` "Writing" step 20 wants the Edit or Write tool. One `Lessons checked:` line named rules that don't exist. The diffs were read afterwards and held only the intended lines.
+- Why: the script felt like the wording-pairs script of "Writing" step 4, which is for docs. After a compaction the session went on from its summary without reading the playbook again.
+- Rule going forward: after a compaction, `bash dev/lessons.sh` and the playbook's checklists are read before the next edit or test run, as step 1 of the lessons check says, and a `Lessons checked:` line names only what was read there.
+- Status: open
+
+## 2026-12-26: A probe reported texts over the budget from facts that can't occur together
+
+- What went wrong: a compare of the old and new `buildInjection` found 288 texts over `injectChars`. Each paired a handoff with no HEAD and a list of commits since that HEAD, which the launcher never hands over together (`sinceHandoff` returns null without a HEAD).
+- Why: the probe took every mix of its lists, with no check of which mixes the callers can make.
+- Rule going forward: before a probe's finding is written down as a fault, each input of the case is traced to the caller that makes it, and a mix no caller makes is taken out or named as such.
+- Status: open
+
 ## 2026-12-16: Q227 cited line numbers without re-reading the line, twice in one session
 
 - What went wrong: On 2026-12-07, the Q227 session (branch `claude/q227-cli-lens`, transcript `100bc65f-24de-44ec-bf4d-73ea1749f948.jsonl`) wrote wrong line numbers into `dev/release-state.md` twice. First (record 357): `trailmark.cmd` line 59 at 79f9c07 as the line that starts `tools/trailmark-cli.js`; the docs review of round 1 marked it WRONG (record 599): line 59 only sets `TM_CLI`, and line 128 starts node. Second (record 887): `install.ps1` lines 133 and 237 at d776e81 (the branch's base, the copy Q227 read, record 1131; its `install.ps1` is the same blob as cbe36a5's, the last commit to change the file before it) as running `tools/install-check.js` and line 502 as running the watchdog installer; the docs review of round 2 marked both WRONG (record 1077): 133 only sets `$checkJs`, 237 is a `Fail` message, 502 sets `$ps51`, and the runs are lines 139, 372 and 503. Both were corrected where they went: in the notes (the first after the session confirmed it in record 616, recorded in the "Docs WRONG" sentence of the Q227 section's "Review round 1" bullet; the second in record 1104), and for the second also in a message to the Supervisor (record 1131). The session's closing message (record 1942) deferred this entry until after PR B, to avoid a merge conflict in this file.

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A handoff inside its own 7,000-character budget could lose its end when a session started, while one of Trailmark's own notes stayed whole beside it. In one run, after a compaction in Claude Code, 592 of the handoff's 6,892 characters were left out beside a 664-character note that stayed whole. Trailmark now shortens its notes first, to 300 characters at most and only as many as it takes, and cuts the handoff only when that isn't enough. How much of the handoff fits is measured from the text around it, where a fixed 1,100 characters used to be set aside. The limit on the whole (`budgets.injectChars`, 8,500 by default) is unchanged, and a handoff near 7,000 characters can still be cut, for example beside a long note and ten new commits. All three copies.
+
 ## 0.6.3 (Trailmark and trailmark-codex): 2026-11-13
 
 Fixes. Nothing new to set up, and no setting changed. Most are in the checks trailmark makes before it lets git run in a folder, which may be a repo you don't trust. Both copies unless a line says otherwise.

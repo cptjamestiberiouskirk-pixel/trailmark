@@ -1212,13 +1212,13 @@ test('commits since the handoff: no hint names a git command, full or short (RS-
     short: since => S.buildInjection(tight.memdir, { since, notes: notes(2) }).text,
     cut: since => S.buildInjection(tight.memdir, { since, notes: notes(8) }).text,
   };
-  const listed = [{ short: 'def5678', subject: 'one', t: 0 }];
+  const listed = Array.from({ length: 10 }, (_, i) => ({ short: `def567${i}`, subject: `subject ${i} ${'x'.repeat(60)}`, t: 0 })); // too long to stay beside two short notes
   const cases = [
     [{ base: 'abc1234', state: 'late' }, /isn't known: git ran out of time/, ['full', 'short', 'cut']],
     [{ base: 'abc1234', state: 'ok', count: 1, entries: [], unlisted: 'late' }, /not listed(?: here)?: git ran out of time/, ['full', 'short', 'cut']],
     [{ base: 'abc1234', state: 'ok', count: 2, entries: [], unlisted: 'error' }, /not listed(?: here)?: git could not list them/, ['full', 'short', 'cut']],
     // Listed, then dropped for size: the full form lists them (no hint).
-    [{ base: 'abc1234', state: 'ok', count: 1, entries: listed }, /not listed here to fit the budget/, ['short', 'cut']],
+    [{ base: 'abc1234', state: 'ok', count: 10, entries: listed }, /not listed here to fit the budget/, ['short', 'cut']],
     // The longest text before the hint (a 12-character base, the largest
     // count): the stop is still inside the cut.
     [{ base: 'abcdef123456', state: 'late' }, /isn't known: git ran out of time/, ['cut']],
@@ -1923,6 +1923,200 @@ test('fit: a small injectChars holds with a commit list, a snapshot and warnings
     assert.match(context, /commits? on HEAD since|COMMITS SINCE THIS HANDOFF/);
   }
 }));
+
+// ---------- the handoff gives way after the notes (Q101) ----------
+
+// Session start kept a fixed 1,100 characters for what stands around the
+// handoff and cut the handoff before it shortened a note, so a handoff inside
+// its own 7,000 characters lost its end while a long note stayed whole.
+
+// A handoff file of exactly `chars` characters, put down raw: a save through
+// the launcher stamps an Updated line whose length depends on git. `front` is
+// its frontmatter, and the padding goes into the last line, so a cut anywhere
+// loses that line's end. Its time is 60 s before `now`.
+const HANDOFF_END = 'the last words of the handoff';
+const STAMPED = 'Updated: 2026-12-26 10:00 | branch main | HEAD abc1234 | session abcdef12 | by Claude Code';
+function putHandoff(s, chars, now, { front = '', updated = STAMPED } = {}) {
+  let text = `${front}# Handoff: t\n${updated}\n\n## Next actions\n`;
+  for (let i = 1; text.length + 70 + 2 + HANDOFF_END.length <= chars; i++) text += `- step ${String(i).padStart(3, '0')} ${'x'.repeat(58)}\n`;
+  text += `- ${'y'.repeat(chars - text.length - 2 - HANDOFF_END.length)}${HANDOFF_END}`;
+  assert.strictEqual(text.length, chars, 'the handoff is not the size asked for');
+  const file = path.join(s.memdir, 'handoff.md');
+  fs.writeFileSync(file, text);
+  fs.utimesSync(file, new Date(now - 60000), new Date(now - 60000));
+  return S.framed(S.splitFrontmatter(text).body.trim());
+}
+// A snapshot of `chars` characters in the PreCompact hook's own form: 143 is
+// that of a clean tree, 600 the most the injection takes.
+function putSnapshot(s, sid, chars) {
+  let text = `Compaction (auto) at 2026-12-26 10:00 in session ${S.shortSession(sid)}. Last handoff write: 15 min earlier.\nBranch: main  HEAD: abc1234\nUncommitted files: ${chars > 143 ? 20 : 0}`;
+  for (let i = 1; text.length < chars; i++) text += `\n   M src/file-${i}.js`;
+  S.writeSnapshot(s.memdir, sid, `---\nname: snapshot\ntype: project\n---\n${text.slice(0, chars)}\n`);
+}
+const noteOf = (tag, chars) => `${`[trailmark] ${tag} ${'more-words '.repeat(120)}`.slice(0, chars - 1)}.`;
+const noteLine = (text, tag) => text.split('\n').find(l => l.startsWith(`[trailmark] ${tag} `));
+// What the handoff's frame holds: the handoff, and the cut note after a cut.
+const inFrame = (text) => {
+  const all = text.split('\n');
+  const from = all.findIndex(l => l.startsWith('--- BEGIN HANDOFF')), to = all.findIndex(l => l.startsWith('--- END HANDOFF'));
+  assert.ok(from >= 0 && to > from, `no handoff frame in ${text}`);
+  return all.slice(from + 1, to).join('\n');
+};
+// The size of everything around the handoff, read from a start with a handoff
+// of 200 characters, which leaves room for all of it.
+function aroundHandoff(s, now, opts) {
+  const body = putHandoff(s, 200, now);
+  const { text } = S.buildInjection(s.memdir, { now, ...opts });
+  assert.strictEqual(inFrame(text), body, 'the small handoff was cut');
+  for (const n of opts.notes || []) assert.ok(text.includes(n), 'a note was shortened beside the small handoff');
+  return text.length - body.length;
+}
+const setBudgets = (s, budgets) => {
+  const f = path.join(s.memdir, '.jbmem.json');
+  fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, 'utf8')), budgets }));
+};
+
+test('injection: a 7,000-character handoff arrives whole with a compaction snapshot, the reminder and one long note (Q101)', (t) => {
+  const s = sandbox();
+  const now = Date.now();
+  // Init's own frontmatter: part of the 7,000 characters, and not injected.
+  const front = S.splitFrontmatter(fs.readFileSync(path.join(s.memdir, 'handoff.md'), 'utf8')).raw;
+  assert.match(front, /^---\nname: handoff\n/);
+  const note = noteOf('n1', 650), short = S.shortNote(note, 300);
+  assert.deepStrictEqual([note.length, short.length], [650, 300]);
+  putSnapshot(s, SA, 143);
+  const opts = { source: 'compact', session: SA };
+  const around = aroundHandoff(s, now, { ...opts, notes: [short] });
+  const whole = aroundHandoff(s, now, { ...opts, notes: [note] });
+  const body = putHandoff(s, 7000, now, { front });
+  const { chars, overChars, overLines } = S.measureHandoff(s.memdir, S.loadConfig(s.memdir));
+  assert.deepStrictEqual({ chars, overChars, overLines }, { chars: 7000, overChars: false, overLines: false });
+  assert.strictEqual(S.loadConfig(s.memdir).budgets.injectChars, 8500);
+  // The Codex and Antigravity reminder names two paths of the install folder,
+  // so in a very deep checkout the short note does not make enough room.
+  if (around + body.length > 8500) {
+    assert.ok(ROOT.length > 90, `${around} characters stand around the handoff, from a plugin folder of only ${ROOT.length}`);
+    return t.skip(`a plugin folder of ${ROOT.length} characters: with the note short, ${around} stand around the handoff`);
+  }
+  assert.ok(whole + body.length > 8500, 'with the note whole everything fits, so nothing is tested');
+  const { text, summary } = S.buildInjection(s.memdir, { ...opts, now, notes: [note] });
+  assert.strictEqual(inFrame(text), body, 'the handoff was cut');
+  assert.doesNotMatch(text, /\[truncated: /);
+  assert.doesNotMatch(summary, /TRUNCATED/);
+  assert.strictEqual(text.length, around + body.length);
+  assert.ok(text.length <= 8500, `${text.length} chars`);
+  // What stands around it is all there, the note in its short form.
+  assert.match(text, /--- COMPACTION SNAPSHOT \(this session, taken just before compaction\)[^\n]*\n[^\n]*\nCompaction \(auto\) at [^\n]*\nBranch: main {2}HEAD: abc1234\nUncommitted files: 0\n--- END SNAPSHOT/);
+  assert.match(text, /^A compaction just ran\. /m);
+  assert.strictEqual(noteLine(text, 'n1'), short);
+});
+
+// Every mix of source, snapshot, notes and budget below, each at a handoff
+// far under the room, exactly filling it with the notes whole, one more,
+// exactly filling it with the notes short, one more, and far over. The room
+// is worked out from a start with a small handoff, not from the code's own
+// numbers. `spare` is the Antigravity copy's room for the text after the
+// injection.
+test('injection: notes go to their short form first, and only then is the handoff cut, by what is measured around it (Q101)', () => {
+  const s = sandbox();
+  const now = Date.now();
+  const sets = { none: [], small: [noteOf('n1', 300)], edge: [noteOf('n1', 301)], long: [noteOf('n1', 650)], most: [noteOf('n1', 1200)], two: [noteOf('n1', 650), noteOf('n2', 500)] };
+  const TOP = S.CC_CONTEXT_CHARS - 500;
+  let whole = 0, shortened = 0, cuts = 0, cases = 0;
+  for (const source of ['startup', 'compact']) {
+    for (const snap of [0, 143, 600]) {
+      for (const f of fs.existsSync(path.join(s.memdir, 'snapshots')) ? fs.readdirSync(path.join(s.memdir, 'snapshots')) : []) fs.unlinkSync(path.join(s.memdir, 'snapshots', f));
+      // At a compaction the session's own snapshot counts, at a fresh start
+      // another session's.
+      if (snap) putSnapshot(s, source === 'compact' ? SA : SB, snap);
+      for (const [name, notes] of Object.entries(sets)) {
+        // No budget line and room for the notes while the sizes are read.
+        setBudgets(s, { handoffChars: 100000, handoffLines: 5000, injectChars: TOP });
+        const opts = { source, session: SA };
+        const short = notes.map(n => S.shortNote(n, 300));
+        const full = aroundHandoff(s, now, { ...opts, notes }), least = aroundHandoff(s, now, { ...opts, notes: short });
+        assert.strictEqual(full - least, notes.reduce((n, x, i) => n + x.length - short[i].length, 0));
+        for (const inject of new Set([8500, TOP])) {
+          for (const spare of AGY ? [0, 700] : [0]) {
+            const limit = inject - spare;
+            setBudgets(s, { handoffChars: 100000, handoffLines: 5000, injectChars: inject });
+            for (const size of new Set([1000, limit - full, limit - full + 1, limit - least, limit - least + 1, 7000, 12000])) {
+              const what = `${source}, snapshot ${snap}, notes ${name}, injectChars ${inject}, spare ${spare}, handoff ${size}`;
+              const body = putHandoff(s, size, now);
+              assert.strictEqual(body.length, size, what);
+              const { text, summary } = S.buildInjection(s.memdir, { ...opts, now, notes, spare });
+              cases++;
+              assert.ok(text.length <= limit, `${what}: ${text.length} chars`);
+              const lines = notes.map((_, i) => noteLine(text, `n${i + 1}`));
+              if (size + least <= limit) {
+                assert.strictEqual(inFrame(text), body, `${what}: the handoff was cut`);
+                assert.doesNotMatch(summary, /TRUNCATED/, what);
+                whole++;
+                // No note is shortened that needn't be, and the last one goes
+                // first: the first is the one that names the launcher in the
+                // Codex and Antigravity copies.
+                const want = [...notes];
+                for (let i = notes.length - 1, n = size + full; i >= 0 && n > limit; i--) { n -= want[i].length - short[i].length; want[i] = short[i]; }
+                assert.deepStrictEqual(lines, want, what);
+                if (size + full > limit) shortened++;
+              } else {
+                cuts++;
+                assert.deepStrictEqual(lines, short, `${what}: the handoff was cut and a note was not short`);
+                const [shown, cut] = inFrame(text).split('\n[truncated: ');
+                assert.ok(cut && body.startsWith(shown) && shown.length < body.length, what);
+                assert.match(cut, new RegExp(`^${shown.length} of ${size} chars shown, over budget\\. Left out: the rest of "Next actions"\\. Full file: `), what);
+                assert.match(summary, /TRUNCATED/, what);
+                // The room is used: what is left over is no more than the line
+                // the cut stopped in (99 at most) and the 20 it keeps spare.
+                assert.ok(limit - text.length <= 120, `${what}: ${limit - text.length} characters left unused`);
+                assert.match(text, snap ? /--- END SNAPSHOT/ : /--- END HANDOFF/, what);
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  assert.ok(whole > 0 && shortened > 0 && cuts > 0 && cases === whole + cuts, JSON.stringify({ whole, shortened, cuts, cases }));
+});
+
+// The other kept lines: the no-HEAD line has a short form of two sentences and
+// goes to it before a note does. The commit list is no note: its short form
+// lists no commit, so the handoff still gives way before the list does.
+test('injection: the no-HEAD line is shortened before a note, and the commit list is not (Q101)', () => {
+  const s = sandbox();
+  const now = Date.now();
+  const updated = 'Updated: 2026-12-26 10:00 | branch main | git: no facts | by Claude Code';
+  const note = noteOf('n1', 650), short = S.shortNote(note, 300);
+  const line = (text) => text.split('\n').find(l => l.startsWith('The handoff has no HEAD'));
+  const at = (size, opts, how) => { const body = putHandoff(s, size, now, how); return { body, ...S.buildInjection(s.memdir, { now, session: SA, ...opts }) }; };
+  setBudgets(s, { handoffChars: 100000, handoffLines: 5000 });
+  const small = at(200, { notes: [note] }, { updated });
+  const longLine = line(small.text), full = small.text.length - small.body.length;
+  // Its short form is what the line keeps of itself at the smallest cut.
+  const one = at(8500 - full + 1, { notes: [note] }, { updated });
+  const shortLine = line(one.text);
+  assert.strictEqual(shortLine, "The handoff has no HEAD, so the commits since it are not listed. Don't run git for this: Trailmark may have kept git out of this folder.");
+  assert.ok(longLine.startsWith(shortLine) && longLine.length > shortLine.length + 100, longLine);
+  assert.strictEqual(inFrame(one.text), one.body, 'the handoff was cut');
+  assert.strictEqual(noteLine(one.text, 'n1'), note, 'the note was shortened before the line');
+  const saved = longLine.length - shortLine.length;
+  const both = at(8500 - full + saved + 1, { notes: [note] }, { updated });
+  assert.deepStrictEqual([inFrame(both.text), line(both.text), noteLine(both.text, 'n1')], [both.body, shortLine, short]);
+  const over = at(8500 - full + saved + note.length - short.length + 1, { notes: [note] }, { updated });
+  assert.match(inFrame(over.text), /\n\[truncated: /);
+  assert.ok(over.text.length <= 8500, `${over.text.length} chars`);
+  const entries = Array.from({ length: 10 }, (_, i) => ({ short: `abc123${i}`, subject: `subject ${i} ${'z'.repeat(60)}`, t: 0 }));
+  const since = { base: 'abc1234', state: 'ok', count: 10, entries };
+  const listed = at(200, { since, notes: [short] });
+  const list = listed.text.length - listed.body.length;
+  const fits = at(8500 - list, { since, notes: [note] });
+  assert.deepStrictEqual([inFrame(fits.text), noteLine(fits.text, 'n1')], [fits.body, short]);
+  const cut = at(8500 - list + 1, { since, notes: [note] });
+  assert.match(inFrame(cut.text), /\n\[truncated: /);
+  assert.ok(cut.text.length <= 8500, `${cut.text.length} chars`);
+  for (const e of entries) assert.ok(cut.text.includes(`- ${e.short} ${e.subject}`), `a commit was left out: ${cut.text}`);
+});
 
 // ---------- security review fixes (0.4.5) ----------
 
