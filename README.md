@@ -172,7 +172,7 @@ When you resume an earlier session instead of starting a new one, it gets only o
   <p><em>One note for every session and worktree of a repo. A save made from an out-of-date copy is refused with exit code 3. A save that drops another session's lines is refused with exit code 4.</em></p>
 </div>
 
-Every Claude Code, Codex and Antigravity session in the same repo uses the same memory folder. The folder is found from the repo's shared `.git` folder (`git rev-parse --git-common-dir`), so the main folder and every linked worktree of the repo share one note. A separate clone of the repo gets a folder of its own, and so does each worktree of a bare repo (a repo with no main working folder).
+Every Claude Code, Codex and Antigravity session in the same repo uses the same memory folder. The folder is found from the repo's shared `.git` folder (`git rev-parse --git-common-dir`), so the main folder and the linked worktrees of the repo share one note. A worktree outside the main folder that was moved, repaired or restored is confirmed once first (MANUAL.md, section 13, "A worktree or folder that had a handoff"). A separate clone of the repo gets a folder of its own, and so does each worktree of a bare repo (a repo with no main working folder).
 
 Two checks stop one session from wiping out another's changes:
 
