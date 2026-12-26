@@ -840,7 +840,7 @@ test('0.3.3 commits: a command that runs the hook twice (git commit and git -C i
   const { s, wt, clone, gClone, gWt, hook } = multiFolder();
   gWt('commit', '-q', '--allow-empty', '-m', 'own');
   gClone('commit', '-q', '--allow-empty', '-m', 'other');
-  const cmd = `git commit -q -m own && git -C "${clone}" commit -q -m other && cd "$UNLOGGED" && git commit -m x`;
+  const cmd = `git commit -q -m own && git -C "${clone}" commit -q -m other && cd "$UNKNOWN" && git commit -m x`;
   const id = 'toolu_twice01';
   const base = { session_id: SA, tool_name: 'Bash', tool_input: { command: cmd }, tool_use_id: id };
   const pre = jbm(s, ['--hook', 'commit-start'], JSON.stringify({ ...base, cwd: wt, hook_event_name: 'PreToolUse' }));
