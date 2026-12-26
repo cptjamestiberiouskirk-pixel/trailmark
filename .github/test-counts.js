@@ -7,9 +7,9 @@
 //     {"done":true} when the run ended;
 //   as a script after the run: node .github/test-counts.js <folder> <test
 //     file>... reads those lines (results.jsonl in the folder) and the record
-//     each test file's process left there (<pid>.json, written by
-//     .github/test-limits.js), prints both counts for each file, and exits 1
-//     when they differ or when either is missing.
+//     each test file's process left there (<pid>-<12 hex digits>.json,
+//     written by .github/test-limits.js), prints both counts for each file,
+//     and exits 1 when they differ or when either is missing.
 // No expected number is written down anywhere: it is the number of test()
 // calls the file's own process made, so tests made in a loop count one by
 // one, and skipped tests and tests ended by the limit count too (both report
@@ -82,7 +82,7 @@ function main(dir, files) {
   const read = f => { try { return fs.readFileSync(path.join(dir, f), 'utf8'); } catch { return ''; } };
   const parse = s => { try { return JSON.parse(s); } catch { return null; } };
   const names = fs.existsSync(dir) ? fs.readdirSync(dir) : [];
-  const records = names.filter(f => /^\d+\.json$/.test(f)).map(f => parse(read(f)));
+  const records = names.filter(f => /^\d+-[0-9a-f]{12}\.json$/.test(f)).map(f => parse(read(f)));
   const results = read('results.jsonl').split('\n').filter(Boolean).map(parse);
   const broken = [...records, ...results].filter(r => r === null).length;
   const { lines, problems } = compare(files, records.filter(Boolean), results.filter(Boolean));

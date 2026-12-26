@@ -38,6 +38,9 @@
 //              counts as one test (run only where Node has that function)
 //   exits      a test fails, and the next ends the file with exit status 0:
 //              no result comes out, and node --test calls the file passed
+//   samepid    process.pid reads 1, as in every other file of the run with
+//              this case, and a worker thread starts and ends: the file
+//              leaves one count, and no other file's count is overwritten
 // LIMITS_PIDS names a file where every process started here writes its pid,
 // so the check can stop what is left.
 'use strict';
@@ -162,6 +165,11 @@ if (process.argv[2] === 'sleep' || process.argv[2] === 'stubborn') {
       assert.strictEqual(r.error && r.error.code, 'ETIMEDOUT');
       assert.throws(() => spawnSync(process.execPath, ['--version'], { timeout: -1 }), { code: 'ERR_OUT_OF_RANGE' });
       await sleep(3500);
+    } else if (which === 'samepid') {
+      Object.defineProperty(process, 'pid', { value: 1 });
+      const { Worker } = require('worker_threads');
+      const code = await new Promise((resolve, reject) => { new Worker('', { eval: true }).on('error', reject).on('exit', resolve); });
+      assert.strictEqual(code, 0);
     }
   });
   test('after the case', () => {});

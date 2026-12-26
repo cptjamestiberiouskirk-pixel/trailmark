@@ -48,14 +48,18 @@
 // With TRAILMARK_TEST_COUNTS set (run-tests.sh), the same stand-in for test()
 // is used on every Node version, and also counts the calls of test(), it(),
 // test.skip, test.todo, test.only and test.expectFailure. At exit the count goes to
-// <TRAILMARK_TEST_COUNTS>/<pid>.json, a file and not the pipe whose losses it
-// is there to show; .github/test-counts.js compares it with what was
-// reported. describe() and suite(), and their skip, todo, only and
+// <TRAILMARK_TEST_COUNTS>/<pid>-<12 random hex digits>.json, a file and not
+// the pipe whose losses it is there to show; .github/test-counts.js compares
+// it with what was reported. The random part keeps two test files apart when
+// the system gives the second the first one's pid. A worker thread of a test
+// file loads this too and leaves no count: only the main thread's is one. describe() and suite(), and their skip, todo, only and
 // expectFailure, are noted there by name, not counted.
 'use strict';
 const cp = require('child_process');
 const fs = require('fs');
 const path = require('path');
+const { randomBytes } = require('crypto');
+const { isMainThread } = require('worker_threads');
 
 // --require also loads this into node --test's own process, which runs no
 // test: only a test file's process (NODE_TEST_CONTEXT, set by node --test
@@ -66,6 +70,7 @@ const OPTION = LIMIT > 0 && process.env.TRAILMARK_TEST_LIMIT_OPTION === '1';
 const stopped = [];
 // Resolved now: a test may change the working folder.
 const COUNTS = IN_TEST_FILE && process.env.TRAILMARK_TEST_COUNTS ? path.resolve(process.env.TRAILMARK_TEST_COUNTS) : '';
+const COUNT_ID = randomBytes(6).toString('hex');
 // Taken now: a test may put a stand-in on fs.
 const { writeFileSync } = fs;
 const count = { file: process.argv[1], tests: 0, refused: '' };
@@ -247,7 +252,7 @@ if (COUNTS || OPTION) {
   };
 }
 if (IN_TEST_FILE) process.on('exit', () => {
-  if (COUNTS) writeFileSync(path.join(COUNTS, `${process.pid}.json`), JSON.stringify(count));
+  if (COUNTS && isMainThread) writeFileSync(path.join(COUNTS, `${process.pid}-${COUNT_ID}.json`), JSON.stringify(count));
   const open = process.getActiveResourcesInfo().filter(r => r !== 'PipeWrap' && r !== 'TTYWrap');
   if (open.length) process.stderr.write(`# trailmark-test-limits: open at exit in ${process.argv[1]}: ${open.join(', ')}\n`);
   if (!stopped.length) return;

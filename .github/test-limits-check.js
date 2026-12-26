@@ -72,6 +72,9 @@ const cases = [
   { name: 'exits', status: 1, holds: [/^# fail 0$/m], says: [/^::error title=test counts differ .*test-limits-fixture\.js: 4 tests made, only 0 reported$/m] },
   // The fixture's general test runs in these two as well.
   { name: 'describeskip', status: 1, holds: [/^# fail 0$/m], says: [/^::error title=test counts differ .*test-limits-fixture\.js: calls describe\.skip\(\), which this check can't count/m] },
+  // Two files in one run, the fixture and its copy, whose processes end with
+  // the same pid: each must keep its own count.
+  { name: 'samepid', files: [FIXTURE, parenCopy], status: 0, holds: [/^# tests 6$/m, /^# fail 0$/m], says: [/^test counts: \.github\/test-limits-fixture\.js: 3 made, 3 reported$/m, /^test counts: .*limits \(x\).*test-limits-fixture\.js: 3 made, 3 reported$/m] },
 ];
 // Where Node has no test.expectFailure the case is left out, and a line says so.
 if (typeof require('node:test').expectFailure === 'function') {
@@ -121,7 +124,7 @@ try {
     const tap = path.join(dir, `${c.name}.tap`);
     fs.writeFileSync(pids, '');
     const t0 = Date.now();
-    const r = spawnSync('bash', ['.github/run-tests.sh', tap, c.file || FIXTURE], {
+    const r = spawnSync('bash', ['.github/run-tests.sh', tap, ...(c.files || [c.file || FIXTURE])], {
       encoding: 'utf8', timeout: GUARD_MS, killSignal: 'SIGKILL', windowsHide: true,
       env: { ...process.env, LIMITS_CASE: c.name, LIMITS_PIDS: pids, TRAILMARK_TEST_LIMIT_MS: String(LIMIT_MS), TRAILMARK_TEST_LIMITS: 'enforce' },
     });
