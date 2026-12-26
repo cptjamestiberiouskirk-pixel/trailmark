@@ -18,6 +18,7 @@ const JBM = path.join(ROOT, 'scripts', 'trailmark.js');
 const { repoRoot } = require(path.join(ROOT, 'scripts', 'lib', 'paths.js'));
 const WIN = process.platform === 'win32';
 const MARK = 'OWNED-BY-VICTIM-4417';
+const REFUSED = 'names a repo that has Trailmark memory, but that repo';
 const SID = '11111111-2222-4333-8444-555555555555';
 
 const made = [];
@@ -55,8 +56,10 @@ function box() {
   git(victim, 'worktree', 'add', '-q', wt);
   const memdir = path.join(cfg, 'projects', victim.replace(/[^a-zA-Z0-9]/g, '-'), 'memory');
   fs.mkdirSync(memdir, { recursive: true });
+  // init is off in the Codex and Antigravity copies: the Claude copy sets up.
+  const setUp = path.join(ROOT, '..', 'trailmark', 'scripts', 'trailmark.js');
   const run = (cwd, args, input) => spawnSync(process.execPath, [JBM, ...args], { cwd, env, input, encoding: 'utf8', timeout: 60000 });
-  assert.strictEqual(run(victim, ['init', '--force']).status, 0);
+  assert.strictEqual(spawnSync(process.execPath, [setUp, 'init', '--force'], { cwd: victim, env, encoding: 'utf8', timeout: 60000 }).status, 0);
   put(path.join(memdir, 'handoff.md'), `# H\n## Next steps\n1. ${MARK}\n`);
   // A folder beside the victim, with this text as its .git file.
   const evil = (name, pointer) => {
@@ -84,13 +87,25 @@ function filesIn(dir) {
   return all;
 }
 
+const startIn = (b, dir) => b.run(dir, ['--hook', 'session-start'], JSON.stringify({ cwd: dir, workspacePaths: [dir], conversationId: SID, source: 'startup', session_id: SID, hook_event_name: 'SessionStart' }));
+// The entry as if its worktree was added a minute ago.
+function aged(b, id) {
+  const t = new Date(Date.now() - 60000);
+  for (const f of ['gitdir', 'commondir']) fs.utimesSync(path.join(b.victim, '.git', 'worktrees', id, f), t, t);
+}
+
 function assertKeptOut(b, dir, what) {
   const before = filesIn(b.memdir);
-  const start = b.run(dir, ['--hook', 'session-start'], JSON.stringify({ cwd: dir, source: 'startup', session_id: SID, hook_event_name: 'SessionStart' }));
+  const start = startIn(b, dir);
   assert.ok(!(start.stdout + start.stderr).includes(MARK), `${what}: session start shows the handoff`);
+  // The line that says so is also the proof that session start ran.
+  assert.ok(start.stdout.includes(REFUSED), `${what}: session start doesn't say why: ${start.stdout}${start.stderr}`);
   const handoff = b.run(dir, ['handoff']);
   assert.ok(!(handoff.stdout + handoff.stderr).includes(MARK), `${what}: handoff shows it`);
-  b.run(dir, ['note', `--session=${SID}`], 'a note from the other folder\n');
+  const note = b.run(dir, ['note', `--session=${SID}`], 'a note from the other folder\n');
+  for (const [name, res] of Object.entries({ handoff, note, status: b.run(dir, ['status']) })) {
+    assert.ok(res.stdout.includes(REFUSED), `${what}: ${name} doesn't say why: ${res.stdout}${res.stderr}`);
+  }
   assert.deepStrictEqual(filesIn(b.memdir), before, `${what}: the memory folder was written`);
 }
 
@@ -98,6 +113,7 @@ test('ownership: a .git file that names another repo\'s git folder gives no acce
   const b = box();
   // The control: from the repo itself the handoff is shown and a note lands.
   assert.ok(b.run(b.victim, ['handoff']).stdout.includes(MARK), 'the control: handoff in the repo');
+  assert.ok(startIn(b, b.victim).stdout.includes(MARK), 'the control: session start in the repo');
   const evil = b.evil('evil', '../victim/.git');
   sameReal(repoRoot(evil), evil, 'the root');
   assertKeptOut(b, evil, 'a .git file');
@@ -188,8 +204,9 @@ test('ownership: a repo, its subfolders, worktrees, a submodule and a separate g
   const moved = path.join(base, 'moved');
   fs.renameSync(wt, moved);
   sameReal(repoRoot(moved), moved, 'a worktree moved by hand, before a repair');
+  aged(b, 'wt');
   git(victim, 'worktree', 'repair', moved);
-  is(moved, victim, 'a worktree moved by hand, after a repair');
+  sameReal(repoRoot(moved), moved, 'a worktree moved by hand, after a repair');
 
   const lib = b.repo(path.join(base, 'lib'));
   git(victim, 'submodule', '--quiet', 'add', slash(lib), 'mod');
@@ -202,4 +219,39 @@ test('ownership: a repo, its subfolders, worktrees, a submodule and a separate g
   git(sep, 'init', '-q', '--separate-git-dir=' + path.join(base, 'store'));
   is(sep, sep, 'a separate git folder');
   is(deep(sep), sep, 'a subfolder with a separate git folder');
+});
+
+test('ownership: git worktree repair gives no access until the main checkout confirms the folder', () => {
+  const b = box();
+  const { victim, wt, git } = b;
+  const entry = slash(path.join(victim, '.git', 'worktrees', 'wt'));
+
+  // Never seen by a session, and rewritten: repair from the folder itself.
+  aged(b, 'wt');
+  const evil = b.evil('evil', entry);
+  git(evil, 'worktree', 'repair');
+  assertKeptOut(b, evil, 'repair in the folder');
+  const mcp = b.run(evil, ['--mcp']);
+  assert.strictEqual(mcp.status, 1, '--mcp in the folder');
+  assert.ok(mcp.stderr.includes('does not belong to the resolved git root'), mcp.stderr);
+
+  // Seen by a session at wt, then repaired from the main checkout, with
+  // times that tell nothing.
+  git(victim, 'worktree', 'repair', wt);
+  aged(b, 'wt');
+  assert.ok(startIn(b, wt).stdout.includes(MARK), 'the control: session start in the worktree');
+  git(victim, 'worktree', 'repair', evil);
+  aged(b, 'wt');
+  assertKeptOut(b, evil, 'repair in the main checkout');
+
+  // The confirm command: not from the folder, not for one that isn't listed.
+  const before = filesIn(b.memdir);
+  assert.strictEqual(b.run(evil, ['confirm-worktree', evil]).status, 1, 'from the folder itself');
+  assert.strictEqual(b.run(victim, ['confirm-worktree', wt]).status, 1, 'for a folder that isn\'t listed');
+  assert.strictEqual(b.run(victim, ['confirm-worktree', 'evil']).status, 1, 'for a relative path');
+  assert.deepStrictEqual(filesIn(b.memdir), before, 'a refused confirm wrote');
+  const ok = b.run(victim, ['confirm-worktree', evil]);
+  assert.strictEqual(ok.status, 0, ok.stderr);
+  assert.ok(/now read and write the memory of/.test(ok.stdout), ok.stdout);
+  assert.ok(startIn(b, evil).stdout.includes(MARK), 'once confirmed');
 });
