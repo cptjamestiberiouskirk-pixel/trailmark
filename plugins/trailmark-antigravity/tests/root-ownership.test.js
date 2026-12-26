@@ -156,9 +156,8 @@ test('ownership: other pointers to a repo that doesn\'t list the folder leave th
 
   // A folder that isn't a repo, with a git folder below it that names it.
   const top = b.evil('top', '');
-  const inner = path.join(top, 'inner');
-  fs.mkdirSync(inner);
-  b.gitdirFor(path.join(inner, '.git'), top);
+  const inner = b.evil(path.join('top', 'inner'), 'g');
+  b.gitdirFor(path.join(inner, 'g'), top);
   own(inner, 'a worktree above the folder');
 
   if (WIN) {
