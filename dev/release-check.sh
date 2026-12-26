@@ -271,7 +271,8 @@ read_ended() { # the list, its key
   # The seal line is 70 characters.
   if [ ${#2} = 64 ] && [ ${#all} -gt 70 ]; then
     body="${all:0:${#all}-70}"
-    want="$(printf '%s%s%s' "$2" "$body" "$2" | sha256sum)"; want="${want%% *}"
+    # shasum where there is no sha256sum (macOS): --only needs neither otherwise.
+    want="$(printf '%s%s%s' "$2" "$body" "$2" | { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi; } 2>/dev/null)"; want="${want%% *}"
     if [ ${#want} = 64 ] && [ "$all" = "${body}seal $want$nl" ]; then
       EARLY="$(printf '%s' "$body" | sed -n 's/^cut //p')"
       if printf '%s' "$body" | tail -n 1 | grep -q '^checked [1-9][0-9]*$'; then ENDED_OK=1; fi
