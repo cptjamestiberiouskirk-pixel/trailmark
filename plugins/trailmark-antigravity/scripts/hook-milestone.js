@@ -59,12 +59,6 @@ const HINTS = {
   'pr-merge': 'PR merge command finished.',
   subagent: 'Subagent results came back.',
 };
-// The only unresolved reasons whose folder a later sweep reads: a folder git
-// timed out in joins the session's commit folders below, and one with too
-// many commits is among commits.folders. The other reasons name no folder, or
-// one that no sweep reads (it is gone, on the network, not a repo, git is
-// kept out of it, or it is past the number of folders a command may have).
-const SWEPT_LATER = new Set(['git-timeout', 'too-many-commits']);
 
 function unresolvedLine(u) {
   return `COMMIT_UNRESOLVED why=${u.why}${u.dir ? ` in="${u.dir}"` : ''}`;
@@ -328,10 +322,15 @@ guard(() => {
     : '';
   if (afterFailure || (!hint && !slowText)) leave();
   // "Commit landed." is said only of a command that logged a commit: one that
-  // couldn't be checked may not have committed, or not have run at all. A
-  // sweep is promised only when it reads every folder the command names.
+  // couldn't be checked may not have committed, or not have run at all.
+  // A sweep is promised only when it logs what this run couldn't: a folder git
+  // timed out in joined the session's commit folders above. Of a folder with
+  // too many commits a sweep logs the newest 30 and counts it as read
+  // (gitfacts.js sweepCommits). The other reasons name no folder, or one that no
+  // sweep reads: it is gone, on the network, not a repo, git is kept out of
+  // it, or it is past the number of folders a command may have.
   let hintKind = kind;
-  if (background && commits.unresolved.some(u => !SWEPT_LATER.has(u.why))) hintKind = 'commit-bg-unread';
+  if (background && commits.unresolved.some(u => u.why !== 'git-timeout')) hintKind = 'commit-bg-unread';
   else if (kind === 'commit' && !background && !landed) hintKind = 'commit-unlogged';
   tell(hintKind, background, slowText, hint);
   leave();

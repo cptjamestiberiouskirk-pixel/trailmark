@@ -292,19 +292,18 @@ test('commit reminder: "Commit landed." is said only when a commit was logged, w
   }
 });
 
-test('commit reminder: a command sent to the background is promised a later sweep only when that sweep reads its folders', () => {
+test('commit reminder: a command sent to the background is promised a later sweep only when that sweep logs what the hook could not', () => {
   const { s, slow, folder, run } = factsSetup();
   const PROMISE = '[trailmark] A commit command was sent to the background; its commits are logged by a later sweep once it finishes.';
   const NO_PROMISE = '[trailmark] A commit command was sent to the background; a later sweep may miss its commits, because trailmark could not work out or fully check every repo it may commit in. Name them in the handoff once it finishes. If this completes a milestone';
   const bg = (commit) => run(commit, { background: true });
   assert.strictEqual(bg({ folders: [folder()], unresolved: [] }), PROMISE);
-  for (const why of ['unknown-folder', 'other-repo', 'unrecognized', 'nested', 'too-long', 'missing-folder', 'network-folder', 'no-repo', 'git-kept-out', 'too-many-folders']) {
+  for (const why of ['unknown-folder', 'other-repo', 'unrecognized', 'nested', 'too-long', 'missing-folder', 'network-folder', 'no-repo', 'git-kept-out', 'too-many-folders', 'too-many-commits']) {
     const text = bg({ folders: [folder()], unresolved: [{ why }] });
     assert.ok(text.startsWith(NO_PROMISE), `${why}: ${text}`);
   }
-  // These two folders join the session's commit folders, which the sweep reads.
+  // A folder git timed out in joins the session's commit folders, which the sweep reads.
   assert.ok(bg({ folders: [folder()], unresolved: [{ why: 'git-timeout', folder: slow }] }).startsWith(SLOW_SAID + PROMISE));
-  assert.ok(bg({ folders: [folder()], unresolved: [{ why: 'too-many-commits' }] }).startsWith(PROMISE));
   const dirs = stateOf(s).sessions[SA].commitDirs;
   assert.ok(dirs.includes(slow) && dirs.includes(folder().dir), JSON.stringify(dirs));
 });
