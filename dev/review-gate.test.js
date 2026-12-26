@@ -2286,7 +2286,7 @@ test('evals: a stderr tail is the last 20 lines, 300 characters each, and holds 
   const gh = ['p', 'o', 'u', 's', 'r'].map((c) => [`gh${c}` + '_', 20, 'Ab9dEf3hI_5lMn7pQr1tUv8wXy2z']);
   for (const [start, whole, rest] of [...gh, ['github' + '_pat_', 20, 'Ab9dEf3hI_5lMn7pQr1tUv8wXy2z'], ['sk-' + 'ant-', 1, 'oat01-Ab_9cD-3fG_7hJ-Kl2mN4']]) {
     const token = start + rest;
-    for (const mark of ['\n', '\r\n    ', ' \n', '  \r\n  \r\n', '\t', String.fromCharCode(0x200b)]) {
+    for (const mark of ['\n', '\r\n    ', ' \n', '  \r\n  \r\n', '\t', ' \t', String.fromCharCode(0x200b), ` ${String.fromCharCode(0x200b)}`]) {
       const shown = mark.replaceAll('\r', '');
       // Broken at every place, its first characters included: hidden, unless what is left after the removed part is short.
       for (let i = 1; i < token.length; i++) {
@@ -2312,8 +2312,12 @@ test('evals: a stderr tail is the last 20 lines, 300 characters each, and holds 
     // One far above, and another in the lines shown.
     assert.equal(stderrTail(`${start}Ab\n${rest}\n${words.join('\n')}\n${words.join('\n')}\n${start}Ab\n${rest}`, {}), HIDDEN);
   }
-  // A token of parts with dots between them.
-  assert.equal(stderrTail('x ghs' + '_Ab9d.Ef3h\nIj5l.Mn7p y', {}), HIDDEN);
+  // A token of parts with dots between them, broken at every place: the second and third part have 12 characters or more.
+  const dotted = 'ghs' + '_Ab9dEf3hIj5lMn7pQr1tUv.8wXy2zAb9dEf3h.Ij5lMn7pQr1t';
+  for (let i = 1; i < dotted.length; i++) {
+    const left = dotted.slice(i);
+    assert.equal(stderrTail(`x ${dotted.slice(0, i)}\n${left} y`, {}), left.length < 12 ? `x ${X}\n${left} y` : HIDDEN, String(i));
+  }
   // Long runs of blanks or line ends after a start are read in linear time: 1 MiB takes ms, and took 16 s with one more ` *` in the pattern.
   for (const s of ['sk-' + 'ant-a', 'ghs' + '_', 'ghs' + '_Ab']) {
     for (const blanks of [' '.repeat(20000), '\n'.repeat(20000)]) {
@@ -2323,7 +2327,7 @@ test('evals: a stderr tail is the last 20 lines, 300 characters each, and holds 
     }
   }
   // Ordinary text after a removed part is shown: after an address and after the whole value of a secret in the
-  // environment always, after another token as long as it stands in the same line.
+  // environment always, after another token as long as only blanks or printable ASCII stand between.
   const dot = String.fromCharCode(0xb7);
   for (const [text, want] of [
     [`as jim@example.com ${dot} organization acme`, `as ${X} ${dot} organization acme`],
@@ -2331,6 +2335,10 @@ test('evals: a stderr tail is the last 20 lines, 300 characters each, and holds 
     [`by jim@example.com\n${'line\n'.repeat(TAIL_LINES)}`, Array(TAIL_LINES).fill('line').join('\n')],
     [`Invalid API key ${secret}\nauthentication_error`, `Invalid API key ${X}\nauthentication_error`],
     ['Invalid API key sk-ant-' + 'oat01-Ab_9 authentication_error', `Invalid API key ${X} authentication_error`],
+    ['Invalid API key sk-ant-' + 'oat01-Ab_9. authentication_error', `Invalid API key ${X}. authentication_error`],
+    ['no ghs' + '_Ab9dEf3hIj5lMn7pQr1tUv. authentication_error', `no ${X}. authentication_error`],
+    ['at sk-ant-' + 'oat01-Ab_9.authentication_error', `at ${X}.authentication_error`],
+    ['not sk-ant-' + 'oat01-Ab_9, not sk-ant-' + 'oat01-Cd_8', `not ${X}, not ${X}`],
   ]) assert.equal(stderrTail(text, env), want);
   // A value with a quote, also as it stands inside a JSON text, broken there.
   const quoted = 'ab"cd"efghijkl"mnop';

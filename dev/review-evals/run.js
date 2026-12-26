@@ -292,22 +292,22 @@ function writeAnswer(work, r, out, env) {
 // Terminal codes go first (one inside a value would hide it), then scrub() reads
 // the whole text, and only then is it cut: a cut through a value would leave a
 // part scrub() does not see. If PART characters in a row of a secret value are
-// still in what is left, read without white space and other marks that don't
-// print (a value broken over two lines), none of it is shown. A value in another
-// form (encoded, say) is not seen.
+// still in what is left, read without white space and other marks outside
+// printable ASCII (a value broken over two lines), none of it is shown. A value
+// in another form (encoded, say) is not seen.
 const PART = 12;
 const NOT_SHOWN = '(not shown: it may hold a part of a secret value)';
 // What scrub() leaves of a token it knows by its shape only, when that token is
 // broken or its end is missing: PART or more token characters, breaks between
 // them or not, after a token's first characters (which can be broken as well) or
-// after a removed token (SHAPED) and a break. A break is a line end or another
-// mark outside printable ASCII, and the blanks around it. If any of that is in
-// the lines to be shown, none is shown. A second ` *` right before GAP would
-// make the time grow with the square of the blanks.
+// after a removed token (SHAPED, and a dot scrub() left at its end) and a break.
+// A break is a line end or another mark outside printable ASCII, and the blanks
+// around it. If any of that is in the lines to be shown, none is shown. A second
+// ` *` right before GAP would make the time grow with the square of the blanks.
 const SHAPED = '[removed token]';
 const GAP = ' *[^ -~][^!-~]*';
 const gaps = (chars) => chars.map((c) => `${c}(?:${GAP})?`).join('');
-const BROKEN = new RegExp(`(?:${gaps([...'sk-ant-'])}|${gaps(['g', 'h', '[oprsu]', '_'])}|${gaps([...'github_pat_'])}|\\[removed token\\]${GAP})(?:${gaps(['[A-Za-z0-9_.-]'])}){${PART},}`, 'g');
+const BROKEN = new RegExp(`(?:${gaps([...'sk-ant-'])}|${gaps(['g', 'h', '[oprsu]', '_'])}|${gaps([...'github_pat_'])}|\\[removed token\\]\\.*${GAP})(?:${gaps(['[A-Za-z0-9_.-]'])}){${PART},}`, 'g');
 function stderrTail(text, env) {
   const clean = scrub(stripVTControlCharacters(String(text)), env, SHAPED).replace(/\r\n?/g, '\n').trimEnd();
   const lines = clean.split('\n').slice(-TAIL_LINES);
