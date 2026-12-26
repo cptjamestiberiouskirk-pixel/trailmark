@@ -102,8 +102,11 @@ const LEAST_MS = 250;
 // holds the .git (ownedRoot in gitbin.js). Every hook and command asks here,
 // so a .git that came with a folder doesn't open another repo's memory.
 // seen: as in ownedRoot.
-function repoRoot(cwd = process.cwd(), timeoutMs = 3000, left, seen = {}) {
-  return ownedRoot(cwd, claimedRoot(cwd, timeoutMs, left), seen);
+// noScan: as in findMemoryDir, for the repo's own memory folder, which holds
+// the worktrees the user confirmed (worktrees.js, loaded only when asked).
+function repoRoot(cwd = process.cwd(), timeoutMs = 3000, left, seen = {}, noScan = false) {
+  const claimed = claimedRoot(cwd, timeoutMs, left);
+  return ownedRoot(cwd, claimed, seen, (entry, top) => require('./worktrees').confirmed(claimed, entry, top, { noScan }));
 }
 
 // Main checkout root, also when called from inside a linked worktree.
@@ -218,7 +221,7 @@ function findMemoryDir(ctx = {}) {
     return memoryDirOf(process.env.JBMEM_ROOT || cwd, ctx);
   }
   const seen = {};
-  const root = repoRoot(cwd, ctx.gitTimeoutMs, ctx.left, seen);
+  const root = repoRoot(cwd, ctx.gitTimeoutMs, ctx.left, seen, ctx.noScan);
   return { ...memoryDirOf(root, ctx, cwd), ...seen };
 }
 

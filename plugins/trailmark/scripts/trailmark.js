@@ -340,11 +340,12 @@ function hookMemory(payload, cwd, gitTimeoutMs, left) {
   let loc = null;
   try { loc = findMemoryDir({ cwd, transcriptPath: tp, gitTimeoutMs, left }); } catch { loc = null; }
   atCwd = loc;
-  if (loc && S.isEnabled(loc.dir)) return loc;
+  // A folder name that two repos share opens nothing (worktrees.js, shared).
+  if (loc && S.isEnabled(loc.dir) && !W.shared(loc, cwd)) return loc;
   const home = sessionHome(payload);
   if (!home || sameFolder(home, cwd)) return null;
   try { loc = findMemoryDir({ cwd: home, transcriptPath: tp, gitTimeoutMs, left }); } catch { return null; }
-  return loc && S.isEnabled(loc.dir) ? loc : null;
+  return loc && S.isEnabled(loc.dir) && !W.shared(loc, home) ? loc : null;
 }
 
 function hookMode(name, extra) {
@@ -684,7 +685,7 @@ function sweepFacts(loc, session, homeCwd, budgetMs) {
     try {
       // The check before git runs in that folder stops with the sweep's time too.
       const l2 = findMemoryDir({ cwd: d, gitTimeoutMs: Math.min(500, left - 800), noScan: true, left: () => deadline - sinceT0() - 800 });
-      if (l2 && l2.dir && !samePath(l2.dir, loc.dir) && S.isEnabled(l2.dir)) other = l2.dir;
+      if (l2 && l2.dir && !samePath(l2.dir, loc.dir) && S.isEnabled(l2.dir) && !W.shared(l2, d)) other = l2.dir;
     } catch { continue; } // not known: leave this folder for a later sweep
     const item = { dir: d, since: sinceFor(d), until: own.until };
     if (other) {
@@ -722,6 +723,13 @@ function cliMode(args) {
   const cmd = args[0];
   const cwd = process.cwd();
   const loc = findMemoryDir({ cwd });
+  if (cmd === 'confirm-worktree') process.exit(W.confirmCommand(args.slice(1), loc, cwd));
+  // Another repo's folder by name: only `dir`, which shows the two paths, and
+  // the help text go on.
+  if (![undefined, 'dir', 'help', '--help', '-h'].includes(cmd) && W.shared(loc, cwd)) {
+    process.stderr.write(W.refusal(loc) + '\n');
+    process.exit(1);
+  }
   const reads = [PLUGIN_ROOT, loc.dir];
   const writes = [loc.dir];
   if (cmd === 'transcript') reads.push(projectsRoot());
@@ -836,7 +844,7 @@ function cliMode(args) {
   }
   const code = run('memory.js', childArgs, { dir: loc.dir, method: loc.method, root: loc.root, cwd, stdin, from, reads, writes, facts, dirMissing });
   if (['init', 'status', 'handoff', 'note'].includes(cmd)) {
-    const line = W.refusal(loc);
+    const line = W.refusal(loc, '', true);
     if (line) console.log(line);
   }
   if (code === 0 && dropFile && S.isEnabled(loc.dir)) { try { fs.unlinkSync(dropFile); } catch { /* left in place; the next write replaces it */ } }

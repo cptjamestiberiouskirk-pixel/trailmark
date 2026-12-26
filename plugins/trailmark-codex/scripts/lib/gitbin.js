@@ -1777,6 +1777,16 @@ function listsWorktree(root, top) {
 // nothing: repair sets it.) Where all three are one whole second, the clock
 // is too coarse to tell (FAT, 2 s), and a time that can't be read is no
 // answer: both count as rewritten.
+// A clock that was ahead at the add and was set right later leaves commondir
+// in the future, and a repair and a new .git fit in before it. So there is a
+// limit on the gap (GAP_NS), and gitdir's own record has to agree: not changed
+// before it was made, and written when it was made, not later.
+// What it can't tell: a .git whose creation time was set to a time between
+// the two writes, in a folder put where a listed worktree was.
+// GAP_NS: the longest gap measured was 18.5 ms on local disks (200 adds, at
+// 94% CPU) and 50 ms on WSL's /mnt drives; ten times that. COARSE_NS: one tick
+// of the coarsest clock (FAT), where both times are whole seconds.
+const GAP_NS = 500000000n, COARSE_NS = 2000000000n;
 function asAdded(entry, top) {
   try {
     const [gitdir, dotGit, commondir] = [path.join(entry, 'gitdir'), path.join(top, '.git'), path.join(entry, 'commondir')].map((f) => {
@@ -1784,20 +1794,34 @@ function asAdded(entry, top) {
       return st.isFile() ? st : null;
     });
     const first = gitdir.mtimeNs, made = dotGit.birthtimeNs, last = commondir.mtimeNs;
-    return first > 0n && first <= made && made <= last && !(first === last && first % 1000000000n === 0n);
+    const whole = first % 1000000000n === 0n && last % 1000000000n === 0n;
+    const limit = whole ? COARSE_NS : GAP_NS;
+    const born = gitdir.birthtimeNs;
+    return first > 0n && first <= made && made <= last && last - first <= limit && !(whole && first === last)
+      && born > 0n && gitdir.ctimeNs >= born && first - born <= limit;
   } catch { return false; }
+}
+// The folder and the entry of the worktree at dir, when the repo at root lists
+// it (for confirm-worktree); null when it doesn't.
+function listedWorktree(root, dir) {
+  return withShare(root, () => {
+    const top = onlyPath(dir), entry = top ? listsWorktree(onlyPath(root), top) : '';
+    return entry ? { top, entry } : null;
+  });
 }
 // The root whose memory a session in cwd may use. claimed: the root that the
 // folder's .git led to. A .git file, a commondir and a core.worktree can name
 // any repo on the disk, and come with a copied or unpacked folder, so another
 // repo's word is needed: claimed is kept when it is cwd or a folder above it
 // with no other .git between, when cwd is inside its .git, or when it lists
-// the folder as its worktree, by an entry that is as git worktree add made
-// it (asAdded). Otherwise the root is the folder that holds the .git (cwd
+// the folder as its worktree and one of these holds: the folder is inside the
+// main checkout (where it would get this root with no .git at all), the entry
+// is as git worktree add made it (asAdded), or the user confirmed it
+// (confirmed, a function; lib/worktrees.js). Otherwise the root is the folder that holds the .git (cwd
 // where none is found), which has a memory folder of its own. It starts no
 // git, reads only .git entries and pointer files, and looks at a path only
 // after localPath found it local. seen.refused gets what was refused.
-function ownedRoot(cwd, claimed, seen = {}) {
+function ownedRoot(cwd, claimed, seen = {}, confirmed = () => false) {
   const given = path.resolve(String(cwd || '.'));
   if (path.resolve(claimed) === given) return claimed;
   return withShare(given, () => {
@@ -1820,7 +1844,7 @@ function ownedRoot(cwd, claimed, seen = {}) {
     const at = up(real);
     if (at.root) return claimed;
     const entry = at.top ? listsWorktree(root, at.top) : '';
-    if (entry && asAdded(entry, at.top)) return claimed;
+    if (entry && (up(path.dirname(at.top)).root || asAdded(entry, at.top) || confirmed(entry, at.top))) return claimed;
     // By the path as given too: on Windows git goes by it where a link leads
     // to a long path (localRepoRoot).
     if (given !== real && up(given).root) return claimed;
@@ -1864,4 +1888,4 @@ function farLfsEntries(entries, top) {
 // localPath with the share that `base` is on allowed (a session working on a
 // share may name folders on it).
 function localPathFrom(base, p) { return withShare(base, () => localPath(p)); }
-module.exports = { withTime, monoNow, farGitConfig, farNested, farModules, farLfsFile, farLfsEntries, localPath, localPathFrom, dotEnd, localRepoRoot, ownedRoot, shareRoot, findGit, gitPath, gitEnv, GIT_GLOBAL, MAX_GIT_PATH, MAX_SYS_PATH, notThere, nothingIn, allSeen };
+module.exports = { withTime, monoNow, farGitConfig, farNested, farModules, farLfsFile, farLfsEntries, localPath, localPathFrom, dotEnd, localRepoRoot, ownedRoot, listedWorktree, shareRoot, findGit, gitPath, gitEnv, GIT_GLOBAL, MAX_GIT_PATH, MAX_SYS_PATH, notThere, nothingIn, allSeen };
