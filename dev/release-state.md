@@ -41,7 +41,7 @@ Fixes the CodeQL String Injection alert raised on PR #202 (review thread `PRRT_k
 - Limits of that design:
   - When no file can be made in `pending/` (it is a link, for example), two runs that both find the state file locked can still log a line twice, as before. A second run that can use the state file logs nothing again and says nothing, since it can't know what the first logged.
   - A first run held up for more than 1 s between its claim and its last line, and not stopped, leaves a line twice.
-- Existing tests changed: one assertion each in `plugins/trailmark/tests/commits.test.js:114` and `plugins/trailmark-codex/tests/commits.test.js:118`. The owner approved them for an earlier sentence of this branch ("... ran in a folder that ..."). The sentence they expect now waits for the owner's word. No other existing test line is changed.
+- Existing tests changed: one assertion each in `plugins/trailmark/tests/commits.test.js:114` and `plugins/trailmark-codex/tests/commits.test.js:118`. The owner approved them for an earlier sentence of this branch ("... ran in a folder that ..."). The owner approved the sentence they expect now on 2026-12-26. No other existing test line is changed.
 - Not tried: a live host session with the changed hook.
 - Checks, 2026-12-26, `dev/release-check.sh --only`, on 5e59c09 (only docs and one line of a report script came after it):
   - Fail-first: this branch's test files on 5d09310, by name (reminder tests, `pending/` cleanup, the unknown-folder test): 25 of 26 failed. The one that passes is an existing test ("reminder codes"). On 5e59c09 the same 26 of 26 passed.
