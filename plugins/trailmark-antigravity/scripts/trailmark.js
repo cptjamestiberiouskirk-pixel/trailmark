@@ -682,7 +682,8 @@ function cliMode(args) {
   if (![undefined, 'dir', 'help', '--help', '-h'].includes(cmd) && W.shared(loc, cwd)) {
     // init where the folder is another repo's: it is set up, so init has
     // nothing to do, as in a repo set up before. It says so and writes nothing.
-    if (cmd === 'init' && loc.shared === 'record' && S.isEnabled(loc.dir)) {
+    // Where init is off (see below), it is refused here too, with exit code 1.
+    if (cmd === 'init' && process.env.JBMEM_ANTIGRAVITY_INIT === '1' && loc.shared === 'record' && S.isEnabled(loc.dir)) {
       console.log(W.refusal(loc) + '\n[trailmark] init changed nothing: this memory folder is already set up, for the other repo.');
       process.exit(0);
     }

@@ -513,6 +513,14 @@ test('ownership: a repo whose path gives another repo\'s folder name doesn\'t ge
   const before = filesIn(b.mem), init = b.setUp(dir);
   assert.ok(init.status === 0 && init.stdout.includes('This memory folder is shared with another repo') && init.stdout.includes('init changed nothing'), `init: ${init.status} ${init.stdout}${init.stderr}`);
   assert.deepStrictEqual(filesIn(b.mem), before, 'init wrote in the other repo\'s memory');
+  // This copy's own init: refused where init is off, which is the Codex and Antigravity copies without their variable.
+  for (const on of ['', '1']) {
+    const own = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'trailmark.js'), 'init', '--force'], { cwd: dir, env: { ...b.env, JBMEM_CODEX_INIT: on, JBMEM_ANTIGRAVITY_INIT: on }, encoding: 'utf8', timeout: 60000 });
+    const open = on === '1' || path.basename(ROOT) === 'trailmark';
+    assert.ok(own.status === (open ? 0 : 1) && (open ? own.stdout : own.stderr).includes('This memory folder is shared with another repo'), `own init, variable '${on}': ${own.status} ${own.stdout}${own.stderr}`);
+    assert.strictEqual(own.stdout.includes('init changed nothing'), open, `own init, variable '${on}': ${own.stdout}`);
+    assert.deepStrictEqual(filesIn(b.mem), before, 'this copy\'s init wrote in the other repo\'s memory');
+  }
   // Shared by the user's own setting.
   b.env.CLAUDE_CODE_PROJECT_DIR_NAME = path.basename(path.dirname(b.mem));
   assert.ok(b.run(dir, ['handoff']).stdout.includes(MARK), 'a folder named in a setting');
