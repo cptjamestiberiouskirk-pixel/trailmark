@@ -280,7 +280,7 @@ A memory folder set outside Claude Code's projects folder (`autoMemoryDirectory`
 
 Each plugin copy also ships `scripts/mcp-server.js` (`< 300` lines, identical across all three copies), started on demand via `node "<copy>/scripts/trailmark.js" --mcp [--repo=<abs dir>]` ([MANUAL.md](../MANUAL.md), section 18). No `.mcp.json`, `mcp.json` or `mcp_config.json` is bundled, so nothing runs unless registered by the user.
 
-`--mcp` uses its own untimed `child_process.spawn` path rather than `run()`, because `run()` applies a 120-second `spawnSync` `SIGKILL` limit to non-hook scripts and ignores `stdin` outside `STDIN_COMMANDS`. Inherited internal `JBMEM_*` variables (`JBMEM_DIR` and the rest) are cleared at launcher entry before `findMemoryDir` runs. At startup, `--mcp` works through these steps in order. A failed check ends it with exit code 1 and a fixed `stderr` text.
+`--mcp` uses its own untimed `child_process.spawn` path rather than `run()`, because `run()` applies a 120-second `spawnSync` `SIGKILL` limit to non-hook scripts and ignores `stdin` outside `STDIN_COMMANDS`. Inherited internal `JBMEM_*` variables (`JBMEM_DIR` and the rest) are cleared at launcher entry before `findMemoryDir` runs. At startup, `--mcp` works through these steps in order. A failed check ends it with exit code 1 and a message on `stderr`.
 
 1. It refuses to start if `JBMEM_SANDBOX=off` is set or Node lacks `--permission`.
 2. It verifies that `PLUGIN_ROOT` and the target repository folder (`--repo` or `process.cwd()`) are local folders. Local directory links are resolved step by step through `gitbin.localPath` under `allSeen`, plus `fs.realpathSync.native`. Network targets are refused.
@@ -292,11 +292,11 @@ Each plugin copy also ships `scripts/mcp-server.js` (`< 300` lines, identical ac
 8. It grants `--allow-fs-read` to `[PLUGIN_ROOT, loc.dir]` when `loc.dir` exists as a plain directory. When it is missing, the grant is `[PLUGIN_ROOT]` alone, with `JBMEM_DIR_MISSING=1`. It never grants a parent folder, and there are no `--allow-fs-write` grants.
 9. It strips all `NODE_*` and inherited `JBMEM_*` variables from the child environment, leaves `fd 0` untouched with `stdio: 'inherit'`, and forwards `SIGINT` and `SIGTERM`.
 
-`checkMcpRecordedRoot` walks the recorded path through `walkMcpLocal`, across up to 39 local link hops. Existing recorded linked worktrees and subdirectories, including subfolders of linked worktrees outside the main checkout, are normalized to their verified git root. Then:
+`checkMcpRecordedRoot` refuses with a fixed `stderr` text that never shows the recorded path. It walks that path through `walkMcpLocal`, across up to 39 local link hops. Existing recorded linked worktrees and subdirectories, including subfolders of linked worktrees outside the main checkout, are normalized to their verified git root. Then:
 
 - It refuses a recorded path that is or links to a network path, reaches a chain or loop of 40 or more link hops, or cannot be inspected.
 - It refuses a path that resolves to any existing directory or non-directory entry on disk that does not match or normalize to the target folder or repository. That includes live non-git folders and plain files.
-- It allows a mismatch only when the link-resolved local target path no longer exists (`ENOENT` or `ENOTDIR`), including a dangling local link whose target is gone. So a moved repository still works, but a different repository whose path maps to the same memory folder can then read the notes of the one that is gone.
+- It allows a mismatch only when the link-resolved local target path no longer exists (`ENOENT` or `ENOTDIR`), including a dangling local link whose target is gone. A different repository whose path maps to the same memory folder can then read the notes of the one that is gone.
 - It has nothing to compare when `.jbmem-state.json` is absent or `repoRoot` is omitted or empty, which is the case before `init`, a Trailmark hook or a write has recorded one. `init` writes `.jbmem-state.json` before creating `.jbmem.json` or `handoff.md`, and fails closed without creating `.jbmem.json` if `.jbmem-state.json` cannot be written as a plain file.
 
 The check runs once, before the server starts. A running server does not repeat it, so a later change to the recorded root or to the folder it names counts from the next start.
