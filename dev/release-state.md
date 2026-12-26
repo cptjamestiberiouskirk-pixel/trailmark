@@ -10,14 +10,14 @@ Added at the user's request on 2026-11-09, to work on later:
 
 ## Next version: Q245, seven review notes of PR #195 (2026-12-26, branch `claude/q245-review-notes` off c0c4d82)
 
-Docs only, no code changed. The notes are from the automated review of 99c1f6c (review 6317550125), each read again at c0c4d82. No test suite was run on this branch.
+Docs only, no code changed. The notes are from the automated review of 99c1f6c (review 6317550125), each read again at c0c4d82. That review had eight notes. The eighth, the `cmp` list in `.github/workflows/tests.yml`, was already done: see Finding #1 in section "Next version: pre-release audit PR 2". No test suite was run on this branch.
 
 - Note 1, the path of Antigravity's `mcp_config.json` (fixed): the path was right but had no source. `MANUAL.md` and the Antigravity README now link Antigravity's MCP page, which gives `~/.gemini/config/mcp_config.json`. The Windows form is the same path with `~` written as `%USERPROFILE%`. Loading it in a live host is still untested.
 - Note 2, the glossary's MCP server (fixed): it read as if every MCP server used standard input and output. `README.md` now says that of Trailmark's only.
-- Note 3, `Handoff.md` in another letter case (fixed): `listAllowedFiles` (`mcp-server.js`) lists the exact name `handoff.md` only, so `tm_search` and `tm_read` leave the variants out. `MANUAL.md`, `SECURITY.md` and `docs/how-it-works.md` now say so.
-- Note 4, the very long sentence in `docs/how-it-works.md` (fixed): the startup checks of `--mcp` are a numbered list, in the order of `mcpMode`.
+- Note 3, `Handoff.md` in another letter case (fixed): `listAllowedFiles` (`mcp-server.js`) lists the exact name `handoff.md` only, so `tm_search` and `tm_read` leave the variants out. `tm_handoff` opens `handoff.md` by name, so on a disk that ignores letter case it returns such a file (CONFIRMED on Windows with a scratch folder); `SECURITY.md` says so. `MANUAL.md`, `SECURITY.md` and `docs/how-it-works.md` now say so.
+- Note 4, the very long sentence in `docs/how-it-works.md` (fixed): the startup checks of `--mcp` are a numbered list, in the order of `mcpMode`, from the argument checks to the start of the server.
 - Note 5, `tm_read` refusals (documented, code kept, CONFIRMED in code): they are not framed, and most name the file, escaped and cut. The name is the caller's own or its NFC match on disk.
-- Note 6, the recorded root (documented, code kept, CONFIRMED in code): `checkMcpRecordedRoot` allows a recorded folder that is gone, and `mcpMode` runs it once, before the server starts.
+- Note 6, the recorded root (documented, code kept, CONFIRMED in code): `checkMcpRecordedRoot` allows a recorded folder that is gone and a missing recorded root, and `mcpMode` runs it once, before the server starts.
 - Note 7, hard-linked and nested files in `tm_search` (already gone): 2a0e261 passes `tm_read`'s allowlist and `singleLink: true` to `store.search`, and `SECURITY.md` says so.
 
 ## Next version: Q230, Q206 and Q257, three copies in the instructions, and the audit's leftovers (2026-12-25, branch `docs/three-copies-and-notes` off a845069)
