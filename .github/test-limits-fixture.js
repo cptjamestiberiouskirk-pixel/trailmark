@@ -15,8 +15,7 @@
 //              what is assigned. Each test must register; with the refused
 //              setter and the inherited accessor the stack must stay a
 //              string and the value be the file's; with no property none
-//              must come back (RS-T-pstaccessor; the stand-in runs on
-//              Node 22 only)
+//              must come back (RS-T-pstaccessor)
 //   spawnsync  spawnSync of a child that never ends and ignores SIGTERM,
 //              with `timeout: 0` (which Node reads as none)
 //   orphan     execFileSync of a child that exits at once and leaves a

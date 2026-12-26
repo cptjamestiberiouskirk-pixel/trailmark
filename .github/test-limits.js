@@ -34,8 +34,10 @@
 // test file's line and column of the call, and the TAP's location lines stay
 // the test file's. It covers a call of the function require('node:test')
 // gives, the form the test files use (`const test = require('node:test')`),
-// not test.test, test.it, describe(), hooks, a call of another shape, or a
-// test file that imports node:test.
+// and, only with TRAILMARK_TEST_COUNTS set (below), also test.test, test.it,
+// test.skip, test.todo, test.only and test.expectFailure. It does not cover
+// describe(), hooks, a call of another shape, or a test file that imports
+// node:test.
 // A test file's results go to node --test through its stdout, a pipe. On
 // Linux and macOS Node writes to it asynchronously, and --test-force-exit
 // calls process.exit() as soon as the last result is handed over: what was
