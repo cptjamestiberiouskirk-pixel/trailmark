@@ -294,14 +294,14 @@ Each plugin copy also ships `scripts/mcp-server.js` (`< 300` lines, identical ac
 10. It builds the permission flags. It grants `--allow-fs-read` to `[PLUGIN_ROOT, loc.dir]` when `loc.dir` exists as a plain directory, and to `[PLUGIN_ROOT]` alone when it is missing. It never grants a parent folder, and there are no `--allow-fs-write` grants.
 11. It starts the server, leaves `fd 0` untouched with `stdio: 'inherit'`, and forwards `SIGINT` and `SIGTERM`.
 
-`checkMcpRecordedRoot` refuses with a fixed `stderr` text that never shows the recorded path. It walks that path through `walkMcpLocal`, across up to 39 local link hops. The checks run in this order: network paths and link loops are refused, a path equal to the target is accepted, and a path that is gone is allowed. Only then is a recorded linked worktree or subdirectory, including a subfolder of a linked worktree outside the main checkout, normalized to its verified git root. In detail:
+`checkMcpRecordedRoot` refuses with a fixed `stderr` text that never shows the recorded path. It walks that path through `walkMcpLocal`, across up to 39 local link hops. The checks run in this order: network paths and link loops are refused, a path equal to the target is accepted, and a path that is gone is allowed if its drive is present. Only then is a recorded linked worktree or subdirectory, including a subfolder of a linked worktree outside the main checkout, normalized to its verified git root. In detail:
 
 - It refuses a recorded path that is or links to a network path, reaches a chain or loop of 40 or more link hops, or cannot be inspected.
 - It refuses a path that resolves to any existing directory or non-directory entry on disk that does not match or normalize to the target folder or repository. That includes live non-git folders and plain files.
 - It allows a mismatch only when the link-resolved local target path no longer exists (`ENOENT` or `ENOTDIR`), including a dangling local link whose target is gone.
 - It has nothing to compare when `.jbmem-state.json` is absent or `repoRoot` is omitted or empty, which is the case before `init`, a Trailmark hook or a write has recorded one. `init` writes `.jbmem-state.json` before creating `.jbmem.json` or `handoff.md`, and fails closed without creating `.jbmem.json` if `.jbmem-state.json` cannot be written as a plain file.
 
-A different repository whose path maps to the same memory folder can therefore read its notes in two cases: the recorded folder is gone, or no root is recorded. With no root recorded the server starts and its tools answer.
+A different repository whose path maps to the same memory folder can therefore read its notes in three cases: the recorded folder is gone, no root is recorded, or a session start in that repository has already recorded it as the root. A session start does that when no root was recorded, or when the recorded folder no longer holds a `.git`. With no root recorded the server starts and its tools answer.
 
 The check runs once, before the server starts. A running server does not repeat it, so a later change to the recorded root or to the folder it names counts from the next start.
 
