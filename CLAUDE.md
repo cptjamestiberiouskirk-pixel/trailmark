@@ -18,7 +18,7 @@ Then read `PLAYBOOK.md` (checklists for this project's recurring work, with its 
 
 ## Checking a change
 
-Run `dev/release-check.sh` (bash; Git Bash on Windows). It does everything CI's checks do locally (checksums, the shared-file list, install.sh and the migration script parse, the three sandbox checks, all three suites, `claude plugin validate`) and prints one summary. `--quick` skips the three long suites, one for each copy; `--zip <dir>` also builds and verifies the release zip from HEAD.
+Run `dev/release-check.sh` (bash; Git Bash on Windows). It runs CI's repository checks and more on this machine (checksums, the shared-file list, install.sh and the migration script parse, the sandbox check of each copy, `claude plugin validate`) and four test suites: `handoff-checks` for all three copies together, and one long suite for each copy. It prints one summary. `--quick` skips the three long suites and still runs `handoff-checks`. The CI steps it leaves out are in `CONTRIBUTING.md`; `--zip <dir>` also builds and verifies the release zip from HEAD.
 
 Don't drive those steps by hand one at a time, and don't paste full test output into the conversation: the summary is enough, and failures are listed under it. CI (`gh api repos/cptjamestiberiouskirk-pixel/trailmark/actions/runs?per_page=1`) covers Windows and macOS; a single failure there is often a slow runner, so read the job log before changing code (`gh run view --job <id> --log`).
 
@@ -26,7 +26,7 @@ Don't drive those steps by hand one at a time, and don't paste full test output 
 - One test or one test file: `dev/release-check.sh --only '<name pattern>'` or `--only <file>`, never a plain `node --test`. A failing test keeps its folders, and a plain run leaves them in the system temp folder (`%TEMP%` held 3,071 `jbmem-*` folders on 2026-11-05). `--only` keeps its output even when it passes.
 - An intermittent failure gets no "flaky" label: it needs a reproduced, proven cause. Keep its output, log CPU use during the run, rerun the single test several times with `--only`, and compare with the parent commit, alternating which version runs first (a fixed order confounded a timing comparison in 0.6.0).
 - Tests known to fail or skip under load are listed under "Load-sensitive tests" in `dev/release-state.md`, each with the sign its output shows. Read the list there, not a copy: it grows during a release. A failure whose output doesn't show a listed sign is new and gets investigated.
-- Each push during a release: `--only '<name pattern>'` for the new and changed tests (it runs them in all three copies), then `--sums --quick`. No full check and no whole-file `--only`: CI runs all three suites on all three systems with three Node versions each, and `main` won't merge until its 9 jobs pass. `--quick` passing counts as `release-check.sh` passing. A test the change breaks elsewhere in a long suite shows up in CI, one push later.
+- Each push during a release: `--only '<name pattern>'` for the new and changed tests (it runs them in all three copies), then `--sums --quick`. No full check and no whole-file `--only`: CI runs every copy's `handoff-checks` and its other test files, in five steps, on all three systems with three Node versions each, and `main` won't merge until its 9 jobs pass. `--quick` passing counts as `release-check.sh` passing. A test the change breaks elsewhere in a long suite shows up in CI, one push later.
 
 ## Windows notes
 
