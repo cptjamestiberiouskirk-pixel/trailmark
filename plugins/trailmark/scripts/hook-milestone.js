@@ -287,8 +287,8 @@ guard(() => {
       if (kind === 'commit') {
         let st = {};
         try { st = S.readState(dir); } catch { st = {}; }
-        logNew(loggedSet(st));
-        loggedLocked = done.size > 0;
+        // Also when a later note can't be written: the commits before it are logged.
+        try { logNew(loggedSet(st)); } finally { loggedLocked = done.size > 0; }
       } else if (kind === 'pr-merge' && !mergeDone) {
         S.note(dir, `PR_MERGE ${mergeText(command)}`, session);
       }
