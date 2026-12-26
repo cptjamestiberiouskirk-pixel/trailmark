@@ -3037,6 +3037,16 @@ const TOOL_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 // PostToolUse hook twice, and both need it. Longer than any command runs.
 const PENDING_KEEP_MS = 6 * 3600 * 1000;
 
+// Removes the files in pending/ that are older than that, at most 500 a call.
+function prunePending(pdir, now) {
+  let names = [];
+  try { names = readDirPlain(pdir).slice(0, 500); } catch { names = []; }
+  for (const n of names) {
+    const f = path.join(pdir, n);
+    try { const s = fs.lstatSync(f); if (s.isFile() && now - s.mtimeMs > PENDING_KEEP_MS) fs.unlinkSync(f); } catch { /* best effort */ }
+  }
+}
+
 // Called by the PreToolUse hook (sandboxed, writes only in the memory
 // folder). Records are created exclusively and never written through a
 // link; old ones are removed here.
@@ -3045,12 +3055,7 @@ function recordCommitStart(dir, toolUseId, rec, now = Date.now()) {
   const pdir = safeDir(dir, PENDING);
   const st = fs.lstatSync(pdir);
   if (st.isSymbolicLink() || !st.isDirectory()) throw new Error(`${pdir} is a link or not a folder; nothing was recorded`);
-  let names = [];
-  try { names = readDirPlain(pdir).slice(0, 500); } catch { names = []; }
-  for (const n of names) {
-    const f = path.join(pdir, n);
-    try { const s = fs.lstatSync(f); if (s.isFile() && now - s.mtimeMs > PENDING_KEEP_MS) fs.unlinkSync(f); } catch { /* best effort */ }
-  }
+  prunePending(pdir, now);
   try {
     fs.writeFileSync(path.join(pdir, `${toolUseId}.json`), JSON.stringify(rec) + '\n', { flag: 'wx' });
   } catch (e) { if (!e || e.code !== 'EEXIST') throw e; }
@@ -3128,6 +3133,63 @@ function markCommitDone(dir, toolUseId) {
   } catch (e) {
     if (e && e.code === 'ERR_ACCESS_DENIED') throw e;
     return false;
+  }
+}
+
+// Which run of the PostToolUse commit hook logs a command. A command that
+// matches two of the hooks' `if` patterns starts the hook twice, and Claude
+// Code runs matching hooks at the same time (its hooks reference), so either
+// run can find the state file locked and log without it. The run that creates
+// pending/<tool call ID>.claim, before its first log line, logs the command.
+// The file holds the commits it is about to log, one full SHA a line, then a
+// line with a dot, and "logged" once their lines and the unresolved ones are
+// written. The other run waits for that word, up to CLAIM_WAIT_MS: without
+// it the first run was stopped halfway, and the other one logs what is
+// missing. A commit sweep doesn't read this file: it goes by the .done file.
+// shas: what this run would log. seen: the state file has this call already,
+// so a run that held the lock is through with it.
+// Returns { first, logged, shas, finish }: whether this run logs the command,
+// whether an earlier one has, the commits that one named (null when that
+// can't be known), and what the first run calls after its last line. When no
+// file can be made in pending/ (it is a link, say), only `seen` decides.
+const CLAIM_MAX = 64 * 1024; // commit facts hold 320 commits at most
+const CLAIM_WAIT_MS = 1000;
+function claimCommits(dir, toolUseId, shas, seen = false, now = Date.now()) {
+  const alone = { first: !seen, logged: seen, shas: null, finish() {} };
+  if (typeof toolUseId !== 'string' || !TOOL_ID_RE.test(toolUseId)) return alone;
+  let file = '';
+  try {
+    const pdir = safeDir(dir, PENDING);
+    // The PreToolUse hook removes old files; where there is none (no record
+    // for this call), this does.
+    if (!plainExists(path.join(pdir, `${toolUseId}.json`))) prunePending(pdir, now);
+    file = path.join(pdir, `${toolUseId}.claim`);
+    // Written through the handle it was created with, never by its name again.
+    const fd = fs.openSync(file, 'wx');
+    fs.writeSync(fd, [...shas, '.', ''].join('\n'));
+    let open = true;
+    const finish = () => {
+      if (!open) return;
+      open = false;
+      try { fs.writeSync(fd, 'logged\n'); } catch { /* the other run then checks the log itself */ }
+      try { fs.closeSync(fd); } catch { /* best effort */ }
+    };
+    return { ...alone, finish };
+  } catch (e) {
+    if (e && e.code === 'ERR_ACCESS_DENIED') throw e;
+    if (!file || !e || e.code !== 'EEXIST') return alone;
+  }
+  const until = performance.now() + CLAIM_WAIT_MS;
+  for (;;) {
+    let named = null, logged = seen;
+    try {
+      const lines = readPlain(file, CLAIM_MAX).split('\n');
+      const dot = lines.indexOf('.');
+      if (dot >= 0) named = lines.slice(0, dot).filter(x => FULL_SHA.test(x));
+      if (dot >= 0 && lines[dot + 1] === 'logged') logged = true;
+    } catch (e) { if (e && e.code === 'ERR_ACCESS_DENIED') throw e; }
+    if (logged || performance.now() >= until) return { first: false, logged, shas: named, finish() {} };
+    sleepMs(10);
   }
 }
 
@@ -4605,11 +4667,13 @@ const REMINDER_MAX = 6;
 const REMINDER_BG = 'A commit command was sent to the background; its commits are logged by a later sweep once it finishes.';
 const REMINDER_HINTS = {
   commit: 'Commit landed.',
+  'commit-unlogged': 'No commit was logged for this command: trailmark could not fully check every repo it may have committed in.',
+  'commit-bg-unread': 'A commit command was sent to the background; a later sweep may miss its commits, because trailmark could not work out or fully check every repo it may commit in. Name them in the handoff once it finishes.',
   'pr-merge': 'PR merge command finished.',
   subagent: 'Subagent results came back.',
   bg: REMINDER_BG,
 };
-const REMINDER_CODE = /^(?:bg|refused|milestone|hint:(?:commit|pr-merge|subagent|bg)|(?:slow|unlogged):[1-9]\d{0,2})$/;
+const REMINDER_CODE = /^(?:bg|refused|milestone|hint:(?:commit|commit-unlogged|commit-bg-unread|pr-merge|subagent|bg)|(?:slow|unlogged):[1-9]\d{0,2})$/;
 
 function reminderText(code) {
   if (typeof code !== 'string' || !REMINDER_CODE.test(code)) return '';
@@ -4725,7 +4789,7 @@ module.exports = { addCommitDirs, MAX_COMMIT_DIRS, MAX_SWEPT, addMemoryRoot, pla
   localDate, localTime, estTokens, oneLine, inside, displayPath, fieldText, usablePath, visibleName, splitFrontmatter, atomicWrite, readText,
   isEnabled, loadConfig, readState, writeState, init,
   writeHandoff, PATCH_CMDS, PATCH_SECTIONS, handoffSections, verifyPatchedHandoff, cleanEvidenceLine, cleanDecisionText, cleanNextLines, applyMarkDone, applyAddDecision, applySetNext, stampUpdated, undoHandoff, measureHandoff, rotate,
-  note, lastNote, loggedCommitShas, recordCommitStart, readCommitStart, cleanAgent, markCommitDone, openCommitStart, concurrentCommitStarts, park, listDir, search, SEARCH_SCOPES, parseSearchSince, stemSearchToken, topicFiles,
+  note, lastNote, loggedCommitShas, recordCommitStart, readCommitStart, cleanAgent, markCommitDone, claimCommits, openCommitStart, concurrentCommitStarts, park, listDir, search, SEARCH_SCOPES, parseSearchSince, stemSearchToken, topicFiles,
   checkCommitFacts, commitLine, knownCommits, rememberCommits, logFoundCommits, KEEP_SHAS,
   measure, pruneReport, archiveFile, buildInjection, shortNote, framed, frameMarker,
 };

@@ -527,6 +527,35 @@ test('reminder codes: each fixed note matches hook-milestone.js and reads back t
   for (const bad of ['slow:0', 'slow:01', 'slow:1000', 'hint:x', 'evil', 'bg ', '', null, 7]) assert.equal(S.reminderText(bad), '', String(bad));
 });
 
+test('commit reminder: "Commit landed." is queued for a logged commit, and another sentence when none was logged', () => {
+  const UNLOGGED = 'No commit was logged for this command: trailmark could not fully check every repo it may have committed in.';
+  assert.equal(S.reminderText('hint:commit-unlogged'), S.reminderText('hint:commit').replace('Commit landed.', UNLOGGED));
+  assert.deepEqual(S.reminderCodes(`${S.reminderText('slow:2')} ${S.reminderText('hint:commit-unlogged')}`), ['slow:2', 'hint:commit-unlogged']);
+  const { base, claudeCfg, repo, gitEnv } = makeTempRepo();
+  const sid = '77777777-8888-4999-8aaa-bbbbbbbbbbbb';
+  try {
+    const real = fs.realpathSync.native(repo);
+    const dir = initRepo(AGY_LAUNCHER, claudeCfg, real);
+    const cfgFile = path.join(dir, '.jbmem.json');
+    const cfg = fs.existsSync(cfgFile) ? JSON.parse(fs.readFileSync(cfgFile, 'utf8')) : {};
+    fs.writeFileSync(cfgFile, JSON.stringify({ ...cfg, hints: { minMinutesBetween: 0, freshCheckpointMinutes: 0 } }));
+    const ss = agyHook(AGY_LAUNCHER, 'session-start', [], { conversationId: sid, hookEventName: 'SessionStart', workspacePaths: [real] }, claudeCfg);
+    assert.equal(ss.status, 0, ss.stderr);
+    const queued = (id, CommandLine) => {
+      const r = agyHook(AGY_LAUNCHER, 'milestone', ['auto'], { conversationId: sid, error: '', hookEventName: 'PostToolUse', toolCall: { id, name: 'run_command', args: { CommandLine } }, workspacePaths: [real] }, claudeCfg);
+      assert.equal(r.status, 0, r.stderr);
+      return S.drainReminders(dir, sid);
+    };
+    // "$REPO" is a variable in PowerShell and in Bash.
+    assert.deepEqual(queued('call_unknown_01', 'git -C "$REPO" commit -m x'), [S.reminderText('hint:commit-unlogged')]);
+    execFileSync('git', ['commit', '--allow-empty', '-m', 'known folder'], { cwd: real, env: gitEnv, stdio: 'ignore', windowsHide: true });
+    assert.deepEqual(queued('call_known_02', 'git commit --allow-empty -m "known folder"'), [S.reminderText('hint:commit')]);
+    assert.deepEqual(queued('call_gone_03', `git -C "${path.join(real, 'gone')}" commit -m x`), [S.reminderText('hint:commit-unlogged')]);
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
 test('milestone: a sandbox refusal is shown at the next prompt, without its path', () => {
   const { base, claudeCfg, repo } = makeTempRepo();
   const sid = '33333333-4444-4555-8666-777777777777';

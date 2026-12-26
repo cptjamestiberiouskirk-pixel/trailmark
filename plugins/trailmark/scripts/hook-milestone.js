@@ -53,6 +53,9 @@ const { commitFacts, windowStart, windowMs } = require('./lib/gitfacts');
 const BG_NOTE = 'A commit command was sent to the background; its commits are logged by a later sweep once it finishes.';
 const HINTS = {
   commit: 'Commit landed.',
+  // The next two are never a kind of their own: see hintKind.
+  'commit-unlogged': 'No commit was logged for this command: trailmark could not fully check every repo it may have committed in.',
+  'commit-bg-unread': 'A commit command was sent to the background; a later sweep may miss its commits, because trailmark could not work out or fully check every repo it may commit in. Name them in the handoff once it finishes.',
   'pr-merge': 'PR merge command finished.',
   subagent: 'Subagent results came back.',
 };
@@ -78,6 +81,19 @@ function failed(resp) {
   if (typeof resp.exit_code === 'number' && resp.exit_code !== 0) return true;
   if (typeof resp.exitCode === 'number' && resp.exitCode !== 0) return true;
   return false;
+}
+
+// What Claude is told: the timeout note, the reminder when one is due, or both.
+function tell(kind, background, slowText, hint) {
+  const hintText = hint
+    ? `[trailmark] ${kind === 'commit' && background ? BG_NOTE : HINTS[kind]} If this completes a milestone (deliverable produced or updated, decision landed, correction accepted, results that change the plan), run the ${S.CHECKPOINT_SKILL} skill before moving on. Skip it if nothing material changed. ${S.SKILL_RULE}`
+    : '';
+  emit({
+    hookSpecificOutput: {
+      hookEventName: 'PostToolUse',
+      additionalContext: [slowText, hintText].filter(Boolean).join(' '),
+    },
+  });
 }
 
 guard(() => {
@@ -185,6 +201,7 @@ guard(() => {
   // still written (checked against the log itself) and the reminder is
   // skipped: a hook that stalls the session is worse than either.
   let hint = false;
+  let landed = false;
   const done = new Set();
   let unresolvedDone = false;
   let mergeDone = false;
@@ -193,7 +210,20 @@ guard(() => {
   // is told so even when no reminder is due.
   const slow = commits.unresolved.filter(u => u.why === 'git-timeout');
   let slowNote = false;
-  const logNew = (known) => {
+  // A command matching two of the `if` patterns runs this hook twice, at the
+  // same time. One run logs the command, whether or not it can update the
+  // state file: store.claimCommits says which. The other leaves the
+  // unresolved lines to it, and logs only a commit the first didn't find.
+  let claim = null;
+  const logNew = (state, seen) => {
+    let known = loggedSet(state);
+    if (toolId && !claim && (commits.entries.length || commits.unresolved.length)) {
+      claim = S.claimCommits(dir, toolId, commits.entries.map(e => e.sha).filter(sha => !isLogged(known, sha)), seen);
+      if (claim.logged) unresolvedDone = true;
+      // What the first run has logged by now; its own list too, since the log
+      // may be turned off (.jbmem.json notes).
+      if (!claim.first) known = loggedSet(state).concat(claim.logged && claim.shas ? claim.shas : []);
+    }
     const fresh = [];
     for (const e of commits.entries) {
       if (done.has(e.sha) || isLogged(known, e.sha)) continue;
@@ -207,11 +237,13 @@ guard(() => {
       unresolvedDone = true;
       slowNote = slow.length > 0;
     }
+    if (claim) claim.finish();
+    // Whether this command logged a commit, in this run or in the first.
+    // commits.entries can't tell: it also holds commits an earlier call
+    // logged, when they are inside this command's time window.
+    landed = done.size > 0 || !!(claim && claim.shas && claim.shas.some(sha => isLogged(known, sha)));
     return fresh;
   };
-  // A command matching two of the `if` patterns runs this hook twice: the
-  // second run finds the commits logged, and leaves the unresolved lines to
-  // the first.
   try {
     hint = S.updateState(dir, session, (state, rec) => {
       if (kind === 'commit') {
@@ -220,27 +252,33 @@ guard(() => {
         // sweep counts recentTools as finished, and this one isn't.
         const bgs = Array.isArray(state.recentBg) ? state.recentBg.filter(x => typeof x === 'string').slice(-50) : [];
         const again = toolId && (tools.includes(toolId) || bgs.includes(toolId));
-        if (again) unresolvedDone = true;
+        if (again) { /* in one of the lists already */ }
         else if (toolId && background) state.recentBg = bgs.concat(toolId);
         else if (toolId) state.recentTools = tools.concat(toolId);
         if (endLine && !again) S.note(dir, endLine, session);
-        const fresh = logNew(loggedSet(state));
-        if (fresh.length) {
-          S.rememberCommits(state, fresh.map(e => e.sha));
-          const last = fresh[fresh.length - 1];
+        const fresh = logNew(state, !!again);
+        // With them, the commits of a first run that couldn't update the state.
+        const first = !again && claim && claim.shas ? claim.shas : [];
+        const own = commits.entries.filter(e => done.has(e.sha) || first.includes(e.sha));
+        if (own.length) {
+          S.rememberCommits(state, own.map(e => e.sha));
+          const last = own[own.length - 1];
           state.lastCommit = last.short; // what 0.3.2 reads, kept for a downgrade
           if (rec) {
             rec.commitDir = last.folder.dir;
             rec.commitAt = now;
             // Every folder this session committed in, for the commit sweep.
-            addDirs(rec, fresh.map(e => e.folder.dir));
+            addDirs(rec, own.map(e => e.folder.dir));
           }
         }
-        if (rec && slowNote) addDirs(rec, slow.map(u => u.folder).filter(Boolean));
+        if (rec && slow.length) addDirs(rec, slow.map(u => u.folder).filter(Boolean));
         // A command sent to the background may still commit in its other
         // folders, the ones it hasn't committed in yet among them.
         if (rec && background) addOthers(rec);
         if (!fresh.length && !commits.unresolved.length) return false; // nothing new was committed
+        // An earlier run logged this command, and whether it logged a commit
+        // can't be known: that run gave the reminder.
+        if (!landed && claim && claim.logged && !claim.shas) return false;
       } else if (kind === 'pr-merge') {
         S.note(dir, `PR_MERGE ${mergeText(command)}`, session);
         mergeDone = true;
@@ -260,7 +298,7 @@ guard(() => {
       if (kind === 'commit') {
         let st = {};
         try { st = S.readState(dir); } catch { st = {}; }
-        logNew(loggedSet(st));
+        logNew(st, [st.recentTools, st.recentBg].some(l => Array.isArray(l) && l.includes(toolId)));
       } else if (kind === 'pr-merge' && !mergeDone) {
         S.note(dir, `PR_MERGE ${mergeText(command)}`, session);
       }
@@ -283,14 +321,17 @@ guard(() => {
     ? `[trailmark] A commit was not logged yet: git was too slow (it timed out) in ${slow.length === 1 ? 'one folder' : `${slow.length} folders`}. The next commit sweep logs it, at a checkpoint or the next session start.`
     : '';
   if (afterFailure || (!hint && !slowText)) leave();
-  const hintText = hint
-    ? `[trailmark] ${kind === 'commit' && background ? BG_NOTE : HINTS[kind]} If this completes a milestone (deliverable produced or updated, decision landed, correction accepted, results that change the plan), run the ${S.CHECKPOINT_SKILL} skill before moving on. Skip it if nothing material changed. ${S.SKILL_RULE}`
-    : '';
-  emit({
-    hookSpecificOutput: {
-      hookEventName: 'PostToolUse',
-      additionalContext: [slowText, hintText].filter(Boolean).join(' '),
-    },
-  });
+  // "Commit landed." is said only of a command that logged a commit: one that
+  // couldn't be checked may not have committed, or not have run at all.
+  // A sweep is promised only when it logs what this run couldn't: a folder git
+  // timed out in joined the session's commit folders above. Of a folder with
+  // too many commits a sweep logs the newest 30 and counts it as read
+  // (gitfacts.js sweepCommits). The other reasons name no folder, or one that no
+  // sweep reads: it is gone, on the network, not a repo, git is kept out of
+  // it, or it is past the number of folders a command may have.
+  let hintKind = kind;
+  if (background && commits.unresolved.some(u => u.why !== 'git-timeout')) hintKind = 'commit-bg-unread';
+  else if (kind === 'commit' && !background && !landed) hintKind = 'commit-unlogged';
+  tell(hintKind, background, slowText, hint);
   leave();
 });
