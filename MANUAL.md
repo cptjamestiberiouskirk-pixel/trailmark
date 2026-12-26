@@ -778,7 +778,7 @@ The launcher resolves the memory folder once when the server starts, from `--rep
 
   Remove with `codex mcp remove trailmark` (or delete `[mcp_servers.trailmark]` from `config.toml`).
 
-- **Antigravity** (documented `mcp_config.json` path: `%USERPROFILE%\.gemini\config\mcp_config.json` on Windows, `~/.gemini/config/mcp_config.json` on macOS and Linux, one entry per repo for stdio read and search lookups without writing a drop file; live `mcp_config.json` loading and terminal sandbox prompt behavior in Antigravity are untested in a host):
+- **Antigravity** (global file `~/.gemini/config/mcp_config.json`, as [Antigravity's MCP page](https://antigravity.google/docs/mcp) gives it, read 2026-12-26; on Windows `~` is `%USERPROFILE%`, so `%USERPROFILE%\.gemini\config\mcp_config.json`. Add one entry per repo for stdio read and search lookups without writing a drop file; live `mcp_config.json` loading and terminal sandbox prompt behavior in Antigravity are untested in a host):
 
   ```json
   {
