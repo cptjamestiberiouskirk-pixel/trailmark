@@ -14,6 +14,13 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
+## 2026-12-26: A check that hides text was tested on what it must hide, and not on what it must show
+
+- What went wrong: the check that hides a broken token in a stderr tail (3738f2a) also hid ordinary error text: a removed address at the end of a line and a timestamp on the next were enough. And it missed a token with a blank before the line break. Both reached a review with 81 mutations caught.
+- Why: the mutations and the cases came from the same idea of a break as the code, so neither asked what else a break or a removed part looks like. Only one case had ordinary text after a removed part.
+- Rule going forward: a filter for a log gets a list of ordinary texts it must leave alone (an address, a timestamp, a stack trace, one-word lines) beside the list it must hide, and each separator it knows is tried with blanks before it, after it and doubled.
+- Status: open
+
 ## 2026-12-26: A reader of stderr that went away ended the eval run without its results
 
 - What went wrong: `node dev/review-evals/run.js ... 2>&1 >out.txt | head -n 2` ended with exit 1 ("below the floor"), no summary and no `results.json`, after the tails of unusable answers were added (d68769c). With `head -n 1` it did so on 406fe51 too, and left a worktree behind.

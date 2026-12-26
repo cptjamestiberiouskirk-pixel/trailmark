@@ -2129,6 +2129,8 @@ test('evals: the second try gets only the time the first one left, and a real CL
         { prepare: () => fs.mkdirSync(path.join(tmp, id)), ...opts, runReviewer: (...a) => { limits.push(a[4]); return reviewer(...a); } });
       return { limits, result, took: performance.now() - began, tail: fs.readFileSync(path.join(tmp, `tail-${id}.txt`), 'utf8') };
     };
+    const timers = () => process.getActiveResourcesInfo().filter((r) => r === 'Timeout').length;
+    const timersBefore = timers();
     // The files under `tmp` this process holds open, where the system lists them (Linux).
     const inTmp = fs.realpathSync(tmp) + path.sep;
     const openFiles = () => (fs.existsSync('/proc/self/fd') ? fs.readdirSync('/proc/self/fd') : [])
@@ -2164,7 +2166,11 @@ test('evals: the second try gets only the time the first one left, and a real CL
     const named = await go('named', { ...args, CLAUDE_BIN: path.join(tmp, 'no-such-cli'), A_KEY: 'no-such-cli' }, {});
     assert.match(named.tail, /did not run: spawn [^\n]*\[removed\] ENOENT\)/);
     assert.ok(!named.tail.includes('no-such-cli'));
+    const part = await go('part', { ...args, CLAUDE_BIN: path.join(tmp, 'no-such-cli'), A_KEY: 'no-such-cli ENOENT and more' }, {});
+    assert.match(part.tail, /did not run: \(not shown: it may hold a part of a secret value\)\)/);
     await childrenClosed();
+    // No try leaves its timer running, which would act on a CLI that is gone.
+    assert.equal(timers(), timersBefore);
     // Neither a CLI that failed nor one that is not there leaves a file open. The control: an open one is seen.
     assert.deepEqual(openFiles(), []);
     const fd = fs.openSync(path.join(tmp, 'raw-gone.json'), 'r');
@@ -2190,17 +2196,19 @@ test('evals: a reviewer stopped at the time limit is not asked again', async (t)
     // the same, and its files are closed once (a second close would throw here, outside the test's own code).
     const { ChildProcess } = require('child_process');
     const { kill } = ChildProcess.prototype;
-    let child;
-    ChildProcess.prototype.kill = function () { child = this; this.emit('error', new Error('kill EPERM')); return false; };
+    const left = [];
+    ChildProcess.prototype.kill = function () { left.push(this); this.emit('error', new Error('kill EPERM')); return false; };
     let late;
     try {
       late = await run.runCase({ id: 'late', causePr: 1, causeMerge: 'HEAD', file: 'a.js', lines: [50] }, tmp, { CLAUDE_BIN: cli, MODEL_REGRESSION: 'm', TOOLS: 't', READ_TOOLS: 'r', DENY_TOOLS: 'd' },
         { prepare: () => fs.mkdirSync(path.join(tmp, 'late')), limitMs: 500, runReviewer: (...a) => { calls++; return run.runReviewer(...a); } });
-    } finally { ChildProcess.prototype.kill = kill; }
-    assert.equal(calls, 2);
+    } finally {
+      ChildProcess.prototype.kill = kill;
+      await Promise.all(left.map((p) => new Promise((done) => { p.once('exit', done); p.kill('SIGKILL'); })));
+    }
+    assert.deepEqual([calls, left.length], [2, 1]);
     assert.deepEqual(late, { id: 'late', caught: false, noResult: true, exit: null, blocking: [] });
     assert.equal(fs.readFileSync(path.join(tmp, 'tail-late.txt'), 'utf8'), 'late: the regression reviewer gave no usable output (attempt 1 of 2, stopped at the time limit: kill EPERM); stderr tail:\n(empty)\n');
-    await new Promise((done) => { child.once('exit', done); child.kill('SIGKILL'); });
     await childrenClosed();
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
@@ -2221,7 +2229,7 @@ const leaks = (text, value) => {
 test('evals: a stderr tail is the last 20 lines, 300 characters each, and holds no secret, no part of one and no address', () => {
   const { stderrTail, TAIL_LINES, TAIL_CHARS } = require('./review-evals/run.js');
   const X = '[removed]';
-  const HIDDEN = '(not shown: it holds a part of a secret value)';
+  const HIDDEN = '(not shown: it may hold a part of a secret value)';
   // Built here, so no token-shaped text is in this file.
   const secret = 'q7' + 'ZxW3vB9kLmN4pRtY'.repeat(3);
   const env = { CLAUDE_CODE_OAUTH_TOKEN: secret };
@@ -2240,6 +2248,10 @@ test('evals: a stderr tail is the last 20 lines, 300 characters each, and holds 
   for (let at = TAIL_CHARS - secret.length - 1; at <= TAIL_CHARS + 1; at++) {
     const got = stderrTail('.'.repeat(at) + secret + ' after', env);
     assert.equal(got, ('.'.repeat(at) + X + ' after').slice(0, TAIL_CHARS), String(at));
+  }
+  // A token known by its shape there, for each place where the cut falls into what is shown for it.
+  for (let at = TAIL_CHARS - 12; at <= TAIL_CHARS + 1; at++) {
+    assert.equal(stderrTail('.'.repeat(at) + ' sk-ant-' + 'oat01-Ab_9 after', {}), ('.'.repeat(at) + ` ${X} after`).slice(0, TAIL_CHARS), String(at));
   }
   // The value at the cut to 20 lines, and in a line that is dropped.
   assert.equal(stderrTail(`${secret}\n${lines(TAIL_LINES).join('\n')}`, env), lines(TAIL_LINES).join('\n'));
@@ -2271,11 +2283,11 @@ test('evals: a stderr tail is the last 20 lines, 300 characters each, and holds 
   for (const v of [secret, short]) assert.equal(stderrTail(`x ${v.slice(0, 9)}\n${v.slice(9)} y`, { ...env, GH_TOKEN: short }), HIDDEN);
   // Tokens the environment does not hold, known by their shape: scrub() takes out a whole one (20 characters
   // after a GitHub prefix, any number after the other). Built here, as above.
-  const rest = 'Ab9dEf3hIj5lMn7pQr1tUv8wXy2z';
-  for (const [start, whole] of [['ghs' + '_', 20], ['gho' + '_', 20], ['github' + '_pat_', 20], ['sk-' + 'ant-', 1]]) {
+  const gh = ['p', 'o', 'u', 's', 'r'].map((c) => [`gh${c}` + '_', 20, 'Ab9dEf3hI_5lMn7pQr1tUv8wXy2z']);
+  for (const [start, whole, rest] of [...gh, ['github' + '_pat_', 20, 'Ab9dEf3hI_5lMn7pQr1tUv8wXy2z'], ['sk-' + 'ant-', 1, 'oat01-Ab_9cD-3fG_7hJ-Kl2mN4']]) {
     const token = start + rest;
-    for (const mark of ['\n', '\r\n    ', String.fromCharCode(0x200b)]) {
-      const shown = mark.replace('\r', '');
+    for (const mark of ['\n', '\r\n    ', ' \n', '  \r\n  \r\n', '\t', String.fromCharCode(0x200b)]) {
+      const shown = mark.replaceAll('\r', '');
       // Broken at every place, its first characters included: hidden, unless what is left after the removed part is short.
       for (let i = 1; i < token.length; i++) {
         const left = token.slice(i);
@@ -2293,11 +2305,33 @@ test('evals: a stderr tail is the last 20 lines, 300 characters each, and holds 
     const words = Array(TAIL_LINES).fill('a line');
     assert.equal(stderrTail(`${start}Ab\n${rest}\na line\n${words.join('\n')}`, {}), words.join('\n'));
     assert.equal(stderrTail(`${start}Ab\n${rest}\n${words.join('\n')}`, {}), HIDDEN);
+    const quote = ['(a line', ...words.slice(1)].join('\n');
+    assert.equal(stderrTail(`${start}Ab\n${rest}\n${quote}`, {}), quote);
     assert.equal(stderrTail(`${start}Ab\n${rest}\n${words.slice(1).join('\n')}`, {}), HIDDEN);
     assert.equal(stderrTail(`${start}${rest}\n${rest.slice(0, 13)}\n${rest.slice(13, 16)}\n${words.slice(1).join('\n')}`, {}), HIDDEN);
+    // One far above, and another in the lines shown.
+    assert.equal(stderrTail(`${start}Ab\n${rest}\n${words.join('\n')}\n${words.join('\n')}\n${start}Ab\n${rest}`, {}), HIDDEN);
   }
-  // A removed part before ordinary words hides nothing.
-  assert.equal(stderrTail('sent to jim@example.com\n    at Object.run (x.js)\nsk-ant-' + 'a authentication failed', {}), `sent to ${X}\n    at Object.run (x.js)\n${X} authentication failed`);
+  // A token of parts with dots between them.
+  assert.equal(stderrTail('x ghs' + '_Ab9d.Ef3h\nIj5l.Mn7p y', {}), HIDDEN);
+  // Long runs of blanks or line ends after a start are read in linear time: 1 MiB takes ms, and took 16 s with one more ` *` in the pattern.
+  for (const s of ['sk-' + 'ant-a', 'ghs' + '_', 'ghs' + '_Ab']) {
+    for (const blanks of [' '.repeat(20000), '\n'.repeat(20000)]) {
+      const began = performance.now();
+      stderrTail((s + blanks).repeat(52), {});
+      assert.ok(performance.now() - began < 2000, `${JSON.stringify(s)} took ${performance.now() - began} ms`);
+    }
+  }
+  // Ordinary text after a removed part is shown: after an address and after the whole value of a secret in the
+  // environment always, after another token as long as it stands in the same line.
+  const dot = String.fromCharCode(0xb7);
+  for (const [text, want] of [
+    [`as jim@example.com ${dot} organization acme`, `as ${X} ${dot} organization acme`],
+    ['to jim@example.com\n2026-12-26T20:11:00Z error: boom\n    at Object.run (x.js)', `to ${X}\n2026-12-26T20:11:00Z error: boom\n    at Object.run (x.js)`],
+    [`by jim@example.com\n${'line\n'.repeat(TAIL_LINES)}`, Array(TAIL_LINES).fill('line').join('\n')],
+    [`Invalid API key ${secret}\nauthentication_error`, `Invalid API key ${X}\nauthentication_error`],
+    ['Invalid API key sk-ant-' + 'oat01-Ab_9 authentication_error', `Invalid API key ${X} authentication_error`],
+  ]) assert.equal(stderrTail(text, env), want);
   // A value with a quote, also as it stands inside a JSON text, broken there.
   const quoted = 'ab"cd"efghijkl"mnop';
   const inJson = JSON.stringify(quoted).slice(1, -1);
@@ -2358,7 +2392,7 @@ test('evals: of a stderr file over 1 MiB only the end is read, and nothing of a 
     assert.equal(await tail(`${'a'.repeat(2 * MIB)}\n${'a line\n'.repeat(30)}`), Array(20).fill('a line').join('\n'));
     // What follows that line break can be the rest of a token that is broken there: 12 characters of it are too many.
     assert.equal(await tail(`${'a'.repeat(MIB)}\nAb9dEf3hIj5`), `${CUT}\nAb9dEf3hIj5`);
-    assert.equal(await tail(`${'a'.repeat(MIB)}\nAb9dEf3hIj5l`), '(not shown: it holds a part of a secret value)');
+    assert.equal(await tail(`${'a'.repeat(MIB)}\nAb9dEf3hIj5l`), '(not shown: it may hold a part of a secret value)');
     // The read starts at every place of a value, one the runner knows and one it knows by its shape only.
     const shaped = `sk-ant-${'oat01-Ab_9'.repeat(3)}`;
     for (const v of [secret, shaped]) {
@@ -2398,7 +2432,7 @@ const evalToken = 'e5' + 'Qw8nJc2xVb6hTg0d'.repeat(5);
 const evalGhToken = 'g1' + 'Lp4sKf7yUa3mRe9z'.repeat(2);
 // With mode 'lost', stderr goes to a reader that ends after its first line. With
 // mode 'joined', `out` holds stdout and stderr in the order they were written, and
-// the step summary's file can't be written.
+// the step summary's file can't be written; 'blocked' is the same for results.json.
 const evalRun = (plan, jobs = 1, mode = '') => {
   const run = require('./review-evals/run.js');
   const root = path.join(__dirname, '..');
@@ -2429,7 +2463,8 @@ process.exitCode = t.code;
     const cmd = [process.execPath, path.join(__dirname, 'review-evals', 'run.js'), at('cases.json'), work];
     const lost = mode === 'lost';
     if (lost) cmd.unshift('sh', '-c', '{ "$@" 2>&1 >"$0/out.txt"; echo $? >"$0/status.txt"; } | head -n 1', tmp);
-    if (mode === 'joined') cmd.unshift('sh', '-c', '"$@" 2>&1', tmp);
+    if (mode === 'joined' || mode === 'blocked') cmd.unshift('sh', '-c', '"$@" 2>&1', tmp);
+    if (mode === 'blocked') fs.mkdirSync(at('work/results.json'), { recursive: true });
     const r = spawnSync(cmd[0], cmd.slice(1), { encoding: 'utf8', timeout: 120000,
       env: { ...process.env, ...EVAL_ENV, CLAUDE_BIN: at('cli'), EVAL_JOBS: String(jobs), GITHUB_STEP_SUMMARY: at(mode === 'joined' ? 'none/summary.md' : 'summary.md'), CLAUDE_CODE_OAUTH_TOKEN: evalToken, GH_TOKEN: evalGhToken,
         PATH: at('bin') + path.delimiter + process.env.PATH } });
@@ -2485,6 +2520,12 @@ test('evals: both answers empty: no third call, "no result" and exit 2, and both
   const rest = joined.out.slice(from + r.out.length).split('\nError: ENOENT');
   assert.ok(from >= 0 && rest.length === 2, joined.out);
   assert.deepEqual(stopBlocks(rest[0]), r.blocks);
+  // With a folder where results.json goes there is no summary, and the tails are still there.
+  const blocked = evalRun(plan, 1, 'blocked');
+  assert.deepEqual([blocked.folders, blocked.status], [['results.json'], 2], blocked.out);
+  const [tails, ...failed] = blocked.out.replace(/^Preparing worktree .*\n/gm, '').split('\nError: EISDIR');
+  assert.equal(failed.length, 1, blocked.out);
+  assert.deepEqual(stopBlocks(tails), r.blocks);
 });
 test('evals: first answer good: no second call, a missed bug included, and nothing on stderr', (t) => {
   if (NO_SH) return t.skip(NO_SH);
@@ -2513,7 +2554,7 @@ test('evals: a CLI error is asked once more, a second one is "no result", and no
   assert.deepEqual(r.blocks, [
     `${evalNo('dies', 1, 'exit 1', `${spoof}401 for [removed]`)}\n${evalNo('dies', 2, 'exit 1', `${'.'.repeat(290)}[removed]\n[removed]`)}`,
     evalNo('lives', 1, 'exit 1', `${'x'.repeat(300)}\nlast line`),
-    `${evalNo('parts', 1, 'exit 1', '[removed]')}\n${evalNo('parts', 2, 'exit 0', '(not shown: it holds a part of a secret value)')}`,
+    `${evalNo('parts', 1, 'exit 1', '[removed]')}\n${evalNo('parts', 2, 'exit 0', '(not shown: it may hold a part of a secret value)')}`,
   ]);
   // The control: the CLI did print both tokens, and the file they went to stays on the machine.
   assert.ok(leaks(r.texts['err-dies.txt'], evalToken) && leaks(r.texts['err-parts.txt'], evalToken) && leaks(r.texts['err-dies.txt'], evalGhToken));

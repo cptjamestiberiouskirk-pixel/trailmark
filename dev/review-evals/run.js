@@ -255,12 +255,13 @@ const EMAIL = new RegExp(`(?:${EMAIL_NAME})(?:@|%40)(?:${EMAIL_HOST})`, 'giu');
 const GHS = /ghs_(?=[A-Za-z0-9._-]{20})[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*/g;
 const secretValues = (env) => Object.keys(env).filter((k) => SECRET_NAME.test(k) && typeof env[k] === 'string' && env[k].length >= 8)
   .flatMap((k) => [env[k], JSON.stringify(env[k]).slice(1, -1)]).sort((a, b) => b.length - a.length);
-function scrub(text, env) {
+// `shaped` is what a token known by its shape becomes, where stderrTail() must tell it from the rest.
+function scrub(text, env, shaped = '[removed]') {
   let s = String(text);
   for (const v of secretValues(env)) s = s.split(v).join('[removed]');
-  return s.replace(/sk-ant-[A-Za-z0-9_-]+/g, '[removed]')
-    .replace(GHS, '[removed]')
-    .replace(/(github_pat_|gh[oprsu]_)[A-Za-z0-9_]{20,}/g, '[removed]')
+  return s.replace(/sk-ant-[A-Za-z0-9_-]+/g, shaped)
+    .replace(GHS, shaped)
+    .replace(/(github_pat_|gh[oprsu]_)[A-Za-z0-9_]{20,}/g, shaped)
     .replace(EMAIL, '[removed]');
 }
 const answerPath = (work, id) => path.join(work, `answer-${id}.json`);
@@ -295,22 +296,24 @@ function writeAnswer(work, r, out, env) {
 // print (a value broken over two lines), none of it is shown. A value in another
 // form (encoded, say) is not seen.
 const PART = 12;
-const NOT_SHOWN = '(not shown: it holds a part of a secret value)';
+const NOT_SHOWN = '(not shown: it may hold a part of a secret value)';
 // What scrub() leaves of a token it knows by its shape only, when that token is
 // broken or its end is missing: PART or more token characters, breaks between
 // them or not, after a token's first characters (which can be broken as well) or
-// after a removed part and a break. A break is a line end or another mark that
-// doesn't print, and the blanks after it. If any of that is in the lines to be
-// shown, none is shown.
-const GAP = '[^ -~][^!-~]*';
+// after a removed token (SHAPED) and a break. A break is a line end or another
+// mark outside printable ASCII, and the blanks around it. If any of that is in
+// the lines to be shown, none is shown. A second ` *` right before GAP would
+// make the time grow with the square of the blanks.
+const SHAPED = '[removed token]';
+const GAP = ' *[^ -~][^!-~]*';
 const gaps = (chars) => chars.map((c) => `${c}(?:${GAP})?`).join('');
-const BROKEN = new RegExp(`(?:${gaps([...'sk-ant-'])}|${gaps(['g', 'h', '[oprsu]', '_'])}|${gaps([...'github_pat_'])}|\\[removed\\] *${GAP})(?:${gaps(['[A-Za-z0-9_.-]'])}){${PART},}`, 'g');
+const BROKEN = new RegExp(`(?:${gaps([...'sk-ant-'])}|${gaps(['g', 'h', '[oprsu]', '_'])}|${gaps([...'github_pat_'])}|\\[removed token\\]${GAP})(?:${gaps(['[A-Za-z0-9_.-]'])}){${PART},}`, 'g');
 function stderrTail(text, env) {
-  const clean = scrub(stripVTControlCharacters(String(text)), env).replace(/\r\n?/g, '\n').trimEnd();
+  const clean = scrub(stripVTControlCharacters(String(text)), env, SHAPED).replace(/\r\n?/g, '\n').trimEnd();
   const lines = clean.split('\n').slice(-TAIL_LINES);
   const start = clean.length - lines.join('\n').length;
   for (const m of clean.matchAll(BROKEN)) if (m.index + m[0].length > start) return NOT_SHOWN;
-  const tail = lines.map((l) => l.slice(0, TAIL_CHARS)).join('\n');
+  const tail = lines.map((l) => l.replaceAll(SHAPED, '[removed]').slice(0, TAIL_CHARS)).join('\n');
   const printing = (s) => s.replace(/[^!-~]/g, '');
   const flat = printing(tail);
   for (const v of secretValues(env).map(printing)) {
@@ -323,8 +326,8 @@ function stderrTail(text, env) {
 }
 // The text of a stderr file, or of its last TAIL_READ bytes: reading all of a
 // very long one would hold up the other cases and their time limits. A read that
-// starts inside the text can start inside a value, so what is before its first
-// line break is a removed part, for BROKEN above too.
+// starts inside the text can start inside a token, so what is before its first
+// line break counts as one that was removed.
 const TAIL_READ = 1 << 20;
 function stderrEnd(file) {
   const fd = fs.openSync(file, 'r');
@@ -332,7 +335,7 @@ function stderrEnd(file) {
     const { size } = fs.fstatSync(fd);
     const buf = Buffer.alloc(Math.min(size, TAIL_READ));
     const text = buf.toString('utf8', 0, fs.readSync(fd, buf, 0, buf.length, size - buf.length));
-    return size > buf.length ? text.replace(/^[^\r\n]*/, '(the start was not read) [removed]') : text;
+    return size > buf.length ? text.replace(/^[^\r\n]*/, `(the start was not read) ${SHAPED}`) : text;
   } finally { fs.closeSync(fd); }
 }
 const tailPath = (work, id) => path.join(work, `tail-${id}.txt`);
