@@ -142,6 +142,8 @@ test('commit reminder: "Commit landed." only when a commit was logged or its fol
     ['git -C "$REPO" commit -q -m x', 'unknown-folder'],
     ['GIT_DIR=/elsewhere/.git git commit -m x', 'other-repo'],
     ['cmd /c "git commit -m x"', 'unrecognized'],
+    [`${'( '.repeat(20)}git commit -q -m x${' )'.repeat(20)}`, 'nested'],
+    [`${'if true; then '.repeat(65)}git commit -q -m x${'; fi'.repeat(65)}`, 'too-long'],
   ]) {
     assert.strictEqual(said(command), known.replace('Commit landed.', UNKNOWN), command);
     assert.ok(notesOf(s).includes(`COMMIT_UNRESOLVED why=${why} session=11111111`), notesOf(s));
@@ -163,6 +165,7 @@ test('commit reminder: "Commit landed." only when a commit was logged or its fol
 
 // Bash syntax: on Windows this copy reads commands as PowerShell unless told.
 const BASH_ENV = { env: { JBMEM_CODEX_SHELL: 'bash' } };
+const { JBM, GIT_TIMEOUT_STUB } = require('./helpers.js');
 function reminderSetup() {
   const m = multiFolder();
   const said = (command, extra = {}) => {
@@ -183,6 +186,25 @@ test('commit reminder: a second hook run repeats the first run\'s sentence, also
   const id = { tool_use_id: `toolu_nothing${process.pid}`, pre: false };
   assert.strictEqual(said(nothing, id), known.replace('Commit landed.', UNKNOWN));
   assert.strictEqual(said(nothing, id), known.replace('Commit landed.', UNKNOWN));
+  assert.strictEqual(commitLines(s).length, 1, notesOf(s));
+});
+
+test('commit reminder: a folder git timed out in and an unknown folder in one command give the timeout note, then the unknown-folder sentence', () => {
+  const { s, clone, gClone, said, UNKNOWN } = reminderSetup();
+  gClone('commit', '-q', '--allow-empty', '-m', 'in time');
+  const known = said(`git -C "${clone}" commit -q -m "in time"`);
+  assert.ok(known.startsWith('[trailmark] Commit landed. '), known);
+  const stub = path.join(s.base, 'git-timeout.cjs');
+  fs.writeFileSync(stub, GIT_TIMEOUT_STUB);
+  s.g('commit', '-q', '--allow-empty', '-m', 'slow one');
+  const r = spawnSync(process.execPath, ['-r', stub, JBM, '--hook', 'milestone', 'commit'], { cwd: s.repo, env: { ...s.env, ...BASH_ENV.env }, encoding: 'utf8',
+    input: JSON.stringify({ session_id: SA, tool_name: 'Bash', tool_input: { command: 'git commit -q -m "slow one"; git -C "$REPO" commit -q -m x' }, tool_use_id: `toolu_slow${process.pid}`, cwd: s.repo, hook_event_name: 'PostToolUse', tool_response: {}, duration_ms: 3000 }) });
+  assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+  assert.match(notesOf(s), /COMMIT_UNRESOLVED why=git-timeout/, notesOf(s));
+  assert.match(notesOf(s), /COMMIT_UNRESOLVED why=unknown-folder/, notesOf(s));
+  assert.ok(r.stdout, 'nothing was said to Claude');
+  assert.strictEqual(JSON.parse(r.stdout).hookSpecificOutput.additionalContext,
+    `[trailmark] A commit was not logged yet: git was too slow (it timed out) in one folder. The next commit sweep logs it, at a checkpoint or the next session start. ${known.replace('Commit landed.', UNKNOWN)}`);
   assert.strictEqual(commitLines(s).length, 1, notesOf(s));
 });
 
