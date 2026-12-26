@@ -88,7 +88,7 @@ function filesIn(dir) {
 }
 
 const startIn = (b, dir) => b.run(dir, ['--hook', 'session-start'], JSON.stringify({ cwd: dir, workspacePaths: [dir], conversationId: SID, source: 'startup', session_id: SID, hook_event_name: 'SessionStart' }));
-// The entry as if its worktree was added a minute ago.
+// The entry's two files with one time, a minute ago.
 function aged(b, id) {
   const t = new Date(Date.now() - 60000);
   for (const f of ['gitdir', 'commondir']) fs.utimesSync(path.join(b.victim, '.git', 'worktrees', id, f), t, t);
@@ -221,37 +221,99 @@ test('ownership: a repo, its subfolders, worktrees, a submodule and a separate g
   is(deep(sep), sep, 'a subfolder with a separate git folder');
 });
 
-test('ownership: git worktree repair gives no access until the main checkout confirms the folder', () => {
+test('ownership: git worktree repair gives no access, however soon after the add and whatever is run next', () => {
   const b = box();
   const { victim, wt, git } = b;
-  const entry = slash(path.join(victim, '.git', 'worktrees', 'wt'));
-
-  // Never seen by a session, and rewritten: repair from the folder itself.
-  aged(b, 'wt');
-  const evil = b.evil('evil', entry);
+  // The control: the worktree as it was added.
+  assert.ok(startIn(b, wt).stdout.includes(MARK), 'the control: session start in the worktree');
+  const evil = b.evil('evil', slash(path.join(victim, '.git', 'worktrees', 'wt')));
+  git(victim, 'worktree', 'remove', wt);
+  git(victim, 'worktree', 'add', '-q', '--detach', wt);
   git(evil, 'worktree', 'repair');
-  assertKeptOut(b, evil, 'repair in the folder');
+  assertKeptOut(b, evil, 'repair in the folder, right after the add');
   const mcp = b.run(evil, ['--mcp']);
   assert.strictEqual(mcp.status, 1, '--mcp in the folder');
   assert.ok(mcp.stderr.includes('does not belong to the resolved git root'), mcp.stderr);
 
-  // Seen by a session at wt, then repaired from the main checkout, with
-  // times that tell nothing.
+  // From the main checkout: neither repair nor a command of trailmark's.
   git(victim, 'worktree', 'repair', wt);
-  aged(b, 'wt');
-  assert.ok(startIn(b, wt).stdout.includes(MARK), 'the control: session start in the worktree');
   git(victim, 'worktree', 'repair', evil);
-  aged(b, 'wt');
+  const before = filesIn(b.memdir);
+  assert.notStrictEqual(b.run(victim, ['confirm-worktree', evil]).status, 0, 'a command that opens the memory');
+  assert.deepStrictEqual(filesIn(b.memdir), before, 'it wrote');
   assertKeptOut(b, evil, 'repair in the main checkout');
 
-  // The confirm command: not from the folder, not for one that isn't listed.
-  const before = filesIn(b.memdir);
-  assert.strictEqual(b.run(evil, ['confirm-worktree', evil]).status, 1, 'from the folder itself');
-  assert.strictEqual(b.run(victim, ['confirm-worktree', wt]).status, 1, 'for a folder that isn\'t listed');
-  assert.strictEqual(b.run(victim, ['confirm-worktree', 'evil']).status, 1, 'for a relative path');
-  assert.deepStrictEqual(filesIn(b.memdir), before, 'a refused confirm wrote');
-  const ok = b.run(victim, ['confirm-worktree', evil]);
-  assert.strictEqual(ok.status, 0, ok.stderr);
-  assert.ok(/now read and write the memory of/.test(ok.stdout), ok.stdout);
-  assert.ok(startIn(b, evil).stdout.includes(MARK), 'once confirmed');
+  // As if the repair fell in the same tick of the clock as the add.
+  aged(b, 'wt');
+  assertKeptOut(b, evil, 'an entry whose times are equal');
+});
+
+test('ownership: a moved worktree uses the repo\'s memory again once it is removed and added with git', () => {
+  const b = box();
+  const { victim, wt, git } = b;
+  const moved = path.join(b.base, 'moved');
+  git(victim, 'worktree', 'move', wt, moved);
+  assertKeptOut(b, moved, 'a moved worktree');
+  git(victim, 'worktree', 'remove', moved);
+  git(victim, 'worktree', 'add', '-q', moved, 'wt');
+  sameReal(repoRoot(moved), victim, 'the worktree added again');
+  assert.ok(startIn(b, moved).stdout.includes(MARK), 'session start in the worktree added again');
+});
+
+test('ownership: a folder with a memory of its own is told at session start that the other repo\'s isn\'t used', () => {
+  const b = box();
+  const OWN = 'OWNED-BY-VISITOR-2290';
+  const evil = b.evil('evil', '../victim/.git');
+  const setUp = path.join(ROOT, '..', 'trailmark', 'scripts', 'trailmark.js');
+  const init = spawnSync(process.execPath, [setUp, 'init', '--force'], { cwd: evil, env: b.env, encoding: 'utf8', timeout: 60000 });
+  assert.strictEqual(init.status, 0, init.stderr);
+  const own = path.join(b.cfg, 'projects', evil.replace(/[^a-zA-Z0-9]/g, '-'), 'memory');
+  put(path.join(own, 'handoff.md'), `# H\n## Next steps\n1. ${OWN}\n`);
+  const line = b.run(evil, ['handoff']).stdout.split(/\r?\n/).find((l) => l.includes(REFUSED));
+  assert.ok(line, 'handoff doesn\'t say why');
+  assert.ok(!line.includes(b.base) && !line.includes(slash(b.base)) && !line.includes('victim'), `the line has text from the folder: ${line}`);
+  const out = startIn(b, evil).stdout;
+  assert.ok(out.includes(OWN), `its own handoff isn't shown: ${out}`);
+  assert.ok(!out.includes(MARK), 'the other repo\'s handoff is shown');
+  assert.ok(out.includes(line), `the session isn't told: ${out}`);
+  // Once for the session, once for the user.
+  assert.strictEqual(out.split(REFUSED).length - 1, 2, out);
+  // The repo itself gets no such line.
+  assert.ok(!startIn(b, b.victim).stdout.includes(REFUSED), 'the line in the repo itself');
+});
+
+test('ownership: a worktree counts only when its files were made in the order git worktree add makes them', () => {
+  const b = box();
+  const entry = path.join(b.victim, '.git', 'worktrees', 'wt');
+  const files = { [path.join(entry, 'gitdir')]: 0, [path.join(b.wt, '.git')]: 1, [path.join(entry, 'commondir')]: 2 };
+  const real = fs.lstatSync;
+  const T = 1700000000123456700n, S = 1700000000000000000n;
+  // times: gitdir written, .git made, commondir written; null: can't be read.
+  const rootWith = (times) => {
+    let asked = 0;
+    fs.lstatSync = (p, o) => {
+      const at = files[path.resolve(String(p))];
+      const st = real(p, o);
+      if (at === undefined || !o || !o.bigint) return st;
+      asked++;
+      if (times[at] === null) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+      Object.defineProperty(st, at === 1 ? 'birthtimeNs' : 'mtimeNs', { value: times[at] });
+      return st;
+    };
+    try { const root = repoRoot(b.wt); assert.ok(asked > 0, 'the times weren\'t read'); return root; } finally { fs.lstatSync = real; }
+  };
+  for (const [what, times, counts] of [
+    ['one after the other', [T, T + 100n, T + 200n], true],
+    ['one tick', [T, T, T], true],
+    ['on a coarse clock, over two of its ticks', [S, S, S + 2000000000n], true],
+    ['on a coarse clock, in one tick', [S, S, S], false],
+    ['gitdir 100 ns after commondir', [T + 100n, T, T], false],
+    ['.git made before gitdir was written, all else in one tick', [T, T - 100n, T], false],
+    ['.git made after commondir', [T, T + 100n, T], false],
+    ['no time for when .git was made', [T, 0n, T], false],
+    ['no times', [0n, 0n, 0n], false],
+    ['gitdir can\'t be read', [null, T, T], false],
+    ['.git can\'t be read', [T, null, T], false],
+    ['commondir can\'t be read', [T, T, null], false],
+  ]) sameReal(rootWith(times), counts ? b.victim : b.wt, what);
 });
