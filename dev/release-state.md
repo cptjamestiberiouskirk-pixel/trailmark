@@ -31,6 +31,17 @@ Fixes the CodeQL String Injection alert raised on PR #202 (review thread `PRRT_k
 - Fail-before verification: initial suite against unpatched `de614e2` failed 26 of 221 checks (`195 passed, 26 failed`, `E:\DevTemp\agy-summary-clean\fail-before-watchdog.log`); round-2 pre-push audit AST suite (`E:\DevTemp\agy-summary-clean\fail-before-round2.log`) failed all 5 new checks (`22 passed, 5 failed`) on the pre-round-2 worktree and all 24 sanitization assertions (`3 passed, 24 failed`, only the 3 AST loaders passed) on `de614e2`.
 - Pass-after verification: full `test-trailmark-watchdog.ps1` passed `226 passed, 0 failed` (`E:\DevTemp\agy-summary-clean\pass-after-final-watchdog.log`).
 
+## Next version: Q257, the commit reminder when the folder is not known (2026-12-26, branch `claude/q257-unknown-folder` off a845069)
+
+- Release note for the CHANGELOG: "After a commit command whose folder trailmark could not work out, the reminder no longer says 'Commit landed.' It says 'A commit command ran in a folder that could not be worked out.'"
+- The change: `hook-milestone.js` (the same file in the three copies) uses that sentence for the reasons `unknown-folder`, `other-repo`, `unrecognized`, `nested` and `too-long`, unless the hook also logged a commit of the command or the command was sent to the background. The rest of the reminder is unchanged. The Antigravity copy's reminder code for it is `hint:commit-unknown`.
+- Two existing test lines changed, with the owner's approval: `plugins/trailmark/tests/commits.test.js:114` and `plugins/trailmark-codex/tests/commits.test.js:118`.
+- Second hook run (a command that matches two `if` patterns): it repeats what the first run said, from `landedTools` in the state file.
+- Known, left as they are:
+  - The sentence is loose (CONFIRMED by a local reading review of 318fbcb, not re-run). "ran" is also said for a commit in code that may not run (`[ -n "$X" ] && git -C "$X" commit -m x`), and for `other-repo` the repo is what isn't known, not the folder.
+  - The note for a command sent to the background promises a later sweep, and a sweep does not read a folder that was not worked out. Older than this branch (CONFIRMED by the same review, not re-run).
+  - "Commit landed." is still said, with nothing logged, for `missing-folder`, `network-folder`, `no-repo`, `git-kept-out`, `git-timeout` and the `too-many-*` reasons.
+
 ## Next version: Q256, PR #200 Round 2 review-gate notes (2026-12-15, branch fix/q256-gate-notes off 2315b3b)
 
 Handles all 8 non-blocking notes from the review gate's Round 2 on PR #200 (`0f8511d`, review `2026-12-15T00:57:56Z`; merged as `2315b3b`, `tier:high`).
