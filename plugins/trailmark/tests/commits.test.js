@@ -184,6 +184,26 @@ test('commit reminder: a second hook run repeats the first run\'s sentence, also
   assert.strictEqual(commitLines(s).length, 1, notesOf(s));
 });
 
+test('commit reminder: a second hook run says "Commit landed." when the first logged the commit while the state file was locked', () => {
+  const { s, wt, clone, gClone, hook, said } = reminderSetup();
+  gClone('commit', '-q', '--allow-empty', '-m', 'before the lock');
+  const known = said(`git -C "${clone}" commit -q -m "before the lock"`);
+  assert.ok(known.startsWith('[trailmark] Commit landed. '), known);
+  gClone('commit', '-q', '--allow-empty', '-m', 'locked one');
+  const both = `git -C "${clone}" commit -q -m "locked one"; git -C "$REPO" commit -q -m x`;
+  const id = { tool_use_id: `toolu_locked${process.pid}` };
+  // The lock's holder is this test process, alive, so the hook gives up after its 2 s.
+  const lock = path.join(s.memdir, '.jbmem.lock');
+  fs.writeFileSync(lock, `pid ${process.pid} host x since now token busy\n`);
+  let r;
+  try { r = hook(wt, SA, both, { ...id, ...BASH_ENV }); } finally { fs.rmSync(lock, { force: true }); }
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.strictEqual(r.stdout, '', 'no reminder while the state file is locked');
+  assert.strictEqual(commitLines(s).length, 2, notesOf(s));
+  assert.strictEqual(said(both, { ...id, pre: false }), known);
+  assert.strictEqual(commitLines(s).length, 2, notesOf(s));
+});
+
 test('commit reminder: a folder git timed out in and an unknown folder in one command give the timeout note, then the unknown-folder sentence', () => {
   const { s, clone, gClone, said, UNKNOWN } = reminderSetup();
   gClone('commit', '-q', '--allow-empty', '-m', 'in time');
