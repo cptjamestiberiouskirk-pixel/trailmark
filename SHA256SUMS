@@ -7,9 +7,9 @@ f7631da438ccd88eb233ab86f6e81978e7df6466918c5f911de153b31878d6b4 *./.github/pull
 da5e260b1c9a222342a3cebe3a96cfd2c3bd2a409f496093650d6931fa105ba2 *./.github/run-tests.sh
 5a5140bb240019800d583ad8023653222e4c241324f8105d87172f880dac4038 *./.github/tap-annotate.js
 6311c4eeed8a0d342079f54dcb7994a980ad0f40230953b6552ce9e4e4f874e2 *./.github/test-counts.js
-5f90c409e56d1abcda231bff7d1f8861c40b7dedd5a21ac3473169c2e734c1ce *./.github/test-limits-check.js
+230e47128c4d4499b29333b7e9085bc9426ce516d9aa89def6d242cc55145315 *./.github/test-limits-check.js
 14c5d6e533c35a5e841b27ef3fc033a3e4a2466c7579e46d2dcf1724d218c3d3 *./.github/test-limits-fixture.js
-3d75ccb12ccc59e8cbd0f4ca79614f943a165ddc00da5b94545d38f07c35153e *./.github/test-limits.js
+1a584b3eb293aa35bff972ad494dc3850855385d8e9be40cdbdffb3ce5ec7bf0 *./.github/test-limits.js
 f2ca1b0897a0192eccc0742b933c8042a8905891b44f0d0010eb385680824992 *./.github/workflows/auto-review.yml
 58aa2555721f29db8cff4757671ac9e4f9b9bb9859c5f19613b03b3138e4a943 *./.github/workflows/release-draft.yml
 38088bc1bcc39b76e026ee3d3adaa3d121c232fa24ee98fa0f91d4a1cab0c381 *./.github/workflows/review-evals.yml

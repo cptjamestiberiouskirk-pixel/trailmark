@@ -52,8 +52,9 @@
 // the pipe whose losses it is there to show; .github/test-counts.js compares
 // it with what was reported. The random part keeps two test files apart when
 // the system gives the second the first one's pid. A worker thread of a test
-// file loads this too and leaves no count: only the main thread's is one. describe() and suite(), and their skip, todo, only and
-// expectFailure, are noted there by name, not counted.
+// file loads this too, but writes no count: only the main thread writes one.
+// describe() and suite(), and their skip, todo, only and expectFailure, are
+// noted there by name, not counted.
 'use strict';
 const cp = require('child_process');
 const fs = require('fs');

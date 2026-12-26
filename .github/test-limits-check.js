@@ -136,7 +136,12 @@ try {
     const why = r.error ? `guard stopped it (${r.error.code})` : r.status !== c.status ? `exit ${r.status}, expected ${c.status}`
       : misses.length ? `output lacks ${misses.join(', ')}` : unsaid.length ? `annotations lack ${unsaid.join(', ')}` : '';
     console.log(`${why ? 'FAIL' : 'ok  '} ${c.name}: exit ${r.status} after ${ms} ms${why ? `: ${why}` : ''}`);
-    if (why) { bad++; console.log(out.split(/\r?\n/).filter(l => /^\s*(not ok|ok) |^# |error:/.test(l)).slice(0, 20).map(l => `     ${l.slice(0, 300)}`).join('\n')); }
+    if (why) {
+      bad++;
+      const said = (r.stdout || '').split(/\r?\n/).filter(l => /^(::error|test counts:)/.test(l)).slice(0, 10).map(l => l.replace(/^::error /, 'error: '));
+      const seen = out.split(/\r?\n/).filter(l => /^\s*(not ok|ok) |^# |error:/.test(l)).slice(0, 20);
+      console.log([...said, ...seen].map(l => `     ${l.slice(0, 300)}`).join('\n'));
+    }
     left.push(...fs.readFileSync(pids, 'utf8').split('\n').filter(Boolean).map(Number));
   }
 } finally {
