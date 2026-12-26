@@ -17,15 +17,15 @@ Format:
 ## 2026-12-26: A reader of stderr that went away ended the eval run without its results
 
 - What went wrong: `node dev/review-evals/run.js ... 2>&1 >out.txt | head -n 2` ended with exit 1 ("below the floor"), no summary and no `results.json`, after the tails of unusable answers were added (d68769c). With `head -n 1` it did so on 406fe51 too, and left a worktree behind.
-- Why: a write to a pipe nobody reads gives an `error` event on `process.stderr`, and Node ends the process when nothing listens for it. `console.error` ignores that error itself; `process.stderr.write` does not, and `execFileSync` uses it to pass on what git wrote to stderr. The new tails were also printed before the results were written.
+- Why: a write to a pipe nobody reads gives an `error` event on `process.stderr`, and Node ends the process when nothing listens for it. `console.error` ignores only the first such error, so a later line ends the process too; `process.stderr.write` ignores none, and `execFileSync` uses it to pass on what git wrote to stderr. The new tails were also printed before the results were written. (This line first said that `console.error` ignores the error, from a probe of two lines; the regression reviewer's third line ended the process.)
 - Rule going forward: a script whose exit code and result file count writes both before it prints anything extra, listens for `error` on stderr from the start, and has a test with a reader that leaves after one line.
 - Status: open
 
 ## 2026-12-26: "Three differences from the workflow" was a list made by reading
 
-- What went wrong: the note on the evals' second try named three differences from `run()` in `auto-review.yml`. The regression reviewer ran both on the same outputs and found more: the workflow's tail holds jq's error, it cuts bytes and not characters, and jq takes four shapes of answer that `parseResult` refuses.
+- What went wrong: the note on the evals' second try named three differences from `run()` in `auto-review.yml`. The regression reviewer ran both on the same outputs and found more: the workflow's tail holds jq's error, it cuts bytes and not characters, and jq takes shapes of answer that `parseResult` refuses. The corrected note then said there were four such shapes; the next round found more, and two the other way round.
 - Why: I compared the two texts and listed what I had changed on purpose. PLAYBOOK "Testing" step 20 asks for one probe that runs old and new over the same inputs; I took it to be about a rewrite, not about code that follows other code.
-- Rule going forward: none new. Step 20 holds for code that says it does what another file does.
+- Rule going forward: none new for the probe: step 20 holds for code that says it does what another file does. A list that comes from trying inputs says "among others", not a count.
 - Status: open
 
 ## 2026-12-26: A leak check on a second secret could not fail

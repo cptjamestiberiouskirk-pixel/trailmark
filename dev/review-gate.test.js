@@ -2069,6 +2069,7 @@ const EVAL_KINDS = {
   nostart: { raw: '', code: null, error: 'spawn none ENOENT', how: 'did not run: spawn none ENOENT' },
   // Stopped by the runner at the case's time limit: no time is left to ask again.
   stopped: { raw: '', code: null, signal: 'SIGKILL', timedOut: true, how: 'stopped at the time limit' },
+  notstopped: { raw: '', code: null, error: 'kill EPERM', timedOut: true, how: 'stopped at the time limit: kill EPERM' },
   // Stopped there after it had written its answer: the answer counts, as it did with one try.
   stoppedhit: { raw: evalAnswer({ findings: [evalFinding(50)] }), code: null, signal: 'SIGKILL', timedOut: true, usable: true, caught: true, lines: [50] },
 };
@@ -2155,6 +2156,10 @@ test('evals: the second try gets only the time the first one left, and a real CL
     const gone = await go('gone', { ...args, CLAUDE_BIN: path.join(tmp, 'no-such-cli') }, {});
     assert.deepEqual([gone.limits.length, gone.result.noResult, gone.result.caught, gone.result.exit], [2, true, false, null]);
     for (const n of [1, 2]) assert.match(gone.tail, new RegExp(`\\(attempt ${n} of 2, did not run: spawn [^\\n]*no-such-cli ENOENT\\); stderr tail:\\n\\(empty\\)\\n`));
+    // A path through a file: Node throws that error on Linux and macOS, where it sends the one above as an event.
+    const thrown = await go('thrown', { ...args, CLAUDE_BIN: path.join(tmp, 'raw-gone.json', 'cli') }, {});
+    assert.deepEqual([thrown.limits.length, thrown.result], [2, { id: 'thrown', caught: false, noResult: true, exit: null, blocking: [] }]);
+    for (const n of [1, 2]) assert.match(thrown.tail, new RegExp(`\\(attempt ${n} of 2, did not run: spawn [^\\n]*(ENOTDIR|ENOENT)\\); stderr tail:\\n\\(empty\\)\\n`));
     // The text of a launch error is scrubbed as well.
     const named = await go('named', { ...args, CLAUDE_BIN: path.join(tmp, 'no-such-cli'), A_KEY: 'no-such-cli' }, {});
     assert.match(named.tail, /did not run: spawn [^\n]*\[removed\] ENOENT\)/);
@@ -2181,6 +2186,21 @@ test('evals: a reviewer stopped at the time limit is not asked again', async (t)
     assert.equal(calls, 1);
     assert.deepEqual(r, { id: 'stop', caught: false, noResult: true, exit: null, blocking: [] });
     assert.equal(fs.readFileSync(path.join(tmp, 'tail-stop.txt'), 'utf8'), 'stop: the regression reviewer gave no usable output (attempt 1 of 2, stopped at the time limit); stderr tail:\n(empty)\n');
+    // A stop that fails gives `error` while the CLI still runs, and `exit` when it ends later: one try all
+    // the same, and its files are closed once (a second close would throw here, outside the test's own code).
+    const { ChildProcess } = require('child_process');
+    const { kill } = ChildProcess.prototype;
+    let child;
+    ChildProcess.prototype.kill = function () { child = this; this.emit('error', new Error('kill EPERM')); return false; };
+    let late;
+    try {
+      late = await run.runCase({ id: 'late', causePr: 1, causeMerge: 'HEAD', file: 'a.js', lines: [50] }, tmp, { CLAUDE_BIN: cli, MODEL_REGRESSION: 'm', TOOLS: 't', READ_TOOLS: 'r', DENY_TOOLS: 'd' },
+        { prepare: () => fs.mkdirSync(path.join(tmp, 'late')), limitMs: 500, runReviewer: (...a) => { calls++; return run.runReviewer(...a); } });
+    } finally { ChildProcess.prototype.kill = kill; }
+    assert.equal(calls, 2);
+    assert.deepEqual(late, { id: 'late', caught: false, noResult: true, exit: null, blocking: [] });
+    assert.equal(fs.readFileSync(path.join(tmp, 'tail-late.txt'), 'utf8'), 'late: the regression reviewer gave no usable output (attempt 1 of 2, stopped at the time limit: kill EPERM); stderr tail:\n(empty)\n');
+    await new Promise((done) => { child.once('exit', done); child.kill('SIGKILL'); });
     await childrenClosed();
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
@@ -2249,6 +2269,35 @@ test('evals: a stderr tail is the last 20 lines, 300 characters each, and holds 
   // Two secrets: a part of either one hides the text, the shorter one's as well.
   const short = 'k3' + 'HrT6yUw1'.repeat(3);
   for (const v of [secret, short]) assert.equal(stderrTail(`x ${v.slice(0, 9)}\n${v.slice(9)} y`, { ...env, GH_TOKEN: short }), HIDDEN);
+  // Tokens the environment does not hold, known by their shape: scrub() takes out a whole one (20 characters
+  // after a GitHub prefix, any number after the other). Built here, as above.
+  const rest = 'Ab9dEf3hIj5lMn7pQr1tUv8wXy2z';
+  for (const [start, whole] of [['ghs' + '_', 20], ['gho' + '_', 20], ['github' + '_pat_', 20], ['sk-' + 'ant-', 1]]) {
+    const token = start + rest;
+    for (const mark of ['\n', '\r\n    ', String.fromCharCode(0x200b)]) {
+      const shown = mark.replace('\r', '');
+      // Broken at every place, its first characters included: hidden, unless what is left after the removed part is short.
+      for (let i = 1; i < token.length; i++) {
+        const left = token.slice(i);
+        const want = i - start.length >= whole && left.length < 12 ? `x ${X}${shown}${left} y` : HIDDEN;
+        assert.equal(stderrTail(`x ${token.slice(0, i)}${mark}${left} y`, {}), want, `${start} ${i} ${JSON.stringify(mark)}`);
+      }
+      for (const n of [2, 8]) assert.equal(stderrTail(`x ${token.match(new RegExp(`.{1,${n}}`, 'g')).join(mark)} y`, {}), HIDDEN, `${start} pieces of ${n}`);
+    }
+    // Its end missing: hidden from 12 characters on, until there are enough to take it out.
+    for (let n = 0; n <= rest.length; n++) {
+      assert.equal(stderrTail(`x ${start}${rest.slice(0, n)}`, {}), n >= whole ? `x ${X}` : n >= 12 ? HIDDEN : `x ${start}${rest.slice(0, n)}`, `${start} ${n}`);
+    }
+    // Above the lines that are shown it hides nothing, and it does when its last piece is in the first of them,
+    // or can be: the start of the line after it counts.
+    const words = Array(TAIL_LINES).fill('a line');
+    assert.equal(stderrTail(`${start}Ab\n${rest}\na line\n${words.join('\n')}`, {}), words.join('\n'));
+    assert.equal(stderrTail(`${start}Ab\n${rest}\n${words.join('\n')}`, {}), HIDDEN);
+    assert.equal(stderrTail(`${start}Ab\n${rest}\n${words.slice(1).join('\n')}`, {}), HIDDEN);
+    assert.equal(stderrTail(`${start}${rest}\n${rest.slice(0, 13)}\n${rest.slice(13, 16)}\n${words.slice(1).join('\n')}`, {}), HIDDEN);
+  }
+  // A removed part before ordinary words hides nothing.
+  assert.equal(stderrTail('sent to jim@example.com\n    at Object.run (x.js)\nsk-ant-' + 'a authentication failed', {}), `sent to ${X}\n    at Object.run (x.js)\n${X} authentication failed`);
   // A value with a quote, also as it stands inside a JSON text, broken there.
   const quoted = 'ab"cd"efghijkl"mnop';
   const inJson = JSON.stringify(quoted).slice(1, -1);
@@ -2292,7 +2341,7 @@ test('evals: of a stderr file over 1 MiB only the end is read, and nothing of a 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'jbmem-evalbig-'));
   try {
     const MIB = 1 << 20;
-    const CUT = '(the text before this was not read)';
+    const CUT = '(the start was not read) [removed]';
     const secret = 'z4' + 'Nb8vCx2mKj5hGf9d'.repeat(3);
     // The tail of a file with `text` in it, after its first line.
     const tail = async (text) => {
@@ -2306,7 +2355,10 @@ test('evals: of a stderr file over 1 MiB only the end is read, and nothing of a 
     // At the limit all of it is read, one byte past it the first line is not shown.
     assert.equal(await tail('a'.repeat(MIB - 5) + '\nlast'), 'a'.repeat(300) + '\nlast');
     for (const eol of ['\n', '\r']) assert.equal(await tail('a'.repeat(MIB - 4) + eol + 'last'), `${CUT}\nlast`);
-    assert.equal(await tail(`${'a'.repeat(2 * MIB)}\n${'line\n'.repeat(30)}`), Array(20).fill('line').join('\n'));
+    assert.equal(await tail(`${'a'.repeat(2 * MIB)}\n${'a line\n'.repeat(30)}`), Array(20).fill('a line').join('\n'));
+    // What follows that line break can be the rest of a token that is broken there: 12 characters of it are too many.
+    assert.equal(await tail(`${'a'.repeat(MIB)}\nAb9dEf3hIj5`), `${CUT}\nAb9dEf3hIj5`);
+    assert.equal(await tail(`${'a'.repeat(MIB)}\nAb9dEf3hIj5l`), '(not shown: it holds a part of a secret value)');
     // The read starts at every place of a value, one the runner knows and one it knows by its shape only.
     const shaped = `sk-ant-${'oat01-Ab_9'.repeat(3)}`;
     for (const v of [secret, shaped]) {
@@ -2314,6 +2366,10 @@ test('evals: of a stderr file over 1 MiB only the end is read, and nothing of a 
         assert.equal(await tail(v + 'b'.repeat(MIB - (v.length - i) - 5) + '\nlast'), i === 0 ? `[removed]${v === shaped ? '' : 'b'.repeat(291)}\nlast` : `${CUT}\nlast`, `${v.slice(0, 2)} ${i}`);
       }
     }
+    // Text that is not ASCII is read as UTF-8, also when the read starts inside a character.
+    const cafe = `caf${String.fromCharCode(0xe9)}`;
+    assert.equal(await tail(`${cafe}\n`), cafe);
+    assert.equal(await tail(`${cafe}${'b'.repeat(MIB - 7)}\n${cafe}`), `${CUT}\n${cafe}`);
     // With no line break in what was read, there is nothing to show.
     assert.equal(await tail(secret + 'b'.repeat(MIB - 20)), CUT);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
@@ -2340,8 +2396,10 @@ test('evals: every tail reaches a log that is read slowly, in the order given, e
 const EVAL_ENV = { MODEL_REGRESSION: 'the-model', TOOLS: 'Read', READ_TOOLS: 'Read(./**)', DENY_TOOLS: 'Bash,Read(//proc/**)' };
 const evalToken = 'e5' + 'Qw8nJc2xVb6hTg0d'.repeat(5);
 const evalGhToken = 'g1' + 'Lp4sKf7yUa3mRe9z'.repeat(2);
-// With `lost`, stderr goes to a reader that ends after its first line.
-const evalRun = (plan, jobs = 1, lost = false) => {
+// With mode 'lost', stderr goes to a reader that ends after its first line. With
+// mode 'joined', `out` holds stdout and stderr in the order they were written, and
+// the step summary's file can't be written.
+const evalRun = (plan, jobs = 1, mode = '') => {
   const run = require('./review-evals/run.js');
   const root = path.join(__dirname, '..');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'jbmem-evalrun-'));
@@ -2369,15 +2427,18 @@ process.exitCode = t.code;
 `);
     fs.writeFileSync(at('cli'), `#!/bin/sh\nexec "${process.execPath}" "${at('cli.cjs')}" "$@"\n`, { mode: 0o755 });
     const cmd = [process.execPath, path.join(__dirname, 'review-evals', 'run.js'), at('cases.json'), work];
+    const lost = mode === 'lost';
     if (lost) cmd.unshift('sh', '-c', '{ "$@" 2>&1 >"$0/out.txt"; echo $? >"$0/status.txt"; } | head -n 1', tmp);
+    if (mode === 'joined') cmd.unshift('sh', '-c', '"$@" 2>&1', tmp);
     const r = spawnSync(cmd[0], cmd.slice(1), { encoding: 'utf8', timeout: 120000,
-      env: { ...process.env, ...EVAL_ENV, CLAUDE_BIN: at('cli'), EVAL_JOBS: String(jobs), GITHUB_STEP_SUMMARY: at('summary.md'), CLAUDE_CODE_OAUTH_TOKEN: evalToken, GH_TOKEN: evalGhToken,
+      env: { ...process.env, ...EVAL_ENV, CLAUDE_BIN: at('cli'), EVAL_JOBS: String(jobs), GITHUB_STEP_SUMMARY: at(mode === 'joined' ? 'none/summary.md' : 'summary.md'), CLAUDE_CODE_OAUTH_TOKEN: evalToken, GH_TOKEN: evalGhToken,
         PATH: at('bin') + path.delimiter + process.env.PATH } });
     for (const id of ids) assert.equal(read(`bad-${id}`), null, `${id}: the CLI got a question it was not to get`);
     // git's own line for each worktree goes to the same stderr, before any tail.
     const err = r.stderr.split('\n').filter((l) => !/^Preparing worktree \(detached HEAD [0-9a-f]+\)$/.test(l)).join('\n');
-    const texts = Object.fromEntries(fs.readdirSync(work).map((f) => [f, read(path.join('work', f))]));
-    return { status: lost ? Number(read('status.txt')) : r.status, out: lost ? read('out.txt') : r.stdout, err, stderr: r.stderr, blocks: err === '' ? [] : stopBlocks(err), summary: read('summary.md'), texts,
+    const folders = fs.readdirSync(work, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
+    const texts = Object.fromEntries(fs.readdirSync(work).filter((f) => !folders.includes(f)).map((f) => [f, read(path.join('work', f))]));
+    return { folders, status: lost ? Number(read('status.txt')) : r.status, out: lost ? read('out.txt') : r.stdout, err, stderr: r.stderr, blocks: err === '' ? [] : stopBlocks(err), summary: read('summary.md'), texts,
       calls: Object.fromEntries(ids.map((id) => [id, (read(`calls-${id}`) || '').length])) };
   } finally {
     for (const id of ids) dropOwnWorktree(root, path.join(work, id));
@@ -2415,8 +2476,15 @@ test('evals: both answers empty: no third call, "no result" and exit 2, and both
   assert.deepEqual(r.blocks, [`${evalNo('one', 1, 'exit 0', 'boom 1')}\n${evalNo('one', 2, 'exit 0', 'boom 2')}`, evalNo('two', 1, 'exit 0', 'boom 3')]);
   assert.deepEqual(JSON.parse(r.texts['answer-one.json']), { id: 'one', noResult: true });
   // With a reader of stderr that leaves after one line, the tails are lost and nothing else is.
-  const lost = evalRun(plan, 1, true);
-  assert.deepEqual([lost.calls, lost.status, lost.out, lost.summary, lost.texts['results.json']], [r.calls, 2, r.out, r.out, r.texts['results.json']], lost.stderr);
+  const lost = evalRun(plan, 1, 'lost');
+  assert.deepEqual([lost.folders, lost.calls, lost.status, lost.out, lost.summary, lost.texts['results.json']], [[], r.calls, 2, r.out, r.out, r.texts['results.json']]);
+  // The tails come after the summary, and also when the step summary can't be written.
+  const joined = evalRun(plan, 1, 'joined');
+  assert.deepEqual([joined.folders, joined.status, joined.texts['results.json']], [[], 2, r.texts['results.json']], joined.out);
+  const from = joined.out.indexOf(r.out);
+  const rest = joined.out.slice(from + r.out.length).split('\nError: ENOENT');
+  assert.ok(from >= 0 && rest.length === 2, joined.out);
+  assert.deepEqual(stopBlocks(rest[0]), r.blocks);
 });
 test('evals: first answer good: no second call, a missed bug included, and nothing on stderr', (t) => {
   if (NO_SH) return t.skip(NO_SH);

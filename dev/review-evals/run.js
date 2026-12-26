@@ -200,19 +200,25 @@ function runReviewer(c, ws, env, out, limitMs) {
     delete childEnv.GITHUB_TOKEN;
     const raw = fs.openSync(path.join(out, `raw-${c.id}.json`), 'w');
     const err = fs.openSync(path.join(out, `err-${c.id}.txt`), 'w');
-    const p = spawn(env.CLAUDE_BIN, reviewerArgs(env, reviewerPrompt('regression', c.causePr)),
-      { cwd: ws, env: childEnv, stdio: ['ignore', raw, err] });
-    children.add(p);
-    const timer = setTimeout(() => { timedOut = true; p.kill('SIGKILL'); }, limitMs);
-    // The first event ends the try. A CLI that did not start gives `error` and no `exit`.
+    // What comes first ends the try: a launch error that spawn throws (ENOTDIR) or
+    // sends as `error` (ENOENT), a kill that fails (`error`, `exit` comes later or
+    // never), or `exit`.
     let open = true;
+    let p;
+    let timer;
     const end = (run) => {
       clearTimeout(timer);
       children.delete(p);
       if (open) { open = false; fs.closeSync(raw); fs.closeSync(err); }
       resolve(run);
     };
-    p.on('error', (e) => end({ code: null, error: e.message }));
+    try {
+      p = spawn(env.CLAUDE_BIN, reviewerArgs(env, reviewerPrompt('regression', c.causePr)),
+        { cwd: ws, env: childEnv, stdio: ['ignore', raw, err] });
+    } catch (e) { end({ code: null, error: e.message }); return; }
+    children.add(p);
+    timer = setTimeout(() => { timedOut = true; p.kill('SIGKILL'); }, limitMs);
+    p.on('error', (e) => end({ code: null, error: e.message, timedOut }));
     p.on('exit', (code, signal) => end({ code, signal, timedOut }));
   });
 }
@@ -289,23 +295,36 @@ function writeAnswer(work, r, out, env) {
 // print (a value broken over two lines), none of it is shown. A value in another
 // form (encoded, say) is not seen.
 const PART = 12;
+const NOT_SHOWN = '(not shown: it holds a part of a secret value)';
+// What scrub() leaves of a token it knows by its shape only, when that token is
+// broken or its end is missing: PART or more token characters, breaks between
+// them or not, after a token's first characters (which can be broken as well) or
+// after a removed part and a break. A break is a line end or another mark that
+// doesn't print, and the blanks after it. If any of that is in the lines to be
+// shown, none is shown.
+const GAP = '[^ -~][^!-~]*';
+const gaps = (chars) => chars.map((c) => `${c}(?:${GAP})?`).join('');
+const BROKEN = new RegExp(`(?:${gaps([...'sk-ant-'])}|${gaps(['g', 'h', '[oprsu]', '_'])}|${gaps([...'github_pat_'])}|\\[removed\\] *${GAP})(?:${gaps(['[A-Za-z0-9_.-]'])}){${PART},}`, 'g');
 function stderrTail(text, env) {
-  const tail = scrub(stripVTControlCharacters(String(text)), env).trimEnd().split(/\r\n|\r|\n/)
-    .slice(-TAIL_LINES).map((l) => l.slice(0, TAIL_CHARS)).join('\n');
+  const clean = scrub(stripVTControlCharacters(String(text)), env).replace(/\r\n?/g, '\n').trimEnd();
+  const lines = clean.split('\n').slice(-TAIL_LINES);
+  const start = clean.length - lines.join('\n').length;
+  for (const m of clean.matchAll(BROKEN)) if (m.index + m[0].length > start) return NOT_SHOWN;
+  const tail = lines.map((l) => l.slice(0, TAIL_CHARS)).join('\n');
   const printing = (s) => s.replace(/[^!-~]/g, '');
   const flat = printing(tail);
   for (const v of secretValues(env).map(printing)) {
     const n = Math.min(PART, v.length);
     for (let i = 0; n > 0 && i + n <= v.length; i++) {
-      if (flat.includes(v.slice(i, i + n))) return '(not shown: it holds a part of a secret value)';
+      if (flat.includes(v.slice(i, i + n))) return NOT_SHOWN;
     }
   }
   return tail || '(empty)';
 }
 // The text of a stderr file, or of its last TAIL_READ bytes: reading all of a
 // very long one would hold up the other cases and their time limits. A read that
-// starts inside the text can start inside a value, so it shows nothing before its
-// first line break.
+// starts inside the text can start inside a value, so what is before its first
+// line break is a removed part, for BROKEN above too.
 const TAIL_READ = 1 << 20;
 function stderrEnd(file) {
   const fd = fs.openSync(file, 'r');
@@ -313,7 +332,7 @@ function stderrEnd(file) {
     const { size } = fs.fstatSync(fd);
     const buf = Buffer.alloc(Math.min(size, TAIL_READ));
     const text = buf.toString('utf8', 0, fs.readSync(fd, buf, 0, buf.length, size - buf.length));
-    return size > buf.length ? text.replace(/^[^\r\n]*/, '(the text before this was not read)') : text;
+    return size > buf.length ? text.replace(/^[^\r\n]*/, '(the start was not read) [removed]') : text;
   } finally { fs.closeSync(fd); }
 }
 const tailPath = (work, id) => path.join(work, `tail-${id}.txt`);
@@ -321,7 +340,8 @@ const tailPath = (work, id) => path.join(work, `tail-${id}.txt`);
 // it prints an error and does not throw: the score does not depend on it.
 function keepTail(work, id, attempt, run, env) {
   try {
-    const how = run.error ? `did not run: ${stderrTail(run.error, env)}` : run.timedOut ? 'stopped at the time limit' : run.signal ? `ended by ${run.signal}` : `exit ${run.code}`;
+    const why = run.error ? `: ${stderrTail(run.error, env)}` : '';
+    const how = run.timedOut ? `stopped at the time limit${why}` : why ? `did not run${why}` : run.signal ? `ended by ${run.signal}` : `exit ${run.code}`;
     let text;
     try { text = stderrTail(stderrEnd(path.join(work, `err-${id}.txt`)), env); } catch (e) { text = `(could not be read: ${e.code || e.name})`; }
     fs.appendFileSync(tailPath(work, id), `${id}: the regression reviewer gave no usable output (attempt ${attempt} of ${TRIES}, ${how}); stderr tail:\n${text}\n`);
@@ -427,13 +447,17 @@ async function main() {
   const hits = results.filter((r) => r.caught).length;
   const rate = hits / results.length;
   const floor = JSON.parse(fs.readFileSync(path.join(ROOT, 'dev', 'risk-tiers.json'), 'utf8')).evalFloor;
-  fs.writeFileSync(path.join(work, 'results.json'), JSON.stringify({ rate, floor, hits, cases: results.length, results }, null, 2));
-  const lines = [`review evals: caught ${hits} of ${results.length} (${rate.toFixed(2)}), floor ${floor}`,
-    ...results.map((r) => `- ${r.id}: ${r.caught ? 'caught' : r.noResult ? `no result${r.error ? ` (${r.error})` : ''}` : 'missed'}, ${(r.blocking || []).length} blocking`)];
-  console.log(lines.join('\n'));
-  if (env.GITHUB_STEP_SUMMARY) fs.appendFileSync(env.GITHUB_STEP_SUMMARY, lines.join('\n') + '\n');
-  // Last, so a log that takes no more text costs the tails only.
-  await printTails(work, results.map((r) => r.id));
+  try {
+    fs.writeFileSync(path.join(work, 'results.json'), JSON.stringify({ rate, floor, hits, cases: results.length, results }, null, 2));
+    const lines = [`review evals: caught ${hits} of ${results.length} (${rate.toFixed(2)}), floor ${floor}`,
+      ...results.map((r) => `- ${r.id}: ${r.caught ? 'caught' : r.noResult ? `no result${r.error ? ` (${r.error})` : ''}` : 'missed'}, ${(r.blocking || []).length} blocking`)];
+    console.log(lines.join('\n'));
+    if (env.GITHUB_STEP_SUMMARY) fs.appendFileSync(env.GITHUB_STEP_SUMMARY, lines.join('\n') + '\n');
+  } finally {
+    // Last, so a log that takes no more text costs the tails only, and also when a
+    // file above can't be written.
+    await printTails(work, results.map((r) => r.id));
+  }
   process.exit(exitCode(results, floor));
 }
 
