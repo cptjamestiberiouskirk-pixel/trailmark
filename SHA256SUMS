@@ -80,7 +80,7 @@ b7c2adaa29ceb18993532c4c78a2e255612fab0e2b1bcf7bcb44431c1b27a5fd *./plugins/trai
 3930877502da21423628dfdc97c37a8eac0129484bd2608eeae658f86337cc15 *./plugins/trailmark-antigravity/tests/fixtures/session-start.json
 c2d4e967c8d8ec2caab1f2458ac3203df910bf5e5a1c8bdb19d9aaa288971ca1 *./plugins/trailmark-antigravity/tests/fixtures/stop.json
 b57a5784c2baa72cd8cdcec9c1a46d104ece06563d8f9fc89d360ed8f07e176e *./plugins/trailmark-antigravity/tests/handoff-checks.test.js
-8d859593dac579d450311d3d9d33bb17af4db6d39f72cd8df5ae48d701b7ec94 *./plugins/trailmark-antigravity/tests/root-ownership.test.js
+2700badea1aa29509b11886c53b768845a01c4d6cf248b000ad4b16367d7c237 *./plugins/trailmark-antigravity/tests/root-ownership.test.js
 39259ec03dcb411c48cabcf0a1a4ffa2bc43ccce6d3ff46dcf9de96d85735ebb *./plugins/trailmark-codex/.codex-plugin/plugin.json
 2d172f3f7cebcf8c0ffd6db4720e86ce14fd91a6b152e07dc6102eb3c2f6ffc4 *./plugins/trailmark-codex/LICENSE
 819a6d592e6cd53e611392e7886be6b3f5fd13d4a1699f0a3f1ce4d2ec899e44 *./plugins/trailmark-codex/README.md
@@ -122,7 +122,7 @@ b57a5784c2baa72cd8cdcec9c1a46d104ece06563d8f9fc89d360ed8f07e176e *./plugins/trai
 5ba48dae14e8b41a78b773a4054ba4838e883c3c41cd55542e8dbd0bd0d7f2d9 *./plugins/trailmark-codex/tests/hardening.test.js
 fd330db9591a128fc5f1ffc9f9b2b5d7bccb46af77e90b347c488bf049e995b9 *./plugins/trailmark-codex/tests/helpers.js
 cf6b7eb37a405400082c611d8c889d84f61d1fd17f0e5cce119e8309f8b6087b *./plugins/trailmark-codex/tests/pause-watch.test.js
-8d859593dac579d450311d3d9d33bb17af4db6d39f72cd8df5ae48d701b7ec94 *./plugins/trailmark-codex/tests/root-ownership.test.js
+2700badea1aa29509b11886c53b768845a01c4d6cf248b000ad4b16367d7c237 *./plugins/trailmark-codex/tests/root-ownership.test.js
 c3b1e316f0a45d3a6bb64f26ec7df47a3531ba861734a02c17a23f01889d92ea *./plugins/trailmark-codex/tests/security.test.js
 3240266fdc18dcef442252db4ad188d83926ce8a09176802a82313cb3885abe1 *./plugins/trailmark-codex/tests/sessions.test.js
 8503845419545f921eed1fa6abeee4ebf3fca3f98c11f75eaa15c5f5cac949bc *./plugins/trailmark-codex/tests/sweep.test.js
@@ -170,7 +170,7 @@ b57a5784c2baa72cd8cdcec9c1a46d104ece06563d8f9fc89d360ed8f07e176e *./plugins/trai
 bcd165e3db87fa88de25ba9fe07f13a540447fc5776bb09c85739b6dd937e29c *./plugins/trailmark/tests/helpers.js
 a1758b0958e1f0dc9cf2b3c888cc811c00c0cf8688d3c36feac1c0f3195b88dc *./plugins/trailmark/tests/migrate.test.js
 eb10ebf51297c75b731801e6782b2f46cc0695a71ce73cb0ea95de521fc1fe5b *./plugins/trailmark/tests/pause-watch.test.js
-8d859593dac579d450311d3d9d33bb17af4db6d39f72cd8df5ae48d701b7ec94 *./plugins/trailmark/tests/root-ownership.test.js
+2700badea1aa29509b11886c53b768845a01c4d6cf248b000ad4b16367d7c237 *./plugins/trailmark/tests/root-ownership.test.js
 5071f657adb3eb4f2465a5387326e1123c06fd30407367d163060ce5736db5eb *./plugins/trailmark/tests/security.test.js
 0478675f412774183120c56fb890c0a9647079eced565dd608f3c07de9b95f04 *./plugins/trailmark/tests/sessions.test.js
 ea0df6125e7bf6518be4f73fb33f3122bf7bf8ecc392a8ba3de0d49554f3682b *./plugins/trailmark/tests/sweep.test.js

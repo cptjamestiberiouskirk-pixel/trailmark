@@ -435,7 +435,11 @@ test('ownership: confirm-worktree lets in the one worktree a person confirms at 
     'one bad record beside the good one': (st) => { st.confirmedWorktrees.push(null); },
     'no list': (st, rec) => { st.confirmedWorktrees = rec; },
     'more than the limit': (st, rec) => { st.confirmedWorktrees = Array(101).fill(rec); },
-  })) { withRecord(fn); sameReal(repoRoot(moved, 3000), moved, what); }
+  })) {
+    withRecord(fn);
+    const res = b.run(moved, ['handoff']);
+    assert.ok(res.stdout.includes(REFUSED) && !res.stdout.includes(MARK), `${what}: ${res.stdout}${res.stderr}`);
+  }
   assert.strictEqual(b.run(victim, ['confirm-worktree', '--list']).status, 1, 'records that can\'t be read are listed');
   assert.strictEqual(typed('yes\n', [moved]).status, 1, 'a confirm beside records that can\'t be read');
   fs.writeFileSync(file, good);
