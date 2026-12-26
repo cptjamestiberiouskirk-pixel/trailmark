@@ -172,6 +172,8 @@ Some addresses are allowed:
 
 When git is kept out, session start says so and names the reason (MANUAL.md, section 16, lists them). The memory folder is still found without git, so a worktree keeps its shared handoff.
 
+A folder's own `.git` doesn't decide on its own which memory a session gets. A `.git` file, a `commondir` or a `core.worktree` in a copied or unpacked folder can name any repo on the disk. Hooks and commands use the memory of the repo it names only when the session's folder is in that repo with no other `.git` between, or when that repo's own `.git/worktrees` lists the folder as a worktree. Otherwise the root is the folder that holds the `.git`, and it counts as not set up until you run `init` there. This check looks at `.git` entries and pointer files only, and never at a network path other than the session's own share. It can't tell a folder made with `git init --separate-git-dir=<dir>/.git` (the git folder itself named `.git`), or on Linux and macOS one whose `.git` is a link, from a folder that only claims a repo, so those are their own root too. It trusts what the repo's own `.git/worktrees` says: running `git worktree repair` from a folder you don't trust can add that folder there.
+
 Not covered:
 
 - A mapped drive letter that leads to a share. It can't be told apart from a local drive.

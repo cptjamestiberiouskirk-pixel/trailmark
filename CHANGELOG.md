@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Security: a folder's own `.git` could open another repo's memory. A folder with a `.git` file that named a set-up repo's git folder, or a git folder with `core.worktree` set to that repo, got that repo's handoff at session start, and `note` wrote into its memory. Hooks and commands in all three copies now use another repo's memory only when that repo lists the folder as its worktree. A folder it doesn't list counts as not set up. Worktrees, submodules and `--separate-git-dir` folders work as before, with two exceptions: a worktree moved by hand needs `git worktree repair`, and a folder whose git folder is kept elsewhere under the name `.git` (or, on Linux and macOS, whose `.git` is a link) now has a memory folder of its own.
+
 ## 0.6.3 (Trailmark and trailmark-codex): 2026-11-13
 
 Fixes. Nothing new to set up, and no setting changed. Most are in the checks trailmark makes before it lets git run in a folder, which may be a repo you don't trust. Both copies unless a line says otherwise.
