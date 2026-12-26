@@ -87,7 +87,7 @@ $milestoneKinds = @('commit', 'commit-cmd', 'commit-unknown', 'merge', 'subagent
 # Subagent results count as milestones but don't make a session look stale on
 # their own: the skill asks for a checkpoint only when they change the plan.
 $openKinds = @('commit', 'commit-cmd', 'commit-unknown', 'merge', 'compact')
-$hints = [ordered]@{ 'Commit landed.' = 'commit'; 'PR merge command finished.' = 'PR merge'; 'Subagent results came back.' = 'subagent' }
+$hints = [ordered]@{ 'Commit landed.' = 'commit'; 'A commit command ran in a folder that could not be worked out.' = 'commit in an unknown folder'; 'PR merge command finished.' = 'PR merge'; 'Subagent results came back.' = 'subagent' }
 # The same test the commit hook uses (lib/commands.js): git, up to six global
 # options with an optional value each, then the commit subcommand.
 $W = '(?:[^\s"'']|"[^"]*"|''[^'']*'')+'

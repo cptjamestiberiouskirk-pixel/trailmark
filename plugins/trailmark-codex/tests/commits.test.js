@@ -115,7 +115,7 @@ test('0.3.3 commits: a folder that can\'t be known is logged as unresolved, neve
   s.g('commit', '-q', '--allow-empty', '-m', 'not mine');
   const w0 = head(wt);
   const r = hook(wt, SA, 'cd "$REPO" && git commit -q -m "x"', { env: BASH });
-  assert.match(JSON.parse(r.stdout).hookSpecificOutput.additionalContext, /Commit landed/);
+  assert.match(JSON.parse(r.stdout).hookSpecificOutput.additionalContext, /A commit command ran in a folder that could not be worked out\./);
   assert.match(notesOf(s), /COMMIT_UNRESOLVED why=unknown-folder session=11111111/);
   hook(wt, SA, 'GIT_DIR=/elsewhere/.git git commit -m x', { env: BASH });
   assert.match(notesOf(s), /COMMIT_UNRESOLVED why=other-repo session=11111111/);
@@ -123,6 +123,112 @@ test('0.3.3 commits: a folder that can\'t be known is logged as unresolved, neve
   assert.match(notesOf(s), /COMMIT_UNRESOLVED why=missing-folder in="[^"]*gone" session=11111111/);
   assert.strictEqual(commitLines(s).length, 0, commitLines(s).join('\n'));
   assert.ok(!notesOf(s).includes(w0));
+});
+
+test('commit reminder: "Commit landed." only when a commit was logged or its folder is known; the rest of the text stays', () => {
+  const { s, wt, clone, gClone, hook } = multiFolder();
+  // Bash syntax: on Windows this copy reads commands as PowerShell unless told.
+  const said = (command, extra = {}) => {
+    const r = hook(wt, SA, command, { env: { JBMEM_CODEX_SHELL: 'bash' }, ...extra });
+    assert.strictEqual(r.status, 0, r.stderr);
+    return JSON.parse(r.stdout).hookSpecificOutput.additionalContext;
+  };
+  const UNKNOWN = 'A commit command ran in a folder that could not be worked out.';
+  gClone('commit', '-q', '--allow-empty', '-m', 'known one');
+  const known = said(`cd "${clone}" && git commit -q -m "known one"`);
+  assert.ok(known.startsWith('[trailmark] Commit landed. If this completes a milestone'), known);
+  assert.strictEqual(commitLines(s).length, 1, notesOf(s));
+  for (const [command, why] of [
+    ['git -C "$REPO" commit -q -m x', 'unknown-folder'],
+    ['GIT_DIR=/elsewhere/.git git commit -m x', 'other-repo'],
+    ['cmd /c "git commit -m x"', 'unrecognized'],
+    [`${'( '.repeat(20)}git commit -q -m x${' )'.repeat(20)}`, 'nested'],
+    [`${'if true; then '.repeat(65)}git commit -q -m x${'; fi'.repeat(65)}`, 'too-long'],
+  ]) {
+    assert.strictEqual(said(command), known.replace('Commit landed.', UNKNOWN), command);
+    assert.ok(notesOf(s).includes(`COMMIT_UNRESOLVED why=${why} session=11111111`), notesOf(s));
+  }
+  assert.strictEqual(commitLines(s).length, 1, notesOf(s));
+  // One commit logged and one in an unknown folder: a commit did land.
+  gClone('commit', '-q', '--allow-empty', '-m', 'known two');
+  const both = `git -C "${clone}" commit -q -m "known two"; git -C "$REPO" commit -q -m x`;
+  const id = { tool_use_id: `toolu_twice${process.pid}` };
+  assert.strictEqual(said(both, id), known);
+  // A command can match two `if` patterns: the hook runs again with the same ID.
+  assert.strictEqual(said(both, { ...id, pre: false }), known);
+  assert.strictEqual(commitLines(s).length, 2, notesOf(s));
+  // Sent to the background: its own note, as before.
+  const command = 'git -C "$REPO" commit -q -m x';
+  const bg = said(command, { tool_input: { command, run_in_background: true } });
+  assert.ok(bg.startsWith('[trailmark] A commit command was sent to the background;'), bg);
+});
+
+// Bash syntax: on Windows this copy reads commands as PowerShell unless told.
+const BASH_ENV = { env: { JBMEM_CODEX_SHELL: 'bash' } };
+const { JBM, GIT_TIMEOUT_STUB } = require('./helpers.js');
+function reminderSetup() {
+  const m = multiFolder();
+  const said = (command, extra = {}) => {
+    const r = m.hook(m.wt, SA, command, { ...BASH_ENV, ...extra });
+    assert.strictEqual(r.status, 0, r.stderr);
+    return JSON.parse(r.stdout).hookSpecificOutput.additionalContext;
+  };
+  return { ...m, said, UNKNOWN: 'A commit command ran in a folder that could not be worked out.' };
+}
+
+test('commit reminder: a second hook run repeats the first run\'s sentence, also when an earlier call\'s commit is in the time window', () => {
+  const { s, clone, gClone, said, UNKNOWN } = reminderSetup();
+  gClone('commit', '-q', '--allow-empty', '-m', 'earlier call');
+  const known = said(`git -C "${clone}" commit -q -m "earlier call"`);
+  assert.ok(known.startsWith('[trailmark] Commit landed. '), known);
+  // A new call that commits nothing: the commit above is in its 60 seconds.
+  const nothing = `git -C "${clone}" commit -q -m y || true; git -C "$REPO" commit -q -m x`;
+  const id = { tool_use_id: `toolu_nothing${process.pid}`, pre: false };
+  assert.strictEqual(said(nothing, id), known.replace('Commit landed.', UNKNOWN));
+  assert.strictEqual(said(nothing, id), known.replace('Commit landed.', UNKNOWN));
+  assert.strictEqual(commitLines(s).length, 1, notesOf(s));
+});
+
+test('commit reminder: a second hook run says "Commit landed." when the first logged the commit while the state file was locked', () => {
+  const { s, wt, clone, gClone, hook, said } = reminderSetup();
+  gClone('commit', '-q', '--allow-empty', '-m', 'before the lock');
+  const known = said(`git -C "${clone}" commit -q -m "before the lock"`);
+  assert.ok(known.startsWith('[trailmark] Commit landed. '), known);
+  gClone('commit', '-q', '--allow-empty', '-m', 'locked one');
+  const both = `git -C "${clone}" commit -q -m "locked one"; git -C "$REPO" commit -q -m x`;
+  const id = { tool_use_id: `toolu_locked${process.pid}` };
+  // The lock's holder is this test process, alive, so the hook gives up after its 2 s.
+  const lock = path.join(s.memdir, '.jbmem.lock');
+  fs.writeFileSync(lock, `pid ${process.pid} host x since now token busy\n`);
+  let r;
+  try { r = hook(wt, SA, both, { ...id, ...BASH_ENV }); } finally { fs.rmSync(lock, { force: true }); }
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.strictEqual(r.stdout, '', 'no reminder while the state file is locked');
+  assert.strictEqual(commitLines(s).length, 2, notesOf(s));
+  assert.strictEqual(said(both, { ...id, pre: false }), known);
+  assert.strictEqual(commitLines(s).length, 2, notesOf(s));
+  // At least one: a second line, logged again by the second run after a locked
+  // first one, is a known fault older than this test, and a fix may remove it.
+  assert.ok((notesOf(s).match(/COMMIT_UNRESOLVED/g) || []).length >= 1, notesOf(s));
+});
+
+test('commit reminder: a folder git timed out in and an unknown folder in one command give the timeout note, then the unknown-folder sentence', () => {
+  const { s, clone, gClone, said, UNKNOWN } = reminderSetup();
+  gClone('commit', '-q', '--allow-empty', '-m', 'in time');
+  const known = said(`git -C "${clone}" commit -q -m "in time"`);
+  assert.ok(known.startsWith('[trailmark] Commit landed. '), known);
+  const stub = path.join(s.base, 'git-timeout.cjs');
+  fs.writeFileSync(stub, GIT_TIMEOUT_STUB);
+  s.g('commit', '-q', '--allow-empty', '-m', 'slow one');
+  const r = spawnSync(process.execPath, ['-r', stub, JBM, '--hook', 'milestone', 'commit'], { cwd: s.repo, env: { ...s.env, ...BASH_ENV.env }, encoding: 'utf8',
+    input: JSON.stringify({ session_id: SA, tool_name: 'Bash', tool_input: { command: 'git commit -q -m "slow one"; git -C "$REPO" commit -q -m x' }, tool_use_id: `toolu_slow${process.pid}`, cwd: s.repo, hook_event_name: 'PostToolUse', tool_response: {}, duration_ms: 3000 }) });
+  assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+  assert.match(notesOf(s), /COMMIT_UNRESOLVED why=git-timeout/, notesOf(s));
+  assert.match(notesOf(s), /COMMIT_UNRESOLVED why=unknown-folder/, notesOf(s));
+  assert.ok(r.stdout, 'nothing was said to Claude');
+  assert.strictEqual(JSON.parse(r.stdout).hookSpecificOutput.additionalContext,
+    `[trailmark] A commit was not logged yet: git was too slow (it timed out) in one folder. The next commit sweep logs it, at a checkpoint or the next session start. ${known.replace('Commit landed.', UNKNOWN)}`);
+  assert.strictEqual(commitLines(s).length, 1, notesOf(s));
 });
 
 test('0.3.3 commits: the PowerShell tool\'s Set-Location and Push-Location are followed', () => {

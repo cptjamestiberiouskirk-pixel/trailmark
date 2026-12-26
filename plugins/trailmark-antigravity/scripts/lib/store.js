@@ -3115,20 +3115,27 @@ function concurrentCommitStarts(dir, toolUseId, session, since, windowMs, now = 
 
 // Written by the PostToolUse commit hook when it is done with a command
 // (after anything it logged), as pending/<tool call ID>.done next to the
-// record. Never through a link: the file is created exclusively.
-function markCommitDone(dir, toolUseId) {
+// record. Never through a link: the file is created exclusively. logged: the
+// hook logged a commit but couldn't put that in the state file, so the .done
+// file says it, for a second run of the hook (commitLogged).
+function markCommitDone(dir, toolUseId, logged = false) {
   if (typeof toolUseId !== 'string' || !TOOL_ID_RE.test(toolUseId)) return false;
   const pdir = path.join(dir, PENDING);
   try {
     const st = fs.lstatSync(pdir);
     if (st.isSymbolicLink() || !st.isDirectory()) return false;
     if (!plainExists(path.join(pdir, `${toolUseId}.json`))) return false;
-    fs.writeFileSync(path.join(pdir, `${toolUseId}.done`), '', { flag: 'wx' });
+    fs.writeFileSync(path.join(pdir, `${toolUseId}.done`), logged ? 'logged' : '', { flag: 'wx' });
     return true;
   } catch (e) {
     if (e && e.code === 'ERR_ACCESS_DENIED') throw e;
     return false;
   }
+}
+
+function commitLogged(dir, toolUseId) {
+  if (typeof toolUseId !== 'string' || !TOOL_ID_RE.test(toolUseId)) return false;
+  try { return readPlain(path.join(dir, PENDING, `${toolUseId}.done`), 64) === 'logged'; } catch { return false; }
 }
 
 // When the earliest commit command that may still be running started: a
@@ -4605,11 +4612,12 @@ const REMINDER_MAX = 6;
 const REMINDER_BG = 'A commit command was sent to the background; its commits are logged by a later sweep once it finishes.';
 const REMINDER_HINTS = {
   commit: 'Commit landed.',
+  'commit-unknown': 'A commit command ran in a folder that could not be worked out.',
   'pr-merge': 'PR merge command finished.',
   subagent: 'Subagent results came back.',
   bg: REMINDER_BG,
 };
-const REMINDER_CODE = /^(?:bg|refused|milestone|hint:(?:commit|pr-merge|subagent|bg)|(?:slow|unlogged):[1-9]\d{0,2})$/;
+const REMINDER_CODE = /^(?:bg|refused|milestone|hint:(?:commit|commit-unknown|pr-merge|subagent|bg)|(?:slow|unlogged):[1-9]\d{0,2})$/;
 
 function reminderText(code) {
   if (typeof code !== 'string' || !REMINDER_CODE.test(code)) return '';
@@ -4725,7 +4733,7 @@ module.exports = { addCommitDirs, MAX_COMMIT_DIRS, MAX_SWEPT, addMemoryRoot, pla
   localDate, localTime, estTokens, oneLine, inside, displayPath, fieldText, usablePath, visibleName, splitFrontmatter, atomicWrite, readText,
   isEnabled, loadConfig, readState, writeState, init,
   writeHandoff, PATCH_CMDS, PATCH_SECTIONS, handoffSections, verifyPatchedHandoff, cleanEvidenceLine, cleanDecisionText, cleanNextLines, applyMarkDone, applyAddDecision, applySetNext, stampUpdated, undoHandoff, measureHandoff, rotate,
-  note, lastNote, loggedCommitShas, recordCommitStart, readCommitStart, cleanAgent, markCommitDone, openCommitStart, concurrentCommitStarts, park, listDir, search, SEARCH_SCOPES, parseSearchSince, stemSearchToken, topicFiles,
+  note, lastNote, loggedCommitShas, recordCommitStart, readCommitStart, cleanAgent, markCommitDone, commitLogged, openCommitStart, concurrentCommitStarts, park, listDir, search, SEARCH_SCOPES, parseSearchSince, stemSearchToken, topicFiles,
   checkCommitFacts, commitLine, knownCommits, rememberCommits, logFoundCommits, KEEP_SHAS,
   measure, pruneReport, archiveFile, buildInjection, shortNote, framed, frameMarker,
 };

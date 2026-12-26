@@ -53,9 +53,13 @@ const { commitFacts, windowStart, windowMs } = require('./lib/gitfacts');
 const BG_NOTE = 'A commit command was sent to the background; its commits are logged by a later sweep once it finishes.';
 const HINTS = {
   commit: 'Commit landed.',
+  'commit-unknown': 'A commit command ran in a folder that could not be worked out.', // never a kind of its own: see hintKind
   'pr-merge': 'PR merge command finished.',
   subagent: 'Subagent results came back.',
 };
+// The reasons that mean the folder itself isn't known (lib/commands.js WHY).
+// The others (lib/gitfacts.js) come with a folder that was worked out.
+const FOLDER_UNKNOWN = new Set(['unknown-folder', 'other-repo', 'unrecognized', 'nested', 'too-long']);
 
 function unresolvedLine(u) {
   return `COMMIT_UNRESOLVED why=${u.why}${u.dir ? ` in="${u.dir}"` : ''}`;
@@ -80,6 +84,19 @@ function failed(resp) {
   return false;
 }
 
+// What Claude is told: the timeout note, the reminder when one is due, or both.
+function tell(kind, background, slowText, hint) {
+  const hintText = hint
+    ? `[trailmark] ${kind === 'commit' && background ? BG_NOTE : HINTS[kind]} If this completes a milestone (deliverable produced or updated, decision landed, correction accepted, results that change the plan), run the ${S.CHECKPOINT_SKILL} skill before moving on. Skip it if nothing material changed. ${S.SKILL_RULE}`
+    : '';
+  emit({
+    hookSpecificOutput: {
+      hookEventName: 'PostToolUse',
+      additionalContext: [slowText, hintText].filter(Boolean).join(' '),
+    },
+  });
+}
+
 guard(() => {
   const kind = process.argv[2];
   if (!HINTS[kind]) process.exit(0);
@@ -96,9 +113,10 @@ guard(() => {
   // command sent to the background returns before it has run, so its record
   // stays open until its time is up.
   const background = !!(payload.tool_input && payload.tool_input.run_in_background === true);
+  let loggedLocked = false; // a commit logged while the state file couldn't be updated
   const leave = () => {
     if (kind === 'commit' && toolId && !background) {
-      try { S.markCommitDone(dir, toolId); } catch (e) { if (e && e.code === 'ERR_ACCESS_DENIED') throw e; }
+      try { S.markCommitDone(dir, toolId, loggedLocked); } catch (e) { if (e && e.code === 'ERR_ACCESS_DENIED') throw e; }
     }
     process.exit(0);
   };
@@ -185,6 +203,7 @@ guard(() => {
   // still written (checked against the log itself) and the reminder is
   // skipped: a hook that stalls the session is worse than either.
   let hint = false;
+  let landed = false;
   const done = new Set();
   let unresolvedDone = false;
   let mergeDone = false;
@@ -225,6 +244,14 @@ guard(() => {
         else if (toolId) state.recentTools = tools.concat(toolId);
         if (endLine && !again) S.note(dir, endLine, session);
         const fresh = logNew(loggedSet(state));
+        // The calls that logged a commit, so a second run says what the first
+        // did. commits.entries can't tell: it also holds commits an earlier
+        // call logged, when they are inside this command's time window.
+        const landedIds = Array.isArray(state.landedTools) ? state.landedTools.filter(x => typeof x === 'string').slice(-50) : [];
+        // A first run that found the state file locked left it in its .done file.
+        if (toolId && (again ? landedIds.includes(toolId) : S.commitLogged(dir, toolId))) landed = true;
+        if (fresh.length) landed = true;
+        if (landed && toolId && !landedIds.includes(toolId)) state.landedTools = landedIds.concat(toolId);
         if (fresh.length) {
           S.rememberCommits(state, fresh.map(e => e.sha));
           const last = fresh[fresh.length - 1];
@@ -260,7 +287,8 @@ guard(() => {
       if (kind === 'commit') {
         let st = {};
         try { st = S.readState(dir); } catch { st = {}; }
-        logNew(loggedSet(st));
+        // Also when a later note can't be written: the commits before it are logged.
+        try { logNew(loggedSet(st)); } finally { loggedLocked = done.size > 0; }
       } else if (kind === 'pr-merge' && !mergeDone) {
         S.note(dir, `PR_MERGE ${mergeText(command)}`, session);
       }
@@ -283,14 +311,10 @@ guard(() => {
     ? `[trailmark] A commit was not logged yet: git was too slow (it timed out) in ${slow.length === 1 ? 'one folder' : `${slow.length} folders`}. The next commit sweep logs it, at a checkpoint or the next session start.`
     : '';
   if (afterFailure || (!hint && !slowText)) leave();
-  const hintText = hint
-    ? `[trailmark] ${kind === 'commit' && background ? BG_NOTE : HINTS[kind]} If this completes a milestone (deliverable produced or updated, decision landed, correction accepted, results that change the plan), run the ${S.CHECKPOINT_SKILL} skill before moving on. Skip it if nothing material changed. ${S.SKILL_RULE}`
-    : '';
-  emit({
-    hookSpecificOutput: {
-      hookEventName: 'PostToolUse',
-      additionalContext: [slowText, hintText].filter(Boolean).join(' '),
-    },
-  });
+  // "Commit landed." is not said when this run logged no commit and the
+  // command has one whose folder isn't known: it may not have landed at all.
+  const unknown = !landed && !background && commits.unresolved.some(u => FOLDER_UNKNOWN.has(u.why));
+  const hintKind = unknown ? 'commit-unknown' : kind;
+  tell(hintKind, background, slowText, hint);
   leave();
 });
