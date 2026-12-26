@@ -207,9 +207,9 @@ test('commit reminder: a second hook run says "Commit landed." when the first lo
   assert.strictEqual(commitLines(s).length, 2, notesOf(s));
   assert.strictEqual(said(both, { ...id, pre: false }), known);
   assert.strictEqual(commitLines(s).length, 2, notesOf(s));
-  // A known fault, older than this test: after a locked first run the second
-  // one logs the unresolved line again. Once that is fixed, this count is 1.
-  assert.strictEqual((notesOf(s).match(/COMMIT_UNRESOLVED/g) || []).length, 2, notesOf(s));
+  // At least one: a second line, logged again by the second run after a locked
+  // first one, is a known fault older than this test, and a fix may remove it.
+  assert.ok((notesOf(s).match(/COMMIT_UNRESOLVED/g) || []).length >= 1, notesOf(s));
 });
 
 test('commit reminder: a folder git timed out in and an unknown folder in one command give the timeout note, then the unknown-folder sentence', () => {

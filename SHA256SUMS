@@ -112,7 +112,7 @@ c77f1e57eb2e48d58ed4fc89f4381e22ab90de694e2ac5a2474488820d43315a *./plugins/trai
 89152c593ad6e81214d7da0a3d9d3793ae753fb6aeaca7377d13db3d21989087 *./plugins/trailmark-codex/tests/basics.test.js
 b213afb5b4b5cfeff7f0b354259add05f1cdc364910373310b5fc92152625665 *./plugins/trailmark-codex/tests/codex.test.js
 782818e5754d7e1e72c154e7aaaf0b2d0e14520c1ba8170737883fc4ec67b35b *./plugins/trailmark-codex/tests/commit-folders.test.js
-5a90e619220ce448dfe44ab5eeeb5b005f0e8884fa4cd4a8874cae96ccd7f6a2 *./plugins/trailmark-codex/tests/commits.test.js
+b1e07851260a0b7ace18a035fe74fb573b2de7097e46f9688b618c6ee8f76f7f *./plugins/trailmark-codex/tests/commits.test.js
 3980d31cdf925449d865e2b465a1cc9e020d3cf40a2c7ea884e162abc7bf0010 *./plugins/trailmark-codex/tests/copies.test.js
 b57a5784c2baa72cd8cdcec9c1a46d104ece06563d8f9fc89d360ed8f07e176e *./plugins/trailmark-codex/tests/handoff-checks.test.js
 5ba48dae14e8b41a78b773a4054ba4838e883c3c41cd55542e8dbd0bd0d7f2d9 *./plugins/trailmark-codex/tests/hardening.test.js
@@ -156,7 +156,7 @@ c0b35b5bae473145e51da8594a474134688a7ee3143cab4ae02ac7885f030dcd *./plugins/trai
 47fe7490705c29a74fa3678381e959d2da4732b5f0bd82ff87fc7f92a54d3322 *./plugins/trailmark/skills/session-end/SKILL.md
 deef145cc4dae5fcfcab4c120d060b00aefa70380d621ea1306ea2f6a0d94ac5 *./plugins/trailmark/tests/basics.test.js
 d2fa786c2850c94fa18a8a03d34e7aaae9e3c99b8ea060f497d611c808ebf825 *./plugins/trailmark/tests/commit-folders.test.js
-938f6110f5b009da9ae80c157ef4e5d62402c77ab6e331a0eef23bc3b2f422b4 *./plugins/trailmark/tests/commits.test.js
+91544370428ea9975ed0e748a6b0892768dd09ae174623b9206c3bc8ed668011 *./plugins/trailmark/tests/commits.test.js
 4d65cb50a7102805819d4eedec13188c94b51dbdfd269a2e51f00629636e77bb *./plugins/trailmark/tests/context-watch.test.js
 1ffafe00dd98f3b2c02242fff6455cd7ae14356ac393ee6ea49838f512603780 *./plugins/trailmark/tests/copies.test.js
 b57a5784c2baa72cd8cdcec9c1a46d104ece06563d8f9fc89d360ed8f07e176e *./plugins/trailmark/tests/handoff-checks.test.js
