@@ -48,7 +48,7 @@ Trailmark is a plugin. It comes in three copies, one for each app it works with:
 | Hook | A small program that the host runs by itself at set moments, for example when a session starts, or after the agent runs a command. Trailmark's hooks are what give a new session the note and what remind the agent to save it. |
 | Skill | A set of instructions that the agent follows when you call it by name. Trailmark's checkpoint is a skill. |
 | Plugin | An add-on you install into a host. It brings hooks and skills. |
-| MCP server | A small helper program that an agent talks to over standard input and output (Model Context Protocol) to call named tools. |
+| MCP server | A program that gives an agent named tools to call, over the Model Context Protocol (MCP). Some are reached over a network. Trailmark's optional one runs on your computer and talks only over standard input and output. |
 | Marketplace | A list of plugins that a host can install from. Trailmark's marketplace is a file in this repo. |
 | Context window | How much text a session can hold at once: everything you wrote, everything the agent wrote, and what it read. It's measured in tokens. |
 | Token | The unit a model counts text in. One token is about four characters of English. |
