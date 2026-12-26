@@ -14,6 +14,27 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
+## 2026-12-26: A reader of stderr that went away ended the eval run without its results
+
+- What went wrong: `node dev/review-evals/run.js ... 2>&1 >out.txt | head -n 2` ended with exit 1 ("below the floor"), no summary and no `results.json`, after the tails of unusable answers were added (d68769c). With `head -n 1` it did so on 406fe51 too, and left a worktree behind.
+- Why: a write to a pipe nobody reads gives an `error` event on `process.stderr`, and Node ends the process when nothing listens for it. `console.error` ignores that error itself; `process.stderr.write` does not, and `execFileSync` uses it to pass on what git wrote to stderr. The new tails were also printed before the results were written.
+- Rule going forward: a script whose exit code and result file count writes both before it prints anything extra, listens for `error` on stderr from the start, and has a test with a reader that leaves after one line.
+- Status: open
+
+## 2026-12-26: "Three differences from the workflow" was a list made by reading
+
+- What went wrong: the note on the evals' second try named three differences from `run()` in `auto-review.yml`. The regression reviewer ran both on the same outputs and found more: the workflow's tail holds jq's error, it cuts bytes and not characters, and jq takes four shapes of answer that `parseResult` refuses.
+- Why: I compared the two texts and listed what I had changed on purpose. PLAYBOOK "Testing" step 20 asks for one probe that runs old and new over the same inputs; I took it to be about a rewrite, not about code that follows other code.
+- Rule going forward: none new. Step 20 holds for code that says it does what another file does.
+- Status: open
+
+## 2026-12-26: A leak check on a second secret could not fail
+
+- What went wrong: the test "no secret reaches the log" also checked for the GitHub token, but nothing in it ever printed that token. With the token taken out of the list of secrets the test still passed (found by the security reviewer).
+- Why: the control beside the check covered the first secret only.
+- Rule going forward: each value a test says is absent has its own control in the same test: the value is in the input, and the check finds it there.
+- Status: open
+
 ## 2026-12-26: A test of a secret broken in two always left a piece long enough to be found
 
 - What went wrong: the test of `stderrTail` (`dev/review-evals/run.js`) broke a 50-character token in two at every place, by a line break and by marks that don't print. With the code changed to skip white space only, it still passed.

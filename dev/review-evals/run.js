@@ -14,11 +14,12 @@
 // and for each case that got as far as starting the reviewer, also when the
 // CLI failed to launch, <work dir>/answer-<id>.json: its findings, with known
 // secret values, token shapes and email addresses taken out. raw-<id>.json and
-// err-<id>.txt there hold what the CLI printed as it was: don't share those.
-// An answer with no findings list is asked for once more, as the workflow asks
-// a lens, and the end of the CLI's stderr for each such answer goes to stderr
-// here once every case has ended (tail-<id>.txt holds it until then). A second
-// such answer is "no result".
+// err-<id>.txt there hold what the CLI printed on its last try, as it was: don't
+// share those. An answer with no findings list is asked for once more, as the
+// workflow asks a lens, unless the case's time limit stopped the reviewer. The
+// end of the CLI's stderr for each such answer is kept in tail-<id>.txt, with the
+// same things taken out, and goes to stderr here after the summary. A case whose
+// last answer has no findings list is "no result".
 // Exit 0 at or above "evalFloor" of dev/risk-tiers.json, 1 below it, 2 when
 // any case could not run (no PR text, no usable output): a partial run is no
 // score. It removes each worktree it made, and on Ctrl+C stops the reviewers
@@ -39,7 +40,8 @@ const NEAR = 10;
 // The tries of one case share this, as the workflow's two share the limit of
 // their step, so a second try makes no case longer than one try could be.
 const LIMIT_MS = 25 * 60 * 1000;
-// As run() in the workflow's "Find problems" step has them; a test compares them.
+// As run() in the workflow's "Find problems" step has them; a test compares the
+// numbers. It cuts a line at 300 bytes and this at 300 characters.
 const TRIES = 2;
 const TAIL_LINES = 20;
 const TAIL_CHARS = 300;
@@ -202,8 +204,16 @@ function runReviewer(c, ws, env, out, limitMs) {
       { cwd: ws, env: childEnv, stdio: ['ignore', raw, err] });
     children.add(p);
     const timer = setTimeout(() => { timedOut = true; p.kill('SIGKILL'); }, limitMs);
-    p.on('error', (e) => { clearTimeout(timer); children.delete(p); resolve({ code: null, error: e.message }); });
-    p.on('exit', (code, signal) => { clearTimeout(timer); children.delete(p); fs.closeSync(raw); fs.closeSync(err); resolve({ code, signal, timedOut }); });
+    // The first event ends the try. A CLI that did not start gives `error` and no `exit`.
+    let open = true;
+    const end = (run) => {
+      clearTimeout(timer);
+      children.delete(p);
+      if (open) { open = false; fs.closeSync(raw); fs.closeSync(err); }
+      resolve(run);
+    };
+    p.on('error', (e) => end({ code: null, error: e.message }));
+    p.on('exit', (code, signal) => end({ code, signal, timedOut }));
   });
 }
 
@@ -292,6 +302,20 @@ function stderrTail(text, env) {
   }
   return tail || '(empty)';
 }
+// The text of a stderr file, or of its last TAIL_READ bytes: reading all of a
+// very long one would hold up the other cases and their time limits. A read that
+// starts inside the text can start inside a value, so it shows nothing before its
+// first line break.
+const TAIL_READ = 1 << 20;
+function stderrEnd(file) {
+  const fd = fs.openSync(file, 'r');
+  try {
+    const { size } = fs.fstatSync(fd);
+    const buf = Buffer.alloc(Math.min(size, TAIL_READ));
+    const text = buf.toString('utf8', 0, fs.readSync(fd, buf, 0, buf.length, size - buf.length));
+    return size > buf.length ? text.replace(/^[^\r\n]*/, '(the text before this was not read)') : text;
+  } finally { fs.closeSync(fd); }
+}
 const tailPath = (work, id) => path.join(work, `tail-${id}.txt`);
 // Adds one unusable answer's text to the case's tail file. Like writeAnswer(),
 // it prints an error and does not throw: the score does not depend on it.
@@ -299,7 +323,7 @@ function keepTail(work, id, attempt, run, env) {
   try {
     const how = run.error ? `did not run: ${stderrTail(run.error, env)}` : run.timedOut ? 'stopped at the time limit' : run.signal ? `ended by ${run.signal}` : `exit ${run.code}`;
     let text;
-    try { text = stderrTail(fs.readFileSync(path.join(work, `err-${id}.txt`), 'utf8'), env); } catch (e) { text = `(could not be read: ${e.code || e.name})`; }
+    try { text = stderrTail(stderrEnd(path.join(work, `err-${id}.txt`)), env); } catch (e) { text = `(could not be read: ${e.code || e.name})`; }
     fs.appendFileSync(tailPath(work, id), `${id}: the regression reviewer gave no usable output (attempt ${attempt} of ${TRIES}, ${how}); stderr tail:\n${text}\n`);
   } catch (e) { console.error(`the stderr tail of ${id} was not kept: ${e.code || e.name}`); }
 }
@@ -391,13 +415,15 @@ async function main() {
   fs.mkdirSync(work, { recursive: true });
   const results = [];
   process.on('SIGINT', stop);
+  // A reader of stderr that has gone away (`2>&1 | head`) would otherwise end the
+  // run here, with worktrees left behind and exit 1, which means "below the floor".
+  process.stderr.on('error', () => {});
   let next = 0;
   const one = async () => {
     while (next < cases.length) results.push(await runCase(cases[next++], work, env));
   };
   await Promise.all(Array.from({ length: Math.max(1, Number(env.EVAL_JOBS) || 3) }, one));
   results.sort((a, b) => a.id.localeCompare(b.id));
-  await printTails(work, results.map((r) => r.id));
   const hits = results.filter((r) => r.caught).length;
   const rate = hits / results.length;
   const floor = JSON.parse(fs.readFileSync(path.join(ROOT, 'dev', 'risk-tiers.json'), 'utf8')).evalFloor;
@@ -406,6 +432,8 @@ async function main() {
     ...results.map((r) => `- ${r.id}: ${r.caught ? 'caught' : r.noResult ? `no result${r.error ? ` (${r.error})` : ''}` : 'missed'}, ${(r.blocking || []).length} blocking`)];
   console.log(lines.join('\n'));
   if (env.GITHUB_STEP_SUMMARY) fs.appendFileSync(env.GITHUB_STEP_SUMMARY, lines.join('\n') + '\n');
+  // Last, so a log that takes no more text costs the tails only.
+  await printTails(work, results.map((r) => r.id));
   process.exit(exitCode(results, floor));
 }
 
