@@ -45,10 +45,11 @@
 // when it returns, and nothing is queued at the exit.
 // With TRAILMARK_TEST_COUNTS set (run-tests.sh), the same stand-in for test()
 // is used on every Node version, and also counts the calls of test(), it(),
-// test.skip, test.todo and test.only. At exit the count goes to
+// test.skip, test.todo, test.only and test.expectFailure. At exit the count goes to
 // <TRAILMARK_TEST_COUNTS>/<pid>.json, a file and not the pipe whose losses it
 // is there to show; .github/test-counts.js compares it with what was
-// reported. describe() and suite() are noted there by name, not counted.
+// reported. describe() and suite(), and their skip, todo, only and
+// expectFailure, are noted there by name, not counted.
 'use strict';
 const cp = require('child_process');
 const fs = require('fs');
@@ -209,16 +210,29 @@ if (COUNTS || OPTION) {
       return call ? call(target, a) : Reflect.apply(target, self, a);
     },
   });
+  // The functions Node puts on test() and on describe() (runInParentContext in
+  // its lib/internal/test_runner/harness.js); an older Node has no
+  // expectFailure.
+  const VARIANTS = ['skip', 'todo', 'only', 'expectFailure'];
+  // describe() and suite(), and those functions on them: called as they are,
+  // and noted by name.
+  const refuse = (f, name, get) => new Proxy(f, {
+    ...(get && { get }),
+    apply(target, self, args) { count.refused = name; return Reflect.apply(target, self, args); },
+  });
   // test.test and test.it are test() itself. Any other property is Node's.
   const members = new Map();
   const member = (target, key, self) => {
     const v = Reflect.get(target, key, self);
     if (!COUNTS || typeof v !== 'function') return v;
     if (v === target) return stand;
-    if (!['skip', 'todo', 'only', 'describe', 'suite'].includes(key)) return v;
+    if (![...VARIANTS, 'describe', 'suite'].includes(key)) return v;
     if (!members.has(key)) {
       members.set(key, key === 'describe' || key === 'suite'
-        ? new Proxy(v, { apply(f, t, args) { count.refused = key; return Reflect.apply(f, t, args); } })
+        ? refuse(v, key, (f, k, s) => {
+          const w = Reflect.get(f, k, s);
+          return VARIANTS.includes(k) && typeof w === 'function' ? refuse(w, `${key}.${k}`) : w;
+        })
         : standIn(v));
     }
     return members.get(key);

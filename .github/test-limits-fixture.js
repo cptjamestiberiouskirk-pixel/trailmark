@@ -34,6 +34,9 @@
 //   lost       the results after a point are dropped on their way out, as an
 //              exit with output still queued did: every test passes
 //   describe   a describe(), which the count check refuses
+//   describeskip   a describe.skip(), which the count check refuses too
+//   expectfailure  a test.expectFailure() whose test fails, as it must: it
+//              counts as one test (run only where Node has that function)
 //   exits      a test fails, and the next ends the file with exit status 0:
 //              no result comes out, and node --test calls the file passed
 // LIMITS_PIDS names a file where every process started here writes its pid,
@@ -134,6 +137,8 @@ if (process.argv[2] === 'sleep' || process.argv[2] === 'stubborn') {
     for (const n of [3, 4, 5]) test(`case lost ${n}`, () => sleep(50));
   }
   if (which === 'describe') test.describe('case describe', () => { test.it('inside', () => {}); });
+  if (which === 'describeskip') test.describe.skip('case describe.skip', () => {});
+  if (which === 'expectfailure') test.expectFailure('case test.expectFailure', () => assert.fail('on purpose'));
   if (which === 'exits') {
     test('case exits fails', () => assert.fail('on purpose'));
     test('case exits', () => { process.exit(0); });

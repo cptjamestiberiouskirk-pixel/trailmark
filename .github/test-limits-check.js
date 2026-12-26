@@ -70,7 +70,13 @@ const cases = [
   { name: 'lost', status: 1, holds: [/^ok \d+ - before the case$/m, /^# fail 0$/m], says: [/^::error title=test counts differ or are missing \(1\)::.*test-limits-fixture\.js: 7 tests made, only [1-6] reported$/m] },
   { name: 'describe', status: 1, holds: [/^# fail 0$/m], says: [/^::error title=test counts differ .*test-limits-fixture\.js: calls describe\(\), which this check can't count/m] },
   { name: 'exits', status: 1, holds: [/^# fail 0$/m], says: [/^::error title=test counts differ .*test-limits-fixture\.js: 4 tests made, only 0 reported$/m] },
+  // The fixture's general test runs in these two as well.
+  { name: 'describeskip', status: 1, holds: [/^# fail 0$/m], says: [/^::error title=test counts differ .*test-limits-fixture\.js: calls describe\.skip\(\), which this check can't count/m] },
 ];
+// Where Node has no test.expectFailure the case is left out, and a line says so.
+if (typeof require('node:test').expectFailure === 'function') {
+  cases.push({ name: 'expectfailure', status: 0, holds: [/^ok \d+ - case test\.expectFailure/m, /^ok \d+ - after the case$/m, /^# fail 0$/m], says: [/^test counts: .*test-limits-fixture\.js: 4 made, 4 reported$/m] });
+} else console.log('left out: expectfailure (this Node has no test.expectFailure)');
 
 // compare() of .github/test-counts.js on lists written here: [name, files,
 // records, results, the problems it must give]. The real runs above reach the
