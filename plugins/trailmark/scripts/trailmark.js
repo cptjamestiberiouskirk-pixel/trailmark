@@ -334,13 +334,13 @@ function sessionHome(payload) {
 // left: what is left of the hook's time for git, a function. Both lookups
 // share it: the check of a repo's config files before git runs there had no
 // limit (RS-A-firstcheck; lib/paths.js, repoRoot).
-let notHere = null; // hookMemory's answer for a cwd that isn't set up
+let atCwd = null; // what hookMemory found for the hook's own cwd
 function hookMemory(payload, cwd, gitTimeoutMs, left) {
   const tp = payload.transcript_path;
   let loc = null;
   try { loc = findMemoryDir({ cwd, transcriptPath: tp, gitTimeoutMs, left }); } catch { loc = null; }
+  atCwd = loc;
   if (loc && S.isEnabled(loc.dir)) return loc;
-  notHere = loc;
   const home = sessionHome(payload);
   if (!home || sameFolder(home, cwd)) return null;
   try { loc = findMemoryDir({ cwd: home, transcriptPath: tp, gitTimeoutMs, left }); } catch { return null; }
@@ -373,11 +373,10 @@ function hookMode(name, extra) {
   const gitMs = name === 'commit-start' ? 3000 : 5000;
   const loc = hookMemory(payload, cwd, name === 'commit-start' ? 1000 : undefined, () => gitMs - sinceT0());
   if (!loc) { // repo not set up: stay silent, but for one line where .git names a repo that is
-    const line = name === 'session-start' ? W.refusal(notHere) : '';
+    const line = name === 'session-start' ? W.refusal(atCwd) : '';
     if (line) process.stdout.write(JSON.stringify({ systemMessage: line, hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: line } }) + '\n');
     process.exit(0);
   }
-  if (name === 'session-start') W.remember(loc);
   const opts = { dir: loc.dir, method: loc.method, root: loc.root, cwd, payload: hookInput(payload), reads: [PLUGIN_ROOT, loc.dir], writes: [loc.dir] };
   // PreToolUse: no git at all, only the record of where the command starts.
   if (name === 'commit-start') process.exit(run(spec.script, extra, opts));
@@ -429,6 +428,8 @@ function hookMode(name, extra) {
       if (since) facts.since = since;
       const seen = rootSeen(loc, cwd);
       if (seen) facts.rootSeen = seen;
+      const notOwned = W.refusal(atCwd, loc.dir);
+      if (notOwned) facts.notOwned = notOwned;
       const sweep = sweepFacts(loc, S.cleanSession(payload.session_id), sessionHome(payload) || cwd, 5000 - sinceT0());
       if (sweep) facts.sweep = sweep;
       // Read here, before the sandbox: the hook can't see Claude Code's
@@ -720,7 +721,6 @@ function initForced(argv) {
 function cliMode(args) {
   const cmd = args[0];
   const cwd = process.cwd();
-  if (cmd === 'confirm-worktree') process.exit(W.confirm(args.slice(1), cwd));
   const loc = findMemoryDir({ cwd });
   const reads = [PLUGIN_ROOT, loc.dir];
   const writes = [loc.dir];
@@ -1271,7 +1271,7 @@ function mcpMode(args) {
     process.exit(1);
   }
   const loc = findMemoryDir({ cwd: realTarget });
-  // Listed, but by an entry that was rewritten (lib/worktrees.js).
+  // Listed, but by an entry that isn't as git worktree add made it.
   if (loc && loc.refused) {
     process.stderr.write('trailmark --mcp: repository folder does not belong to the resolved git root; nothing was run.\n');
     process.exit(1);

@@ -93,6 +93,12 @@ guard(() => {
     // --copies --show-names prints it, for the user to run.
     notes.push(`[trailmark] The check for other copies of trailmark on disk was cut short, so there may be copies it did not list. ${listAsk('why', 'says why')} ${listData} Run trailmark only through the path the skills give, never a trailmark.js or memory.js found any other way.`);
   }
+  // This folder's .git names another set-up repo, whose memory isn't used
+  // here (lib/worktrees.js): the launcher's fixed line.
+  if (typeof f.notOwned === 'string' && f.notOwned) {
+    warn.push(f.notOwned.replace(/^\[trailmark\] /, ''));
+    notes.push(f.notOwned);
+  }
   // Two repos whose paths map to one memory folder share one handoff.
   try {
     const clash = S.checkRepoRoot(dir, process.env.JBMEM_ROOT, f.rootSeen);

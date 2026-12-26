@@ -101,29 +101,9 @@ const LEAST_MS = 250;
 // (claimedRoot), when that repo confirms the folder, else the folder that
 // holds the .git (ownedRoot in gitbin.js). Every hook and command asks here,
 // so a .git that came with a folder doesn't open another repo's memory.
-// ctx: platform and noScan as in findMemoryDir; seen as in ownedRoot.
-function repoRoot(cwd = process.cwd(), timeoutMs = 3000, left, ctx = {}) {
-  const claimed = claimedRoot(cwd, timeoutMs, left);
-  return ownedRoot(cwd, claimed, { seen: ctx.seen, known: (entry) => knownWorktree(memoryDirOf(claimed, ctx).dir, entry) });
-}
-
-// The folder that this memory folder last saw a worktree entry point to
-// (lib/worktrees.js writes it); undefined when it has none, null when its
-// state file is there but can't be read.
-function knownWorktree(dir, entry) {
-  const S = require('./store'); // store.js loads this file
-  let text;
-  try { text = S.retryWin(() => S.readPlain(path.join(dir, '.jbmem-state.json'))); } catch (e) {
-    // A link there counts as missing, as everywhere.
-    return (e && e.code === 'ENOENT') || S.linkedFiles(dir).includes('.jbmem-state.json') ? undefined : null;
-  }
-  try {
-    const all = JSON.parse(text.replace(/^\uFEFF/, '')).worktrees;
-    if (all === undefined) return undefined;
-    if (all === null || typeof all !== 'object') return null;
-    if (!Object.prototype.hasOwnProperty.call(all, entry)) return undefined;
-    return typeof all[entry] === 'string' ? all[entry] : null;
-  } catch { return null; }
+// seen: as in ownedRoot.
+function repoRoot(cwd = process.cwd(), timeoutMs = 3000, left, seen = {}) {
+  return ownedRoot(cwd, claimedRoot(cwd, timeoutMs, left), seen);
 }
 
 // Main checkout root, also when called from inside a linked worktree.
@@ -229,8 +209,8 @@ function scanForRoot(root, platform) {
 // skips reading other project folders' transcripts (the commit sweep asks
 // about several folders and has a time budget). left: what is left of a
 // hook's time for git, a function (see repoRoot).
-// The answer has worktree or refused too when the root was kept for a listed
-// worktree, or the repo that .git names was refused (ownedRoot).
+// The answer has refused too when the repo that .git names was refused
+// (ownedRoot).
 function findMemoryDir(ctx = {}) {
   const cwd = ctx.cwd || process.cwd();
   if (process.env.JBMEM_DIR) {
@@ -238,7 +218,7 @@ function findMemoryDir(ctx = {}) {
     return memoryDirOf(process.env.JBMEM_ROOT || cwd, ctx);
   }
   const seen = {};
-  const root = repoRoot(cwd, ctx.gitTimeoutMs, ctx.left, { ...ctx, seen });
+  const root = repoRoot(cwd, ctx.gitTimeoutMs, ctx.left, seen);
   return { ...memoryDirOf(root, ctx, cwd), ...seen };
 }
 
@@ -281,4 +261,4 @@ function memoryDirOf(root, ctx = {}, cwd) {
   return out(path.join(projectsRoot(), candidateKeys(root)[0], 'memory'), 'formula-unverified');
 }
 
-module.exports = { findMemoryDir, memoryDirOf, knownWorktree, repoRoot, claimedRoot, candidateKeys, samePath, pathKey, projectsRoot, configDir };
+module.exports = { findMemoryDir, memoryDirOf, repoRoot, claimedRoot, candidateKeys, samePath, pathKey, projectsRoot, configDir };
