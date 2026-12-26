@@ -8,7 +8,7 @@ const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { execFileSync, spawnSync } = require('child_process');
+const { execFileSync, spawn, spawnSync } = require('child_process');
 const { realTemp, WIN, dp, POSIX_ONLY, NO_LINKS, sandbox, versionNow, wh, J,
   jbm, SA, SB, SC, notesOf, multiFolder, commitLines, jbmIn, tick } = require('./helpers.js');
 
@@ -111,7 +111,7 @@ test('0.3.3 commits: a folder that can\'t be known is logged as unresolved, neve
   s.g('commit', '-q', '--allow-empty', '-m', 'not mine');
   const w0 = head(wt);
   const r = hook(wt, SA, 'cd "$REPO" && git commit -q -m "x"');
-  assert.match(JSON.parse(r.stdout).hookSpecificOutput.additionalContext, /A commit command ran in a folder that could not be worked out\./);
+  assert.match(JSON.parse(r.stdout).hookSpecificOutput.additionalContext, /No commit was logged for this command: trailmark could not fully check every repo it may have committed in\./);
   assert.match(notesOf(s), /COMMIT_UNRESOLVED why=unknown-folder session=11111111/);
   hook(wt, SA, 'GIT_DIR=/elsewhere/.git git commit -m x');
   assert.match(notesOf(s), /COMMIT_UNRESOLVED why=other-repo session=11111111/);
@@ -121,28 +121,35 @@ test('0.3.3 commits: a folder that can\'t be known is logged as unresolved, neve
   assert.ok(!notesOf(s).includes(w0));
 });
 
-test('commit reminder: "Commit landed." only when a commit was logged or its folder is known; the rest of the text stays', () => {
+test('commit reminder: "Commit landed." only when a commit was logged; the rest of the text stays', () => {
   const { s, wt, clone, gClone, hook } = multiFolder();
   const said = (command, extra = {}) => {
     const r = hook(wt, SA, command, extra);
     assert.strictEqual(r.status, 0, r.stderr);
     return JSON.parse(r.stdout).hookSpecificOutput.additionalContext;
   };
-  const UNKNOWN = 'A commit command ran in a folder that could not be worked out.';
+  const UNLOGGED = 'No commit was logged for this command: trailmark could not fully check every repo it may have committed in.';
   gClone('commit', '-q', '--allow-empty', '-m', 'known one');
   const known = said(`cd "${clone}" && git commit -q -m "known one"`);
   assert.ok(known.startsWith('[trailmark] Commit landed. If this completes a milestone'), known);
   assert.strictEqual(commitLines(s).length, 1, notesOf(s));
   for (const [command, why] of [
     ['git -C "$REPO" commit -q -m x', 'unknown-folder'],
+    ['[ -n "$X" ] && git -C "$X" commit -q -m x', 'unknown-folder'], // may not have run at all
     ['GIT_DIR=/elsewhere/.git git commit -m x', 'other-repo'],
     ['cmd /c "git commit -m x"', 'unrecognized'],
     [`${'( '.repeat(20)}git commit -q -m x${' )'.repeat(20)}`, 'nested'],
     [`${'if true; then '.repeat(65)}git commit -q -m x${'; fi'.repeat(65)}`, 'too-long'],
   ]) {
-    assert.strictEqual(said(command), known.replace('Commit landed.', UNKNOWN), command);
+    assert.strictEqual(said(command), known.replace('Commit landed.', UNLOGGED), command);
     assert.ok(notesOf(s).includes(`COMMIT_UNRESOLVED why=${why} session=11111111`), notesOf(s));
   }
+  // The folder is known, and nothing was logged from it.
+  const gone = i => `git -C "${path.join(s.base, `gone${i}`)}" commit -q -m x`;
+  assert.strictEqual(said(gone(0)), known.replace('Commit landed.', UNLOGGED));
+  assert.match(notesOf(s), /COMMIT_UNRESOLVED why=missing-folder in="[^"]*gone0"/);
+  assert.strictEqual(said(Array.from({ length: 9 }, (_, i) => gone(i)).join('; ')), known.replace('Commit landed.', UNLOGGED));
+  assert.match(notesOf(s), /COMMIT_UNRESOLVED why=too-many-folders session=11111111/);
   assert.strictEqual(commitLines(s).length, 1, notesOf(s));
   // One commit logged and one in an unknown folder: a commit did land.
   gClone('commit', '-q', '--allow-empty', '-m', 'known two');
@@ -152,7 +159,7 @@ test('commit reminder: "Commit landed." only when a commit was logged or its fol
   // A command can match two `if` patterns: the hook runs again with the same ID.
   assert.strictEqual(said(both, { ...id, pre: false }), known);
   assert.strictEqual(commitLines(s).length, 2, notesOf(s));
-  // Sent to the background: its own note, as before.
+  // Sent to the background: a note of its own.
   const command = 'git -C "$REPO" commit -q -m x';
   const bg = said(command, { tool_input: { command, run_in_background: true } });
   assert.ok(bg.startsWith('[trailmark] A commit command was sent to the background;'), bg);
@@ -160,7 +167,7 @@ test('commit reminder: "Commit landed." only when a commit was logged or its fol
 
 // What the Codex copy adds to a call; nothing here.
 const BASH_ENV = {};
-const { JBM, GIT_TIMEOUT_STUB } = require('./helpers.js');
+const { JBM, GIT_TIMEOUT_STUB, stateOf } = require('./helpers.js');
 function reminderSetup() {
   const m = multiFolder();
   const said = (command, extra = {}) => {
@@ -168,19 +175,19 @@ function reminderSetup() {
     assert.strictEqual(r.status, 0, r.stderr);
     return JSON.parse(r.stdout).hookSpecificOutput.additionalContext;
   };
-  return { ...m, said, UNKNOWN: 'A commit command ran in a folder that could not be worked out.' };
+  return { ...m, said, UNLOGGED: 'No commit was logged for this command: trailmark could not fully check every repo it may have committed in.' };
 }
 
 test('commit reminder: a second hook run repeats the first run\'s sentence, also when an earlier call\'s commit is in the time window', () => {
-  const { s, clone, gClone, said, UNKNOWN } = reminderSetup();
+  const { s, clone, gClone, said, UNLOGGED } = reminderSetup();
   gClone('commit', '-q', '--allow-empty', '-m', 'earlier call');
   const known = said(`git -C "${clone}" commit -q -m "earlier call"`);
   assert.ok(known.startsWith('[trailmark] Commit landed. '), known);
   // A new call that commits nothing: the commit above is in its 60 seconds.
   const nothing = `git -C "${clone}" commit -q -m y || true; git -C "$REPO" commit -q -m x`;
   const id = { tool_use_id: `toolu_nothing${process.pid}`, pre: false };
-  assert.strictEqual(said(nothing, id), known.replace('Commit landed.', UNKNOWN));
-  assert.strictEqual(said(nothing, id), known.replace('Commit landed.', UNKNOWN));
+  assert.strictEqual(said(nothing, id), known.replace('Commit landed.', UNLOGGED));
+  assert.strictEqual(said(nothing, id), known.replace('Commit landed.', UNLOGGED));
   assert.strictEqual(commitLines(s).length, 1, notesOf(s));
 });
 
@@ -202,13 +209,11 @@ test('commit reminder: a second hook run says "Commit landed." when the first lo
   assert.strictEqual(commitLines(s).length, 2, notesOf(s));
   assert.strictEqual(said(both, { ...id, pre: false }), known);
   assert.strictEqual(commitLines(s).length, 2, notesOf(s));
-  // At least one: a second line, logged again by the second run after a locked
-  // first one, is a known fault older than this test, and a fix may remove it.
-  assert.ok((notesOf(s).match(/COMMIT_UNRESOLVED/g) || []).length >= 1, notesOf(s));
+  assert.strictEqual((notesOf(s).match(/COMMIT_UNRESOLVED/g) || []).length, 1, notesOf(s));
 });
 
-test('commit reminder: a folder git timed out in and an unknown folder in one command give the timeout note, then the unknown-folder sentence', () => {
-  const { s, clone, gClone, said, UNKNOWN } = reminderSetup();
+test('commit reminder: a folder git timed out in and an unknown folder in one command give the timeout note, then that no commit was logged', () => {
+  const { s, clone, gClone, said, UNLOGGED } = reminderSetup();
   gClone('commit', '-q', '--allow-empty', '-m', 'in time');
   const known = said(`git -C "${clone}" commit -q -m "in time"`);
   assert.ok(known.startsWith('[trailmark] Commit landed. '), known);
@@ -222,8 +227,224 @@ test('commit reminder: a folder git timed out in and an unknown folder in one co
   assert.match(notesOf(s), /COMMIT_UNRESOLVED why=unknown-folder/, notesOf(s));
   assert.ok(r.stdout, 'nothing was said to Claude');
   assert.strictEqual(JSON.parse(r.stdout).hookSpecificOutput.additionalContext,
-    `[trailmark] A commit was not logged yet: git was too slow (it timed out) in one folder. The next commit sweep logs it, at a checkpoint or the next session start. ${known.replace('Commit landed.', UNKNOWN)}`);
+    `[trailmark] A commit was not logged yet: git was too slow (it timed out) in one folder. The next commit sweep logs it, at a checkpoint or the next session start. ${known.replace('Commit landed.', UNLOGGED)}`);
   assert.strictEqual(commitLines(s).length, 1, notesOf(s));
+});
+
+// ---------- the commit hook's script on given facts ----------
+
+// hook-milestone.js started the way the launcher starts it, with the commit
+// facts given instead of read from git, so each case is the same on a slow
+// machine. The reminder throttle is off, so every run's sentence is seen.
+const COMMIT_SAID = '[trailmark] Commit landed. If this completes a milestone';
+const UNLOGGED_SAID = '[trailmark] No commit was logged for this command: trailmark could not fully check every repo it may have committed in. If this completes a milestone';
+const SLOW_SAID = '[trailmark] A commit was not logged yet: git was too slow (it timed out) in one folder. The next commit sweep logs it, at a checkpoint or the next session start. ';
+const SHA_A = 'a'.repeat(39) + '1';
+const SHA_B = 'b'.repeat(39) + '2';
+let factsSeq = 0;
+function factsSetup(config = {}) {
+  const s = sandbox();
+  assert.strictEqual(jbm(s, ['init']).status, 0);
+  const cfgFile = path.join(s.memdir, '.jbmem.json');
+  fs.writeFileSync(cfgFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(cfgFile, 'utf8')), hints: { minMinutesBetween: 0, freshCheckpointMinutes: 0 }, ...config }));
+  const other = path.join(s.base, 'other');
+  const slow = path.join(s.base, 'slow');
+  const folder = (...shas) => ({ dir: other, display: dp(other), own: false, entries: shas.map(sha => ({ sha, short: sha.slice(0, 8), subject: 'a commit' })) });
+  const start = (commit, { id = `toolu_f${++factsSeq}x${process.pid}`, background = false, preload = [], env = {} } = {}) => {
+    const payload = { session_id: SA, tool_name: 'Bash', tool_input: { command: 'git commit -m x', ...(background ? { run_in_background: true } : {}) }, tool_use_id: id, cwd: s.repo, hook_event_name: 'PostToolUse', tool_response: {}, duration_ms: 3000 };
+    return { file: process.execPath, args: [...preload, path.join(__dirname, '..', 'scripts', 'hook-milestone.js'), 'commit'],
+      opts: { cwd: s.repo, env: { ...s.env, JBMEM_LAUNCHED: '1', JBMEM_DIR: s.memdir, JBMEM_PAYLOAD: JSON.stringify(payload), JBMEM_GIT: JSON.stringify({ commit }), ...env } } };
+  };
+  const said = (out) => (out ? JSON.parse(out).hookSpecificOutput.additionalContext : '');
+  const run = (commit, o) => {
+    const c = start(commit, o);
+    const r = spawnSync(c.file, c.args, { ...c.opts, encoding: 'utf8' });
+    assert.strictEqual(r.status, 0, r.stderr);
+    return said(r.stdout);
+  };
+  const lock = path.join(s.memdir, '.jbmem.lock');
+  // The lock's holder is this test process, alive, so a run gives up after its 2 s.
+  const hold = () => fs.writeFileSync(lock, `pid ${process.pid} host x since now token busy\n`);
+  const free = () => fs.rmSync(lock, { force: true });
+  const unresolved = () => (notesOf(s).match(/COMMIT_UNRESOLVED why=\S+/g) || []).map(l => l.slice('COMMIT_UNRESOLVED why='.length)).sort();
+  return { s, other, slow, folder, start, said, run, hold, free, unresolved };
+}
+
+test('commit reminder: "Commit landed." is said only when a commit was logged, whatever the reason one could not be', () => {
+  const { s, folder, slow, run, unresolved } = factsSetup();
+  assert.ok(run({ folders: [folder(SHA_A)], unresolved: [] }).startsWith(COMMIT_SAID));
+  const reasons = ['unknown-folder', 'other-repo', 'unrecognized', 'nested', 'too-long', 'missing-folder', 'network-folder', 'no-repo', 'git-kept-out', 'too-many-folders', 'too-many-commits'];
+  for (const why of reasons) {
+    // The commit an earlier call logged is in this one's time window: not this command's.
+    for (const folders of [[], [folder(SHA_A)]]) {
+      const text = run({ folders, unresolved: [{ why }] });
+      assert.ok(text.startsWith(UNLOGGED_SAID), `${why}: ${text}`);
+    }
+  }
+  const timedOut = run({ folders: [], unresolved: [{ why: 'git-timeout', folder: slow }] });
+  assert.ok(timedOut.startsWith(SLOW_SAID + UNLOGGED_SAID), timedOut);
+  assert.deepStrictEqual(unresolved(), [...reasons, ...reasons, 'git-timeout'].sort());
+  assert.strictEqual(commitLines(s).length, 1, notesOf(s));
+  // One commit logged and one that couldn't be: a commit did land.
+  for (const [i, why] of [...reasons, 'git-timeout'].entries()) {
+    const text = run({ folders: [folder(String(i + 10).repeat(20))], unresolved: [{ why, folder: slow }] });
+    assert.ok(text.startsWith((why === 'git-timeout' ? SLOW_SAID : '') + COMMIT_SAID), `${why}: ${text}`);
+  }
+});
+
+test('commit reminder: a command sent to the background is promised a later sweep only when that sweep reads its folders', () => {
+  const { s, slow, folder, run } = factsSetup();
+  const PROMISE = '[trailmark] A commit command was sent to the background; its commits are logged by a later sweep once it finishes.';
+  const NO_PROMISE = '[trailmark] A commit command was sent to the background; a later sweep may miss its commits, because trailmark could not work out or fully check every repo it may commit in. Name them in the handoff once it finishes. If this completes a milestone';
+  const bg = (commit) => run(commit, { background: true });
+  assert.strictEqual(bg({ folders: [folder()], unresolved: [] }), PROMISE);
+  for (const why of ['unknown-folder', 'other-repo', 'unrecognized', 'nested', 'too-long', 'missing-folder', 'network-folder', 'no-repo', 'git-kept-out', 'too-many-folders']) {
+    const text = bg({ folders: [folder()], unresolved: [{ why }] });
+    assert.ok(text.startsWith(NO_PROMISE), `${why}: ${text}`);
+  }
+  // These two folders join the session's commit folders, which the sweep reads.
+  assert.ok(bg({ folders: [folder()], unresolved: [{ why: 'git-timeout', folder: slow }] }).startsWith(SLOW_SAID + PROMISE));
+  assert.ok(bg({ folders: [folder()], unresolved: [{ why: 'too-many-commits' }] }).startsWith(PROMISE));
+  const dirs = stateOf(s).sessions[SA].commitDirs;
+  assert.ok(dirs.includes(slow) && dirs.includes(folder().dir), JSON.stringify(dirs));
+});
+
+test('commit reminder: after a run that found the state file locked, a second one for the same command says what was logged and logs nothing again', () => {
+  for (const config of [{}, { notes: false }]) {
+    const { s, other, slow, folder, run, hold, free, unresolved } = factsSetup(config);
+    // No PreToolUse record: its hook may not have run.
+    const commit = { folders: [folder(SHA_A)], unresolved: [{ why: 'unknown-folder' }, { why: 'git-timeout', folder: slow }] };
+    const id = { id: `toolu_nopre${process.pid}` };
+    hold();
+    let first;
+    try { first = run(commit, id); } finally { free(); }
+    assert.match(first, /^\[trailmark\] A commit was not logged: git was too slow \(it timed out\) in one folder, and trailmark's state file couldn't be updated/);
+    const second = run(commit, id);
+    assert.ok(second.startsWith(COMMIT_SAID), second);
+    if (config.notes !== false) {
+      assert.strictEqual(commitLines(s).length, 1, notesOf(s));
+      assert.deepStrictEqual(unresolved(), ['git-timeout', 'unknown-folder']);
+    }
+    // What the first run couldn't put in the state file is there now, for the sweep.
+    const state = stateOf(s);
+    assert.ok(state.loggedCommits.includes(SHA_A), JSON.stringify(state));
+    assert.deepStrictEqual([...state.sessions[SA].commitDirs].sort(), [other, slow].sort());
+    // A command that logged no commit is told so by both runs.
+    const none = { folders: [folder(SHA_A)], unresolved: [{ why: 'missing-folder' }] };
+    const id2 = { id: `toolu_none${process.pid}` };
+    for (let i = 0; i < 2; i++) assert.ok(run(none, id2).startsWith(UNLOGGED_SAID));
+  }
+});
+
+// A preload for one of two runs at the same time. The first stops right before
+// it writes a log line that holds TEST_WORD, says so (TEST_PAUSED), and goes on
+// once the second is past its own check of the log (TEST_GO), or ends there for
+// good (TEST_END). The second says TEST_GO when it is about to log, when it
+// finds that the first logs the command, or when it ends.
+const TWO_RUNS_STUB = `const fs = require('fs');
+const { TEST_WORD, TEST_PAUSED, TEST_GO, TEST_END } = process.env;
+const { writeSync, openSync } = fs;
+const mark = f => { fs.writeSync = writeSync; fs.openSync = openSync; fs.writeFileSync(f, ''); };
+if (TEST_WORD) {
+  fs.writeSync = function (fd, data, ...rest) {
+    if (String(data).includes(TEST_WORD)) {
+      mark(TEST_PAUSED);
+      if (TEST_END) process.exit(9);
+      for (const until = Date.now() + 30000; !fs.existsSync(TEST_GO) && Date.now() < until;) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+    }
+    return writeSync.call(fs, fd, data, ...rest);
+  };
+} else {
+  fs.writeSync = function (fd, data, ...rest) {
+    if (/ COMMIT/.test(String(data))) mark(TEST_GO);
+    return writeSync.call(fs, fd, data, ...rest);
+  };
+  fs.openSync = function (file, ...rest) {
+    try { return openSync.call(fs, file, ...rest); } catch (e) { if (/\\.claim$/.test(String(file))) mark(TEST_GO); throw e; }
+  };
+  process.on('exit', () => mark(TEST_GO));
+}
+`;
+async function twoRuns({ word, freed, end = false }) {
+  const f = factsSetup();
+  const stub = path.join(f.s.base, 'two-runs.cjs');
+  fs.writeFileSync(stub, TWO_RUNS_STUB);
+  const paused = path.join(f.s.base, 'paused');
+  const go = path.join(f.s.base, 'go');
+  const commit = { folders: [f.folder(SHA_A, SHA_B)], unresolved: [{ why: 'unknown-folder' }, { why: 'git-timeout', folder: f.slow }] };
+  const one = (env) => new Promise((resolve, reject) => {
+    const c = f.start(commit, { id: `toolu_two${process.pid}`, preload: ['-r', stub], env });
+    const p = spawn(c.file, c.args, { ...c.opts, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '', err = '';
+    p.stdout.on('data', d => { out += d; }); p.stderr.on('data', d => { err += d; });
+    p.on('error', reject);
+    p.on('close', code => resolve({ code, err, text: f.said(out) }));
+  });
+  f.hold(); // so the first run logs without the state file
+  try {
+    const a = one({ TEST_WORD: word, TEST_PAUSED: paused, TEST_GO: go, ...(end ? { TEST_END: '1' } : {}) });
+    for (const until = Date.now() + 60000; !fs.existsSync(paused);) {
+      assert.ok(Date.now() < until, 'the first run never came to its log line');
+      await new Promise(r => setTimeout(r, 10));
+    }
+    if (freed) f.free();
+    const b = one({ TEST_GO: go });
+    const [first, second] = [await a, await b];
+    assert.strictEqual(first.code, end ? 9 : 0, first.err);
+    assert.strictEqual(second.code, 0, second.err);
+    assert.strictEqual(commitLines(f.s).length, 2, notesOf(f.s));
+    assert.deepStrictEqual(f.unresolved(), ['git-timeout', 'unknown-folder'], notesOf(f.s));
+    return { ...f, first: first.text, second: second.text };
+  } finally { f.free(); }
+}
+
+test('commit reminder: two runs of the hook at the same time log one command once, and the second says what was logged', async () => {
+  for (const word of ['COMMIT ', 'COMMIT_UNRESOLVED']) {
+    // The state file is freed while the first run, which did without it, still logs.
+    const { s, other, slow, first, second } = await twoRuns({ word, freed: true });
+    assert.match(first, /^\[trailmark\] A commit was not logged: git was too slow/);
+    assert.ok(second.startsWith(COMMIT_SAID), `${word}: ${second}`);
+    assert.deepStrictEqual([...stateOf(s).sessions[SA].commitDirs].sort(), [other, slow].sort());
+    // Neither run can use the state file: the timeout is still told once.
+    const locked = await twoRuns({ word, freed: false });
+    assert.match(locked.first, /^\[trailmark\] A commit was not logged: git was too slow/);
+    assert.strictEqual(locked.second, '', word);
+  }
+});
+
+test('commit reminder: when the run that logs a command is stopped halfway, the other run logs the rest', async () => {
+  for (const word of ['COMMIT ', 'COMMIT_UNRESOLVED']) {
+    const { second } = await twoRuns({ word, freed: true, end: true });
+    assert.ok(second.startsWith(SLOW_SAID + COMMIT_SAID), `${word}: ${second}`);
+    const locked = await twoRuns({ word, freed: false, end: true });
+    assert.match(locked.second, /^\[trailmark\] A commit was not logged: git was too slow/);
+  }
+});
+
+test('commit reminder: without a pending folder the hook logs as before, and a second run says nothing it cannot know', () => {
+  const { s, folder, run, unresolved } = factsSetup();
+  fs.rmSync(path.join(s.memdir, 'pending'), { recursive: true, force: true });
+  fs.writeFileSync(path.join(s.memdir, 'pending'), 'not a folder\n');
+  const commit = { folders: [folder(SHA_A)], unresolved: [{ why: 'unknown-folder' }] };
+  const id = { id: `toolu_nodir${process.pid}` };
+  assert.ok(run(commit, id).startsWith(COMMIT_SAID));
+  assert.strictEqual(run(commit, id), '');
+  assert.strictEqual(commitLines(s).length, 1, notesOf(s));
+  assert.deepStrictEqual(unresolved(), ['unknown-folder']);
+});
+
+test('commit hook: files in pending/ older than 6 hours are removed also when the command has no PreToolUse record', () => {
+  const { s, folder, run } = factsSetup();
+  const pending = path.join(s.memdir, 'pending');
+  fs.mkdirSync(pending, { recursive: true });
+  for (const [name, hours] of [['toolu_old.claim', 7], ['toolu_old.done', 7], ['toolu_new.claim', 5]]) {
+    fs.writeFileSync(path.join(pending, name), '.\nlogged\n');
+    const at = Date.now() / 1000 - hours * 3600;
+    fs.utimesSync(path.join(pending, name), at, at);
+  }
+  run({ folders: [folder(SHA_A)], unresolved: [] }, { id: 'toolu_now' });
+  assert.deepStrictEqual(fs.readdirSync(pending).sort(), ['toolu_new.claim', 'toolu_now.claim']);
+  assert.strictEqual(fs.readFileSync(path.join(pending, 'toolu_now.claim'), 'utf8'), `${SHA_A}\n.\nlogged\n`);
 });
 
 test('0.3.3 commits: the PowerShell tool\'s Set-Location and Push-Location are followed', () => {
@@ -619,7 +840,7 @@ test('0.3.3 commits: a command that runs the hook twice (git commit and git -C i
   const { s, wt, clone, gClone, gWt, hook } = multiFolder();
   gWt('commit', '-q', '--allow-empty', '-m', 'own');
   gClone('commit', '-q', '--allow-empty', '-m', 'other');
-  const cmd = `git commit -q -m own && git -C "${clone}" commit -q -m other && cd "$UNKNOWN" && git commit -m x`;
+  const cmd = `git commit -q -m own && git -C "${clone}" commit -q -m other && cd "$UNLOGGED" && git commit -m x`;
   const id = 'toolu_twice01';
   const base = { session_id: SA, tool_name: 'Bash', tool_input: { command: cmd }, tool_use_id: id };
   const pre = jbm(s, ['--hook', 'commit-start'], JSON.stringify({ ...base, cwd: wt, hook_event_name: 'PreToolUse' }));

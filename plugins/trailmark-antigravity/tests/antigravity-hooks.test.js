@@ -527,10 +527,10 @@ test('reminder codes: each fixed note matches hook-milestone.js and reads back t
   for (const bad of ['slow:0', 'slow:01', 'slow:1000', 'hint:x', 'evil', 'bg ', '', null, 7]) assert.equal(S.reminderText(bad), '', String(bad));
 });
 
-test('commit reminder: "Commit landed." is queued for a logged commit, and another sentence when the folder could not be worked out', () => {
-  const UNKNOWN = 'A commit command ran in a folder that could not be worked out.';
-  assert.equal(S.reminderText('hint:commit-unknown'), S.reminderText('hint:commit').replace('Commit landed.', UNKNOWN));
-  assert.deepEqual(S.reminderCodes(`${S.reminderText('slow:2')} ${S.reminderText('hint:commit-unknown')}`), ['slow:2', 'hint:commit-unknown']);
+test('commit reminder: "Commit landed." is queued for a logged commit, and another sentence when none was logged', () => {
+  const UNLOGGED = 'No commit was logged for this command: trailmark could not fully check every repo it may have committed in.';
+  assert.equal(S.reminderText('hint:commit-unlogged'), S.reminderText('hint:commit').replace('Commit landed.', UNLOGGED));
+  assert.deepEqual(S.reminderCodes(`${S.reminderText('slow:2')} ${S.reminderText('hint:commit-unlogged')}`), ['slow:2', 'hint:commit-unlogged']);
   const { base, claudeCfg, repo, gitEnv } = makeTempRepo();
   const sid = '77777777-8888-4999-8aaa-bbbbbbbbbbbb';
   try {
@@ -547,9 +547,10 @@ test('commit reminder: "Commit landed." is queued for a logged commit, and anoth
       return S.drainReminders(dir, sid);
     };
     // "$REPO" is a variable in PowerShell and in Bash.
-    assert.deepEqual(queued('call_unknown_01', 'git -C "$REPO" commit -m x'), [S.reminderText('hint:commit-unknown')]);
+    assert.deepEqual(queued('call_unknown_01', 'git -C "$REPO" commit -m x'), [S.reminderText('hint:commit-unlogged')]);
     execFileSync('git', ['commit', '--allow-empty', '-m', 'known folder'], { cwd: real, env: gitEnv, stdio: 'ignore', windowsHide: true });
     assert.deepEqual(queued('call_known_02', 'git commit --allow-empty -m "known folder"'), [S.reminderText('hint:commit')]);
+    assert.deepEqual(queued('call_gone_03', `git -C "${path.join(real, 'gone')}" commit -m x`), [S.reminderText('hint:commit-unlogged')]);
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }
