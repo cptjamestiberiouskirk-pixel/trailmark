@@ -113,9 +113,10 @@ guard(() => {
   // command sent to the background returns before it has run, so its record
   // stays open until its time is up.
   const background = !!(payload.tool_input && payload.tool_input.run_in_background === true);
+  let loggedLocked = false; // a commit logged while the state file couldn't be updated
   const leave = () => {
     if (kind === 'commit' && toolId && !background) {
-      try { S.markCommitDone(dir, toolId); } catch (e) { if (e && e.code === 'ERR_ACCESS_DENIED') throw e; }
+      try { S.markCommitDone(dir, toolId, loggedLocked); } catch (e) { if (e && e.code === 'ERR_ACCESS_DENIED') throw e; }
     }
     process.exit(0);
   };
@@ -247,10 +248,11 @@ guard(() => {
         // did. commits.entries can't tell: it also holds commits an earlier
         // call logged, when they are inside this command's time window.
         const landedIds = Array.isArray(state.landedTools) ? state.landedTools.filter(x => typeof x === 'string').slice(-50) : [];
-        if (again && landedIds.includes(toolId)) landed = true;
+        // A first run that found the state file locked left it in its .done file.
+        if (toolId && (again ? landedIds.includes(toolId) : S.commitLogged(dir, toolId))) landed = true;
+        if (fresh.length) landed = true;
+        if (landed && toolId && !landedIds.includes(toolId)) state.landedTools = landedIds.concat(toolId);
         if (fresh.length) {
-          landed = true;
-          if (toolId && !landedIds.includes(toolId)) state.landedTools = landedIds.concat(toolId);
           S.rememberCommits(state, fresh.map(e => e.sha));
           const last = fresh[fresh.length - 1];
           state.lastCommit = last.short; // what 0.3.2 reads, kept for a downgrade
@@ -286,6 +288,7 @@ guard(() => {
         let st = {};
         try { st = S.readState(dir); } catch { st = {}; }
         logNew(loggedSet(st));
+        loggedLocked = done.size > 0;
       } else if (kind === 'pr-merge' && !mergeDone) {
         S.note(dir, `PR_MERGE ${mergeText(command)}`, session);
       }

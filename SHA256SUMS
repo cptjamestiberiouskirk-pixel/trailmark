@@ -42,7 +42,7 @@ f9eb851831aa396f751f92c207c781f4f809d75d8fb0c111a4ab5e96493b7382 *./docs/screen-
 d1a4bd9f54484831b3ac8c8d2e765171b5e73d0cd397611555b099e5754d1daa *./plugins/trailmark-antigravity/hooks.json
 c4639be388dedef69e648ff60ba7996d8007f34dc3c91fdc2395ba4b10c0bfaf *./plugins/trailmark-antigravity/icon.png
 a51bff776fdd53226e2e67d8f654d17dadfe3decc8bf8bf869cba3aff9813826 *./plugins/trailmark-antigravity/package.json
-e2c180906f9d08b1725639376daecbc53074144ac7788dadea2dfa69fd746f13 *./plugins/trailmark-antigravity/scripts/hook-milestone.js
+348cf4112c0ecb1e2a639be64d3942a999c7878b17f5c9aff76530db567a9cc1 *./plugins/trailmark-antigravity/scripts/hook-milestone.js
 e4e2239cc10136060556e3bd16d3d27acea00039d0a7f25be3b5785614c141d9 *./plugins/trailmark-antigravity/scripts/hook-pause-watch.js
 55eeef4c545c9a22d2a96984cdbd4181e4192578f33c37770b9afcf92297e6cd *./plugins/trailmark-antigravity/scripts/hook-precompact.js
 0d3806b1a3eee2e2cef41b515cfd967109bdc808ae30d3dacbd7a0ac029ea51e *./plugins/trailmark-antigravity/scripts/hook-queue-reminder.js
@@ -57,7 +57,7 @@ c1f94ce372722ec183b21242493be429565dc3fa0fc82e01ab4da5f0a8cc89cc *./plugins/trai
 9876148bc1401074395a614d6f90efc8cfd15f084b31d2380c6e5a136170771b *./plugins/trailmark-antigravity/scripts/lib/paths.js
 f92ba03ebff072803c9b1cb6cb7948f240f40b287f63cf3265c6aa470f990eb7 *./plugins/trailmark-antigravity/scripts/lib/pausewords.js
 144f8874156ea3079a9d2373d7ad7d576f54cd2e43dd3cb90ff1b6be5f2b21df *./plugins/trailmark-antigravity/scripts/lib/plainfile.js
-97be0be2aea9375f54ef2ef53135833ed6fb004d8a57855b98f282811e210e6b *./plugins/trailmark-antigravity/scripts/lib/store.js
+26d46c244e2a66e10e3d8cd336fa19c75195b6f882dc6ad03b17ee8ae1f65a9c *./plugins/trailmark-antigravity/scripts/lib/store.js
 8672eb0c24817fe77f623baf15364f65ed5bdfd6559491f73accb854f284fee8 *./plugins/trailmark-antigravity/scripts/lib/transcript.js
 e435b5cf8184e53cdb5d6141efa86a6d6f74ea3435a907b3b925c74410d903e3 *./plugins/trailmark-antigravity/scripts/mcp-server.js
 c15613b8165178b88ed3bed5b490c136737ce073142c9afaefcca4b6b6985537 *./plugins/trailmark-antigravity/scripts/memory.js
@@ -85,7 +85,7 @@ b1eb975b75c348a279e781ecf3a514e1b0265f8ad0198657a3c0a8fa41e4b664 *./plugins/trai
 a51bff776fdd53226e2e67d8f654d17dadfe3decc8bf8bf869cba3aff9813826 *./plugins/trailmark-codex/package.json
 39259ec03dcb411c48cabcf0a1a4ffa2bc43ccce6d3ff46dcf9de96d85735ebb *./plugins/trailmark-codex/plugin.json
 99162c38fe4e1132b253b429b0ce1c894a8f7ee0e44a408939acfea59efaaa42 *./plugins/trailmark-codex/scripts/hook-commit-start.js
-e2c180906f9d08b1725639376daecbc53074144ac7788dadea2dfa69fd746f13 *./plugins/trailmark-codex/scripts/hook-milestone.js
+348cf4112c0ecb1e2a639be64d3942a999c7878b17f5c9aff76530db567a9cc1 *./plugins/trailmark-codex/scripts/hook-milestone.js
 bd68e9f637d019b3e9634a002ed85e8c1c24d9a9c78f42ccd64b3498b73bf529 *./plugins/trailmark-codex/scripts/hook-pause-watch.js
 55eeef4c545c9a22d2a96984cdbd4181e4192578f33c37770b9afcf92297e6cd *./plugins/trailmark-codex/scripts/hook-precompact.js
 df987cc76e4491ebfdf0ad961c9adb0de5e92e6208936c78afcd9381dfd727c8 *./plugins/trailmark-codex/scripts/hook-session-start.js
@@ -98,7 +98,7 @@ bea08a58a176d2b252d4800300af8fe47f194e130a08f64f500037ef7594f590 *./plugins/trai
 3f56b842efc8f68189fb5b05565c26c731307ab3b0b9ee8f56b3566d1aaf3c35 *./plugins/trailmark-codex/scripts/lib/paths.js
 f92ba03ebff072803c9b1cb6cb7948f240f40b287f63cf3265c6aa470f990eb7 *./plugins/trailmark-codex/scripts/lib/pausewords.js
 144f8874156ea3079a9d2373d7ad7d576f54cd2e43dd3cb90ff1b6be5f2b21df *./plugins/trailmark-codex/scripts/lib/plainfile.js
-fe63d8a79256ac9cdb87234ed2dadab81baad5fd2695774c67208aedc33d47c5 *./plugins/trailmark-codex/scripts/lib/store.js
+2d01a308d676a8cd599983b74e63584ae93dc5189df366600ec70d4af7a7a6a0 *./plugins/trailmark-codex/scripts/lib/store.js
 8eb0dbeb382f2ee44610d6176bd8b9483294ca9bb16c6e934699608eb6e1807d *./plugins/trailmark-codex/scripts/lib/transcript.js
 e435b5cf8184e53cdb5d6141efa86a6d6f74ea3435a907b3b925c74410d903e3 *./plugins/trailmark-codex/scripts/mcp-server.js
 985aa4baee2dc5b05d2714091ee42526272582298a661957ed2ed2053ddc218d *./plugins/trailmark-codex/scripts/memory.js
@@ -130,7 +130,7 @@ f32fc9bed8b86e70f8e76045c1781ab7c34e521d217eac3769cf3f099d8b306c *./plugins/trai
 a51bff776fdd53226e2e67d8f654d17dadfe3decc8bf8bf869cba3aff9813826 *./plugins/trailmark/package.json
 f766e56215274b399e7f2dce156a5e5fbfbdf197ffd54e903bcef41937c6a06f *./plugins/trailmark/scripts/hook-commit-start.js
 f4efa2a67fea5a2541143def076df177b42e9d89d830d6c06012281a291bddf1 *./plugins/trailmark/scripts/hook-context-watch.js
-e2c180906f9d08b1725639376daecbc53074144ac7788dadea2dfa69fd746f13 *./plugins/trailmark/scripts/hook-milestone.js
+348cf4112c0ecb1e2a639be64d3942a999c7878b17f5c9aff76530db567a9cc1 *./plugins/trailmark/scripts/hook-milestone.js
 1dd31d3bf2eaa859389868e43d00d7565e83be1cf03801ecaec4253b3f231ab1 *./plugins/trailmark/scripts/hook-pause-watch.js
 55eeef4c545c9a22d2a96984cdbd4181e4192578f33c37770b9afcf92297e6cd *./plugins/trailmark/scripts/hook-precompact.js
 b9088b3fb5b85c987e0bba0bccc417c7f4b52be3de48ac3337380138b8d32690 *./plugins/trailmark/scripts/hook-session-start.js
@@ -143,7 +143,7 @@ bea08a58a176d2b252d4800300af8fe47f194e130a08f64f500037ef7594f590 *./plugins/trai
 00f3109ebbd48de19ac0ff1ca6ee35e55525d7402b9949784d9e2e863658aaee *./plugins/trailmark/scripts/lib/paths.js
 f92ba03ebff072803c9b1cb6cb7948f240f40b287f63cf3265c6aa470f990eb7 *./plugins/trailmark/scripts/lib/pausewords.js
 144f8874156ea3079a9d2373d7ad7d576f54cd2e43dd3cb90ff1b6be5f2b21df *./plugins/trailmark/scripts/lib/plainfile.js
-40ea78eb8ef66eb45cf0651b172ac16dd4b1422737ce67ae97adfda82b3561a2 *./plugins/trailmark/scripts/lib/store.js
+f1c504ee68176a0b0bb7886ba0a6fba3b84b57409b1b1c97761b46eea892b63c *./plugins/trailmark/scripts/lib/store.js
 87f40ba18d2091ce3fd119b777abb500a576666baeabca6174da03dfdc6d210f *./plugins/trailmark/scripts/lib/transcript.js
 e435b5cf8184e53cdb5d6141efa86a6d6f74ea3435a907b3b925c74410d903e3 *./plugins/trailmark/scripts/mcp-server.js
 6f15d4e31f9bbf80ae845ad77d14ee252a3d1733fcf08ac09cf6b9ea9cd3cf11 *./plugins/trailmark/scripts/memory.js
