@@ -394,6 +394,8 @@ async function twoRuns({ word, freed, end = false }) {
     if (freed) f.free();
     const b = one({ TEST_GO: go });
     const [first, second] = [await a, await b];
+    // Lets Node close its handles on the two ended runs before the test ends.
+    await new Promise(r => setTimeout(r, 0));
     assert.strictEqual(first.code, end ? 9 : 0, first.err);
     assert.strictEqual(second.code, 0, second.err);
     assert.strictEqual(commitLines(f.s).length, 2, notesOf(f.s));
