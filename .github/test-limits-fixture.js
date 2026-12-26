@@ -15,8 +15,7 @@
 //              what is assigned. Each test must register; with the refused
 //              setter and the inherited accessor the stack must stay a
 //              string and the value be the file's; with no property none
-//              must come back (RS-T-pstaccessor; the stand-in runs on
-//              Node 22 only)
+//              must come back (RS-T-pstaccessor)
 //   spawnsync  spawnSync of a child that never ends and ignores SIGTERM,
 //              with `timeout: 0` (which Node reads as none)
 //   orphan     execFileSync of a child that exits at once and leaves a
@@ -27,6 +26,18 @@
 //   own        spawnSync with a timeout of its own, which it keeps, and one
 //              with a timeout Node refuses, which still throws, in a test
 //              with a timeout of its own (8 s) that runs past the limit
+//   results    a megabyte written to stdout while node --test reads it, which
+//              must leave nothing queued, then 300 quick tests: all report
+//   shapes     skipped and todo tests, test.skip, test.todo, test.it, tests
+//              made in a loop and a test with subtests: each reports once
+//   lost       the results after a point are dropped on their way out, as an
+//              exit with output still queued did: every test passes
+//   describe   a describe(), which the count check refuses
+//   describeskip   a describe.skip(), which the count check refuses too
+//   expectfailure  a test.expectFailure() whose test fails, as it must: it
+//              counts as one test (run only where Node has that function)
+//   exits      a test fails, and the next ends the file with exit status 0:
+//              no result comes out, and node --test calls the file passed
 // LIMITS_PIDS names a file where every process started here writes its pid,
 // so the check can stop what is left.
 'use strict';
@@ -98,7 +109,40 @@ if (process.argv[2] === 'sleep' || process.argv[2] === 'stubborn') {
     }, () => (held === mine && stack() === 'string' ? '' : `holds ${held === mine ? 'its own' : typeof held}, stack ${stack()}`));
     test('case stacktrace', () => assert.deepStrictEqual(bad, []));
   }
-  if (which !== 'async' && which !== 'longfile' && which !== 'readonly' && which !== 'stacktrace') test(`case ${which}`, which === 'own' ? { timeout: 8000 } : {}, async () => {
+  if (which === 'results') {
+    test('case results', () => {
+      process.stdout.write(`${'x'.repeat(1 << 20)}\n`);
+      assert.strictEqual(process.stdout.writableLength, 0);
+    });
+    for (let i = 1; i <= 300; i++) test(`case results ${i}`, () => {});
+  }
+  if (which === 'shapes') {
+    test('case shapes skip option', { skip: 'on purpose' }, () => {});
+    test('case shapes t.skip', t => t.skip('on purpose'));
+    test('case shapes todo option', { todo: true }, () => {});
+    test.skip('case shapes test.skip', () => {});
+    test.todo('case shapes test.todo');
+    test.it('case shapes test.it', () => {});
+    for (const n of [1, 2, 3]) test(`case shapes loop ${n}`, () => {});
+    test('case shapes subtests', async t => { for (const n of [1, 2]) await t.test(`sub ${n}`, () => {}); });
+  }
+  if (which === 'lost') {
+    const write = process.stdout.write;
+    test('case lost 1', async () => { await sleep(200); });
+    test('case lost 2', () => {
+      process.stdout.write = (chunk, enc, cb) => { const done = typeof enc === 'function' ? enc : cb; if (done) process.nextTick(done); return true; };
+      process.on('exit', () => { process.stdout.write = write; });
+    });
+    for (const n of [3, 4, 5]) test(`case lost ${n}`, () => sleep(50));
+  }
+  if (which === 'describe') test.describe('case describe', () => { test.it('inside', () => {}); });
+  if (which === 'describeskip') test.describe.skip('case describe.skip', () => {});
+  if (which === 'expectfailure') test.expectFailure('case test.expectFailure', () => assert.fail('on purpose'));
+  if (which === 'exits') {
+    test('case exits fails', () => assert.fail('on purpose'));
+    test('case exits', () => { process.exit(0); });
+  }
+  if (!['results', 'shapes', 'lost', 'describe', 'exits'].includes(which) && which !== 'async' && which !== 'longfile' && which !== 'readonly' && which !== 'stacktrace') test(`case ${which}`, which === 'own' ? { timeout: 8000 } : {}, async () => {
     if (which === 'spawnsync') {
       const r = spawnSync(process.execPath, [__filename, 'stubborn'], { encoding: 'utf8', timeout: 0 });
       assert.strictEqual(r.status, 0);

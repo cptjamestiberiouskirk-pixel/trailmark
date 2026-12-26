@@ -14,6 +14,13 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
+## 2026-12-25: CI passed runs whose test results never arrived (Q290)
+
+- What went wrong: `dev/review-gate.test.js` has 131 tests, and CI's gate step counted 104, 117 and 126 on three heads of PR #207, each with 0 failed. Nothing compared the count with the file.
+- Why: a test file's results reach `node --test` through a pipe, which Node writes to asynchronously on Linux and macOS, and `--test-force-exit` ends the process with some still queued. `node --test` counts only what arrives. A test that calls `process.exit(0)` loses every result of its file in the same silent way, a failed one included.
+- Rule going forward: a check that sums up results also says how many it expected, from a source that does not pass through the channel that can lose them. A script that prints to a pipe sets `process.exitCode` and returns; `process.exit()` right after a print can cut it (`.github/test-limits-check.js` did).
+- Status: open
+
 ## 2026-12-16: Q227 cited line numbers without re-reading the line, twice in one session
 
 - What went wrong: On 2026-12-07, the Q227 session (branch `claude/q227-cli-lens`, transcript `100bc65f-24de-44ec-bf4d-73ea1749f948.jsonl`) wrote wrong line numbers into `dev/release-state.md` twice. First (record 357): `trailmark.cmd` line 59 at 79f9c07 as the line that starts `tools/trailmark-cli.js`; the docs review of round 1 marked it WRONG (record 599): line 59 only sets `TM_CLI`, and line 128 starts node. Second (record 887): `install.ps1` lines 133 and 237 at d776e81 (the branch's base, the copy Q227 read, record 1131; its `install.ps1` is the same blob as cbe36a5's, the last commit to change the file before it) as running `tools/install-check.js` and line 502 as running the watchdog installer; the docs review of round 2 marked both WRONG (record 1077): 133 only sets `$checkJs`, 237 is a `Fail` message, 502 sets `$ps51`, and the runs are lines 139, 372 and 503. Both were corrected where they went: in the notes (the first after the session confirmed it in record 616, recorded in the "Docs WRONG" sentence of the Q227 section's "Review round 1" bullet; the second in record 1104), and for the second also in a message to the Supervisor (record 1131). The session's closing message (record 1942) deferred this entry until after PR B, to avoid a merge conflict in this file.
