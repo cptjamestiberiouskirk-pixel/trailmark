@@ -1698,6 +1698,99 @@ function localRepoRoot(cwd) {
   });
 }
 
+// A folder's path in the one form the system gives it (links followed, case
+// and short names as on disk), for a compare; '' when it leads to a network
+// path that isn't the session's own share.
+function onlyPath(p) {
+  const local = localPath(p);
+  if (!local) return '';
+  try { return fs.realpathSync.native(local); } catch { return local; }
+}
+// Two such paths name one folder. Exact, or on Windows but for case when the
+// system also says it is one folder: a Windows folder can be set to keep
+// names apart by case.
+function oneFolder(a, b) {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  if (!WIN || a.toLowerCase() !== b.toLowerCase()) return false;
+  try {
+    const x = fs.statSync(a, { bigint: true }), y = fs.statSync(b, { bigint: true });
+    return x.ino !== 0n && x.ino === y.ino && x.dev === y.dev;
+  } catch { return false; }
+}
+// Is this .git surely one that git passes over on its way up? Only what git
+// is sure to refuse counts (nothing there, a folder without a HEAD, objects
+// or refs, a HEAD that is no ref and no commit). Anything else may be the
+// one git went by.
+function passedOver(gitEntry) {
+  const missing = (p) => { try { fs.lstatSync(p); return false; } catch (e) { return notThere(e, p); } };
+  let st;
+  try { st = fs.lstatSync(gitEntry); } catch (e) { return notThere(e, gitEntry); }
+  if (!st.isDirectory()) return false;
+  const head = path.join(gitEntry, 'HEAD');
+  if (missing(head)) return true;
+  const t = readSmall(head, 4096);
+  if (typeof t === 'string' && !/^ref:|^[0-9a-f]{40}/i.test(t)) return true;
+  if (!missing(path.join(gitEntry, 'commondir'))) return false;
+  return ['objects', 'refs'].some((n) => {
+    const p = path.join(gitEntry, n);
+    if (missing(p)) return true;
+    if (WIN) return false;
+    try { if (fs.lstatSync(p).isSymbolicLink()) return false; fs.accessSync(p, fs.constants.X_OK); return false; } catch { return true; }
+  });
+}
+// top holds a .git file. Does the repo at root list it as its worktree? The
+// file has to name an entry of root's own .git/worktrees, and that entry's
+// gitdir file has to name this .git back. Both sides are needed: anyone can
+// write the first, and only the repo's git folder holds the second.
+function listsWorktree(root, top) {
+  const read = (file) => { const t = readSmall(file, 4096); return typeof t === 'string' ? t : ''; };
+  const t = read(path.join(top, '.git'));
+  if (!t.startsWith('gitdir: ')) return false;
+  const entry = onlyPath(gitdirAt(top, t.slice(8)) || '\0');
+  const trees = onlyPath(path.join(root, '.git', 'worktrees'));
+  if (!entry || !oneFolder(path.dirname(entry), trees)) return false;
+  const back = gitdirAt(entry, read(path.join(entry, 'gitdir')));
+  return !!back && path.basename(back) === '.git' && oneFolder(onlyPath(path.dirname(back)), top);
+}
+// The root whose memory a session in cwd may use. claimed: the root that the
+// folder's .git led to. A .git file, a commondir and a core.worktree can name
+// any repo on the disk, and come with a copied or unpacked folder, so another
+// repo's word is needed: claimed is kept when it is cwd or a folder above it
+// with no other .git between, when cwd is inside its .git, or when it lists
+// the folder as its worktree. Otherwise the root is the folder that holds the
+// .git (cwd where none is found), which has a memory folder of its own. It
+// starts no git, reads only .git entries and pointer files, and looks at a
+// path only after localPath found it local.
+function ownedRoot(cwd, claimed) {
+  const given = path.resolve(String(cwd || '.'));
+  if (path.resolve(claimed) === given) return claimed;
+  return withShare(given, () => {
+    const root = onlyPath(claimed);
+    const real = onlyPath(given);
+    if (!root || !real) return given;
+    if (oneFolder(root, real)) return claimed;
+    // The first folder from d up that is the root, or that holds a .git.
+    const up = (d) => {
+      for (let i = 0; i < 512; i++) {
+        if (oneFolder(onlyPath(d), root)) return { root: true };
+        const above = path.dirname(d);
+        if (path.basename(d) === '.git' && oneFolder(onlyPath(above), root)) return { root: true };
+        if (!passedOver(path.join(d, '.git'))) return { top: d };
+        if (above === d) break;
+        d = above;
+      }
+      return {};
+    };
+    const at = up(real);
+    if (at.root || (at.top && listsWorktree(root, at.top))) return claimed;
+    // By the path as given too: on Windows git goes by it where a link leads
+    // to a long path (localRepoRoot).
+    if (given !== real && up(given).root) return claimed;
+    return at.top || given;
+  });
+}
+
 // A worktree's .lfsconfig, which git-lfs reads with includes on while it
 // runs as a filter: '' when it is safe, else the reason. It may not be a
 // link, and it may not include another file (git-lfs follows those).
@@ -1733,4 +1826,4 @@ function farLfsEntries(entries, top) {
 // localPath with the share that `base` is on allowed (a session working on a
 // share may name folders on it).
 function localPathFrom(base, p) { return withShare(base, () => localPath(p)); }
-module.exports = { withTime, monoNow, farGitConfig, farNested, farModules, farLfsFile, farLfsEntries, localPath, localPathFrom, dotEnd, localRepoRoot, shareRoot, findGit, gitPath, gitEnv, GIT_GLOBAL, MAX_GIT_PATH, MAX_SYS_PATH, notThere, nothingIn, allSeen };
+module.exports = { withTime, monoNow, farGitConfig, farNested, farModules, farLfsFile, farLfsEntries, localPath, localPathFrom, dotEnd, localRepoRoot, ownedRoot, shareRoot, findGit, gitPath, gitEnv, GIT_GLOBAL, MAX_GIT_PATH, MAX_SYS_PATH, notThere, nothingIn, allSeen };

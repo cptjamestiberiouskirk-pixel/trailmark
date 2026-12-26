@@ -26,7 +26,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { farGitConfig, localRepoRoot, gitPath, gitEnv, GIT_GLOBAL, withTime } = require('./gitbin');
+const { farGitConfig, localRepoRoot, ownedRoot, gitPath, gitEnv, GIT_GLOBAL, withTime } = require('./gitbin');
 
 function configDir() {
   return process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
@@ -97,6 +97,14 @@ function late() {
 // gitfacts.js), and the least a check of the config files goes on with.
 const LEAST_MS = 250;
 
+// The root whose memory a session in cwd uses: the one its .git leads to
+// (claimedRoot), when that repo confirms the folder, else the folder that
+// holds the .git (ownedRoot in gitbin.js). Every hook and command asks here,
+// so a .git that came with a folder doesn't open another repo's memory.
+function repoRoot(cwd = process.cwd(), timeoutMs = 3000, left) {
+  return ownedRoot(cwd, claimedRoot(cwd, timeoutMs, left));
+}
+
 // Main checkout root, also when called from inside a linked worktree.
 // timeoutMs: for each git call (3 s unless given).
 // left: what is left of the caller's time, in ms (a function; a hook hands
@@ -107,7 +115,7 @@ const LEAST_MS = 250;
 // for 10 s with nothing looking at the time (RS-A-firstcheck). Without left
 // (a command) nothing changes: timeoutMs for each git call, and no limit on
 // the check.
-function repoRoot(cwd = process.cwd(), timeoutMs = 3000, left) {
+function claimedRoot(cwd = process.cwd(), timeoutMs = 3000, left) {
   const t = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 3000;
   const timed = typeof left === 'function';
   const inTime = (fn) => (timed ? withTime(left, fn, LEAST_MS) : fn());
@@ -243,4 +251,4 @@ function findMemoryDir(ctx = {}) {
   return out(path.join(projectsRoot(), candidateKeys(root)[0], 'memory'), 'formula-unverified', root);
 }
 
-module.exports = { findMemoryDir, repoRoot, candidateKeys, samePath, pathKey, projectsRoot, configDir };
+module.exports = { findMemoryDir, repoRoot, claimedRoot, candidateKeys, samePath, pathKey, projectsRoot, configDir };

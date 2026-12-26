@@ -51,7 +51,7 @@ const os = require('os');
 const path = require('path');
 const tty = require('tty');
 const { spawn, spawnSync } = require('child_process');
-const { findMemoryDir: findMemoryDirRaw, projectsRoot, samePath, pathKey, repoRoot, configDir } = require('./lib/paths');
+const { findMemoryDir: findMemoryDirRaw, projectsRoot, samePath, pathKey, repoRoot, claimedRoot, configDir } = require('./lib/paths');
 const { oldCodexCopies, nodeAdvice, otherCopies, nodeInside } = require('./lib/health');
 const S = require('./lib/store');
 // Every memory folder found here is told to the store, so its link checks
@@ -1579,7 +1579,9 @@ function mcpMode(args) {
     process.stderr.write('trailmark --mcp: repository folder resolves to a network path.\n');
     process.exit(1);
   }
-  const targetRoot = repoRoot(realTarget);
+  // The root as the folder's .git has it, so that one the repo doesn't confirm
+  // stops here with a reason (repoRoot would give the folder itself).
+  const targetRoot = claimedRoot(realTarget);
   if (!verifyMcpTargetBelongsToRoot(realTarget, targetRoot)) {
     process.stderr.write('trailmark --mcp: repository folder does not belong to the resolved git root; nothing was run.\n');
     process.exit(1);
