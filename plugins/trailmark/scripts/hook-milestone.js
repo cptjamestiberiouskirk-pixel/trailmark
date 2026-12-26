@@ -243,9 +243,14 @@ guard(() => {
         else if (toolId) state.recentTools = tools.concat(toolId);
         if (endLine && !again) S.note(dir, endLine, session);
         const fresh = logNew(loggedSet(state));
-        if (again && commits.entries.length) landed = true; // the first run logged them
+        // The calls that logged a commit, so a second run says what the first
+        // did. commits.entries can't tell: it also holds commits an earlier
+        // call logged, when they are inside this command's time window.
+        const landedIds = Array.isArray(state.landedTools) ? state.landedTools.filter(x => typeof x === 'string').slice(-50) : [];
+        if (again && landedIds.includes(toolId)) landed = true;
         if (fresh.length) {
           landed = true;
+          if (toolId && !landedIds.includes(toolId)) state.landedTools = landedIds.concat(toolId);
           S.rememberCommits(state, fresh.map(e => e.sha));
           const last = fresh[fresh.length - 1];
           state.lastCommit = last.short; // what 0.3.2 reads, kept for a downgrade

@@ -156,6 +156,31 @@ test('commit reminder: "Commit landed." only when a commit was logged or its fol
   assert.ok(bg.startsWith('[trailmark] A commit command was sent to the background;'), bg);
 });
 
+// What the Codex copy adds to a call; nothing here.
+const BASH_ENV = {};
+function reminderSetup() {
+  const m = multiFolder();
+  const said = (command, extra = {}) => {
+    const r = m.hook(m.wt, SA, command, { ...BASH_ENV, ...extra });
+    assert.strictEqual(r.status, 0, r.stderr);
+    return JSON.parse(r.stdout).hookSpecificOutput.additionalContext;
+  };
+  return { ...m, said, UNKNOWN: 'A commit command ran in a folder that could not be worked out.' };
+}
+
+test('commit reminder: a second hook run repeats the first run\'s sentence, also when an earlier call\'s commit is in the time window', () => {
+  const { s, clone, gClone, said, UNKNOWN } = reminderSetup();
+  gClone('commit', '-q', '--allow-empty', '-m', 'earlier call');
+  const known = said(`git -C "${clone}" commit -q -m "earlier call"`);
+  assert.ok(known.startsWith('[trailmark] Commit landed. '), known);
+  // A new call that commits nothing: the commit above is in its 60 seconds.
+  const nothing = `git -C "${clone}" commit -q -m y || true; git -C "$REPO" commit -q -m x`;
+  const id = { tool_use_id: `toolu_nothing${process.pid}`, pre: false };
+  assert.strictEqual(said(nothing, id), known.replace('Commit landed.', UNKNOWN));
+  assert.strictEqual(said(nothing, id), known.replace('Commit landed.', UNKNOWN));
+  assert.strictEqual(commitLines(s).length, 1, notesOf(s));
+});
+
 test('0.3.3 commits: the PowerShell tool\'s Set-Location and Push-Location are followed', () => {
   const { s, wt, clone, gClone, head, hook } = multiFolder();
   gClone('commit', '-q', '--allow-empty', '-m', 'from powershell');
