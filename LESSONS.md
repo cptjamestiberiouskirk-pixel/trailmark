@@ -18,7 +18,7 @@ Format:
 
 - What went wrong: `dev/review-gate.test.js` has 131 tests, and CI's gate step counted 104, 117 and 126 on three heads of PR #207, each with 0 failed. Nothing compared the count with the file.
 - Why: a test file's results reach `node --test` through a pipe, which Node writes to asynchronously on Linux and macOS, and `--test-force-exit` ends the process with some still queued. `node --test` counts only what arrives. A test that calls `process.exit(0)` loses every result of its file in the same silent way, a failed one included.
-- Rule going forward: a check that sums up results also says how many it expected, from a source that does not pass through the channel that can lose them. A script that prints to a pipe sets `process.exitCode` and returns; `process.exit()` right after a print can cut it (`.github/test-limits-check.js` did).
+- Rule going forward: a check that sums up results also says how many it expected, from a source that does not pass through the channel that can lose them. A script that prints to a pipe sets `process.exitCode` and returns; `process.exit()` right after a print can cut it (`.github/test-limits-check.js` ended with such a call until this change).
 - Status: open
 
 ## 2026-12-16: Q227 cited line numbers without re-reading the line, twice in one session
