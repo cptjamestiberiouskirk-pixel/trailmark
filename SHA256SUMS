@@ -162,6 +162,7 @@ d2fa786c2850c94fa18a8a03d34e7aaae9e3c99b8ea060f497d611c808ebf825 *./plugins/trai
 b57a5784c2baa72cd8cdcec9c1a46d104ece06563d8f9fc89d360ed8f07e176e *./plugins/trailmark/tests/handoff-checks.test.js
 85dcdab5789deda0e797507c73aa0196e76a41a0acadb1cc634dd46bd211de9d *./plugins/trailmark/tests/hardening.test.js
 bcd165e3db87fa88de25ba9fe07f13a540447fc5776bb09c85739b6dd937e29c *./plugins/trailmark/tests/helpers.js
+a1758b0958e1f0dc9cf2b3c888cc811c00c0cf8688d3c36feac1c0f3195b88dc *./plugins/trailmark/tests/migrate.test.js
 eb10ebf51297c75b731801e6782b2f46cc0695a71ce73cb0ea95de521fc1fe5b *./plugins/trailmark/tests/pause-watch.test.js
 5071f657adb3eb4f2465a5387326e1123c06fd30407367d163060ce5736db5eb *./plugins/trailmark/tests/security.test.js
 0478675f412774183120c56fb890c0a9647079eced565dd608f3c07de9b95f04 *./plugins/trailmark/tests/sessions.test.js
