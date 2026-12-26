@@ -17,8 +17,16 @@ Docs only, no code changed. The notes are from the automated review of 99c1f6c (
 - Note 3, `Handoff.md` in another letter case (fixed): `listAllowedFiles` (`mcp-server.js`) lists the exact name `handoff.md` only, so `tm_search` and `tm_read` leave the variants out; `MANUAL.md`, `SECURITY.md` and `docs/how-it-works.md` now say so. `tm_handoff` opens `handoff.md` by name, so on a disk that ignores letter case it returns such a file (CONFIRMED on Windows with a scratch folder); `SECURITY.md` says so.
 - Note 4, the very long sentence in `docs/how-it-works.md` (fixed): the startup checks of `--mcp` are a numbered list, in the order of `mcpMode`, from the argument checks to the start of the server.
 - Note 5, `tm_read` refusals (documented, code kept, CONFIRMED in code): they are not framed, and most name the file, escaped and cut. The name is the caller's own or its NFC match on disk.
-- Note 6, the recorded root (documented, code kept, CONFIRMED in code): `checkMcpRecordedRoot` allows a recorded folder that is gone and a missing recorded root, and `mcpMode` runs it once, before the server starts.
+- Note 6, the recorded root (documented, code kept, CONFIRMED in code): `checkMcpRecordedRoot` allows a recorded folder that is gone (with its drive present) and a missing recorded root, and `mcpMode` runs it once, before the server starts. When another repository can read the notes is now worded as a rule with examples; see the next list.
 - Note 7, hard-linked and nested files in `tm_search` (already gone): 2a0e261 passes `tm_read`'s allowlist and `singleLink: true` to `store.search`, and `SECURITY.md` says so.
+
+Review of c804531 (PR #213), one blocking finding and three notes, all fixed in the docs:
+
+- Blocking: `SECURITY.md`, `MANUAL.md` and `docs/how-it-works.md` gave a closed list of three cases in which another repository can read the notes, and left out `init` run there. They now state the rule: no root recorded, the recorded folder gone with its drive present, or the recorded root is that repository, however it got recorded.
+- What writes `repoRoot` (a grep of all three copies and `tools/`): `init()` in `lib/store.js`, only when none is recorded, and `checkRepoRoot()` there, which only `hook-session-start.js` calls. The state file can also be edited by hand.
+- What `checkMcpRecordedRoot` accepts: no root; a path equal to the target or its root, before or after links are resolved; a path that is gone with its drive present; a linked worktree of the target's repository; and a folder without its own `.git` that belongs to it, which includes a nested repository whose `.git` was removed.
+- Notes: the drive condition is in the shared text; "a write has recorded one" named a writer the code doesn't have, and is gone from four places; the `tm_handoff` row of `MANUAL.md` says it can return `Handoff.md`.
+- CONFIRMED by a scratch probe on Windows (Node 26.15.1, two repositories with one memory folder, 16 checks in each of the three copies, all as expected). Not run on macOS or Linux.
 
 ## Next version: Q290, test results lost in CI (2026-12-25, branch `q290-ci-test-count` off a845069)
 
