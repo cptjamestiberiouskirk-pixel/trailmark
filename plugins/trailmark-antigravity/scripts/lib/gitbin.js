@@ -1781,8 +1781,13 @@ function listsWorktree(root, top) {
 // in the future, and a repair and a new .git fit in before it. So there is a
 // limit on the gap (GAP_NS), and gitdir's own record has to agree: not changed
 // before it was made, and written when it was made, not later.
-// What it can't tell: a .git whose creation time was set to a time between
-// the two writes, in a folder put where a listed worktree was.
+// An unpacker can give a .git any creation time, also one between the two
+// writes. Setting it is a change that the file system notes with its own clock
+// (ctime), so .git may not have changed after it was made, but for the same
+// limit. A chmod, a chown or a backup that marks the file changes it too:
+// that worktree is confirmed once (lib/worktrees.js). What this can't tell: a
+// program on this machine that sets the change time as well, which Windows
+// lets a program do.
 // GAP_NS: the longest gap measured was 18.5 ms on local disks (200 adds, at
 // 94% CPU) and 50 ms on WSL's /mnt drives; ten times that. COARSE_NS: one tick
 // of the coarsest clock (FAT), where both times are whole seconds.
@@ -1798,7 +1803,8 @@ function asAdded(entry, top) {
     const limit = whole ? COARSE_NS : GAP_NS;
     const born = gitdir.birthtimeNs;
     return first > 0n && first <= made && made <= last && last - first <= limit && !(whole && first === last)
-      && born > 0n && gitdir.ctimeNs >= born && first - born <= limit;
+      && born > 0n && gitdir.ctimeNs >= born && first - born <= limit
+      && dotGit.ctimeNs >= made && dotGit.ctimeNs - made <= limit;
   } catch { return false; }
 }
 // The folder and the entry of the worktree at dir, when the repo at root lists

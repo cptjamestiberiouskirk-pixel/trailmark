@@ -843,6 +843,7 @@ function cliMode(args) {
     }
   }
   const code = run('memory.js', childArgs, { dir: loc.dir, method: loc.method, root: loc.root, cwd, stdin, from, reads, writes, facts, dirMissing });
+  if (cmd === 'dir') { const line = W.otherFolder(loc, cwd); if (line) process.stderr.write(line + '\n'); }
   if (['init', 'status', 'handoff', 'note'].includes(cmd)) {
     const line = W.refusal(loc, '', true);
     if (line) console.log(line);
