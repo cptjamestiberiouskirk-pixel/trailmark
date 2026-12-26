@@ -483,7 +483,7 @@ Format:
 
 - What went wrong: one `git push origin --delete` of 11 merged branches was refused with GH013 "Repository rule violations" for every ref, though both rulesets target only `~DEFAULT_BRANCH` and the rules API listed none for those branches. One ref per push then went through (11 deleted, 00:01 to 00:03). The output filter had dropped GH013's reason lines (from Q94's scope notes, session b1005aa2's report; not re-run here).
 - Why: INFERRED, not confirmed: a limit on how many refs one push may change (a push of 2 refs on 2026-11-27 went through).
-- Rule going forward: delete remote branches one ref per push, and keep a refused push's full output.
+- Rule going forward: delete remote branches one ref per push (stricter than the 5 of 2026-11-14, which holds for other pushes), and keep a refused push's full output.
 - Status: open
 
 ## 2026-11-30: The Write tool turned a \uFEFF escape into the character itself
@@ -1123,7 +1123,7 @@ Format:
 - What went wrong: the RS-T-stamphungbound reviewer cloned the repo under the session's scratchpad; every sandbox test failed there, as the memory folder's path came to 408 characters, past Windows' path limit. It re-cloned under `E:/DevTemp` and ran from there.
 - Why: the brief said "your own temp folder" without a short path, and the scratchpad's path is long.
 - Rule going forward: a brief names a short clone path for runs (for example `E:/DevTemp/<id>`) on Windows, and the reviewer removes it at the end.
-- Status: promoted to PLAYBOOK ("Reviewing" step 2)
+- Status: promoted to PLAYBOOK ("Reviewing" step 2, where the owner removes the clone, not the reviewer)
 
 ## 2026-11-23: A timing test's margin was worked out at the first try and not over the wait
 - What went wrong: RS-D-lockagewording moved the threshold test to a move of 1.2 s on a lock 4.5 s old, with a comment giving the real age as 500 ms short of 5 s. Review round 1 (Opus, F1, CONFIRMED by Opus by runs, not re-run here) measured it at 5116 to 5182 ms by the end of the 600 ms wait, so the test also failed a correct reading of the 5 s rule. The lock is back to 4 s, each margin about 200 ms or more.
