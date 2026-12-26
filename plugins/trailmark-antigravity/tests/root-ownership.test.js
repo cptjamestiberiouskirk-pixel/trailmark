@@ -275,7 +275,8 @@ test('ownership: a folder with a memory of its own is told at session start that
   const out = startIn(b, evil).stdout;
   assert.ok(out.includes(OWN), `its own handoff isn't shown: ${out}`);
   assert.ok(!out.includes(MARK), 'the other repo\'s handoff is shown');
-  assert.ok(out.includes(line), `the session isn't told: ${out}`);
+  // In the hook's JSON a quote is written with a backslash.
+  assert.ok(out.includes(JSON.stringify(line).slice(1, -1)), `the session isn't told: ${out}`);
   // Once for the session, once for the user.
   assert.strictEqual(out.split(REFUSED).length - 1, 2, out);
   // The repo itself gets no such line.
@@ -507,8 +508,12 @@ test('ownership: a repo whose path gives another repo\'s folder name doesn\'t ge
   const b = twins();
   for (const name of ['my.app', path.join('my', 'app')]) b.shut(b.repo(path.join(b.base, name)), 'This memory folder is shared with another repo', name);
   shows(b, b.main, 'the repo itself');
-  // Shared by the user's own setting.
   const dir = path.join(b.base, 'my.app');
+  // init there has nothing to set up: it says whose folder it is, and writes nothing.
+  const before = filesIn(b.mem), init = b.setUp(dir);
+  assert.ok(init.status === 0 && init.stdout.includes('This memory folder is shared with another repo') && init.stdout.includes('init changed nothing'), `init: ${init.status} ${init.stdout}${init.stderr}`);
+  assert.deepStrictEqual(filesIn(b.mem), before, 'init wrote in the other repo\'s memory');
+  // Shared by the user's own setting.
   b.env.CLAUDE_CODE_PROJECT_DIR_NAME = path.basename(path.dirname(b.mem));
   assert.ok(b.run(dir, ['handoff']).stdout.includes(MARK), 'a folder named in a setting');
 });

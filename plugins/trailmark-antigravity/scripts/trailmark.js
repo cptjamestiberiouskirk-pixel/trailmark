@@ -680,6 +680,12 @@ function cliMode(args) {
   // Another repo's folder by name: only `dir`, which shows the two paths, and
   // the help text go on.
   if (![undefined, 'dir', 'help', '--help', '-h'].includes(cmd) && W.shared(loc, cwd)) {
+    // init where the folder is another repo's: it is set up, so init has
+    // nothing to do, as in a repo set up before. It says so and writes nothing.
+    if (cmd === 'init' && loc.shared === 'record' && S.isEnabled(loc.dir)) {
+      console.log(W.refusal(loc) + '\n[trailmark] init changed nothing: this memory folder is already set up, for the other repo.');
+      process.exit(0);
+    }
     process.stderr.write(W.refusal(loc) + '\n');
     process.exit(1);
   }
