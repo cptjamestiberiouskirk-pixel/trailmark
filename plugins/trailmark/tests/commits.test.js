@@ -8,7 +8,7 @@ const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { execFileSync, spawn, spawnSync } = require('child_process');
+const { execFileSync, spawnSync } = require('child_process');
 const { realTemp, WIN, dp, POSIX_ONLY, NO_LINKS, sandbox, versionNow, wh, J,
   jbm, SA, SB, SC, notesOf, multiFolder, commitLines, jbmIn, tick } = require('./helpers.js');
 
@@ -364,6 +364,7 @@ if (TEST_WORD) {
   process.on('exit', () => mark(TEST_GO));
 }
 `;
+const { spawn } = require('child_process');
 async function twoRuns({ word, freed, end = false }) {
   const f = factsSetup();
   const stub = path.join(f.s.base, 'two-runs.cjs');
