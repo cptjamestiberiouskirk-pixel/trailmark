@@ -2,7 +2,7 @@
 
 A dated log, newest first. For development only: `export-ignore` in `.gitattributes` keeps it out of the release zip and out of `SHA256SUMS`.
 
-Add an entry each time something breaks, needs a redo or retry, surprises you, or the user corrects you. A lesson seen a second time, or clearly general, moves into `PLAYBOOK.md` as a checklist step and is marked "promoted to PLAYBOOK". A lesson whose rule no longer holds, because what it speaks of was changed or removed, is marked "superseded" with what took its place: `dev/lessons.sh` counts it and no longer prints it. No entry is deleted.
+Add an entry each time something breaks, needs a redo or retry, surprises you, or the user corrects you. A lesson seen a second time, or clearly general, moves into `PLAYBOOK.md` as a checklist step and is marked "promoted to PLAYBOOK", in a PR of its own that the owner signs (`PLAYBOOK.md` "The lessons check" step 7). A lesson whose rule no longer holds, because what it speaks of was changed or removed, is marked "superseded" with what took its place: `dev/lessons.sh` counts it and no longer prints it. No entry is deleted.
 
 Format:
 
@@ -16,7 +16,7 @@ Format:
 
 ## 2026-12-25: CI passed runs whose test results never arrived (Q290)
 
-- What went wrong: `dev/review-gate.test.js` has 131 tests, and CI's gate step counted 104, 117 and 126 on three heads of PR #207, each with 0 failed. Nothing compared the count with the file.
+- What went wrong: `dev/review-gate.test.js` had 131 tests (at a845069), and CI's gate step counted 104, 117 and 126 on three heads of PR #207, each with 0 failed. Nothing compared the count with the file.
 - Why: a test file's results reach `node --test` through a pipe, which Node writes to asynchronously on Linux and macOS, and `--test-force-exit` ends the process with some still queued. `node --test` counts only what arrives. A test that calls `process.exit(0)` loses the results not yet written, which is all of them when the tests before it are quick and synchronous: `node --test` then passes the file, a failed test included. With a test that waits 200 ms between the failed one and the exit, the failure was reported, and only the two results after it were lost (CONFIRMED on Windows, Node 26.15.1).
 - Rule going forward: a check that sums up results also says how many it expected, from a source that does not pass through the channel that can lose them. A script that prints to a pipe sets `process.exitCode` and returns; `process.exit()` right after a print can cut it (`.github/test-limits-check.js` printed its results and ended with such a call until this change; it still makes one after the line that says it was started from the wrong folder).
 - Status: open
@@ -286,7 +286,7 @@ Format:
 - What went wrong: to shorten one handoff line, the Q179 session piped `trailmark.js handoff` through `tail -n +3`, meaning to drop only the version line. The second line is the frontmatter's opening `---`, so the text went in without it, and `write-handoff` saved a second frontmatter block (55 to 60 lines); the next write, from `tail -n +2`, fixed it. Later the same day each `handoff | tail -n +2` round trip added one blank line at the end: `handoff.prev.md` ended with 3 newlines and the next `handoff.md` with 4 (`od -c`).
 - Why: `handoff` prints one version line above the file, not two lines, and prints the file with `console.log` (`plugins/trailmark/scripts/memory.js:406`), which adds a newline after it. `write-handoff` adds a final newline only when one is missing and trims nothing (`plugins/trailmark/scripts/lib/store.js:1296-1297`). The blank lines count in the size `write-handoff` reports ("58 lines, 6062 chars" before the trim, "55 lines, 6059 chars" after), but not at session start, which trims the body before it measures or cuts it (`store.js:3017`).
 - Rule going forward: a script that rewrites the handoff drops only the `[trailmark] handoff version:` line (`tail -n +2`), trims trailing newlines to one, and checks that its text holds `name: handoff` exactly once before it writes. A possible fix for a later version: `write-handoff` trims trailing blank lines itself.
-- Status: open
+- Status: promoted to PLAYBOOK ("Writing code and docs" step 26)
 
 ## 2026-12-02: A Node probe of Windows name aliases failed its own control
 
@@ -330,9 +330,9 @@ Format:
 - Rule going forward: when upgrading a substring search to ranked token search, let the whitespace-collapsed case-insensitive substring check (`isLiteral`) admit lines alongside token/stem/prefix matches so recall on unspaced scripts (CJK) and compound identifiers (`camelCase`) does not regress, using BM25 and boost tiers (`+2.0` token+literal vs `+0.05` substring-only, with `termStats` gated on `matchedOnLine >= 1`) to rank whole-word matches higher; and read every hunk of `git diff origin/main...HEAD -- dev/release-state.md` before pushing.
 - Status: open
 
-## 2026-12-02: Another worktree fetched origin/main mid-merge, and execFileSync threw ENOBUFS on 1.05 MB dev/release-state.md
+## 2026-12-02: Another worktree fetched origin/main mid-merge, and execFileSync threw ENOBUFS on a 1.8 MB dev/release-state.md
 
-- What went wrong: While resolving `git merge --no-commit --no-ff origin/main` started at `5eed6af`, another worktree sharing `.git` fetched `origin/main` to `1a5b250` (PR #177), so `verify-merge-staging.cjs` comparing against `origin/main` first threw `ENOBUFS` on `1.05 MB` `dev/release-state.md` under `execFileSync`'s default `1 MiB` buffer and then caught 1 missing section (`Q148`).
+- What went wrong: While resolving `git merge --no-commit --no-ff origin/main` started at `5eed6af`, another worktree sharing `.git` fetched `origin/main` to `1a5b250` (PR #177), so `verify-merge-staging.cjs` comparing against `origin/main` first threw `ENOBUFS` on `dev/release-state.md` (1,777,254 bytes at `1a5b250`) under `execFileSync`'s default `1 MiB` buffer and then caught 1 missing section (`Q148`).
 - Why: Linked worktrees share `refs/remotes/origin/main` in the common `.git` folder, and `dev/release-state.md` (`4,537+` lines) now exceeds Node's default `1,048,576`-byte `execFileSync` `maxBuffer`.
 - Rule going forward: pass `maxBuffer: 32 * 1024 * 1024` whenever calling `execFileSync('git', ...)` on `dev/release-state.md`, `LESSONS.md`, or branch diffs, and assert `git rev-parse MERGE_HEAD === git rev-parse origin/main` alongside the section-title union check before committing a merge.
 - Status: open
@@ -384,7 +384,7 @@ Format:
 - What went wrong: Replacing one frontmatter line with two and inserting one preamble line in `design-topic.md` (`handoff-checks.test.js`) shifted later fixture lines by `+2` (`7, 11, 15, 6, 18`), and adjusting the expected line numbers by `+3` by hand (`8, 12, 16, 7, 19`) failed run `20261201-211811-314`.
 - Why: Expected 1-based line numbers were added up mentally instead of printed from the fixture array (`PLAYBOOK.md` "Writing code and docs" step 15).
 - Rule going forward: print 1-based line numbers from the fixture array in a script (or compute `lines.findIndex(...) + 1` in the test) whenever inserting or deleting fixture lines, never by mental arithmetic.
-- Status: open
+- Status: promoted to PLAYBOOK ("Writing code and docs" step 15)
 
 ## 2026-12-01: Literal substring fallback bypassed token and prefix boundaries on alphanumeric queries
 
@@ -420,21 +420,21 @@ Format:
 - Why: the regex was written from memory instead of reading `memory.js`'s `handoff` print line first.
 - Rule going forward: before writing an assertion or parser against a command's stdout/stderr, read the exact `console.log` / `process.stderr.write` line in the script it calls (or existing test helpers that parse it), never from memory.
 - Seen again 2026-12-01 (second sighting, `repro-round1.cjs`): a scratch probe called `.stdout.trim()` on `trailmark.js dir` instead of `.stdout.split(/\r?\n/)[0].trim()`, and failed on the first run because `dir` prints multi-line resolution details after line 1. Seen twice, so it is a promotion candidate for `PLAYBOOK.md` in a standalone promotions PR ("The lessons check" step 7).
-- Status: open
+- Status: promoted to PLAYBOOK ("Writing code and docs" step 25)
 
 ## 2026-11-30: A handoff rewritten from its own printout grew a blank line on each write
 
 - What went wrong: a helper took `trailmark.js handoff`'s output, changed one line and wrote it back with `write-handoff`; each of four writes added a trailing blank line (62, 63, 64 lines), and the char count stayed over the 5,800 limit.
 - Why: the printout ends with a newline and the helper kept it, and `write-handoff` adds its own.
 - Rule going forward: a helper that rewrites the handoff from its printout trims trailing whitespace and ends with one newline; check the line count against the read before writing.
-- Status: open
+- Status: promoted to PLAYBOOK ("Writing code and docs" step 26)
 
 ## 2026-11-30: A round's code fix and test went in through heredoc scripts, and the commit was denied twice
 
-- What went wrong: the round 3 fix to `agywatch.js` and its new test were written by node scripts sent in heredocs, which PLAYBOOK "Changing code" step 4 forbids for new code and tests. The commit that followed was denied twice by the lessons hook, because its `Lessons checked:` line sat inside a longer text before the call.
+- What went wrong: the round 3 fix to `agywatch.js` and its new test were written by node scripts sent in heredocs, which PLAYBOOK "Writing code and docs" step 4 forbids for new code and tests. The commit that followed was denied twice by the lessons hook, because its `Lessons checked:` line sat inside a longer text before the call.
 - Why: the exact-pairs script habit for wording edits was carried over to code, and the lessons line was written as part of a paragraph after a compaction, without rereading step 2 of the lessons check.
 - Rule going forward: code and test edits go through the Edit or Write tool, even when they are small; after a compaction, reread PLAYBOOK's lessons check before the first gated call, and put the `Lessons checked:` line alone as the whole text before each gated call. The denial is a second sighting of the 2026-11-25 stored-as-thinking case, already in PLAYBOOK's lessons check step 2.
-- Status: open
+- Status: promoted to PLAYBOOK ("Writing code and docs" step 20 and "The lessons check" step 2)
 
 ## 2026-11-30: Antigravity's CHECKPOINT rows are not all compactions, and the hook names another transcript
 
@@ -448,7 +448,7 @@ Format:
 - What went wrong: a script that printed the handoff with one line changed ran `trailmark.js handoff` with the scratchpad as its working folder, so it read no handoff and refused ("old text not found once"). A later write, also run from the scratchpad, refused with "not set up for this repo". Nothing was written either time.
 - Why: `trailmark.js` finds the memory folder from its working folder, and both were started where the script file was.
 - Rule going forward: a helper that runs `trailmark.js` passes the repo as `cwd` (or runs from the repo), and a "not set up" refusal from a command meant for this repo is read as a wrong working folder first.
-- Status: open
+- Status: promoted to PLAYBOOK ("Writing code and docs" step 26)
 
 ## 2026-11-30: The Edit tool wrote a line separator escape as the character itself, inside a regex literal
 
@@ -456,7 +456,7 @@ Format:
 - Why: INFERRED from the result, not traced in the tool: the Edit tool turned the `\u` escapes of its new text into the characters they name.
 - Rule going forward: a pattern or string that needs U+2028 or U+2029 builds them at run time (`new RegExp('[\\n' + String.fromCharCode(0x2028, 0x2029) + ']')`), and after any edit whose text holds a `\u` escape, count the file's non-ASCII lines against the count before. The same holds for a script written with the Write tool: build such characters from code points (`String.fromCodePoint`, `chr()`), never from `\u` escapes in its text.
 - Seen again 2026-11-30 (second sighting, Q94's F1 fix): a Python script written with the Write tool held `\uXXXX` escapes in a raw string; the file got the characters, and the script put eight invisible characters into `UNSEEN` in each `store.js`. `node --check` passed; the non-ASCII line count (3 to 4) found it. So the Write tool does this too, and a `\u{...}` escape was kept as written. PLAYBOOK "Writing code and docs" step 22 already says this for text sent through Edit or Write; it was not followed for a script's own text, and the step could name scripts (`chr()`, `String.fromCodePoint`) when it is next edited.
-- Status: open
+- Status: promoted to PLAYBOOK ("Writing code and docs" step 22)
 
 ## 2026-11-30: A shared file's third copy was missed
 
@@ -477,14 +477,14 @@ Format:
 - What went wrong: one `git push origin --delete` of 11 merged branches was refused with GH013 "Repository rule violations" for every ref, though both rulesets target only `~DEFAULT_BRANCH` and the rules API listed none for those branches. One ref per push then went through (11 deleted, 00:01 to 00:03). The output filter had dropped GH013's reason lines (from Q94's scope notes, session b1005aa2's report; not re-run here).
 - Why: INFERRED, not confirmed: a limit on how many refs one push may change (a push of 2 refs on 2026-11-27 went through).
 - Rule going forward: delete remote branches one ref per push, and keep a refused push's full output.
-- Status: open
+- Status: superseded (by "One push may update at most 5 branches or tags", 2026-11-14: a push of at most 5)
 
 ## 2026-11-30: The Write tool turned a \uFEFF escape into the character itself
 
 - What went wrong: `tools/install-check.js`, written with the Write tool, held a literal byte order mark where its source text had the escape `\uFEFF` in a regular expression. The non-ASCII count (PLAYBOOK "Writing") caught it.
 - Why: the tool's text is decoded before it is written, so a `\u` escape meant for JavaScript became the character.
 - Rule going forward: write such characters in code as `String.fromCharCode(0x...)` (or build the escape from parts), and run the non-ASCII count on every file the Write tool made.
-- Status: open
+- Status: promoted to PLAYBOOK ("Writing code and docs" step 22)
 
 ## 2026-11-30: An installer end-to-end run in a session's folders met the installer's own permission refusal
 
@@ -498,7 +498,7 @@ Format:
 - What went wrong: twice in the per-tool installer work, the escape for U+2028 typed into the Edit or Write tool's text was saved as the character itself. In `tools/install-check.js` it sat inside a regex literal, which broke it ("Invalid regular expression: missing /"). In a script that inserted a test into the three `handoff-checks.test.js` files, it landed in the tests as the character. Escapes for \n and U+0007 in the same text stayed as typed.
 - Why: not known; the tools' text handling changes that one escape (U+2029 too, INFERRED from the first case, where both were in one regex).
 - Rule going forward: in code passed through Edit or Write, write U+2028 and U+2029 as numbers (`String.fromCharCode(0x2028)`, or a code-point check such as `k === 8232`), never as an escape. After such an edit, print the line's code points with a script and check them.
-- Status: open
+- Status: promoted to PLAYBOOK ("Writing code and docs" step 22)
 
 ## 2026-11-29: install.ps1, rewritten with the Write tool, lost its CRLF line endings
 
@@ -526,14 +526,14 @@ Format:
 - What went wrong: to check PR #161's run for the Antigravity steps, a script kept the log lines whose step column named each step. Its control, PR #160's run 46229754439, where the second step had failed 2 of 15 on six jobs, gave 0 hits: every line of those logs reads `UNKNOWN STEP` in that column, while run 46281586545's logs carry the names.
 - Why: `gh run view --job <id> --log` fills the step column for some runs only, and the script assumed it always does.
 - Rule going forward: split a job log into steps at its `##[group]Run <command>` lines and pick a step by its command (here the TAP file it writes), not by the step column, and run the script on a run with a known failure before reading its 0 as a pass.
-- Status: open
+- Status: promoted to PLAYBOOK ("Constraints and known limits", the `gh` bullet)
 
 ## 2026-11-29: The lessons hook denied the second of two parallel Edits after a fresh line
 
 - What went wrong: a `Lessons checked:` line went right before two parallel Edits of `.github/workflows/tests.yml`. The first passed and the second was denied, so it was sent again after a new line. This is the second sighting of "The lessons hook let one of four parallel edits through and denied three" (2026-11-25), and it breaks that entry's note that a fresh line before a batch lets the batch through.
 - Why: HYPOTHESIZED, not traced in `lessons-gate.mjs`: the hook looks for the line after the newest call before the current one, and in a parallel batch the first call already counts as that call.
 - Rule going forward: one gated call (an edit, a commit, a push) per message, each after its own `Lessons checked:` line. Seen twice, so it is due for a PLAYBOOK step in a PR of its own ("The lessons check" step 7).
-- Status: open
+- Status: promoted to PLAYBOOK ("The lessons check" step 2)
 
 ## 2026-11-29: gh event listen is refused on this account
 
@@ -554,13 +554,13 @@ Format:
 - What went wrong: the RS-T-agyposixfixtures notes gave each CI step's time, worked out by hand from the API's start and end times. A `jq` run made after the edit printed the same nine pairs, so nothing was wrong, but the order was.
 - Why: the times looked like simple subtraction, so the print was skipped.
 - Rule going forward: "Writing code and docs" step 15 names counts and lists, and this extends it to durations: a duration goes in after the command that prints it, never before. Until step 15 says so itself, follow this entry for durations.
-- Status: open
+- Status: promoted to PLAYBOOK ("Writing code and docs" step 15, which now names durations)
 
 ## 2026-11-29: ChatGPT Desktop did not ask to trust the hooks again after a CLI reinstall
 
 - What went wrong: after `codex plugin remove` and `codex plugin add` of trailmark-codex, ChatGPT Desktop did not ask to trust the hooks again. The user had to open its Settings, Hooks configuration, and trust each hook by hand (CONFIRMED by the user on 2026-11-29, not re-run here). `MANUAL.md` section 12 step 4 and `plugins/trailmark-codex/README.md` "Updating" say "Trust the hooks again when Codex asks", so a user following them waits for a prompt that may not come.
 - Why: the docs were written from the app's Upgrade path, where Codex asks; the CLI reinstall path was not tried.
-- Rule going forward: a doc step that waits for a host prompt names where to do it by hand when the prompt does not come, and each install or update path the docs offer is tried in the host before the step says the host asks. The doc fix is RS-D-codexretrust, for the next docs PR.
+- Rule going forward: a doc step that waits for a host prompt names where to do it by hand when the prompt does not come, and each install or update path the docs offer is tried in the host before the step says the host asks. The doc fix, RS-D-codexretrust, is closed in `dev/release-state.md`.
 - Status: open
 
 ## 2026-11-28: An output shape change missed the shared test's adapter
@@ -568,28 +568,28 @@ Format:
 - What went wrong: security-1's fix moved the launcher's user warning into `metadata.user_markdown`. The new tests passed with `--only`, but `--sums --quick` then failed 5 handoff-checks tests in the Antigravity copy, so the batch was redone.
 - Why: the readers of `translateHookOutput`'s answer were looked for in scripts only. `hookAnswer` in the shared `handoff-checks.test.js` reads that shape too.
 - Rule going forward: before changing what a function returns, grep every reader of the shape, tests and test adapters included, and run the tests that use them with `--only` before the full check.
-- Status: open
+- Status: promoted to PLAYBOOK ("Planning a change" step 5)
 
 ## 2026-11-28: A cleanup command with an unguarded rm -rf $VAR was blocked
 
 - What went wrong: a one-shot proof command ended with `rm -rf $R/$d` in a loop. Claude Code's safety check refused the whole command, since an empty variable would make it a removal at the root, so the proof had to be run again.
 - Why: the cleanup was written as a plain variable path, though the folders to remove were known from a listing taken in the same command.
 - Rule going forward: every `rm -rf` with a variable in its path uses `"${VAR:?}"` for each variable, or a literal absolute path.
-- Status: open
+- Status: promoted to PLAYBOOK ("Testing" step 17)
 
 ## 2026-11-28: A reviewer's failing runs pruned older release-check output
 
 - What went wrong: the round 2 security reviewer ran seven deliberately failing `--only` runs, and `release-check.sh`'s retention (the 20 newest failed and 20 newest passing runs) deleted 11 older run folders under `E:/DevTemp/trailmark-release-check`.
 - Why: the brief told the reviewer to clear its own temp folder, but not that its runs share the release check's output folder and its retention count.
 - Rule going forward: a review brief that has the reviewer run failing tests says that run folders under the release check's output are shared and pruned by count, and asks the reviewer to name any it needs kept before it starts.
-- Status: open
+- Status: promoted to PLAYBOOK ("Reviewing" step 2: a reviewer's runs use its own temp folder, so they prune only there)
 
 ## 2026-11-28: An inline node -e with escaped quotes found its old text 0 times
 
 - What went wrong: an exact-pair edit written inline as `node -e "..."` in the Bash tool matched its old text 0 times, because the shell ate a level of the escaping around `B's`. The script's own count check stopped it before it wrote anything, so it only needed a redo.
 - Why: CLAUDE.md "Windows notes" already says an inline command loses backslashes and the script belongs in a file, and it was not followed for a one-line change.
 - Rule going forward: any edit script with quotes or backslashes in its text goes in a scratch file, even a one-line one.
-- Status: open
+- Status: promoted to PLAYBOOK ("Constraints and known limits", first bullet)
 
 ## 2026-11-28: A claim about one function was made without reading its caller
 
@@ -617,14 +617,14 @@ Format:
 - What went wrong: `dev/release-check.sh --only 'Q89'` for the new tests in `dev/review-gate.test.js` ran none and failed with "no test ran" (2 s).
 - Why: a name pattern reaches the plugin suites only; a `dev/` test file goes by its path, as "`--only '<name>'` passed a dev/ test that never ran" (2026-11-21) and `CLAUDE.md` say. The pattern came from the plugin habit. Its third sighting; the check now fails where it once passed.
 - Rule going forward: none new. A `dev/` test is run with `--only <file>`, and its new names are read in the kept TAP.
-- Status: open
+- Status: promoted to PLAYBOOK ("Testing" step 1)
 
 ## 2026-11-25: The lessons hook let one of four parallel edits through and denied three
 
 - What went wrong: after a `Lessons checked:` line, a Read and then four parallel Edits of `dev/review-gate.js`, the first Edit passed and the other three were denied. A fresh line written right before three parallel Edits let all three through.
 - Why: HYPOTHESIZED, not read in the hook's code to the end: the hook looks for the line relative to the calls before the current one, and a call between the line and the batch changes what it finds.
 - Rule going forward: write the line as the whole text right before each batch of edits, with no other call between them, as "A lessons line in a paragraph before a tool call was stored as thinking" (2026-11-25) says.
-- Status: open
+- Status: superseded (by "The lessons hook denied the second of two parallel Edits after a fresh line", 2026-11-29: one gated call to a message)
 
 ## 2026-11-25: A PR went up without the body sections the gate requires
 
@@ -675,7 +675,7 @@ Format:
 - What went wrong: `write-handoff --from` run with the session's scratchpad as the working folder exited 1 and wrote nothing.
 - Why: the launcher finds the memory folder from the working folder's repo, and the scratchpad is in no repo.
 - Rule going forward: run trailmark commands from a folder in the repo whose memory they write (the PR's worktree), and give scripts by their full path.
-- Status: open
+- Status: promoted to PLAYBOOK ("Writing code and docs" step 26)
 
 ## 2026-11-25: A lessons line in a paragraph before a tool call was stored as thinking
 
@@ -704,7 +704,7 @@ Format:
 
 - What went wrong: the heredoc test of Q69's second batch had a session save an escape character and the end marker through the launcher. The root fix that joined the batch refuses that write, so the test's own control step failed before the code under test ran. The test was changed: the session saves the line indented, and the test puts the control character into the file in place of the indent.
 - Why: the test was written for the first form of the fix, and the write's check was changed after it. The batch's own new tests were not read for texts the new refusal stops.
-- Rule going forward: none new; "A test set up a state through the writer that the writer can't produce" (2026-11-23) holds, and this is its second sighting. Its step for `PLAYBOOK.md` waits for the promotions PR (Q78).
+- Rule going forward: none new; "A test set up a state through the writer that the writer can't produce" (2026-11-23) holds, and this is its second sighting.
 - Status: promoted to PLAYBOOK ("Testing" step 22)
 
 ## 2026-11-25: A mutant's new text was a part of its old text, and the run stopped on the script's own check
@@ -726,14 +726,14 @@ Format:
 
 - What went wrong: run 11 of Q69's batch was planned and noted as "every Q69 test". Its pattern held `\(Q69\)`, and the eleventh test's name ends "(Q69, a known limit)", so the run did not select it. The run read PASS, and the gap showed only when its Q69 `ok` lines were counted (20, where 22 were expected).
 - Why: the pattern was written when every tag was a bare "(Q69)", and it was not read again when a test with a longer tag was added. The PASS line was read before the names.
-- Rule going forward: a pattern run that stands for a set of tests is read by name against the list of that set (`grep -c` of each name in the kept TAP) before its PASS counts for the set. A second sighting of "`--only '<name>'` passed a dev/ test that never ran" (2026-11-21); its step for `PLAYBOOK.md` waits for the promotions PR (Q78).
+- Rule going forward: a pattern run that stands for a set of tests is read by name against the list of that set (`grep -c` of each name in the kept TAP) before its PASS counts for the set. A second sighting of "`--only '<name>'` passed a dev/ test that never ran" (2026-11-21).
 - Status: promoted to PLAYBOOK ("Testing" step 1)
 
 ## 2026-11-25: A heading's time in the notes was written before the clock was read
 
 - What went wrong: a section heading of Q69's plan file said "State at 04:22" and "started about 04:21" for a run whose own lines read 04:20:08 to 04:20:29. The next section corrected it.
 - Why: the heading was typed with the section's text, and `date` was not run in that step.
-- Rule going forward: none new; the rule of "Times in a status and in notes were written from memory" (2026-11-24) holds, and this is its second sighting. Its step for `PLAYBOOK.md` waits for the promotions PR (Q78).
+- Rule going forward: none new; the rule of "Times in a status and in notes were written from memory" (2026-11-24) holds, and this is its second sighting.
 - Status: promoted to PLAYBOOK ("At each milestone" step 7)
 
 ## 2026-11-25: A new check read its input with a read that fails without a word
@@ -769,7 +769,7 @@ Format:
 - What went wrong: checking the PR 111 `/ship` comment, a session ran `shipParts` through `node -e` with the code inline in the Bash tool, before running the lessons check for the step. It printed a false comparison of the parsed signature with the `sed` copy, a result nothing was built on; the `ssh-keygen -Y verify` run that followed was the check.
 - Why: the step looked read-only and small, and the lessons check was run only at the next code change.
 - Rule going forward: none new; "Constraints and known limits" already says every script, a read-only one included, is written to a file with the Write tool and run from there, and the lessons check comes before a probe too.
-- Status: promoted to PLAYBOOK (seen again; the step stands)
+- Status: promoted to PLAYBOOK ("Constraints and known limits", first bullet; seen again, the step stands)
 
 ## 2026-11-25: A playbook step in a batch turned a medium PR into a high one
 
@@ -811,7 +811,7 @@ Format:
 - What went wrong: a milestone sent to the supervisor was headed 22:50 when the clock read 22:27, 23 minutes ahead. An earlier message and three headings in the session's plan notes carried estimates as well. The supervisor pointed it out.
 - Why: each time was worked out from the last time seen and the work done since. No command read the clock in the step that wrote it.
 - Rule going forward: a time in a status, a note or a heading comes from `date` (or a tool's own timestamp) read in the same step. A time taken from someone else's report says whose clock it is.
-- Seen again 2026-11-25 (third sighting, Q70): two status messages to the supervisor were headed 16:41 and 17:00 and arrived at 16:35 and 16:54 by the supervisor's `Get-Date`, and two headings of the plan notes were estimates too. The supervisor pointed it out. The steps that wrote them ran no `date`. Its `PLAYBOOK.md` step waits for Q78, as the second sighting says.
+- Seen again 2026-11-25 (third sighting, Q70): two status messages to the supervisor were headed 16:41 and 17:00 and arrived at 16:35 and 16:54 by the supervisor's `Get-Date`, and two headings of the plan notes were estimates too. The supervisor pointed it out. The steps that wrote them ran no `date`.
 - Seen again 2026-11-25 (fourth sighting, Q77): a message to the supervisor said its facts were "read 20:20 to 20:22". By `date`, the tier check ended at 20:20:05 and the last fact was read by 20:20:50; the end time was an estimate. The session caught it on the next `date`. This line first said the supervisor had the correction, which went out only by 21:12:47, after the verify reviewer found no such message.
 - Seen again 2026-11-26 04:27Z (fifth sighting, Q78, from its plan notes): the supervisor asked about a run "61 min" into a step; the run was 15 minutes old and the step 2 minutes in (CONFIRMED by that session against `date -u` and the API's own timestamps). The supervisor's figure was one hour off (INFERRED: it used UTC-6; the machine is UTC-5). One call settled it. PLAYBOOK "At each milestone" step 7 holds the rule since PR #158.
 - Status: promoted to PLAYBOOK ("At each milestone" step 7)
@@ -897,7 +897,7 @@ Format:
 
 - What went wrong: resolving a conflict in `dev/release-state.md` (RS-D-findgitdot after PR 139), an Edit used the tail of one side's line as its anchor and replaced it with the other side's line start, so the two versions of RS-D-csw-notes ran into one line.
 - Why: the anchor was the end of a line, not a whole line, and the replacement began a new list item without a line break.
-- Rule going forward: resolve a conflict by taking one side whole (`git checkout --theirs` or `--ours`) and re-applying the other side's edits, then compare the file with that side (`git diff origin/main -- <file>`) before committing.
+- Rule going forward: resolve a conflict by taking one side whole (`git checkout --theirs` or `--ours`) and re-applying the other side's edits, then compare the file with that side (`git diff origin/main -- <file>`) before committing. In `LESSONS.md` and `dev/release-state.md` the entry or section titles are also compared with the union of both parents' (`PLAYBOOK.md` "Committing" step 6).
 - Status: open
 
 ## 2026-11-24: A reviewer's own CI watch stalled the round for an hour
@@ -932,7 +932,7 @@ Format:
 
 - What went wrong: `wait-review.sh` took the `review` check run in state `waiting` as done, so a review was read before it had run.
 - Why: the script tested for "not in_progress" instead of `completed`.
-- Rule going forward: a wait on a check run loops until its status is `completed` and prints the status it read.
+- Rule going forward: a wait on a check run loops until its status is `completed` and prints the status it read. This says how a wait is built, not that a session may poll CI (`PLAYBOOK.md` "At each milestone" step 8).
 - Status: open
 
 ## 2026-11-24: A dash check filtered out the line it was meant to check
@@ -961,7 +961,7 @@ Format:
 - What went wrong: `wait-observe.sh` stopped at its first read on PR 137's head b0fa019 with "success | would block: high, round 3: no finished review of this head". The review job was still running; it posted round 4 (three notes, one a WRONG sentence in SECURITY.md) ten minutes later.
 - Why: in observe mode the gate's status is always "success"; whether a review of this head has finished is only in its description. The script matched on the state.
 - Rule going forward: before auto-merge, wait for the `review` check run of the head to complete (`wait-review.sh`), then read the round it posted for that sha; the observe status's state says nothing about it.
-- Status: open
+- Status: superseded (by the merging rule of `CLAUDE.md` "Conventions": the gate is in enforce mode, and `auto-review/gate` does not read success on a head with no finished review)
 
 ## 2026-11-24: A one-word code change went through sed
 
@@ -1032,7 +1032,7 @@ Format:
 - What went wrong: RS-F-codexsandboxgit-write's mutation loop took line 2 of `release-check.sh --only` as the result. That line was the header, so the baseline and seven mutations were logged UNKNOWN, a run of about three minutes for nothing. TaskStop on the background task then ended only the outer shell: the loop's bash and a test's node process kept running in the throwaway clone, and were found by a process listing and stopped before the rerun.
 - Why: the line was picked by position from one earlier run's output, not by its text, and the loop went on past a baseline it could not read. `PLAYBOOK.md` "Testing" step 16 already counts a line with no test count as no result, and the loop's script was not read against it before it started. TaskStop stops the process it started, not that process's children (CONFIRMED here: three bash processes and a node process were left).
 - Rule going forward: a loop over test runs is read against "Testing" step 16 before it starts: it picks the result line by its text (`^(PASS|FAIL) `) and stops when the baseline does not read PASS. After stopping a background task that starts other processes, list its process tree and stop what is left before starting it again.
-- Status: open
+- Status: promoted to PLAYBOOK ("Testing" step 16 and "Constraints and known limits", the TaskStop bullet)
 
 ## 2026-11-23: New fs calls in gitbin.js broke an inventory test that --only didn't run
 
@@ -1052,7 +1052,7 @@ Format:
 
 - What went wrong: two waits for PR 134 to merge, run with the Bash tool's background mode, were inline loops whose `case` ended the loop on anything but "OPEN auto" and echoed the state. Both ended with nothing printed but the exit line, while the PR was still open with auto-merge on. An earlier wait of the same form had been taken as ended by auto-merge going off, without its output being read.
 - Why: the `case` took an empty read as a change. Why the reads, or their echo, came back empty is not proven (HYPOTHESIZED). Tried: the same inline read run in the background twice printed `rc=0 [MERGED auto]` each time, and a script-file loop that logs each read worked (it saw `MERGED auto` 7 s after the merge).
-- Rule going forward: a wait loop goes in a script file that logs each read with its exit code and waits past an empty or failed read, and its log is read before its end is taken as the event.
+- Rule going forward: a wait loop goes in a script file that logs each read with its exit code and waits past an empty or failed read, and its log is read before its end is taken as the event. This says how a wait is built, not that a session may poll CI (`PLAYBOOK.md` "At each milestone" step 8).
 - Status: open
 
 ## 2026-11-23: A grep for a claim left out the files the release leaves out
@@ -1116,7 +1116,7 @@ Format:
 - What went wrong: the RS-T-stamphungbound reviewer cloned the repo under the session's scratchpad; every sandbox test failed there, as the memory folder's path came to 408 characters, past Windows' path limit. It re-cloned under `E:/DevTemp` and ran from there.
 - Why: the brief said "your own temp folder" without a short path, and the scratchpad's path is long.
 - Rule going forward: a brief names a short clone path for runs (for example `E:/DevTemp/<id>`) on Windows, and the reviewer removes it at the end.
-- Status: open
+- Status: promoted to PLAYBOOK ("Reviewing" step 2)
 
 ## 2026-11-23: A timing test's margin was worked out at the first try and not over the wait
 - What went wrong: RS-D-lockagewording moved the threshold test to a move of 1.2 s on a lock 4.5 s old, with a comment giving the real age as 500 ms short of 5 s. Review round 1 (Opus, F1, CONFIRMED by Opus by runs, not re-run here) measured it at 5116 to 5182 ms by the end of the 600 ms wait, so the test also failed a correct reading of the 5 s rule. The lock is back to 4 s, each margin about 200 ms or more.
@@ -1128,7 +1128,7 @@ Format:
 - What went wrong: a read-only Bash command, while the auto-review notes on PR #120 were checked, held a stray `powershell -NoProfile -c 1`, which started Windows PowerShell 5.1, against the user's rule to use PowerShell 7 (`pwsh`) only. It evaluated `1` and changed nothing (CONFIRMED by the command's text, which gave it nothing else). The user and the supervisor session were told the same day (this session's message to the user and its message to the supervisor session, 2026-11-22).
 - Why: a probe with no purpose was typed into a chained command, and the command was not read for `powershell` before it ran.
 - Rule going forward: a command is read for `powershell` (not `pwsh`) before it runs, a chained one included, and no probe goes into a command without a purpose.
-- Status: open
+- Status: promoted to PLAYBOOK ("Constraints and known limits", the `pwsh` bullet)
 
 ## 2026-11-22: An event check printed the answer, and it was read by eye as a pass
 - What went wrong: the notes after PRs 114 to 118 (8231b44) say each of the four merged "through auto-merge", and that PR #117's auto-merge was "set again". The owner's own check of the PRs' events printed `auto_merge_enabled,auto_merge_disabled,merged` for #117, with no second enable, and it was read as a pass. The docs round found it (WRONG 1, CONFIRMED here by the events and by this session's command record: `gh pr merge 117 --auto --merge` at 23:34:26Z merged it at once, as its jobs had already passed). The 8231b44 message repeats the claim; history is not rewritten, so the next commit's message corrects it.
@@ -1194,7 +1194,7 @@ Format:
 - What went wrong: on PR #113 this session turned auto-merge off on Copilot's findings, as the deferred-item rule asks, but told the supervisor session only that it had been set. The supervisor then saw it off, took it for a drop, and asked for it to be set again on a head with two CONFIRMED races.
 - Why: the supervisor was to be told after a push or a merge; turning auto-merge off is neither, and was left out.
 - Rule going forward: a change to a PR's merge state (auto-merge set or off, a merge, a close) is reported to the supervisor in the same step, with the reason.
-- Status: open
+- Status: promoted to PLAYBOOK ("At each milestone" step 6)
 
 ## 2026-11-22: A skip for a confounded result came before the asserts
 - What went wrong: in PR #113's round 4 batch, the check that skips a lock test when an ended holder's pid is in use again ran before the asserts, so a lock broken while a pid was in use showed as a skip, and in two tests an earlier assert failed on the very case the skip was for (review round 5, Fable F1 and F2, Opus F1, each CONFIRMED by its reviewer by a run).
@@ -1266,19 +1266,19 @@ Format:
 - What went wrong: the RS-T-localhang regression reviewer ran `dev/release-check.sh --only` 23 times, and the script's `prune_kept` removed 22 older kept run folders under `E:/DevTemp/trailmark-release-check` (39 before its runs; 22 of those were pruned; 17 were left once the reviewer had removed the 23 its own runs made; CONFIRMED by the reviewer's counts, not re-run). A note of this item named a count of those files, which can no longer be checked.
 - Why: the kept folder is next to the run's temp folder (`KEEPROOT="$(dirname "$T")/trailmark-release-check"`, with `T` from `mktemp -d`, so under `TMPDIR`), and a reviewer's clone shares the owner's `TMPDIR`. Pruning is by design.
 - Rule going forward: a review brief that lets the reviewer run `dev/release-check.sh` tells it to set `TMPDIR` to its own temp folder for those runs, so its kept output and pruning stay there. A note cites copies in the notes folder, not a kept run folder.
-- Status: open
+- Status: promoted to PLAYBOOK ("Reviewing" step 2 and "Testing" step 4)
 
 ## 2026-11-22: The local summary called a run with three hung tests PASS
 - What went wrong: with the per-test limit added to `dev/release-check.sh` (RS-T-localhang), the hang probe's `async` case printed `PASS ... 2/5 pass` and exit 0 while three tests had timed out. Node 26 counts a test that `--test-timeout` ends as cancelled (`# fail 0`, `# cancelled 3`), and `report_suite` read only `# fail`. The same probe's cleanup stopped none of the 16 pids the cases wrote, because MSYS `kill` cannot signal Windows pids, and two leftover node processes running the fixture's `sleep` (INFERRED to be its orphans) held the probe's folder.
 - Why: the summary's pass rule was written when nothing ended a test early, and the probe's cleanup was written from the CI self-check, which kills by `process.kill` in node, not from bash.
-- Rule going forward: a summary that turns TAP into pass or fail counts every line of the footer that can mean a test did not pass (`# fail`, `# cancelled`), and a probe of a new limit reads the run's own summary line, not only the TAP. From Git Bash, a Windows pid is stopped with `taskkill //F //PID`, and a probe checks after its cleanup that its folder is gone.
+- Rule going forward: a summary that turns TAP into pass or fail counts every line of the footer that can mean a test did not pass (`# fail`, `# cancelled`), and a probe of a new limit reads the run's own summary line, not only the TAP. From Git Bash, a Windows pid is stopped with `taskkill //F //PID`, and a probe checks after its cleanup that its folder is gone. (`report_suite` in `dev/release-check.sh` now counts `# cancelled` as failed.)
 - Status: open
 
 ## 2026-11-22: A PR went up without its Lessons checked line, and a brief left out the lessons step
 - What went wrong: PR 103 (RS-A-missinglookups) was opened and set to auto-merge with a body that had no `Lessons checked:` line, and the round 4 docs brief did not ask the reviewer to run `dev/lessons.sh`. Both are PLAYBOOK step 6. The line was added to the body about two minutes after the PR was opened (opened 08:01:11Z, auto-merge set 08:01:34Z, the body with the line 08:03:10Z, from GitHub's edit history of the body).
 - Why: the PR body was written from the commit messages and the release-state record after a compaction, and the lessons check was run for the edits and the commit but not read again before the push and the brief.
 - Rule going forward: before `gh pr create` and before sending a review brief, read PLAYBOOK step 6 and check the text: the body's last line is `Lessons checked: ...`, and the brief names `dev/lessons.sh` as the reviewer's first step.
-- Status: open
+- Status: promoted to PLAYBOOK ("The lessons check" step 6)
 
 ## 2026-11-22: A reviewer's CONFIRMED reason went into a code comment, and the next round showed it wrong
 - What went wrong: in RS-T-startdirect's round 1, Opus F3 said a full run of the sweep test leaves its state as it was ("CONFIRMED", from a log it made). It went into the test's comment, a commit message and the notes as the reason the state is not rewritten between tries. Round 2 (Opus again, by a mutation that printed the record) saw a full try cut swept to 64. The change stayed safe for another reason.
@@ -1345,7 +1345,7 @@ Format:
 - What went wrong: RS-T-firstcheckload named `E:/DevTemp/trailmark-release-check/20261116-150241-1810` for its failure, and on 2026-11-19 the folder was gone, so the failed test's lines were not there to read.
 - Why: the lines were not copied into the notes folder when the failure was seen, as "Testing" step 4 asks.
 - Rule going forward: none new; "Testing" step 4 holds. A deferred item names a copy in the notes folder, not only a kept run folder.
-- Status: open
+- Status: promoted to PLAYBOOK ("Testing" step 4)
 
 ## 2026-11-21: A cp onto a test file was refused that the Edit tool could write
 - What went wrong: `cp plugins/trailmark-codex/tests/handoff-checks.test.js plugins/trailmark/tests/handoff-checks.test.js` failed twice with "Permission denied" (Git Bash, 2026-11-21), where the same command had worked on 2026-11-19. The Edit tool then wrote the same change to that file, and `cmp` showed both copies equal.
@@ -1436,25 +1436,25 @@ Format:
 - What went wrong: in RS-T-sinceload, bf38e47's Verified line says `--sums --quick` ran "14:30 to 14:38". I wrote it with sed before reading any time: the output file prints none, and its mtime is 14:37:08. The commit was not amended (a history rewrite needs the user's word); the notes give the real time.
 - Why: a sighting of "Writing code and docs" step 15: a count or time comes from a run that printed it. The earlier Verified lines had times from `only-fix.sh`, which prints them; this check's wrapper did not.
 - Rule going forward: none new; step 15 holds. A wrapper whose time goes into a Verified line prints its start and end time.
-- Status: open
+- Status: promoted to PLAYBOOK ("Writing code and docs" step 15 and "At each milestone" step 7)
 
 ## 2026-11-18: Round 1 of RS-T-sinceload found gaps that three playbook steps cover
 - What went wrong: the Opus round on 487107e found that no test reached `stampedHead`'s fail branch (the control with 30 s also gives no HEAD): dropping its assert passed 14/14, and my mutation list had no entry for it. It also found that the new write test passed the calls it did not stand in for to real git under the launcher's 5 s budget and ran outside `sinceTest`, and that "superprojects: many module gitdirs stay fast" gave `gitFacts` 60 s in all with 4 s a call, a caller my grep missed because it searched `scripts/` only.
 - Why: sightings of "Testing" step 8 (remove each part of a fix alone; the control assert is part of it), step 12 (give a new test's real-time calls a third of their budget) and "Planning a change" step 5 (grep every caller in every file, tests included).
 - Rule going forward: none new; those steps hold. A mutation list for a skip gate has one entry per assert in the gate, the control's included.
-- Status: open
+- Status: promoted to PLAYBOOK ("Testing" steps 8 and 12 and "Planning a change" step 5)
 
 ## 2026-11-18: A report line's `hung` field was untested: the only late case had a call stopped
 - What went wrong: in RS-T-sinceload, the mutation `hungAlways` (the launcher's `trailmark head: late` line always says `hung=1`) passed the new test, whose one late case stopped a call at its timeout. `stampedHead` reads `hung` to decide whether the budget check applies, so a wrong field would let a skip through. A case with the budget spent and no call stopped (`hung=0`) was added, and the mutation then failed 2 of 4.
 - Why: a sighting of "Testing" step 8: each value a reader branches on needs a case where only that value gives the answer.
 - Rule going forward: none new; "Testing" step 8 holds. A report field the test's own helper branches on gets a case for each value it can take.
-- Status: open
+- Status: promoted to PLAYBOOK ("Testing" step 8)
 
 ## 2026-11-18: An insert script's String.replace pasted the file into the test it inserted
 - What went wrong: in RS-T-sinceload, `insert-tests.js` put two drafted tests into `handoff-checks.test.js` with `t.replace(marker, text)`. One test held `` `^- ${kind}$` ``, and `$`` in a replacement string means "the text before the match", so 51,750 characters of the file went into the test; `node --check` failed at once. `repair-insert.js` rebuilt the file from the parts outside the insert, checked one marker and no draft text in it, and inserted again with a function replacer.
 - Why: the script treated code as plain text in the one place JavaScript does not: a replacement string reads `$&`, `$``, `$'` and `$1`.
 - Rule going forward: a script that puts code or test text into a file uses a function replacer (`t.replace(marker, () => text)`) or slicing, never a replacement string, and checks the new length is the old plus the inserted text.
-- Status: open
+- Status: promoted to PLAYBOOK ("Writing code and docs" step 4)
 
 ## 2026-11-18: "Not read" was concluded from one kind of read missing
 - What went wrong: the job-log lesson's first fix said the PLAYBOOK `gh` bullet "was not read" because no `dev/lessons.sh` ran before the fetch. The docs round on e0410f7 (`d84-docs.md`) found it WRONG: `dev/lessons.sh` prints `LESSONS.md` entries, never PLAYBOOK bullets, and the session had read PLAYBOOK in full at 03:32:03Z (CONFIRMED with `playbook-reads.js`).
@@ -1508,7 +1508,7 @@ Format:
 - What went wrong: in RS-T-hang75-enforce, `summarize.js` read each job log's lines as `<job>\t<step>\t<text>` and found the self-check's result by the step name. In 30 job logs (`gh run view --job <id> --log`), 8 of 621a631, 4 of 4a69e2c and all 9 of c20c9c0 and of 8174dc9 (`unknown-count.js` over `summary-1.out` in `rs-t-hang75-enforce/`), lines name their step "UNKNOWN STEP", so those jobs showed "(no result line)" and their slowest-test notices were missed, though PR 82's notes say c20c9c0 and 8174dc9 passed. Fixed: where the log gives no name, the step is taken from the last `##[group]Run <command>` line.
 - Why: the format was read from one job's log, and the parser was not checked against a head whose result was already known.
 - Rule going forward: a parser of CI logs prints, for each step it reads, how many jobs it found a result in, against the jobs whose record shows that step completed, and is run first on a head with a known result ("Testing" step 9).
-- Status: open
+- Status: promoted to PLAYBOOK ("Constraints and known limits", the `gh` bullet)
 
 ## 2026-11-17: A step-time scan read 300 of 370 runs, and its sum took in steps the workflow no longer has
 - What went wrong: in RS-T-hang75-enforce, `steptimes.sh` (copied from RS-T-hang75) reads three pages of 100 runs, and GitHub listed 370 (`total_count`, not saved then; it reads 370 for the tests.yml runs when asked again on 2026-11-22 with the data's last step start, 2026-11-18 03:40:35Z, as the cutoff); its "every run still listed" was the newest 300. With a fourth page the window reached 2026-10-28, and `nest-check.js` then summed every step name in the data, `jb-memory tests` and `actions/checkout@v4` of the October workflows among them, and printed "9 places do not fit" (that output was not saved). Fixed: four pages, and the sum counts only the step names of the newest run, for each system (`nest-check.out`: every place fits).
@@ -1526,7 +1526,7 @@ Format:
 - What went wrong: in RS-T-hang75-enforce, the self-check's pattern for the async case's TAP location expected `:48:3`, a line and a column written by hand; the fixture's `test('case async', hang)` sits inside an `if` block at column 5 (line 49 at bd0a6c5), and the first run failed that case (`probe/check1-win26.out`, which does not print the location line, so whether the line number was right then is not known). Fixed: the check reads the line and the column from the fixture, and the next run passed (`probe/check2-win26.out`).
 - Why: the column was taken from the fixture's other `test(` calls, before the new ones were put inside the block.
 - Rule going forward: none new; "Writing code and docs" step 15 already says an expected value comes from a run or from the code, not from counting by hand.
-- Status: open
+- Status: promoted to PLAYBOOK ("Writing code and docs" step 15)
 
 ## 2026-11-17: TaskStop left a release check running, a second time
 - What went wrong: in RS-T-hang75, `dev/release-check.sh --sums --quick` was started in the background and stopped with TaskStop, so that `LESSONS.md` could be edited while nothing read it. Three `bash.exe` processes running `release-check.sh` were still there after the stop (pwsh `Get-CimInstance Win32_Process`). `taskkill /PID <first> /T /F` ended all three, and a second listing found none of them and no test `node.exe`.
@@ -1538,7 +1538,7 @@ Format:
 - What went wrong: in RS-T-hang75, round 3's fix of the round 2 sentence "each reproduced here by a case or mutation" named item 3 as its one exception; items 2 and 5 of the same list were deferred with no case here (round 4 finding 2, docs WRONG). The two lessons of the same batch cited "Testing" steps 11 and 15, which are in "Writing code and docs" (round 4 finding 1, docs WRONG).
 - Why: the fixed sentence was read against the finding that drew it, not against each item of its list. The section name was taken from older lessons that cite "Testing" for those numbers, not from `PLAYBOOK.md` as it is now.
 - Rule going forward: a fix of a summary sentence is read against every item it covers, as "Writing code and docs" step 15 says for the sentence itself. A lesson or note that cites a `PLAYBOOK.md` step names the section the step is under in the file at that commit (`grep -n "^## " PLAYBOOK.md`).
-- Status: open
+- Status: promoted to PLAYBOOK ("Writing code and docs" steps 10 and 15)
 
 ## 2026-11-17: A line-break fix escaped two of the four characters the reader splits at
 - What went wrong: in RS-T-hang75, round 2's fix for a stop message broken across stderr lines escaped the line feed and the carriage return. Node's test runner also splits stderr at U+2028 and U+2029, so a command holding either still lost its annotation (round 3 finding 1, CONFIRMED by the reviewer on Windows and in WSL). The same round found no case held a carriage return, so its mutation passed (finding 2).
@@ -1584,7 +1584,7 @@ Format:
 
 ## 2026-11-17: A stop by command-line pattern stopped the shell that ran it
 - What went wrong: in RS-T-hang75, a scratch script (`leftovers.ps1 -Stop`) stopped the `node` and `bash` processes whose command line named `limits-mut-` or `trailmark-limits-`. The Bash tool's own shell for that call held those words too (the `rm` of the same folders came next in the command), so the script stopped it, and the call ended with exit 255 (CONFIRMED: the next listing showed the six leftovers gone and only the current call's shells matching).
-- Why: the stop ran in the same call as text holding its own pattern; `CLAUDE.md`'s note that an inline command's text shows in the process list was read for `ps | grep` probes, not for a stop.
+- Why: the stop ran in the same call as text holding its own pattern; the note in `PLAYBOOK.md` "Constraints and known limits" that an inline command's text shows in the process list was read for `ps | grep` probes, not for a stop.
 - Rule going forward: a script that stops processes by a pattern lists them first, in one call, and stops them in a separate call whose command line holds none of the pattern's words; it leaves out the Bash tool's own shells (`bash.exe -c "source .../shell-snapshots/..."`).
 - Status: open
 
@@ -1617,7 +1617,7 @@ Format:
 - Why: the script did not normalize the end of the text, and the line count in the `handoff saved:` message was not compared with the one before.
 - Rule going forward: a script that rebuilds the handoff from `handoff` output trims trailing whitespace and ends with one newline, and the line count printed after each write is compared with the last one.
 - Seen again 2026-11-27 and 2026-11-30 (second and third sightings): on 2026-11-27 `handoff.md` ended in a run of blank lines (lines 48 to 61 empty, by Read in Q89's session; not re-run here). On 2026-11-30, in Q94, a write of `handoff` output with its version line cut went from 51 to 52 lines with no line added. The cause was not traced either time (HYPOTHESIZED: the saved output kept its trailing blank lines). Seen three times, so it is due for a PLAYBOOK step in a PR of its own.
-- Status: open
+- Status: promoted to PLAYBOOK ("Writing code and docs" step 26)
 
 ## 2026-11-17: Handoff texts went in through heredocs against the promoted rule
 - What went wrong: the coordinator session wrote three handoff checkpoints through a quoted Bash heredoc (`write-handoff <<'EOF'`), on 2026-11-16 and 2026-11-17. The texts held no backslash, so nothing was lost (CONFIRMED: no `\` in the texts as sent, read back from the commands).
@@ -1640,7 +1640,7 @@ Format:
 ## 2026-11-16: A clock change passed three review rounds and broke two tests that stub the clock
 - What went wrong: RS-T-launchover moved the launcher's hook clock to `performance.timeOrigin`. Three review rounds found nothing wrong in the launcher, and then the owner's `--sums --quick` failed "git pointers: finding the repo for a hook stops with the hook's time (RS-A-firstcheck)" in both copies. It and a test in `context-watch.test.js` stand the clock still with a preload that replaces `Date.now`, frozen at a time taken after `timeOrigin`, and expect exact budgets: 1980 came for 2000, 3 of 3 at rest (`only-5.out` in `rs-t-launchover/` of the sessions' notes folder). The first reading of the failure was load; the numbers showed it was not.
 - Why: the briefs asked for every reader of `T0` and `started` in the launcher, not for the tests that stub the clock those readers use. The `--only` runs covered the new test and the "commits since the handoff" tests, and `--sums --quick` ran only after the last round. `context-watch.test.js` is a long suite that `--quick` skips.
-- Rule going forward: for a change to a clock or any other value that tests stub, search every test file, long suites included, for stubs of it (`Date.now =`, `performance`, a preload) before the first review round, and run each test found with `--only`. Run `--sums --quick` before the first round, not only before the push.
+- Rule going forward: for a change to a clock or any other value that tests stub, search every test file, long suites included, for stubs of it (`Date.now =`, `performance`, a preload) before the first review round, and run each test found with `--only`. (This rule also asked for `--sums --quick` before the first round. That part is replaced by "A check run started before a batch had to be stopped, and its tree outlived TaskStop", 2026-11-18: it starts after the last review round on the head.)
 - Status: open
 
 ## 2026-11-16: Two edits ended on a space and lost it, and the diff was not read before the commit
@@ -1674,7 +1674,7 @@ Format:
 - Status: open
 
 ## 2026-11-16: A CI re-run was started with auto-merge on, before the hang lesson was read
-- What went wrong: PR #75's job "windows-latest, Node 22" hung and was cancelled at 45 min. Another session suggested re-running it and checking that auto-merge was still set; the job was re-run with auto-merge on. The lesson "A job that hung had no time limit and left no log" (open then, promoted 2026-11-19) says to take auto-merge off, re-run the job alone three times, and leave the merge to the user. Auto-merge came off at 21:19:37Z, 30 s after the re-run's job started (21:19:07Z) and long before it could finish.
+- What went wrong: PR #75's job "windows-latest, Node 22" hung and was cancelled at 45 min. Another session suggested re-running it and checking that auto-merge was still set; the job was re-run with auto-merge on. The lesson "A job that hung had no time limit and left no log" (open then, promoted 2026-11-19) says to take auto-merge off, re-run the job alone three times, and leave the merge to the user (since replaced by `PLAYBOOK.md` "Pushing and CI" step 4). Auto-merge came off at 21:19:37Z, 30 s after the re-run's job started (21:19:07Z) and long before it could finish.
 - Why: the lessons check was skipped for a step that came in as another session's suggestion, and the suggestion was taken as the plan.
 - Rule going forward: a CI failure, hang or cancel is a step like any other: run `dev/lessons.sh` with its words (`hang`, `job`, `cancel`, `rerun`) before the first command, a re-run included. A plan from another session is checked against the lessons before it is followed.
 - Status: open
@@ -1683,7 +1683,7 @@ Format:
 - What went wrong: the docs branch of the Codex trials, checked out under the session's scratch folder, failed `injection: a note shortened to fit is never cut inside the launcher's path` (`169 > 150`) in `--sums --quick`, on a docs-only change. The same `plugins/` files passed in the usual worktree and in a checkout at `E:/DevTemp/cxd`.
 - Why: the test puts the launcher's path at character 140 of each note and expects the 300 cut to overflow the budget. With the launcher path at 158 characters or more, the 300 cut drops the whole path (140 plus the 29 of the marker), 7 such notes fit, and the 150 cut the test checks is never reached. The scratch folder's path made the launcher 158 characters long.
 - Rule going forward: a check runs from a checkout at a short path (the usual worktree, or one under `E:/DevTemp`), never under the session's scratch folder. A failure in a checkout at a new path is first compared with the same commit at a short path.
-- Status: open
+- Status: superseded (by RS-T-longroot in `dev/release-state.md`, which places the test's path from the launcher's length; a reviewer's clone still goes at a short path, `PLAYBOOK.md` "Reviewing" step 2)
 
 ## 2026-11-16: A sandbox trial passed because the folder under test was inside a root the sandbox opens
 - What went wrong: the Codex trials' checkpoint run under `-s workspace-write` first ran as read-only (no `[windows]` sandbox setting, repo not trusted), then saved the handoff with no approval. The scratch memory folder was under `%TEMP%`, and Codex's workspace-write lets commands write there unless `exclude_tmpdir_env_var` is set. A later run that needed the sandbox off (`danger-full-access`) was refused by the session's permission check.
@@ -1695,7 +1695,7 @@ Format:
 - What went wrong: the script that put the Codex trials' notes into `dev/release-state.md` used `String.replace` with the notes as a string. The notes held `` `^Bash$` ``, and `` $` `` in a replacement string means "the text before the match", so the file's top line went into the insert and the script's own count of the top line's anchor failed (nothing was written).
 - Why: JavaScript reads `$&`, `` $` ``, `$'` and `$1` in a replacement string as patterns, and notes about regexes hold `$`.
 - Rule going forward: a script that inserts text into a file passes the replacement as a function (`t.replace(anchor, () => text)`), and checks after the replace that the text is in the result word for word.
-- Status: open
+- Status: promoted to PLAYBOOK ("Writing code and docs" step 4)
 
 ## 2026-11-16: A probe read the wrong line of a zip listing, and the listing hid the field that differs
 - What went wrong: RS-T-ziptz's probe printed line 4 of `unzip -l` as "the first entry's time" and got a row of dashes: git puts the commit id in the zip comment, which moves the listing down a line. Read at the right line, `unzip -l` showed the same time for a zip built with `TZ=UTC` and one built without, though their sha256 differed. The first comment in `build_zip` had said "a zip entry's time is local time", taken from the item's notes. `unzip -Zv` showed that only the DOS date and time follow the time zone, and the UT extra field holds the same instant in both.
@@ -1780,7 +1780,7 @@ Format:
 ## 2026-11-15: A dash scan with the dash's bytes in a bracket found nothing in a line that had one
 - What went wrong: the pause watch's doc edits were scanned with `LC_ALL=C.UTF-8 grep -c $'\xe2\x80[\x93\x94]'` in Git Bash. It printed 0 for the added lines and 0 for a control line that held an em dash, and exited 1, which reads as "none found". A Node scan (a class of U+2013 and U+2014 over the added lines of the diff) found 0 in 340 added lines and 1 in its control.
 - Why: in a UTF-8 locale the bracket `[\x93\x94]` names characters, and the two lone bytes are no characters there, so the pattern can't match a whole em dash. Exit 1 is "no match", the same as a clean text.
-- Rule going forward: a scan for non-ASCII characters runs in Node over the diff text (`git diff` piped to a script with a `\u` class), with a control line in the same run. "Committing" step 4 caught this one through its control; this is a second shape of its `grep -P` case.
+- Rule going forward: a scan for non-ASCII characters runs in Node over the diff text (`git diff` piped to a script whose class is `\p{Pd}` or is built with `String.fromCharCode(0x2013, 0x2014)`), with a control line in the same run. "Committing" step 4 caught this one through its control; this is a second shape of its `grep -P` case.
 - Status: open
 
 ## 2026-11-15: A failed run's kept folder was pushed out before the review read it
@@ -1793,7 +1793,7 @@ Format:
 - What went wrong: RS-D-jobtimeout's round 6 record said the `yaml` package reads `"30 - 0"` for X11, X13 and X14, but the output it cited showed `"30 0"` for X14. The bullet "The check" said a line deeper than a value is refused "whatever the line holds", but the checker skips a blank line, a full-line comment and a line inside a block scalar before that rule runs. The round 7 docs reviewer found both (WRONG).
 - Why: the reading was taken from the first case and written for the group. The rule's sentence was written from the rule's own line of code, not from the loop that decides which lines reach it. Round 8 then found that batch 7's fix cited a probe file for two cases that are in another file, and gave reviewer claims without "not re-run"; round 9 found batch 8 had miscounted those cases and missed three more such claims.
 - Rule going forward: a record that gives one result for several cases checks it against each case's line in the output it cites. A sentence that says what a rule refuses names the lines that skip it, read from the code above the rule. Each case a repro names is found by a search in the file the repro cites, and a reviewer's claim copied into the notes says "not re-run" unless this session ran it.
-- Status: open
+- Status: promoted to PLAYBOOK ("Writing code and docs" steps 15 and 19)
 
 ## 2026-11-15: An exemption written for one valid text opened a hole of its own
 - What went wrong: batch 5 of RS-D-jobtimeout refused an `&` or a `*` that starts a token, except one followed by `&`, so that the shell's `&&` would pass. The anchor `&&k` and its alias `*&k` passed through that exemption and got a limit of 400 past the check (review round 6). Its quote rule took any quote as the start of a quoted value, and a quote inside a plain key hid an anchor after it. Round 6's mutations also showed that three rules batch 5 added had no case that failed without them: PLAYBOOK "Testing" step 8 was not run on that batch. The fix the coordinating session first asked for (refuse every `&` or `*` that starts a token) would have refused two `if:` lines of `tests.yml`.
@@ -1811,7 +1811,7 @@ Format:
 - What went wrong: `dev/check-workflow-timeouts.js` read the decimal numbers in a `timeout-minutes` expression and checked their range. A hex or exponent number, a negative one (read as positive), a bare context and a function all passed, and so did any limit written as a step's first key (`- timeout-minutes:`), which its line pattern never matched (review round 2). Round 3 found three more forms that still passed after batch 2: a flow-style step, a quoted key and a space before the colon. Round 4 found one more: a double-quoted key with an escape (`"timeout\x2dminutes"`).
 - Why: the check was written against the bad values that came to mind, so each new form needed a new rule; the forms YAML allows for a key were not listed.
 - Rule going forward: a check on a value says the one shape it accepts and refuses everything else, and a line that names the key in a form the check does not read is a fault too. Before the pattern is written, list the ways the format can write the key (for YAML: a plain key, a list item's first key, a flow mapping, a quoted key, a space before the colon) and give each a case.
-- Status: promoted (PLAYBOOK "Writing code and docs" step 8, its last sentence, added in batch 4 of RS-D-jobtimeout after rounds 2 and 3 found the gap)
+- Status: promoted (PLAYBOOK "Writing code and docs" step 8, its sentence on a key's value in a file format, added in batch 4 of RS-D-jobtimeout after rounds 2 and 3 found the gap)
 
 ## 2026-11-15: A step limit could never fire before its job's limit
 - What went wrong: the first cut of RS-D-jobtimeout gave the step "Checks added in 0.4.5" a limit of 25 minutes on every system, with a job limit of 20 on Linux and 25 on macOS. The step starts after other steps, so the job's limit always came first there, and the comment that a hung test ends before the job was true on Windows only (review round 1).
@@ -2141,7 +2141,7 @@ Format:
 - What went wrong: batch 1 of RS-A-dotpath changed "git's own commands don't put such a path in the index" to "don't give a tracked file such a path", in two docs rows and a code comment. Round 2 (Fable) made a sparse index and checked out a hand-made tree with an entry named `.` in a folder outside the cone: `git checkout` took it. No filter ran (git then fails to list the files, and status stays unread). It was the third wording of that sentence, counting one caught before the first commit.
 - Why: each wording said what git never does, from a few commands tried with a full index. Trying commands shows what those commands did, and no number of them shows a "never".
 - Rule going forward: a sentence in a doc or a comment about what another program does not do names the command that was run and what it did ("`git add` doesn't write such a path"). A comment that lists several commands says with which setup they were tried.
-- Status: promoted to PLAYBOOK
+- Status: promoted to PLAYBOOK ("Writing code and docs" step 12)
 
 ## 2026-11-13: A list in the notes was written by hand next to a test that could print it
 - What went wrong: the notes of RS-A-dotpath round 1 listed five shapes of the decision test that start with a slash. The test has seven: `/bb` and `/yy/zz` come from a part replaced by nothing. Round 2 (Opus) found it.
@@ -2165,19 +2165,19 @@ Format:
 - What went wrong: the two docs rows and the code comment of RS-A-dotpath said git's own commands don't put a path with an empty part "in the index". A sparse index that git writes has an entry for a folder, `out/`. Round 1 (Opus) found it. The code was right, since it asks for the list without `--sparse`.
 - Why: the sentence was written from four routes that were tried (`add`, `update-index`, `read-tree`, `checkout`), and about the store, not about the list the code reads. The notes of the same batch had the sparse index's listing in the same bullet, and the new sentence was not read against it.
 - Rule going forward: a sentence in a doc or a comment about what a program holds names the thing the code reads (here: a tracked file in the list `ls-files` gives), and it is read against every probe result of its batch, not only the probes it came from.
-- Status: promoted to PLAYBOOK
+- Status: promoted to PLAYBOOK ("Writing code and docs" step 12)
 
 ## 2026-11-13: The odd path was tried at each place of a list of three, and a check of the first three paths passed
 - What went wrong: the RS-A-dotpath decision test put the odd path first, in the middle and last of three tracked paths. Round 1 (Opus) made the check for the first three paths only, and every test passed.
 - Why: PLAYBOOK "Testing" step 10 asks for the first, a middle and the last item, and a list of three has nothing after the third.
 - Rule going forward: where a decision is made once for each item of a list, one case has a list longer than the other cases' lists, with the item at every place of it, and the mutation list has the decision made for the first N items only, with N the other cases' length and the long list's length less one.
-- Status: promoted to PLAYBOOK
+- Status: promoted to PLAYBOOK ("Testing" step 10, `dev/testing-cases.md`)
 
 ## 2026-11-13: Six cases said a filter did not run, and git would not have run it for two of them
 - What went wrong: the first form of the RS-A-dotpath real-repos test said the filter's marker was absent for six tracked names. A probe of plain git, run before the test was written, had shown that git runs the filter for four of those names and not for `d/b.bin/` and `d/.`. It was caught before the commit, and the mutation list, the Linux runs and the quick check were run again.
 - Why: the names came from the list of shapes the new check refuses, and the "did not run" claim was put on the whole list. The probe's own list of where the filter ran was not used to pick them.
 - Rule going forward: PLAYBOOK "Testing" step 8 once more. The names in a "did not run" case come from a run that shows where the thing does run, and the case then makes it run (here: plain `git status` afterwards, with the marker required). A name outside that list keeps only the claim it can fail.
-- Status: promoted to PLAYBOOK
+- Status: promoted to PLAYBOOK ("Testing" step 8)
 
 ## 2026-11-13: A filter over a test run's output matched the names of other tests
 - What went wrong: the script that runs the two RS-A-dotpath tests on Linux kept the lines with the text `tracked `, to show which path an assert failed at. The names of an older test hold that text too, so its first use put 43 lines into the conversation where 7 were wanted.
@@ -2189,13 +2189,13 @@ Format:
 - What went wrong: batch 4 of RS-A-redirect added an assert with the comment "The set is what the comment says", and the assert walked the codes 1 to 127 and not the six other members of the set. It also marked a round 2 note "untrue of DEL at be6a7d9 and 30656fc", and be6a7d9's test has no set of characters. Round 4 (Opus) found both.
 - Why: the rule was written into LESSONS.md and PLAYBOOK.md in that batch and applied to the finding it came from, not to the batch's own new sentences. The commit name in the mark came from the round 3 report's words about the gap, and that commit's file was not read.
 - Rule going forward: before a batch's commit, each sentence it adds (a comment, a note, the commit message) is read once against the line or the run that makes it true. One that names a commit is read at that commit (`git show <commit>:<file>`).
-- Status: promoted to PLAYBOOK
+- Status: promoted to PLAYBOOK ("Committing" step 3)
 
 ## 2026-11-13: A comment named a range the code stopped one short of, and a count could not see it
 - What went wrong: the decision test of RS-A-redirect, 30656fc's commit message and the round 2 note said the characters tried are "every ASCII character but NUL". The code made the codes 1 to 126. Round 3 (Opus) passed every test with a compare that leaves DEL (127) out of the answer's path, and one that does so for the word.
 - Why: the sentence was written from what the loop was meant to make. The only check on the set was a floor on the number of texts (more than 250 for each character of the right one), and one character in 132 does not move a floor.
 - Rule going forward: this is the third sentence in this PR that said more than a run showed (after "does not cover" and "another place than the one the hook reads"). A set or a range that a comment or a note names is held by an assert that walks it (each member named is among those tried). A floor on a count shows that a loop ran, not what it ran over.
-- Status: promoted to PLAYBOOK
+- Status: promoted to PLAYBOOK ("Testing" step 10, `dev/testing-cases.md`)
 
 ## 2026-11-13: A part of a mutation list was started one entry late
 - What went wrong: three probes were added to the end of `mutate-redirect-2.js` and the run was started from the 55th entry. The first new probe was the 54th, so the run left out the probe for the finding being reproduced, and it was run again from 54.
@@ -2207,7 +2207,7 @@ Format:
 - What went wrong: batch 2 of RS-A-redirect gave the decision test a loop over ten texts near the right path and word. Round 2 (Opus) passed every test with a compare that ignores the second character, one that ignores the last but one, other capitals after an exact first character, NFKC, a backslash read as a slash and a tab read as a space. Twelve such changes passed here.
 - Why: the texts were chosen, one for each loosening already thought of, so the next loosening had no text. This is "A second round found more loose patterns, because each value cost a real git call" (2026-11-12) again: its rule says the test changes shape when a second review beats the same list, and batch 2 added cases of the old kind.
 - Rule going forward: for a compare of two texts, the near texts are made by a loop and not chosen: every text one change away at every place (a character left out, put in or changed, two neighbors swapped) over a stated set of characters, with the wide forms, and a letter in its other Unicode form. The comment says what is not told (two or more changes away).
-- Status: promoted to PLAYBOOK
+- Status: promoted to PLAYBOOK ("Testing" step 10, `dev/testing-cases.md`)
 
 ## 2026-11-13: A docs sentence was reworded for style and still said the opposite of what one variable does
 - What went wrong: `docs/how-it-works.md` said the three `GIT_REDIRECT_` variables send git's output or its warnings "somewhere else than the hook reads". Round 1 called the wording odd, batch 2 reworded it, and round 2 (Sonnet) showed it untrue: with `GIT_REDIRECT_STDERR=2>&1` the warning lands in the output the hook reads, which is the case the fix is for.
@@ -2219,13 +2219,13 @@ Format:
 - What went wrong: the decision test of RS-A-redirect listed 19 wrong answers by hand. Round 1 (Opus) had the word `filter` checked for the first answer only, and a path cut short taken, and every test passed. A wider mutation list here found 8 such changes that passed: a path the path sent starts or ends with, a word that starts or ends with `filter` or that `filter` starts or ends with, the word with spaces around it, the word checked for the first answer only.
 - Why: PLAYBOOK "Testing" step 10 (every text near each valid one) was read as a rule for a pattern. This check is a plain compare, made once for each item of a list, and the cases were written for the first item.
 - Rule going forward: step 10 holds for a compare too. Where a decision is made once for each item of a list, the near texts are a loop over the items (first, middle, last) and over each part compared. The mutation list has each compare loosened each way (starts with and ends with in both directions, other capitals, spaces around) and held for one item only.
-- Status: promoted to PLAYBOOK
+- Status: promoted to PLAYBOOK ("Testing" step 10)
 
 ## 2026-11-13: A note said one part of a fix "does not cover" a case nobody had run with that part alone
 - What went wrong: 5eb9170's notes say the answer check in `filterOverrides` "does not cover the stderr case: there the paths sent are already wrong and the answer matches them". Round 1 (Opus) ran it: check-attr prints the warning too, in front of its answer, so the answer is not about the path sent and is refused. The same wrong sentence went to the user in the conversation.
 - Why: the sentence was reasoned from what one command prints. The mutation run with the variable let through did fail the test, and only the count of failures was read, not what the failing row answered.
 - Rule going forward: this is "The notes said a repo's own copy of the code's marker 'changes nothing', and no case tried it" (2026-11-12) again, from the other side. A note that says what a part of a fix does or does not cover comes from a run with the other parts taken out, and gives what that run answered. The limit that is left gets a case of its own (here: a warning only ls-files prints is taken).
-- Status: promoted to PLAYBOOK
+- Status: promoted to PLAYBOOK ("Testing" step 10, `dev/testing-cases.md`)
 
 ## 2026-11-13: A script that reads a test run's lines got none
 - What went wrong: a scratch script for RS-A-redirect ran `node --test` on the parent's code and printed why each test fails, by reading lines that start with "not ok". It printed nothing: this Node (26) writes another report unless it is told to write TAP. The first run looked like "no test failed".
@@ -2285,7 +2285,7 @@ Format:
 - What went wrong: 11391c1's notes say a repo that writes `trailmark.asked` in its own config "adds a line to the answer and changes nothing". That was read from the code. Round 2 (Fable) changed `continue` to `break` at the line that meets the marker, and both tests passed: with the repo's own `trailmark.asked` ahead of `[filter "set"]`, that change reads status and the filter runs.
 - Why: the marker was thought of as the code's own, so no case gave it to the repo.
 - Rule going forward: a sentence in the notes of the form "X changes nothing" gets a case that does X and a change in the mutation list at the line that makes it so. A name the code brings (a setting, a file name, a marker) is tried as the input's own, before and after the thing it guards.
-- Status: promoted to PLAYBOOK
+- Status: promoted to PLAYBOOK ("Testing" step 10, `dev/testing-cases.md`)
 
 ## 2026-11-12: Two times in the notes were written from a guess
 - What went wrong: the notes of RS-A-filtername round 1 and a handoff gave clock times ("seen 15:10", "not committed at 15:25") that were reckoned from how long the steps had seemed to take. The clock, read later for another reason, said 15:27 where the reckoning had 15:40. The notes were corrected before the commit by reading CI again with the clock; the handoff's time was wrong for one version.
@@ -2369,19 +2369,19 @@ Format:
 - What went wrong: round 1's fix counted a pointer's text, and SECURITY.md said what is let through of that kind takes 0.6 seconds. Round 2's regression review measured 0.79 s for it (500 entries; the 0.6 was read at 390, not at the size where the refusals start), and the security review let 900 entries through after 4.3 to 4.8 s by putting the worktrees folder at a path of 16,130 characters: a look at the disk and `path.resolve(folder, text)` both take longer the longer the folder's path is, and neither count had a term for it.
 - Why: step 13 (from round 1) asks for one search shape for each step before the counted line. The join was on that list, with the pointer at its largest size. The folder it is joined to, and the path a disk call names, were not thought of as inputs: every search shape sat in a temp folder of about 50 characters. And the time for a shape was read below the size where the limit stops it.
 - Rule going forward: for each step before a counted line, list every input its time grows with (the text, the folder it is joined to, the path a disk call names), and search with each at its largest. Read "what is let through takes" at the last size that passes, three runs.
-- Status: promoted to PLAYBOOK (step 13 extended)
+- Status: promoted to PLAYBOOK ("Testing" step 13, extended)
 
 ## 2026-11-11: A reviewer beat "the slowest found" with work the search never tried
 - What went wrong: SECURITY.md said the slowest worktrees folders the new limit lets through take 1 to 2 seconds. The security review of RS-A-worktreeslinks found one that takes 3 to 4: pointers of 4 KB made of `a/../` pairs, which Windows joins to next to nothing, so the walk counted about 67 for 190 microseconds of text work. The search here had five shapes, all of them differing in what is on disk. The same notes also said the parent repeated its looks at the disk, which the review showed was wrong (`withShare` already kept them).
 - Why: the search varied the things the new count weighs (entries, files, links) and not the work done before the counted step. The cause of the parent's time was written from the fix's design, not from a profile.
 - Rule going forward: before a time goes in a shipped text, list every step between reading an input and the first counted line, and give the search one shape for each (here: the text of a pointer at its largest size). The cause of a slow path is written from a profile or a probe, with its label, not from what the fix changes. This is "The time was in a call nobody profiled" (2026-11-10) again, so it is a PLAYBOOK step now ("Testing" step 13).
-- Status: promoted to PLAYBOOK
+- Status: promoted to PLAYBOOK ("Testing" step 13)
 
 ## 2026-11-11: A per-entry weight was guessed at 3 disk lookups and real entries cost four times that
 - What went wrong: the first draft of RS-A-worktreeslinks counted 3 looks at the disk for each worktrees entry. 100 worktrees made by `git worktree add` then counted 156,236 of 8,388,608 and took 0.08 to 0.33 s, so the limit would have let 4 to 17 s of them through. The weight went to 12 after the count and the time of real entries were measured.
 - Why: the weight was read off the code (one lookup of the entry, two files) and not measured. Opening and reading a small file costs more than a lookup, and so does the first look at a folder that was just made.
 - Rule going forward: none new. This is "A work count weighed text and not disk lookups" (2026-11-10) a third time, and its rule is PLAYBOOK "Testing" step 11: time the dearest thing one counted item can be, at the limit, before the weight is written. What this time adds is in the mutation list: the weight is held from both sides (10 and 14 both fail).
-- Status: promoted to PLAYBOOK
+- Status: promoted to PLAYBOOK ("Testing" step 11)
 
 ## 2026-11-11: A probe's slow reading came once in four runs
 - What went wrong: the search for the slowest worktrees folder the limit lets through read 2.22 and 3.64 s for one shape in its first run and under 0.8 s for the same shape in the three runs after it. The first reading alone would have put "up to 3.6 seconds" in SECURITY.md, and the later ones alone would have hidden it.
@@ -2512,21 +2512,21 @@ Format:
 - What went wrong: RS-A-trailingdot refused any value with a name ending in a dot under a key that ends like a path setting. `[alias] adddir = add .` and `newworktree = worktree add ../wt` then kept git out. Review round 1 found it; one more batch and round.
 - Why: I wrote "INFERRED never in a real repo" from what folder names Windows can make, and never listed what else sits under keys matched by their last letters. The 2026-11-09 lesson on a count limit said to list what real tools write; I read it as about limits only.
 - Rule going forward: a new refusal gets the same list as a new limit: what real tools and users write in the matched class, sections with user-named keys first, run through the rule before the first review. PLAYBOOK "Writing code and docs" step 8.
-- Status: promoted to PLAYBOOK
+- Status: promoted to PLAYBOOK ("Writing code and docs" step 8)
 
 ## 2026-11-10: The exact key made one folder many
 
 - What went wrong: RS-A-foldkeys replaced lower-cased keys with the exact text. A junction keeps its target in the case its maker wrote, so 240 junctions to one folder were 240 keys: 605 listings and 4.8 s where the old code made 5. Review round 1 found it.
 - Why: I fixed the direction the earlier lesson named (two things, one key) and tested only that. I wrote "walked again, within the limits" without timing what the limits let through.
 - Rule going forward: a key for "already checked" is tested both ways: two things under one key, and one thing under many keys, with links making the many. The key is the name the system gives (here the path as the disk spells it). PLAYBOOK "Writing code and docs" step 9.
-- Status: promoted to PLAYBOOK
+- Status: promoted to PLAYBOOK ("Writing code and docs" step 9)
 
 ## 2026-11-10: Test code appended through a heredoc lost a backslash
 
 - What went wrong: the RS-A-foldkeys test was appended to the test file with an inline `cat >> file <<'EOF'`. The Bash tool collapsed `'k.\\a'` to `'k.\a'`, which JavaScript reads as `k.a`, and the new test failed on a value that is rightly accepted. One run lost.
 - Why: the limit is in PLAYBOOK ("Constraints", and "Writing code and docs" step 4), and I read it as being about edit scripts. A heredoc that writes code is the same inline text.
 - Rule going forward: code and tests are never written through an inline command, a heredoc included. New text goes in with the Edit or Write tool. PLAYBOOK's step 4 now says so.
-- Status: promoted to PLAYBOOK
+- Status: promoted to PLAYBOOK ("Writing code and docs" step 4)
 
 ## 2026-11-10: A test's macOS branch expected what the file system did, not what the code does
 
@@ -2540,14 +2540,14 @@ Format:
 - What went wrong: RS-A-storagewalk's set of walked `lfs.storage` folders was keyed by `real.toLowerCase()` on Windows, copied from the sets around it. `k` and the Kelvin sign (U+212A) lower-case alike in JavaScript and are two folders on NTFS and ReFS, so a clean `k` named first left the second folder unwalked: refused before, accepted after (3dbc23c). Round 1 found it. The same key in `linkedEntries` is older and deferred (RS-A-foldkeys).
 - Why: the key had lived for one value, where two folders could not meet in it. Making it live for a whole check changed what a collision costs, and I tested that a folder in two cases is walked once, the opposite of the risk.
 - Rule going forward: a key that decides "already checked" is never coarser than what it stands for. Use the exact text, or an identity the system gives, and let the cost limits take the repeats. When a set starts to live longer, ask what two different things could share a key in it. PLAYBOOK "Writing code and docs" step 9, since the exact text proved too fine in turn (2026-11-10, "The exact key made one folder many").
-- Status: promoted to PLAYBOOK
+- Status: promoted to PLAYBOOK ("Writing code and docs" step 9)
 
 ## 2026-11-10: A limit on a count of folders passed its probe and let 45 seconds through
 
 - What went wrong: the first fix of RS-A-storagewalk limited `lfs.storage` to 64 different folders. The probe used folders of files (64 of 12,000 files each: 1.3 s). Laid out as git-lfs does it, folders within folders, one store's 10,000 looked-at entries take 0.65 s on Windows, and 64 were accepted in 45 s. Found before the commit, by timing the dearest layout on purpose.
 - Why: an "entry" of the store budget is a name in a listing when it is a file and a listing of its own when it is a folder, about 30 times dearer. The cap was sized on the cheap kind.
 - Rule going forward: a limit on a count is sized on the dearest thing one counted item can be, timed at the cap, before it is written down. This is the 2026-11-10 lesson "A work count weighed text and not disk lookups" a second time, so it is a PLAYBOOK step now.
-- Status: promoted to PLAYBOOK
+- Status: promoted to PLAYBOOK ("Testing" step 11)
 
 ## 2026-11-10: A work count weighed text and not disk lookups
 
@@ -2596,7 +2596,7 @@ Format:
 - What went wrong: the first limit for RS-A-manyvalues was 200 different path values, chosen from "a real config has a handful". The review found that git 2.56 can write `submodule.<name>.gitdir` for every submodule, a key the check's pattern matches, so a repo with 201 submodules was refused where it had been accepted.
 - Why: the limit came from how long the check takes, with no look at which keys match the pattern in a real repo. The record even said "a real config has a handful" with no label and no check behind it.
 - Rule going forward: before a new limit refuses anything, list what real tools write that counts toward it (for a key pattern: search git's own config names for matches) and size the limit from the largest real case, with an existing limit for the same thing where there is one. A sentence like "a real repo has few" gets a label and a check like any other claim. PLAYBOOK "Writing code and docs" step 8.
-- Status: promoted to PLAYBOOK
+- Status: promoted to PLAYBOOK ("Writing code and docs" step 8)
 
 ## 2026-11-09: Two mutations passed because the test's link cases were skipped here
 
@@ -2680,7 +2680,7 @@ Format:
 - What went wrong: the fix for Copilot's finding moved the bigger-point reset out of the `crossed` guard. A late hook at a bigger point with no step to ask then saved `{}` over its sibling's state, and the next hook made the same first request again. The regression review found it on 9733991.
 - Why: the moved check was judged by the case it was moved for (a hook that asks), not by every case the guard used to skip.
 - Rule going forward: moving code out of a condition is the same question as adding one: list what it now does in each case the condition used to cover.
-- Status: promoted to PLAYBOOK (Writing code, step 7, second sighting)
+- Status: promoted to PLAYBOOK ("Writing code and docs" step 7, second sighting)
 
 ## 2026-11-09: A negative probe removed the field from the format template
 
@@ -2715,7 +2715,7 @@ Format:
 - What went wrong: RS-H-samesince widened `crossed`, which skips the whole start-over block. The block also held the check for a bigger compaction point, which has nothing to do with stale readings, so a 400k hook behind a 200k sibling asked nothing. `seenAt: now` could also move the saved value backward, since `now` is read before the lock. Copilot found both on PR #29, and tests on the old code reproduced both. No test here and no reviewer's report had covered a window change between two sibling hooks.
 - Why: the guard was judged by the reason it was added for, not by everything it skips. The block's conditions were written as one `if`, so the unrelated one didn't stand out.
 - Rule going forward: when a condition skips a block, list each thing the block does and ask whether the condition is about that thing. A value read before a lock can be older than the state under it: check what happens when two hooks land in the other order.
-- Status: promoted to PLAYBOOK (Writing code, step 7)
+- Status: promoted to PLAYBOOK ("Writing code and docs" step 7)
 
 ## 2026-11-09: One edit in a batch failed and the commit in the same message still ran
 
@@ -2736,7 +2736,7 @@ Format:
 - What went wrong: the RS-H-addcommitdirs fix replaced the quadratic trailing-separator regex in `pathKey`. `folderKey` had the same line and could still stall session start, and `sameDir` and `nodeInside` had it too. Opus found `folderKey` in the review round.
 - Why: the search that found the problem started from the function being fixed, not from the pattern.
 - Rule going forward: after fixing a pattern, search the whole repo for that pattern before the first review.
-- Status: promoted to PLAYBOOK (Writing code, step 6)
+- Status: promoted to PLAYBOOK ("Writing code and docs" step 6)
 
 ## 2026-11-09: A cost test's data never reached the branch it was guarding
 
@@ -2778,14 +2778,14 @@ Format:
 - What went wrong: after auto-merge was set on PR 25, the coordinating session said it would report back. The PR merged at 21:00:49Z and no report came, until the user asked what we were waiting for. When the user then asked for a fix, the session answered "No response requested", which was wrong.
 - Why: the app wakes a session on CI failures, merge conflicts and review comments, and when a linked session ends a turn. A successful merge wakes nobody (CONFIRMED in the `set_monitor` tool description; no event arrived for PR 25). Sessions are also told not to poll CI. So the promise could not be kept.
 - Rule going forward: never say "I'll report when X" unless something named will wake the session on X. A turn's closing line says who acts next and what triggers it.
-- Status: promoted to PLAYBOOK
+- Status: promoted to PLAYBOOK ("At each milestone" step 8)
 
 ## 2026-11-08: Sessions that stopped or left the sidebar looked like lost work
 
 - What went wrong: batch H's session ended on "Request timed out" during a review round, with its reviewer's report lost. Later it and batch W's session left the sidebar when their PRs merged, which looked like lost work. Separately, the coordinating session set auto-merge on PR 24 without telling batch H's session, which then questioned it.
 - Why: no step said who resumes a session that ends on an error. The account setting "Auto-archive sessions when their pull request closes" was on. Nothing said to tell a branch's owner about a change made to its PR.
 - Rule going forward: the session that started a session resumes it at once when it ends on an error, after checking that its branch and worktree are intact. A review whose report never arrived is run again, and sessions commit before a long review. Whoever changes another session's PR tells that session in the same step.
-- Status: promoted to PLAYBOOK
+- Status: promoted to PLAYBOOK ("At each milestone" steps 5 and 6)
 
 ## 2026-11-08: A read-only reviewer ran the sums script in the owner's worktree
 
@@ -2836,8 +2836,6 @@ Format:
 - Rule going forward: before adding a sentence that changes what a model does, list every case its words cover, not only the one it was written for, and state its scope in the sentence. A test that pins exact text proves the text, not the behavior.
 - Status: promoted (PLAYBOOK "Writing code and docs" step 17, pass of 2026-11-15)
 
-The entries below were seeded on 2026-11-07 from `dev/release-state.md`, `CLAUDE.md` and the project's saved notes. The 2026-11-07 entries from PR #10 came from the review-strategy session's messages and the speed-up session's notes. They were not re-run here.
-
 ## 2026-11-08: The Codex plugin page ignored `homepage`
 
 - What went wrong: the ChatGPT app's page for trailmark-codex showed Website "Unavailable", though the manifests had set `homepage` since 0.5.x.
@@ -2864,7 +2862,7 @@ The entries below were seeded on 2026-11-07 from `dev/release-state.md`, `CLAUDE
 - What went wrong: batch F's F4 test asserted that 9 shortened notes fit in injectChars 2000. It passed here and failed on all 3 macOS and 2 Windows CI jobs (2,007 to 2,041 characters). The injection's cut note names the handoff's full path, and the memory path holds the temp path twice, so the framing grows with the temp folder. `TMPDIR=E:\DevTemp` is short. Reproduced here with 15 and 30 more characters of TMPDIR (2,016 to 2,059).
 - Why: the bound was checked only with this machine's paths. The same "only checked here" blind spot as the POSIX error codes (above).
 - Rule going forward: a test that bounds a text's size, where the text holds a path, is also run with a longer TMPDIR (`--only` with TMPDIR 30 characters longer) and keeps a margin.
-- Status: promoted to PLAYBOOK (Writing code, step 3)
+- Status: promoted to PLAYBOOK ("Writing code and docs" step 3)
 
 ## 2026-11-07: Judged a CI cancel too early
 
@@ -2936,19 +2934,21 @@ The entries below were seeded on 2026-11-07 from `dev/release-state.md`, `CLAUDE
 - Rule going forward: any script holding a backslash goes through the Write tool, never a heredoc. The assert-before-write rule is what caught it.
 - Status: promoted to PLAYBOOK (its first constraint covers it: a heredoc in the Bash tool is an inline command)
 
+The entries below were seeded on 2026-11-07 from `dev/release-state.md`, `CLAUDE.md` and the project's saved notes. The 2026-11-07 entries from PR #10 came from the review-strategy session's messages and the speed-up session's notes. They were not re-run here.
+
 ## 2026-11-07: The playbook pointed at an old version's checklist
 
 - What went wrong: the first PLAYBOOK.md said to follow "Release checklist" in `dev/release-state.md`, but that heading appears once per version (0.6.0 at line 536, 0.5.1 at line 580), each with its own version numbers and paths. The docs reviewer caught it.
 - Why: the heading was quoted without checking whether it was unique in the file.
 - Rule going forward: before pointing a doc at a section by name, grep for the heading and check that it occurs once, or say which one.
-- Status: open
+- Status: promoted to PLAYBOOK ("Releasing", its first line, which now names the heading by version)
 
 ## 2026-11-07: A subagent's test output landed on C:
 
 - What went wrong: a review subagent's kept test output went to `C:\Users\willi\AppData\Local\Temp`, not the Dev Drive (`E:\DevTemp`). Reported by the review-strategy session (PR #10 round 5).
 - Why: the subagent's Bash has TMPDIR on C:. The user's `TMPDIR=E:\DevTemp` doesn't reach it.
 - Rule going forward: a brief that expects the Dev Drive sets `TMPDIR` itself.
-- Status: promoted to PLAYBOOK
+- Status: promoted to PLAYBOOK ("Reviewing" step 2)
 
 ## 2026-11-07: A cleanup built only from variables was blocked
 
@@ -2962,7 +2962,7 @@ The entries below were seeded on 2026-11-07 from `dev/release-state.md`, `CLAUDE
 - What went wrong: a reviewer ran a read-only listing through `powershell.exe` instead of `pwsh` and redid it. This was the second slip across sessions. Reported by the review-strategy session.
 - Why: the rule is in the user's global CLAUDE.md, but subagents only see their brief.
 - Rule going forward: every review brief says to use `pwsh`.
-- Status: promoted to PLAYBOOK
+- Status: promoted to PLAYBOOK ("Reviewing" step 2)
 
 ## 2026-11-07: A push went out before a batch instruction arrived
 
@@ -2976,14 +2976,14 @@ The entries below were seeded on 2026-11-07 from `dev/release-state.md`, `CLAUDE
 - What went wrong: four probe redos in one session (speed-up session's notes). `ps -ef | grep '[s]leep 26'` counted the probe's own inline command line, so a wait loop never ended. A `C:/...` scratch path in `PATH` split at the colon, so the fake `node` was never found. Git Bash rewrote `/mnt/c/...` arguments to `wsl.exe`. WSL's git couldn't read the worktree's Windows `gitdir`.
 - Why: inline commands keep their text in the process list. MSYS treats `:` as the `PATH` separator and converts paths it passes to Windows programs. A worktree's `.git` file holds a Windows path.
 - Rule going forward: write probes to script files, and check each probe's counts against a case with a known answer before trusting them. The MSYS and WSL facts are in PLAYBOOK's constraints.
-- Status: promoted to PLAYBOOK
+- Status: promoted to PLAYBOOK ("Constraints and known limits", the process-list and MSYS bullets, and "Testing" step 9)
 
 ## 2026-11-07: Windows frees a stopped process's files late
 
 - What went wrong: after a stop, the EXIT trap's single `rm -rf` left the stopped suite's temp folder in 4 of 5 runs, though no process of the suite was left (speed-up session's notes).
 - Why: on Windows a terminated process gives back its file handles a moment after it is gone.
 - Rule going forward: cleanup after stopping processes on Windows retries for a few seconds and says when it can't remove the folder.
-- Status: promoted to PLAYBOOK
+- Status: promoted to PLAYBOOK ("Constraints and known limits", the bullet on file handles)
 
 ## 2026-11-07: A test's time budget was taken for a fault
 
@@ -3011,32 +3011,32 @@ The entries below were seeded on 2026-11-07 from `dev/release-state.md`, `CLAUDE
 - What went wrong: review reports sat untracked in worktrees, and a round-8 branch was never pushed. They were rescued into PR #7 by hand.
 - Why: one session per item, with no step that checked the other sessions.
 - Rule going forward: at each milestone, sweep every project session, branch, worktree and open PR. Every review brief names where its report lands.
-- Status: promoted to PLAYBOOK
+- Status: promoted to PLAYBOOK ("At each milestone" step 1 and "Reviewing" step 2)
 
 ## 2026-11-06: Fix, scan, fix, scan never converged
 
 - What went wrong: in 0.6.0 (PR #4), each approved scanner comment or finding added code that needed its own round. The user called it "an endless loop".
 - Why: findings were fixed one at a time, and each push also cost about 42 minutes of testing (whole-file `--only` runs plus a full check that repeated them).
 - Rule going forward: gather a round's findings and comments, fix them in one push, and review that diff once. Per push, run `--only` by test name, then `--sums --quick`, and leave the full suites to CI.
-- Status: promoted to PLAYBOOK
+- Status: promoted to PLAYBOOK ("Reviewing" step 5 and "Testing" steps 1 to 3)
 
 ## 2026-11-05: Test runs filled the temp folder
 
 - What went wrong: `%TEMP%` held 3,071 `jbmem-*` folders.
 - Why: plain `node --test` runs left the folders of failed tests in the system temp folder.
 - Rule going forward: run single tests with `dev/release-check.sh --only`, never a plain `node --test`.
-- Status: promoted to PLAYBOOK
+- Status: promoted to PLAYBOOK ("Do not attempt", first bullet)
 
 ## 2026-11-05: A timing comparison was confounded by run order
 
 - What went wrong: a 0.6.0 comparison of two versions' timings pointed at the version, but the order of the runs decided which was slowest.
 - Why: the runs went in a fixed order, so machine state lined up with one version.
 - Rule going forward: alternate which version runs first (A B B A), and log CPU during the runs.
-- Status: promoted to PLAYBOOK
+- Status: promoted to PLAYBOOK ("Testing" step 5)
 
 ## 2026-11-02: A failure was called "flaky"
 
 - What went wrong: the `0.3.4 sweep` test failure was deferred as "flaky, cause hypothesized". The user rejected that.
 - Why: the failure was parked without being reproduced or traced to code.
 - Rule going forward: keep every run's output, loop the test under the failing conditions until it reproduces, and trace the assertion to code before labeling the cause CONFIRMED.
-- Status: promoted to PLAYBOOK
+- Status: promoted to PLAYBOOK ("Do not attempt", second bullet, and "Testing" step 5)
