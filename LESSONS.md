@@ -17,8 +17,8 @@ Format:
 ## 2026-12-25: CI passed runs whose test results never arrived (Q290)
 
 - What went wrong: `dev/review-gate.test.js` has 131 tests, and CI's gate step counted 104, 117 and 126 on three heads of PR #207, each with 0 failed. Nothing compared the count with the file.
-- Why: a test file's results reach `node --test` through a pipe, which Node writes to asynchronously on Linux and macOS, and `--test-force-exit` ends the process with some still queued. `node --test` counts only what arrives. A test that calls `process.exit(0)` loses every result of its file in the same silent way, a failed one included.
-- Rule going forward: a check that sums up results also says how many it expected, from a source that does not pass through the channel that can lose them. A script that prints to a pipe sets `process.exitCode` and returns; `process.exit()` right after a print can cut it (`.github/test-limits-check.js` ended with such a call until this change).
+- Why: a test file's results reach `node --test` through a pipe, which Node writes to asynchronously on Linux and macOS, and `--test-force-exit` ends the process with some still queued. `node --test` counts only what arrives. A test that calls `process.exit(0)` loses the results not yet written, which is all of them when the tests before it are quick and synchronous: `node --test` then passes the file, a failed test included. With a test that waits 200 ms between the failed one and the exit, the failure was reported, and only the two results after it were lost (CONFIRMED on Windows, Node 26.15.1).
+- Rule going forward: a check that sums up results also says how many it expected, from a source that does not pass through the channel that can lose them. A script that prints to a pipe sets `process.exitCode` and returns; `process.exit()` right after a print can cut it (`.github/test-limits-check.js` printed its results and ended with such a call until this change; it still makes one after the line that says it was started from the wrong folder).
 - Status: open
 
 ## 2026-12-16: Q227 cited line numbers without re-reading the line, twice in one session
