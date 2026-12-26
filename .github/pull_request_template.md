@@ -2,7 +2,7 @@ What this changes and why:
 
 
 - [ ] One change, with a test that fails without it
-- [ ] The same fix in both plugin copies, if it touches shared code
+- [ ] The same fix in all three plugin copies, if it touches shared code
 - [ ] `SHA256SUMS` regenerated (see CONTRIBUTING.md)
 
 ## Testing

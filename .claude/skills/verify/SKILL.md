@@ -9,7 +9,7 @@ Run the steps in order. Stop at the first failure, fix it, and start again at st
 Report the summary lines only, never full test output.
 
 1. Cheap checks: `git diff --check origin/main...HEAD`, `bash -n install.sh`, and `node --check` on each changed `.js` file.
-2. New and changed tests, both copies: `dev/release-check.sh --only '<name pattern>'`.
+2. New and changed tests, all three copies: `dev/release-check.sh --only '<name pattern>'`.
 3. Each new test fails on the parent: in a scratch clone at the parent commit, add only the test and run it with `--only`. A test that passes there proves nothing about the fix.
 4. `dev/release-check.sh --sums --quick`.
 5. `node dev/checklist-pick.js` lists the checklist items this diff triggers. Do each item's check and put one line per item in the PR body: id, PASS or FAIL, and the evidence.
