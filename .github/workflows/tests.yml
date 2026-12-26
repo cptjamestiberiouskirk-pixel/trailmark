@@ -109,8 +109,9 @@ jobs:
       # room for the steps after it (section "Next version: RS-T-hang75"; the
       # step's limit did not end the two hangs seen there). In enforce mode
       # the limit ends a hung test as a failure that names it (section "Next
-      # version: RS-T-hang75-enforce"). This step's limits, Linux 12, macOS 20
-      # and Windows 30 min, are at least twice its slowest passing time
+      # version: RS-T-hang75-enforce"), and a file with fewer results than
+      # tests fails the step (test-counts.js, Q290). This step's limits,
+      # Linux 12, macOS 20 and Windows 30 min, are at least twice its slowest passing time
       # over the 30 runs 45570578289 to 46327750696: 329 s on Linux, 549 s on
       # macOS, 844 s on Windows (RS-T-bothcopieslimit in dev/release-state.md).
       - name: Checks added in 0.4.5 (both copies)
@@ -164,7 +165,8 @@ jobs:
         run: bash .github/run-tests.sh tap-antigravity.txt $(ls plugins/trailmark-antigravity/tests/*.test.js | grep -v '/handoff-checks.test.js$')
       # The limits' enforce mode, checked on each system and Node version with
       # a limit of 3 s: each kind of hang it is for must end and name its test,
-      # or the job fails. It reported only in PR #82 (PLAYBOOK "Pushing and CI"
+      # and a run that lost results must fail with both counts (Q290), or the
+      # job fails. It reported only in PR #82 (PLAYBOOK "Pushing and CI"
       # step 3), and passed on every job that reached it after that PR's first
       # head (section "Next version: RS-T-hang75-enforce").
       - name: Test limits check
