@@ -19,14 +19,41 @@
 // that event). It says nothing about how many tests a file made
 // (.github/test-counts.js does, in CI's test steps), and it is no guard
 // against a test written to hide a failure.
+// The tests run while the list's file is there, and can write to it. So with
+// TRAILMARK_TEST_ENDED_KEY=stdin the reporter reads a key, one line of 64 hex
+// digits, from its standard input, and ends the list with `seal <hex>`: the
+// SHA-256 of the key, the lines above and the key again. node --test gives its
+// test files a standard input of their own, so the key is in no file, variable
+// or command line they get. dev/release-check.sh makes the key and takes a list
+// without the right seal as no list. NODE_TEST_CONTEXT is set in a test file's
+// process: a test that loads this file there reads no key.
 'use strict';
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
 // One spelling for each file: links resolved, and on Windows the long name.
 const real = f => { try { return fs.realpathSync.native(f); } catch { return path.resolve(f); } };
 
+// The key, or '' when there is none. Read up to its newline, not to the end of
+// the input.
+const readKey = () => {
+  if (process.env.TRAILMARK_TEST_ENDED_KEY !== 'stdin' || process.env.NODE_TEST_CONTEXT) return '';
+  const b = Buffer.alloc(65);
+  let n = 0;
+  try {
+    while (n < b.length) {
+      const got = fs.readSync(0, b, n, b.length - n, null);
+      if (got === 0) break;
+      n += got;
+    }
+  } catch { return ''; }
+  const m = /^([0-9a-f]{64})\n$/.exec(b.toString('latin1', 0, n));
+  return m ? m[1] : '';
+};
+
 module.exports = async function* ended(source) {
+  const key = readKey();
   const files = process.argv.slice(1);
   const seen = new Set();
   let run = false;
@@ -34,7 +61,12 @@ module.exports = async function* ended(source) {
     if (type !== 'test:summary') continue;
     if (data.file) seen.add(real(data.file)); else run = true;
   }
-  if (!run) { yield 'unknown\n'; return; }
-  for (const f of files) if (!seen.has(real(f))) yield `cut ${f.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '?')}\n`;
-  yield `checked ${files.length}\n`;
+  let list = '';
+  if (!run) list = 'unknown\n';
+  else {
+    for (const f of files) if (!seen.has(real(f))) list += `cut ${f.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '?')}\n`;
+    list += `checked ${files.length}\n`;
+  }
+  yield list;
+  if (key) yield `seal ${crypto.createHash('sha256').update(key + list + key).digest('hex')}\n`;
 };

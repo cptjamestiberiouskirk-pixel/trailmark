@@ -3023,3 +3023,79 @@ test('test-ended.js: names the files of the command line that gave no summary, a
   ];
   for (const [files, events, want] of cases) assert.equal(await list(files, events), want, JSON.stringify([files, events]));
 });
+test('release-check.sh: a list of ended files that a test wrote, that is cut short or that can\'t be made is said, and not believed (Q290)', (t) => {
+  if (!hasBash()) return t.skip('bash is needed');
+  const sh = (p) => p.replace(/\\/g, '/');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'jbmem-forges-'));
+  try {
+    const repo = path.join(tmp, 'repo');
+    const put = (rel, text) => { fs.mkdirSync(path.dirname(path.join(repo, rel)), { recursive: true }); fs.writeFileSync(path.join(repo, rel), text); };
+    const root = path.join(__dirname, '..');
+    for (const f of ['dev/release-check.sh', '.github/test-limits.js', '.github/test-ended.js']) put(f, fs.readFileSync(path.join(root, f)));
+    for (const c of ['trailmark', 'trailmark-codex', 'trailmark-antigravity']) {
+      put(`plugins/${c}/tests/handoff-checks.test.js`, "'use strict';\nconst test = require('node:test');\ntest('case quick', () => {});\ntest('other', () => {});\n");
+      put(`plugins/${c}/tests/more.test.js`, "'use strict';\nconst test = require('node:test');\ntest('more', () => {});\n");
+    }
+    // Loses its failed test, then changes the list from inside the suite, where $TMPDIR/../ended is.
+    put('plugins/trailmark/tests/forges.test.js', ["'use strict';", "const test = require('node:test');",
+      "const fs = require('fs');", "const list = require('path').join(require('os').tmpdir(), '..', 'ended');",
+      "test('case fails', () => { throw new Error('on purpose'); });",
+      "test('case forges', () => {",
+      "  if (!fs.existsSync(list)) throw new Error('no list at ' + list);",
+      "  const { FORGE, FORGE_TEXT } = process.env;",
+      "  if (FORGE !== 'over') fs.rmSync(list);",
+      "  if (FORGE !== 'gone') fs.writeFileSync(list, FORGE === 'long' ? 'cut ' + 's'.repeat(100000) : FORGE_TEXT);",
+      '  process.exit(0);', '});', ''].join('\n'));
+    const init = spawnSync('git', ['init', '-q', repo], { encoding: 'utf8', timeout: 60000 });
+    assert.equal(init.status, 0, init.stderr);
+    fs.mkdirSync(path.join(tmp, 't'));
+    const check = (what, only, extra, [status, result, warns]) => {
+      const env = { ...process.env, TMPDIR: sh(path.join(tmp, 't')) };
+      // See the test above for these two.
+      for (const k of Object.keys(env)) if (k === 'NODE_TEST_CONTEXT' || k.startsWith('TRAILMARK_TEST_')) delete env[k];
+      const r = spawnSync('bash', ['dev/release-check.sh', '--only', only], { cwd: repo, encoding: 'utf8', timeout: 120000, env: { ...env, ...extra } });
+      const said = `${what}\n${JSON.stringify(r.stdout)}\n${r.stderr}`;
+      const lines = r.stdout.split('\n').filter((l) => /^(PASS|FAIL|WARN) /.test(l));
+      assert.equal(r.status, status, said);
+      assert.match(lines[0], result, said);
+      const suite = /^\w+ +(--only .*?): /.exec(lines[0])[1];
+      assert.deepEqual(lines.slice(1), warns.map((w) => `WARN  ${suite}: ${w}`), said);
+    };
+    const unsure = 'could not check that each test file got to its end';
+    const named = (n, names) => `a list that could not be confirmed names ${n} test file(s) with no end: ${names}`;
+    const pass = /^PASS .*: 3\/3 pass, /;
+    // The suite reads PASS with its failed test lost, so each of these has to be said.
+    const seal = `seal ${'0'.repeat(64)}\n`;
+    for (const limit of [{}, { TRAILMARK_TEST_LIMIT_MS: '0' }]) {
+      check('a clean list', 'case', { ...limit, FORGE: 'new', FORGE_TEXT: 'checked 7\n' }, [0, pass, [unsure]]);
+    }
+    check('a clean list, false seal', 'case', { FORGE: 'new', FORGE_TEXT: `checked 7\n${seal}` }, [0, pass, [unsure]]);
+    check('no list', 'case', { FORGE: 'gone' }, [0, pass, [unsure]]);
+    check('an empty list', 'case', { FORGE: 'new', FORGE_TEXT: '' }, [0, pass, [unsure]]);
+    // An escape sequence, a carriage return, an 8-bit escape and a right-to-left override: each byte becomes `?`.
+    const codes = `cut ${String.fromCodePoint(0x1b)}[2Kx\r${String.fromCodePoint(0x9b)}y${String.fromCodePoint(0x202e)}\ncut z\nchecked 7\n`;
+    check('control characters', 'case', { FORGE: 'new', FORGE_TEXT: codes }, [0, pass, [named(2, '?[2Kx???y???; z'), unsure]]);
+    // Longer than the script reads, and one line. Made in the test file: Windows takes no variable that long.
+    check('a long list', 'case', { FORGE: 'long' }, [0, pass, [named(1, 's'.repeat(300)), unsure]]);
+    // Written into the reporter's own file: what the reporter writes last does not cover all of it.
+    const over = 'checked 7\n'.repeat(100);
+    check('written over', 'case', { FORGE: 'over', FORGE_TEXT: over }, [0, pass, [named(1, 'plugins/trailmark/tests/forges.test.js'), unsure]]);
+
+    // A list with names and no `checked` line, without a seal and with the right one.
+    const real = fs.readFileSync(path.join(root, '.github/test-ended.js'), 'utf8');
+    const last = 'list += `checked ${files.length}\\n`;';
+    assert.equal(real.split(last).length, 2);
+    put('.github/test-ended.js', "'use strict';\nmodule.exports = async function* (s) { for await (const e of s) void e; yield 'cut a.test.js\\n'; };\n");
+    check('cut short, no seal', 'other', {}, [0, pass, [named(1, 'a.test.js'), unsure]]);
+    put('.github/test-ended.js', real.replace(last, "list += 'cut a.test.js\\n';"));
+    check('cut short, sealed', 'other', {}, [0, pass, [named(1, 'a.test.js'), unsure]]);
+
+    // Without the reporter's file the suite still runs, and its result is still told.
+    fs.rmSync(path.join(repo, '.github/test-ended.js'));
+    check('no reporter, tests pass', 'other', {}, [0, pass, [unsure]]);
+    put('plugins/trailmark/tests/fails.test.js', "'use strict';\nrequire('node:test')('other fails', () => { throw new Error('on purpose'); });\n");
+    check('no reporter, a test fails', 'other', {}, [1, /^FAIL .*: 1 failed of 4 /, [unsure]]);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
