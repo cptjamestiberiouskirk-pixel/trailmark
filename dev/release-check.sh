@@ -8,7 +8,7 @@
 #   dev/release-check.sh --zip-only <dir>  check SHA256SUMS and build the zip, with
 #                                        no other check (for the release-draft
 #                                        job, which leaves the tests to tests.yml)
-#   dev/release-check.sh --quick         skip the two long trailmark test suites
+#   dev/release-check.sh --quick         skip the three long trailmark test suites
 #   dev/release-check.sh --only <x>      run only the tests in file <x> (a path
 #                                        from the repo's top folder), or else the
 #                                        tests whose name matches the regular
