@@ -26,7 +26,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { farGitConfig, localRepoRoot, gitPath, gitEnv, GIT_GLOBAL, withTime } = require('./gitbin');
+const { farGitConfig, localRepoRoot, ownedRoot, gitPath, gitEnv, GIT_GLOBAL, withTime } = require('./gitbin');
 
 function configDir() {
   return process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
@@ -97,6 +97,18 @@ function late() {
 // gitfacts.js), and the least a check of the config files goes on with.
 const LEAST_MS = 250;
 
+// The root whose memory a session in cwd uses: the one its .git leads to
+// (claimedRoot), when that repo confirms the folder, else the folder that
+// holds the .git (ownedRoot in gitbin.js). Every hook and command asks here,
+// so a .git that came with a folder doesn't open another repo's memory.
+// seen: as in ownedRoot.
+// noScan: as in findMemoryDir, for the repo's own memory folder, which holds
+// the worktrees the user confirmed (worktrees.js, loaded only when asked).
+function repoRoot(cwd = process.cwd(), timeoutMs = 3000, left, seen = {}, noScan = false) {
+  const claimed = claimedRoot(cwd, timeoutMs, left);
+  return ownedRoot(cwd, claimed, seen, (entry, top) => require('./worktrees').confirmed(claimed, entry, top, { noScan }));
+}
+
 // Main checkout root, also when called from inside a linked worktree.
 // timeoutMs: for each git call (3 s unless given).
 // left: what is left of the caller's time, in ms (a function; a hook hands
@@ -107,7 +119,7 @@ const LEAST_MS = 250;
 // for 10 s with nothing looking at the time (RS-A-firstcheck). Without left
 // (a command) nothing changes: timeoutMs for each git call, and no limit on
 // the check.
-function repoRoot(cwd = process.cwd(), timeoutMs = 3000, left) {
+function claimedRoot(cwd = process.cwd(), timeoutMs = 3000, left) {
   const t = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 3000;
   const timed = typeof left === 'function';
   const inTime = (fn) => (timed ? withTime(left, fn, LEAST_MS) : fn());
@@ -200,15 +212,26 @@ function scanForRoot(root, platform) {
 // skips reading other project folders' transcripts (the commit sweep asks
 // about several folders and has a time budget). left: what is left of a
 // hook's time for git, a function (see repoRoot).
+// The answer has refused too when the repo that .git names was refused
+// (ownedRoot).
 function findMemoryDir(ctx = {}) {
   const cwd = ctx.cwd || process.cwd();
-  const platform = ctx.platform || process.platform;
-  const out = (dir, method, root) => ({ dir, exists: fs.existsSync(dir), method, root });
-
   if (process.env.JBMEM_DIR) {
     // Set by trailmark.js, which already resolved the folder before starting a sandboxed script.
-    return out(path.resolve(process.env.JBMEM_DIR), process.env.JBMEM_METHOD || 'JBMEM_DIR', process.env.JBMEM_ROOT || cwd);
+    return memoryDirOf(process.env.JBMEM_ROOT || cwd, ctx);
   }
+  const seen = {};
+  const root = repoRoot(cwd, ctx.gitTimeoutMs, ctx.left, seen, ctx.noScan);
+  return { ...memoryDirOf(root, ctx, cwd), ...seen };
+}
+
+// The memory folder of the repo at root. cwd: the session's folder, where
+// its transcript may name the memory folder.
+function memoryDirOf(root, ctx = {}, cwd) {
+  const platform = ctx.platform || process.platform;
+  const out = (dir, method) => ({ dir, exists: fs.existsSync(dir), method, root });
+
+  if (process.env.JBMEM_DIR) return out(path.resolve(process.env.JBMEM_DIR), process.env.JBMEM_METHOD || 'JBMEM_DIR');
 
   // One folder name under the projects folder, never a path, and only the
   // characters Claude Code uses in those names: a separator or a dot-name
@@ -217,34 +240,32 @@ function findMemoryDir(ctx = {}) {
   const pdn = process.env.CLAUDE_CODE_PROJECT_DIR_NAME;
   if (pdn && /^[A-Za-z0-9._-]{1,255}$/.test(pdn) && pdn !== '.' && pdn !== '..') {
     return out(path.join(projectsRoot(), process.env.CLAUDE_CODE_PROJECT_DIR_NAME, 'memory'),
-      'CLAUDE_CODE_PROJECT_DIR_NAME', repoRoot(cwd, ctx.gitTimeoutMs, ctx.left));
+      'CLAUDE_CODE_PROJECT_DIR_NAME');
   }
 
   const settings = readUserSettings();
   if (typeof settings.autoMemoryDirectory === 'string' && settings.autoMemoryDirectory) {
-    return out(path.resolve(expandHome(settings.autoMemoryDirectory)), 'autoMemoryDirectory', repoRoot(cwd, ctx.gitTimeoutMs, ctx.left));
+    return out(path.resolve(expandHome(settings.autoMemoryDirectory)), 'autoMemoryDirectory');
   }
 
-  const root = repoRoot(cwd, ctx.gitTimeoutMs, ctx.left);
-
-  if (ctx.transcriptPath && !/^(\\\\|\/\/)/.test(String(ctx.transcriptPath)) && samePath(cwd, root, platform)) {
+  if (ctx.transcriptPath && !/^(\\\\|\/\/)/.test(String(ctx.transcriptPath)) && cwd && samePath(cwd, root, platform)) {
     const projectDir = path.dirname(path.resolve(String(ctx.transcriptPath)));
     // Only a transcript in Claude Code's own projects folder names the
     // memory folder; any other path falls through to the lookups below.
     if (samePath(path.dirname(projectDir), projectsRoot(), platform)) {
-      return out(path.join(projectDir, 'memory'), 'transcript', root);
+      return out(path.join(projectDir, 'memory'), 'transcript');
     }
   }
 
   for (const key of candidateKeys(root)) {
     const projectDir = path.join(projectsRoot(), key);
-    if (fs.existsSync(projectDir)) return out(path.join(projectDir, 'memory'), 'key:' + key, root);
+    if (fs.existsSync(projectDir)) return out(path.join(projectDir, 'memory'), 'key:' + key);
   }
 
   const scanned = ctx.noScan ? null : scanForRoot(root, platform);
-  if (scanned) return out(path.join(scanned, 'memory'), 'scan', root);
+  if (scanned) return out(path.join(scanned, 'memory'), 'scan');
 
-  return out(path.join(projectsRoot(), candidateKeys(root)[0], 'memory'), 'formula-unverified', root);
+  return out(path.join(projectsRoot(), candidateKeys(root)[0], 'memory'), 'formula-unverified');
 }
 
-module.exports = { findMemoryDir, repoRoot, candidateKeys, samePath, pathKey, projectsRoot, configDir };
+module.exports = { findMemoryDir, memoryDirOf, repoRoot, claimedRoot, candidateKeys, samePath, pathKey, projectsRoot, configDir };

@@ -34,9 +34,10 @@ const os = require('os');
 const path = require('path');
 const tty = require('tty');
 const { spawn, spawnSync } = require('child_process');
-const { findMemoryDir: findMemoryDirRaw, projectsRoot, samePath, pathKey, repoRoot, configDir } = require('./lib/paths');
+const { findMemoryDir: findMemoryDirRaw, projectsRoot, samePath, pathKey, repoRoot, claimedRoot, configDir } = require('./lib/paths');
 const { nodeAdvice, otherCopies, nodeInside } = require('./lib/health');
 const S = require('./lib/store');
+const W = require('./lib/worktrees');
 function findMemoryDir(ctx) { const l = findMemoryDirRaw(ctx); if (l && l.dir) S.addMemoryRoot(l.dir); return l; }
 const { commitsSince, gitFacts, commitFacts, fitCommitFacts, sweepCommits, sameFolder, windowMs, farNetwork } = require('./lib/gitfacts');
 const { localPath, localPathFrom, localRepoRoot, allSeen } = require('./lib/gitbin');
@@ -216,15 +217,18 @@ function sessionHome(payload) {
   }
 }
 
+let atCwd = null; // what hookMemory found for the hook's own cwd
 function hookMemory(payload, cwd, gitTimeoutMs, left) {
   const tp = payload.transcript_path;
   let loc = null;
   try { loc = findMemoryDir({ cwd, transcriptPath: tp, gitTimeoutMs, left }); } catch { loc = null; }
-  if (loc && S.isEnabled(loc.dir)) return loc;
+  atCwd = loc;
+  // A folder name that two repos share opens nothing (worktrees.js, shared).
+  if (loc && S.isEnabled(loc.dir) && !W.shared(loc, cwd)) return loc;
   const home = sessionHome(payload);
   if (!home || sameFolder(home, cwd)) return null;
   try { loc = findMemoryDir({ cwd: home, transcriptPath: tp, gitTimeoutMs, left }); } catch { return null; }
-  return loc && S.isEnabled(loc.dir) ? loc : null;
+  return loc && S.isEnabled(loc.dir) && !W.shared(loc, home) ? loc : null;
 }
 
 const NET_PATH = /^(?:[\\/]{2}|[\\/]\?\?[\\/])/;
@@ -384,7 +388,10 @@ function hookMode(name, extraIn) {
 
   const cwd = payload.cwd;
   const loc = hookMemory(payload, cwd, undefined, () => 5000 - sinceT0());
-  if (!loc) emitHookJson(emptyHookJson(name));
+  if (!loc) {
+    const line = name === 'session-start' ? W.refusal(atCwd) : '';
+    emitHookJson(line ? translateHookOutput(name, JSON.stringify({ systemMessage: line, hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: line } })) : emptyHookJson(name));
+  }
 
   const opts = {
     dir: loc.dir,
@@ -425,6 +432,8 @@ function hookMode(name, extraIn) {
       if (since) facts.since = since;
       const seen = rootSeen(loc, cwd);
       if (seen) facts.rootSeen = seen;
+      const notOwned = W.refusal(atCwd, loc.dir);
+      if (notOwned) facts.notOwned = notOwned;
       const sweep = sweepFacts(loc, S.cleanSession(payload.session_id), sessionHome(payload) || cwd, 5000 - sinceT0());
       if (sweep) facts.sweep = sweep;
       let copies = [];
@@ -633,7 +642,7 @@ function sweepFacts(loc, session, homeCwd, budgetMs) {
     let other = null;
     try {
       const l2 = findMemoryDir({ cwd: d, gitTimeoutMs: Math.min(500, left - 800), noScan: true, left: () => deadline - sinceT0() - 800 });
-      if (l2 && l2.dir && !samePath(l2.dir, loc.dir) && S.isEnabled(l2.dir)) other = l2.dir;
+      if (l2 && l2.dir && !samePath(l2.dir, loc.dir) && S.isEnabled(l2.dir) && !W.shared(l2, d)) other = l2.dir;
     } catch { continue; }
     const item = { dir: d, since: sinceFor(d), until: own.until };
     if (other) {
@@ -667,6 +676,20 @@ function cliMode(args) {
   const cmd = args[0];
   const cwd = process.cwd();
   const loc = findMemoryDir({ cwd });
+  if (cmd === 'confirm-worktree') process.exit(W.confirmCommand(args.slice(1), loc, cwd));
+  // Another repo's folder by name: only `dir`, which shows the two paths, and
+  // the help text go on.
+  if (![undefined, 'dir', 'help', '--help', '-h'].includes(cmd) && W.shared(loc, cwd)) {
+    // init where the folder is another repo's: it is set up, so init has
+    // nothing to do, as in a repo set up before. It says so and writes nothing.
+    // Where init is off (see below), it is refused here too, with exit code 1.
+    if (cmd === 'init' && process.env.JBMEM_ANTIGRAVITY_INIT === '1' && loc.shared === 'record' && S.isEnabled(loc.dir)) {
+      console.log(W.refusal(loc) + '\n[trailmark] init changed nothing: this memory folder is already set up, for the other repo.');
+      process.exit(0);
+    }
+    process.stderr.write(W.refusal(loc) + '\n');
+    process.exit(1);
+  }
   const reads = [PLUGIN_ROOT, loc.dir];
   const writes = [loc.dir];
   let verifiedAgyRoots;
@@ -773,6 +796,11 @@ function cliMode(args) {
     }
   }
   const code = run('memory.js', childArgs, { dir: loc.dir, method: loc.method, root: loc.root, cwd, stdin, from, reads, writes, facts, dirMissing, agyRoots: verifiedAgyRoots });
+  if (cmd === 'dir') { const line = W.otherFolder(loc, cwd); if (line) process.stderr.write(line + '\n'); }
+  if (['init', 'status', 'handoff', 'note'].includes(cmd)) {
+    const line = W.refusal(loc, '', true);
+    if (line) console.log(line);
+  }
   if (code === 0 && dropFile && S.isEnabled(loc.dir)) { try { fs.unlinkSync(dropFile); } catch { /* left in place */ } }
   // memory.js exits 2 for a save over budget: saved all the same.
   if ((code === 0 || code === 2) && facts && facts.sweep && facts.sweep.stopped === 'no-start') {
@@ -1165,12 +1193,19 @@ function mcpMode(args) {
     process.stderr.write('trailmark --mcp: repository folder resolves to a network path.\n');
     process.exit(1);
   }
-  const targetRoot = repoRoot(realTarget);
+  // The root as the folder's .git has it, so that one the repo doesn't confirm
+  // stops here with a reason (repoRoot would give the folder itself).
+  const targetRoot = claimedRoot(realTarget);
   if (!verifyMcpTargetBelongsToRoot(realTarget, targetRoot)) {
     process.stderr.write('trailmark --mcp: repository folder does not belong to the resolved git root; nothing was run.\n');
     process.exit(1);
   }
   const loc = findMemoryDir({ cwd: realTarget });
+  // Listed, but by an entry that isn't as git worktree add made it.
+  if (loc && loc.refused) {
+    process.stderr.write('trailmark --mcp: repository folder does not belong to the resolved git root; nothing was run.\n');
+    process.exit(1);
+  }
   const walkedMem = walkMcpLocal(loc && loc.dir);
   if (!walkedMem) {
     process.stderr.write('trailmark --mcp: memory folder could not be verified as local.\n');

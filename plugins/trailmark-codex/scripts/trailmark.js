@@ -51,9 +51,10 @@ const os = require('os');
 const path = require('path');
 const tty = require('tty');
 const { spawn, spawnSync } = require('child_process');
-const { findMemoryDir: findMemoryDirRaw, projectsRoot, samePath, pathKey, repoRoot, configDir } = require('./lib/paths');
+const { findMemoryDir: findMemoryDirRaw, projectsRoot, samePath, pathKey, repoRoot, claimedRoot, configDir } = require('./lib/paths');
 const { oldCodexCopies, nodeAdvice, otherCopies, nodeInside } = require('./lib/health');
 const S = require('./lib/store');
+const W = require('./lib/worktrees');
 // Every memory folder found here is told to the store, so its link checks
 // stop at that folder even when it is named like a subfolder (~/notes).
 function findMemoryDir(ctx) { const l = findMemoryDirRaw(ctx); if (l && l.dir) S.addMemoryRoot(l.dir); return l; }
@@ -335,15 +336,18 @@ function sessionHome(payload) {
 // left: what is left of the hook's time for git, a function. Both lookups
 // share it: the check of a repo's config files before git runs there had no
 // limit (RS-A-firstcheck; lib/paths.js, repoRoot).
+let atCwd = null; // what hookMemory found for the hook's own cwd
 function hookMemory(payload, cwd, gitTimeoutMs, left) {
   const tp = payload.transcript_path;
   let loc = null;
   try { loc = findMemoryDir({ cwd, transcriptPath: tp, gitTimeoutMs, left }); } catch { loc = null; }
-  if (loc && S.isEnabled(loc.dir)) return loc;
+  atCwd = loc;
+  // A folder name that two repos share opens nothing (worktrees.js, shared).
+  if (loc && S.isEnabled(loc.dir) && !W.shared(loc, cwd)) return loc;
   const home = sessionHome(payload);
   if (!home || sameFolder(home, cwd)) return null;
   try { loc = findMemoryDir({ cwd: home, transcriptPath: tp, gitTimeoutMs, left }); } catch { return null; }
-  return loc && S.isEnabled(loc.dir) ? loc : null;
+  return loc && S.isEnabled(loc.dir) && !W.shared(loc, home) ? loc : null;
 }
 
 // Codex: the hook payload in the shape the hook scripts expect.
@@ -699,7 +703,11 @@ function hookMode(name, extraIn) {
   // after 5 s and which still has its record to write.
   const gitMs = name === 'commit-start' ? 3000 : 5000;
   const loc = hookMemory(payload, cwd, name === 'commit-start' ? 1000 : undefined, () => gitMs - sinceT0());
-  if (!loc) process.exit(0); // repo not set up: stay silent, and log nothing
+  if (!loc) { // repo not set up: stay silent, and log nothing, but for one line where .git names a repo that is
+    const line = name === 'session-start' ? W.refusal(atCwd) : '';
+    if (line) process.stdout.write(JSON.stringify({ systemMessage: line, hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: line } }) + '\n');
+    process.exit(0);
+  }
   try { logShape(name, extra, rawPayload); } catch { /* diagnostics only */ }
   const opts = { dir: loc.dir, method: loc.method, root: loc.root, cwd, payload: hookInput(payload), reads: [PLUGIN_ROOT, loc.dir], writes: [loc.dir] };
   // PreToolUse: no git at all, only the record of where the command starts.
@@ -754,6 +762,8 @@ function hookMode(name, extraIn) {
       if (since) facts.since = since;
       const seen = rootSeen(loc, cwd);
       if (seen) facts.rootSeen = seen;
+      const notOwned = W.refusal(atCwd, loc.dir);
+      if (notOwned) facts.notOwned = notOwned;
       const sweep = sweepFacts(loc, S.cleanSession(payload.session_id), sessionHome(payload) || cwd, 5000 - sinceT0());
       if (sweep) facts.sweep = sweep;
       // Read here, before the sandbox: the hook can't see Claude Code's
@@ -950,7 +960,7 @@ function sweepFacts(loc, session, homeCwd, budgetMs) {
     try {
       // The check before git runs in that folder stops with the sweep's time too.
       const l2 = findMemoryDir({ cwd: d, gitTimeoutMs: Math.min(500, left - 800), noScan: true, left: () => deadline - sinceT0() - 800 });
-      if (l2 && l2.dir && !samePath(l2.dir, loc.dir) && S.isEnabled(l2.dir)) other = l2.dir;
+      if (l2 && l2.dir && !samePath(l2.dir, loc.dir) && S.isEnabled(l2.dir) && !W.shared(l2, d)) other = l2.dir;
     } catch { continue; } // not known: leave this folder for a later sweep
     const item = { dir: d, since: sinceFor(d), until: own.until };
     if (other) {
@@ -988,6 +998,20 @@ function cliMode(args) {
   const cmd = args[0];
   const cwd = process.cwd();
   const loc = findMemoryDir({ cwd });
+  if (cmd === 'confirm-worktree') process.exit(W.confirmCommand(args.slice(1), loc, cwd));
+  // Another repo's folder by name: only `dir`, which shows the two paths, and
+  // the help text go on.
+  if (![undefined, 'dir', 'help', '--help', '-h'].includes(cmd) && W.shared(loc, cwd)) {
+    // init where the folder is another repo's: it is set up, so init has
+    // nothing to do, as in a repo set up before. It says so and writes nothing.
+    // Where init is off (see below), it is refused here too, with exit code 1.
+    if (cmd === 'init' && process.env.JBMEM_CODEX_INIT === '1' && loc.shared === 'record' && S.isEnabled(loc.dir)) {
+      console.log(W.refusal(loc) + '\n[trailmark] init changed nothing: this memory folder is already set up, for the other repo.');
+      process.exit(0);
+    }
+    process.stderr.write(W.refusal(loc) + '\n');
+    process.exit(1);
+  }
   const reads = [PLUGIN_ROOT, loc.dir];
   const writes = [loc.dir];
   let verifiedCodexRoots;
@@ -1139,6 +1163,11 @@ function cliMode(args) {
     }
   }
   const code = run('memory.js', childArgs, { dir: loc.dir, method: loc.method, root: loc.root, cwd, stdin, from, reads, writes, facts, dirMissing, codexRoots: verifiedCodexRoots });
+  if (cmd === 'dir') { const line = W.otherFolder(loc, cwd); if (line) process.stderr.write(line + '\n'); }
+  if (['init', 'status', 'handoff', 'note'].includes(cmd)) {
+    const line = W.refusal(loc, '', true);
+    if (line) console.log(line);
+  }
   if (code === 0 && dropFile && S.isEnabled(loc.dir)) { try { fs.unlinkSync(dropFile); } catch { /* left in place; the next write replaces it */ } }
   // A sweep with no start to read from, said here: memory.js reports only a
   // sweep that ran or ran out of time. This write records when the session
@@ -1579,12 +1608,19 @@ function mcpMode(args) {
     process.stderr.write('trailmark --mcp: repository folder resolves to a network path.\n');
     process.exit(1);
   }
-  const targetRoot = repoRoot(realTarget);
+  // The root as the folder's .git has it, so that one the repo doesn't confirm
+  // stops here with a reason (repoRoot would give the folder itself).
+  const targetRoot = claimedRoot(realTarget);
   if (!verifyMcpTargetBelongsToRoot(realTarget, targetRoot)) {
     process.stderr.write('trailmark --mcp: repository folder does not belong to the resolved git root; nothing was run.\n');
     process.exit(1);
   }
   const loc = findMemoryDir({ cwd: realTarget });
+  // Listed, but by an entry that isn't as git worktree add made it.
+  if (loc && loc.refused) {
+    process.stderr.write('trailmark --mcp: repository folder does not belong to the resolved git root; nothing was run.\n');
+    process.exit(1);
+  }
   const walkedMem = walkMcpLocal(loc && loc.dir);
   if (!walkedMem) {
     process.stderr.write('trailmark --mcp: memory folder could not be verified as local.\n');

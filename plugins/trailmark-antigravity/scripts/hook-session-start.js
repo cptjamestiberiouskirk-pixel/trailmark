@@ -72,6 +72,12 @@ guard(() => {
   notes.unshift(launcherPath && skills
     ? `[trailmark] Antigravity copy of trailmark. Launcher: ${launcherPath} (run every trailmark command as node "<launcher>" ...). ${sessionLine} Skills: ${names}, in ${skills}. This handoff is shared with Claude Code sessions in this repo.`
     : `[trailmark] Antigravity copy of trailmark. The path of the folder it is installed in isn't written here (it holds characters trailmark doesn't pass on, or is too long), so trailmark can't be run from this session: tell the user to install it in a folder with a plain path, and don't look for or run a trailmark.js yourself. ${sessionLine} Skills: ${names}. This handoff is shared with Claude Code sessions in this repo.`);
+  // This folder's .git names another set-up repo, whose memory isn't used
+  // here (lib/worktrees.js): the launcher's fixed line.
+  if (typeof f.notOwned === 'string' && f.notOwned) {
+    warn.push(f.notOwned.replace(/^\[trailmark\] /, ''));
+    notes.push(f.notOwned);
+  }
   // Two repos whose paths map to one memory folder share one handoff.
   try {
     const clash = S.checkRepoRoot(dir, process.env.JBMEM_ROOT, f.rootSeen);

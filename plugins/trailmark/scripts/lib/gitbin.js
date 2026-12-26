@@ -1698,6 +1698,167 @@ function localRepoRoot(cwd) {
   });
 }
 
+// A folder's path in the one form the system gives it (links followed, case
+// and short names as on disk), for a compare; '' when it leads to a network
+// path that isn't the session's own share.
+function onlyPath(p) {
+  const local = localPath(p);
+  if (!local) return '';
+  let real;
+  try { real = fs.realpathSync.native(local); } catch { return local; }
+  if (!WIN || !NET_START.test(real) || NET_START.test(local)) return real;
+  // A mapped drive: the system answers \\server\share for U:. Kept in the
+  // drive's own terms, so that two paths on it compare, and no path on the
+  // share is looked at by its network name.
+  const drive = path.parse(local).root;
+  try {
+    const on = fs.realpathSync.native(drive).replace(/[\\/]+$/, '') + '\\';
+    if (real.toLowerCase().startsWith(on.toLowerCase())) return drive + real.slice(on.length);
+  } catch { /* as walked */ }
+  return local;
+}
+// Two such paths name one folder. Exact, or on Windows but for case when the
+// system also says it is one folder: a Windows folder can be set to keep
+// names apart by case.
+function oneFolder(a, b) {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  if (!WIN || a.toLowerCase() !== b.toLowerCase()) return false;
+  try {
+    const x = fs.statSync(a, { bigint: true }), y = fs.statSync(b, { bigint: true });
+    return x.ino !== 0n && x.ino === y.ino && x.dev === y.dev;
+  } catch { return false; }
+}
+// Is this .git surely one that git passes over on its way up? Only what git
+// is sure to refuse counts (nothing there, a folder without a HEAD, objects
+// or refs, a HEAD that is no ref and no commit). Anything else may be the
+// one git went by.
+function passedOver(gitEntry) {
+  const missing = (p) => { try { fs.lstatSync(p); return false; } catch (e) { return notThere(e, p); } };
+  let st;
+  try { st = fs.lstatSync(gitEntry); } catch (e) { return notThere(e, gitEntry); }
+  if (!st.isDirectory()) return false;
+  const head = path.join(gitEntry, 'HEAD');
+  if (missing(head)) return true;
+  const t = readSmall(head, 4096);
+  if (typeof t === 'string' && !/^ref:|^[0-9a-f]{40}/i.test(t)) return true;
+  if (!missing(path.join(gitEntry, 'commondir'))) return false;
+  return ['objects', 'refs'].some((n) => {
+    const p = path.join(gitEntry, n);
+    if (missing(p)) return true;
+    if (WIN) return false;
+    try { if (fs.lstatSync(p).isSymbolicLink()) return false; fs.accessSync(p, fs.constants.X_OK); return false; } catch { return true; }
+  });
+}
+// top holds a .git file. The entry by which the repo at root lists it as its
+// worktree, or '': the file has to name an entry of root's own
+// .git/worktrees, and that entry's gitdir file has to name this .git back.
+// Both sides are needed: anyone can write the first, and only the repo's git
+// folder holds the second.
+function listsWorktree(root, top) {
+  const read = (file) => { const t = readSmall(file, 4096); return typeof t === 'string' ? t : ''; };
+  const t = read(path.join(top, '.git'));
+  if (!t.startsWith('gitdir: ')) return '';
+  const entry = onlyPath(gitdirAt(top, t.slice(8)) || '\0');
+  const trees = onlyPath(path.join(root, '.git', 'worktrees'));
+  if (!entry || !oneFolder(path.dirname(entry), trees)) return '';
+  const back = gitdirAt(entry, read(path.join(entry, 'gitdir')));
+  return back && path.basename(back) === '.git' && oneFolder(onlyPath(path.dirname(back)), top) ? entry : '';
+}
+// Is the worktree at top as `git worktree add` left it? add makes three files
+// in this order: the entry's gitdir, the worktree's .git, the entry's
+// commondir. After that only git worktree move and repair write gitdir, and
+// repair does so for any folder whose .git names the entry; nothing writes
+// commondir. So gitdir may not be newer than commondir, by any amount. A
+// repair can still fall in the same tick of the file system's clock as the
+// add, where the two times are equal (they mostly are after a plain add
+// too). So .git has to have been made in between: repair writes into the
+// .git that is there, which keeps the time it was made. (Its write time says
+// nothing: repair sets it.) Where all three are one whole second, the clock
+// is too coarse to tell (FAT, 2 s), and a time that can't be read is no
+// answer: both count as rewritten.
+// A clock that was ahead at the add and was set right later leaves commondir
+// in the future, and a repair and a new .git fit in before it. So there is a
+// limit on the gap (GAP_NS), and gitdir's own record has to agree: not changed
+// before it was made, and written when it was made, not later.
+// An unpacker can give a .git any creation time, also one between the two
+// writes. Setting it is a change that the file system notes with its own clock
+// (ctime), so .git may not have changed after it was made, but for the same
+// limit. A chmod, a chown or a backup that marks the file changes it too:
+// that worktree is confirmed once (lib/worktrees.js). What this can't tell: a
+// program on this machine that sets the change time as well, which Windows
+// lets a program do.
+// GAP_NS: the longest gap measured was 18.5 ms on local disks (200 adds, at
+// 94% CPU) and 50 ms on WSL's /mnt drives; ten times that. COARSE_NS: one tick
+// of the coarsest clock (FAT), where both times are whole seconds.
+const GAP_NS = 500000000n, COARSE_NS = 2000000000n;
+function asAdded(entry, top) {
+  try {
+    const [gitdir, dotGit, commondir] = [path.join(entry, 'gitdir'), path.join(top, '.git'), path.join(entry, 'commondir')].map((f) => {
+      const st = fs.lstatSync(f, { bigint: true });
+      return st.isFile() ? st : null;
+    });
+    const first = gitdir.mtimeNs, made = dotGit.birthtimeNs, last = commondir.mtimeNs;
+    const whole = first % 1000000000n === 0n && last % 1000000000n === 0n;
+    const limit = whole ? COARSE_NS : GAP_NS;
+    const born = gitdir.birthtimeNs;
+    return first > 0n && first <= made && made <= last && last - first <= limit && !(whole && first === last)
+      && born > 0n && gitdir.ctimeNs >= born && first - born <= limit
+      && dotGit.ctimeNs >= made && dotGit.ctimeNs - made <= limit;
+  } catch { return false; }
+}
+// The folder and the entry of the worktree at dir, when the repo at root lists
+// it (for confirm-worktree); null when it doesn't.
+function listedWorktree(root, dir) {
+  return withShare(root, () => {
+    const top = onlyPath(dir), entry = top ? listsWorktree(onlyPath(root), top) : '';
+    return entry ? { top, entry } : null;
+  });
+}
+// The root whose memory a session in cwd may use. claimed: the root that the
+// folder's .git led to. A .git file, a commondir and a core.worktree can name
+// any repo on the disk, and come with a copied or unpacked folder, so another
+// repo's word is needed: claimed is kept when it is cwd or a folder above it
+// with no other .git between, when cwd is inside its .git, or when it lists
+// the folder as its worktree and one of these holds: the folder is inside the
+// main checkout (where it would get this root with no .git at all), the entry
+// is as git worktree add made it (asAdded), or the user confirmed it
+// (confirmed, a function; lib/worktrees.js). Otherwise the root is the folder that holds the .git (cwd
+// where none is found), which has a memory folder of its own. It starts no
+// git, reads only .git entries and pointer files, and looks at a path only
+// after localPath found it local. seen.refused gets what was refused.
+function ownedRoot(cwd, claimed, seen = {}, confirmed = () => false) {
+  const given = path.resolve(String(cwd || '.'));
+  if (path.resolve(claimed) === given) return claimed;
+  return withShare(given, () => {
+    const root = onlyPath(claimed);
+    const real = onlyPath(given);
+    if (!root || !real) { seen.refused = { root: claimed, listed: false }; return given; }
+    if (oneFolder(root, real)) return claimed;
+    // The first folder from d up that is the root, or that holds a .git.
+    const up = (d) => {
+      for (let i = 0; i < 512; i++) {
+        if (oneFolder(onlyPath(d), root)) return { root: true };
+        const above = path.dirname(d);
+        if (path.basename(d) === '.git' && oneFolder(onlyPath(above), root)) return { root: true };
+        if (!passedOver(path.join(d, '.git'))) return { top: d };
+        if (above === d) break;
+        d = above;
+      }
+      return {};
+    };
+    const at = up(real);
+    if (at.root) return claimed;
+    const entry = at.top ? listsWorktree(root, at.top) : '';
+    if (entry && (up(path.dirname(at.top)).root || asAdded(entry, at.top) || confirmed(entry, at.top))) return claimed;
+    // By the path as given too: on Windows git goes by it where a link leads
+    // to a long path (localRepoRoot).
+    if (given !== real && up(given).root) return claimed;
+    seen.refused = { root: claimed, listed: !!entry };
+    return at.top || given;
+  });
+}
+
 // A worktree's .lfsconfig, which git-lfs reads with includes on while it
 // runs as a filter: '' when it is safe, else the reason. It may not be a
 // link, and it may not include another file (git-lfs follows those).
@@ -1733,4 +1894,4 @@ function farLfsEntries(entries, top) {
 // localPath with the share that `base` is on allowed (a session working on a
 // share may name folders on it).
 function localPathFrom(base, p) { return withShare(base, () => localPath(p)); }
-module.exports = { withTime, monoNow, farGitConfig, farNested, farModules, farLfsFile, farLfsEntries, localPath, localPathFrom, dotEnd, localRepoRoot, shareRoot, findGit, gitPath, gitEnv, GIT_GLOBAL, MAX_GIT_PATH, MAX_SYS_PATH, notThere, nothingIn, allSeen };
+module.exports = { withTime, monoNow, farGitConfig, farNested, farModules, farLfsFile, farLfsEntries, localPath, localPathFrom, dotEnd, localRepoRoot, ownedRoot, listedWorktree, shareRoot, findGit, gitPath, gitEnv, GIT_GLOBAL, MAX_GIT_PATH, MAX_SYS_PATH, notThere, nothingIn, allSeen };
