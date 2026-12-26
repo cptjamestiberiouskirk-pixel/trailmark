@@ -1704,7 +1704,18 @@ function localRepoRoot(cwd) {
 function onlyPath(p) {
   const local = localPath(p);
   if (!local) return '';
-  try { return fs.realpathSync.native(local); } catch { return local; }
+  let real;
+  try { real = fs.realpathSync.native(local); } catch { return local; }
+  if (!WIN || !NET_START.test(real) || NET_START.test(local)) return real;
+  // A mapped drive: the system answers \\server\share for U:. Kept in the
+  // drive's own terms, so that two paths on it compare, and no path on the
+  // share is looked at by its network name.
+  const drive = path.parse(local).root;
+  try {
+    const on = fs.realpathSync.native(drive).replace(/[\\/]+$/, '') + '\\';
+    if (real.toLowerCase().startsWith(on.toLowerCase())) return drive + real.slice(on.length);
+  } catch { /* as walked */ }
+  return local;
 }
 // Two such paths name one folder. Exact, or on Windows but for case when the
 // system also says it is one folder: a Windows folder can be set to keep
@@ -1739,36 +1750,62 @@ function passedOver(gitEntry) {
     try { if (fs.lstatSync(p).isSymbolicLink()) return false; fs.accessSync(p, fs.constants.X_OK); return false; } catch { return true; }
   });
 }
-// top holds a .git file. Does the repo at root list it as its worktree? The
-// file has to name an entry of root's own .git/worktrees, and that entry's
-// gitdir file has to name this .git back. Both sides are needed: anyone can
-// write the first, and only the repo's git folder holds the second.
+// top holds a .git file. The entry by which the repo at root lists it as its
+// worktree, or '': the file has to name an entry of root's own
+// .git/worktrees, and that entry's gitdir file has to name this .git back.
+// Both sides are needed: anyone can write the first, and only the repo's git
+// folder holds the second.
 function listsWorktree(root, top) {
   const read = (file) => { const t = readSmall(file, 4096); return typeof t === 'string' ? t : ''; };
   const t = read(path.join(top, '.git'));
-  if (!t.startsWith('gitdir: ')) return false;
+  if (!t.startsWith('gitdir: ')) return '';
   const entry = onlyPath(gitdirAt(top, t.slice(8)) || '\0');
   const trees = onlyPath(path.join(root, '.git', 'worktrees'));
-  if (!entry || !oneFolder(path.dirname(entry), trees)) return false;
+  if (!entry || !oneFolder(path.dirname(entry), trees)) return '';
   const back = gitdirAt(entry, read(path.join(entry, 'gitdir')));
-  return !!back && path.basename(back) === '.git' && oneFolder(onlyPath(path.dirname(back)), top);
+  return back && path.basename(back) === '.git' && oneFolder(onlyPath(path.dirname(back)), top) ? entry : '';
+}
+// Is the entry as `git worktree add` made it? add writes its gitdir and
+// commondir files together (0 to 2 ms apart, git 2.56 on Windows); after
+// that only git worktree move and repair write gitdir, and nothing writes
+// commondir. repair does so for any folder whose .git names the entry, so an
+// entry whose gitdir is newer isn't the repo's word for where its worktree
+// is. 2 s, since FAT keeps times to 2 s: a repair that close to the add
+// passes.
+const ENTRY_MS = 2000;
+function asAdded(entry) {
+  try {
+    const [g, c] = ['gitdir', 'commondir'].map((n) => fs.lstatSync(path.join(entry, n)));
+    return g.isFile() && c.isFile() && g.mtimeMs - c.mtimeMs <= ENTRY_MS;
+  } catch { return false; }
+}
+// The worktree at folder as root lists it, { entry, path }, or null.
+function worktreeOf(cwd, root, folder) {
+  return withShare(path.resolve(cwd), () => {
+    const r = onlyPath(root), top = onlyPath(folder);
+    const entry = r && top ? listsWorktree(r, top) : '';
+    return entry ? { entry, path: top } : null;
+  });
 }
 // The root whose memory a session in cwd may use. claimed: the root that the
 // folder's .git led to. A .git file, a commondir and a core.worktree can name
 // any repo on the disk, and come with a copied or unpacked folder, so another
 // repo's word is needed: claimed is kept when it is cwd or a folder above it
 // with no other .git between, when cwd is inside its .git, or when it lists
-// the folder as its worktree. Otherwise the root is the folder that holds the
+// the folder as its worktree, by an entry that wasn't rewritten since it was
+// made or last seen (known: what the memory folder recorded for an entry, a
+// path; undefined: nothing; null: it can't tell). Otherwise the root is the folder that holds the
 // .git (cwd where none is found), which has a memory folder of its own. It
 // starts no git, reads only .git entries and pointer files, and looks at a
-// path only after localPath found it local.
-function ownedRoot(cwd, claimed) {
+// path only after localPath found it local. seen gets the worktree the root
+// was kept for ({ entry, path }), or what was refused.
+function ownedRoot(cwd, claimed, { known, seen = {} } = {}) {
   const given = path.resolve(String(cwd || '.'));
   if (path.resolve(claimed) === given) return claimed;
   return withShare(given, () => {
     const root = onlyPath(claimed);
     const real = onlyPath(given);
-    if (!root || !real) return given;
+    if (!root || !real) { seen.refused = { root: claimed, listed: false }; return given; }
     if (oneFolder(root, real)) return claimed;
     // The first folder from d up that is the root, or that holds a .git.
     const up = (d) => {
@@ -1783,10 +1820,19 @@ function ownedRoot(cwd, claimed) {
       return {};
     };
     const at = up(real);
-    if (at.root || (at.top && listsWorktree(root, at.top))) return claimed;
+    if (at.root) return claimed;
+    const entry = at.top ? listsWorktree(root, at.top) : '';
+    if (entry) {
+      const was = known ? known(entry) : undefined;
+      if (was === undefined ? asAdded(entry) : oneFolder(was, at.top)) {
+        seen.worktree = { entry, path: at.top };
+        return claimed;
+      }
+    }
     // By the path as given too: on Windows git goes by it where a link leads
     // to a long path (localRepoRoot).
     if (given !== real && up(given).root) return claimed;
+    seen.refused = { root: claimed, listed: !!entry };
     return at.top || given;
   });
 }
@@ -1826,4 +1872,4 @@ function farLfsEntries(entries, top) {
 // localPath with the share that `base` is on allowed (a session working on a
 // share may name folders on it).
 function localPathFrom(base, p) { return withShare(base, () => localPath(p)); }
-module.exports = { withTime, monoNow, farGitConfig, farNested, farModules, farLfsFile, farLfsEntries, localPath, localPathFrom, dotEnd, localRepoRoot, ownedRoot, shareRoot, findGit, gitPath, gitEnv, GIT_GLOBAL, MAX_GIT_PATH, MAX_SYS_PATH, notThere, nothingIn, allSeen };
+module.exports = { withTime, monoNow, farGitConfig, farNested, farModules, farLfsFile, farLfsEntries, localPath, localPathFrom, dotEnd, localRepoRoot, ownedRoot, worktreeOf, shareRoot, findGit, gitPath, gitEnv, GIT_GLOBAL, MAX_GIT_PATH, MAX_SYS_PATH, notThere, nothingIn, allSeen };

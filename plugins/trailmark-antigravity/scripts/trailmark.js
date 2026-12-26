@@ -37,6 +37,7 @@ const { spawn, spawnSync } = require('child_process');
 const { findMemoryDir: findMemoryDirRaw, projectsRoot, samePath, pathKey, repoRoot, claimedRoot, configDir } = require('./lib/paths');
 const { nodeAdvice, otherCopies, nodeInside } = require('./lib/health');
 const S = require('./lib/store');
+const W = require('./lib/worktrees');
 function findMemoryDir(ctx) { const l = findMemoryDirRaw(ctx); if (l && l.dir) S.addMemoryRoot(l.dir); return l; }
 const { commitsSince, gitFacts, commitFacts, fitCommitFacts, sweepCommits, sameFolder, windowMs, farNetwork } = require('./lib/gitfacts');
 const { localPath, localPathFrom, localRepoRoot, allSeen } = require('./lib/gitbin');
@@ -216,11 +217,13 @@ function sessionHome(payload) {
   }
 }
 
+let notHere = null; // hookMemory's answer for a cwd that isn't set up
 function hookMemory(payload, cwd, gitTimeoutMs, left) {
   const tp = payload.transcript_path;
   let loc = null;
   try { loc = findMemoryDir({ cwd, transcriptPath: tp, gitTimeoutMs, left }); } catch { loc = null; }
   if (loc && S.isEnabled(loc.dir)) return loc;
+  notHere = loc;
   const home = sessionHome(payload);
   if (!home || sameFolder(home, cwd)) return null;
   try { loc = findMemoryDir({ cwd: home, transcriptPath: tp, gitTimeoutMs, left }); } catch { return null; }
@@ -384,7 +387,11 @@ function hookMode(name, extraIn) {
 
   const cwd = payload.cwd;
   const loc = hookMemory(payload, cwd, undefined, () => 5000 - sinceT0());
-  if (!loc) emitHookJson(emptyHookJson(name));
+  if (!loc) {
+    const line = name === 'session-start' ? W.refusal(notHere) : '';
+    emitHookJson(line ? translateHookOutput(name, JSON.stringify({ systemMessage: line, hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: line } })) : emptyHookJson(name));
+  }
+  if (name === 'session-start') W.remember(loc);
 
   const opts = {
     dir: loc.dir,
@@ -666,6 +673,7 @@ function initForced(argv) {
 function cliMode(args) {
   const cmd = args[0];
   const cwd = process.cwd();
+  if (cmd === 'confirm-worktree') process.exit(W.confirm(args.slice(1), cwd));
   const loc = findMemoryDir({ cwd });
   const reads = [PLUGIN_ROOT, loc.dir];
   const writes = [loc.dir];
@@ -773,6 +781,10 @@ function cliMode(args) {
     }
   }
   const code = run('memory.js', childArgs, { dir: loc.dir, method: loc.method, root: loc.root, cwd, stdin, from, reads, writes, facts, dirMissing, agyRoots: verifiedAgyRoots });
+  if (['init', 'status', 'handoff', 'note'].includes(cmd)) {
+    const line = W.refusal(loc);
+    if (line) console.log(line);
+  }
   if (code === 0 && dropFile && S.isEnabled(loc.dir)) { try { fs.unlinkSync(dropFile); } catch { /* left in place */ } }
   // memory.js exits 2 for a save over budget: saved all the same.
   if ((code === 0 || code === 2) && facts && facts.sweep && facts.sweep.stopped === 'no-start') {
@@ -1173,6 +1185,11 @@ function mcpMode(args) {
     process.exit(1);
   }
   const loc = findMemoryDir({ cwd: realTarget });
+  // Listed, but by an entry that was rewritten (lib/worktrees.js).
+  if (loc && loc.refused) {
+    process.stderr.write('trailmark --mcp: repository folder does not belong to the resolved git root; nothing was run.\n');
+    process.exit(1);
+  }
   const walkedMem = walkMcpLocal(loc && loc.dir);
   if (!walkedMem) {
     process.stderr.write('trailmark --mcp: memory folder could not be verified as local.\n');
