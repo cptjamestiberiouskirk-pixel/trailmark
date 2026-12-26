@@ -23,7 +23,7 @@ From `CLAUDE.md` "Reviews" and `PLAYBOOK.md` "Reviewing":
 - Shared files: a change to one plugin copy is in the other (the `for f in` list in `.github/workflows/tests.yml`).
 - A shipped file changed: `SHA256SUMS` moved with it. A version raise in `plugin.json` or a `CHANGELOG.md` line is not expected in a PR: the maintainer does both at the release step (`CONTRIBUTING.md`), so a missing one is not a finding.
 - A test made weaker to pass (an assert removed or loosened, a skip, a longer limit) is blocking unless the PR body says why and the reason holds.
-- A change to a check that judges the PR (`tests.yml`, `dev/release-check.sh`, `dev/lessons.sh`, `.github/tap-annotate.js`, `.github/test-counts.js`, a test's assertion) is named in the PR body; read each loosened assertion beside the parent's.
+- A change to a check that judges the PR (`tests.yml`, `dev/release-check.sh`, `dev/lessons.sh`, `.github/tap-annotate.js`, `.github/run-tests.sh`, `.github/test-limits.js`, `.github/test-counts.js`, a test's assertion) is named in the PR body; read each loosened assertion beside the parent's.
 
 ## Lens: security
 
