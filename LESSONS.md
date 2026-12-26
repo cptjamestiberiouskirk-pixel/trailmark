@@ -14,6 +14,13 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
+## 2026-12-26: Lessons were closed on a step about the same subject, and parts of their rules were in no step
+
+- What went wrong: the docs tidy-up in PR #215 (head 5713581) marked 36 entries promoted and 4 superseded. A review of that head named 15 of them whose rule was only partly in the step or rule given as its new home. All 40 read again part by part gave 27. One of them, "A record gave one reading for three cases, and a rule's reach without its skips" (2026-11-15), stays open by `dev/release-state.md`, section "Next version: Q78, the PLAYBOOK promotions", for that very reason. A scan rule reworded in the same PR named a class that also matches the plain hyphen, so the scan would have reported nearly every line.
+- Why: INFERRED: each entry was matched to a step by its subject, and the rule was not compared with the step's words. `dev/lessons.sh --check` reads only the form of a Status line, and a session's first `dev/lessons.sh` no longer prints a closed entry, so neither shows that a part is missing.
+- Rule going forward: before an entry is marked promoted or superseded, split its rule into its parts and find, for each part, the words of the step or the named rule that carry it as strongly. A part with no such words goes into the step, or the entry stays open. Search `dev/release-state.md` for the entry's title first: it can say why the entry is open. A pattern written into a rule is run on an ordinary line and on a control before it goes in.
+- Status: open
+
 ## 2026-12-25: CI passed runs whose test results never arrived (Q290)
 
 - What went wrong: `dev/review-gate.test.js` had 131 tests (at a845069), and CI's gate step counted 104, 117 and 126 on three heads of PR #207, each with 0 failed. Nothing compared the count with the file.
@@ -434,7 +441,7 @@ Format:
 - What went wrong: the round 3 fix to `agywatch.js` and its new test were written by node scripts sent in heredocs, which PLAYBOOK "Writing code and docs" step 4 forbids for new code and tests. The commit that followed was denied twice by the lessons hook, because its `Lessons checked:` line sat inside a longer text before the call.
 - Why: the exact-pairs script habit for wording edits was carried over to code, and the lessons line was written as part of a paragraph after a compaction, without rereading step 2 of the lessons check.
 - Rule going forward: code and test edits go through the Edit or Write tool, even when they are small; after a compaction, reread PLAYBOOK's lessons check before the first gated call, and put the `Lessons checked:` line alone as the whole text before each gated call. The denial is a second sighting of the 2026-11-25 stored-as-thinking case, already in PLAYBOOK's lessons check step 2.
-- Status: promoted to PLAYBOOK ("Writing code and docs" step 20 and "The lessons check" step 2)
+- Status: promoted to PLAYBOOK ("Writing code and docs" step 20 and "The lessons check" steps 1 and 2)
 
 ## 2026-11-30: Antigravity's CHECKPOINT rows are not all compactions, and the hook names another transcript
 
@@ -477,7 +484,7 @@ Format:
 - What went wrong: one `git push origin --delete` of 11 merged branches was refused with GH013 "Repository rule violations" for every ref, though both rulesets target only `~DEFAULT_BRANCH` and the rules API listed none for those branches. One ref per push then went through (11 deleted, 00:01 to 00:03). The output filter had dropped GH013's reason lines (from Q94's scope notes, session b1005aa2's report; not re-run here).
 - Why: INFERRED, not confirmed: a limit on how many refs one push may change (a push of 2 refs on 2026-11-27 went through).
 - Rule going forward: delete remote branches one ref per push, and keep a refused push's full output.
-- Status: superseded (by "One push may update at most 5 branches or tags", 2026-11-14: a push of at most 5)
+- Status: open
 
 ## 2026-11-30: The Write tool turned a \uFEFF escape into the character itself
 
@@ -617,14 +624,14 @@ Format:
 - What went wrong: `dev/release-check.sh --only 'Q89'` for the new tests in `dev/review-gate.test.js` ran none and failed with "no test ran" (2 s).
 - Why: a name pattern reaches the plugin suites only; a `dev/` test file goes by its path, as "`--only '<name>'` passed a dev/ test that never ran" (2026-11-21) and `CLAUDE.md` say. The pattern came from the plugin habit. Its third sighting; the check now fails where it once passed.
 - Rule going forward: none new. A `dev/` test is run with `--only <file>`, and its new names are read in the kept TAP.
-- Status: promoted to PLAYBOOK ("Testing" step 1)
+- Status: promoted to PLAYBOOK ("Testing" steps 1 and 9)
 
 ## 2026-11-25: The lessons hook let one of four parallel edits through and denied three
 
 - What went wrong: after a `Lessons checked:` line, a Read and then four parallel Edits of `dev/review-gate.js`, the first Edit passed and the other three were denied. A fresh line written right before three parallel Edits let all three through.
 - Why: HYPOTHESIZED, not read in the hook's code to the end: the hook looks for the line relative to the calls before the current one, and a call between the line and the batch changes what it finds.
 - Rule going forward: write the line as the whole text right before each batch of edits, with no other call between them, as "A lessons line in a paragraph before a tool call was stored as thinking" (2026-11-25) says.
-- Status: superseded (by "The lessons hook denied the second of two parallel Edits after a fresh line", 2026-11-29: one gated call to a message)
+- Status: superseded (by `PLAYBOOK.md` "The lessons check" step 2: one gated call to a message, right after its own line)
 
 ## 2026-11-25: A PR went up without the body sections the gate requires
 
@@ -961,7 +968,7 @@ Format:
 - What went wrong: `wait-observe.sh` stopped at its first read on PR 137's head b0fa019 with "success | would block: high, round 3: no finished review of this head". The review job was still running; it posted round 4 (three notes, one a WRONG sentence in SECURITY.md) ten minutes later.
 - Why: in observe mode the gate's status is always "success"; whether a review of this head has finished is only in its description. The script matched on the state.
 - Rule going forward: before auto-merge, wait for the `review` check run of the head to complete (`wait-review.sh`), then read the round it posted for that sha; the observe status's state says nothing about it.
-- Status: superseded (by the merging rule of `CLAUDE.md` "Conventions": the gate is in enforce mode, and `auto-review/gate` does not read success on a head with no finished review)
+- Status: superseded (by the merging rule of `CLAUDE.md` "Conventions": the gate is in enforce mode, and `auto-review/gate` does not read success on a head with no finished review; and by `PLAYBOOK.md` "Pushing and CI" step 2: the round posted for the head is read before the merge command)
 
 ## 2026-11-24: A one-word code change went through sed
 
@@ -1436,13 +1443,13 @@ Format:
 - What went wrong: in RS-T-sinceload, bf38e47's Verified line says `--sums --quick` ran "14:30 to 14:38". I wrote it with sed before reading any time: the output file prints none, and its mtime is 14:37:08. The commit was not amended (a history rewrite needs the user's word); the notes give the real time.
 - Why: a sighting of "Writing code and docs" step 15: a count or time comes from a run that printed it. The earlier Verified lines had times from `only-fix.sh`, which prints them; this check's wrapper did not.
 - Rule going forward: none new; step 15 holds. A wrapper whose time goes into a Verified line prints its start and end time.
-- Status: promoted to PLAYBOOK ("Writing code and docs" step 15 and "At each milestone" step 7)
+- Status: promoted to PLAYBOOK ("Writing code and docs" step 15, "Committing" step 7 and "At each milestone" step 7)
 
 ## 2026-11-18: Round 1 of RS-T-sinceload found gaps that three playbook steps cover
 - What went wrong: the Opus round on 487107e found that no test reached `stampedHead`'s fail branch (the control with 30 s also gives no HEAD): dropping its assert passed 14/14, and my mutation list had no entry for it. It also found that the new write test passed the calls it did not stand in for to real git under the launcher's 5 s budget and ran outside `sinceTest`, and that "superprojects: many module gitdirs stay fast" gave `gitFacts` 60 s in all with 4 s a call, a caller my grep missed because it searched `scripts/` only.
 - Why: sightings of "Testing" step 8 (remove each part of a fix alone; the control assert is part of it), step 12 (give a new test's real-time calls a third of their budget) and "Planning a change" step 5 (grep every caller in every file, tests included).
 - Rule going forward: none new; those steps hold. A mutation list for a skip gate has one entry per assert in the gate, the control's included.
-- Status: promoted to PLAYBOOK ("Testing" steps 8 and 12 and "Planning a change" step 5)
+- Status: promoted to PLAYBOOK ("Testing" steps 7, 8 and 12 and "Planning a change" step 5)
 
 ## 2026-11-18: A report line's `hung` field was untested: the only late case had a call stopped
 - What went wrong: in RS-T-sinceload, the mutation `hungAlways` (the launcher's `trailmark head: late` line always says `hung=1`) passed the new test, whose one late case stopped a call at its timeout. `stampedHead` reads `hung` to decide whether the budget check applies, so a wrong field would let a skip through. A case with the budget spent and no call stopped (`hung=0`) was added, and the mutation then failed 2 of 4.
@@ -1683,7 +1690,7 @@ Format:
 - What went wrong: the docs branch of the Codex trials, checked out under the session's scratch folder, failed `injection: a note shortened to fit is never cut inside the launcher's path` (`169 > 150`) in `--sums --quick`, on a docs-only change. The same `plugins/` files passed in the usual worktree and in a checkout at `E:/DevTemp/cxd`.
 - Why: the test puts the launcher's path at character 140 of each note and expects the 300 cut to overflow the budget. With the launcher path at 158 characters or more, the 300 cut drops the whole path (140 plus the 29 of the marker), 7 such notes fit, and the 150 cut the test checks is never reached. The scratch folder's path made the launcher 158 characters long.
 - Rule going forward: a check runs from a checkout at a short path (the usual worktree, or one under `E:/DevTemp`), never under the session's scratch folder. A failure in a checkout at a new path is first compared with the same commit at a short path.
-- Status: superseded (by RS-T-longroot in `dev/release-state.md`, which places the test's path from the launcher's length; a reviewer's clone still goes at a short path, `PLAYBOOK.md` "Reviewing" step 2)
+- Status: promoted to PLAYBOOK ("Testing" step 2)
 
 ## 2026-11-16: A sandbox trial passed because the folder under test was inside a root the sandbox opens
 - What went wrong: the Codex trials' checkpoint run under `-s workspace-write` first ran as read-only (no `[windows]` sandbox setting, repo not trusted), then saved the handoff with no approval. The scratch memory folder was under `%TEMP%`, and Codex's workspace-write lets commands write there unless `exclude_tmpdir_env_var` is set. A later run that needed the sandbox off (`danger-full-access`) was refused by the session's permission check.
@@ -1780,7 +1787,7 @@ Format:
 ## 2026-11-15: A dash scan with the dash's bytes in a bracket found nothing in a line that had one
 - What went wrong: the pause watch's doc edits were scanned with `LC_ALL=C.UTF-8 grep -c $'\xe2\x80[\x93\x94]'` in Git Bash. It printed 0 for the added lines and 0 for a control line that held an em dash, and exited 1, which reads as "none found". A Node scan (a class of U+2013 and U+2014 over the added lines of the diff) found 0 in 340 added lines and 1 in its control.
 - Why: in a UTF-8 locale the bracket `[\x93\x94]` names characters, and the two lone bytes are no characters there, so the pattern can't match a whole em dash. Exit 1 is "no match", the same as a clean text.
-- Rule going forward: a scan for non-ASCII characters runs in Node over the diff text (`git diff` piped to a script whose class is `\p{Pd}` or is built with `String.fromCharCode(0x2013, 0x2014)`), with a control line in the same run. "Committing" step 4 caught this one through its control; this is a second shape of its `grep -P` case.
+- Rule going forward: a scan for non-ASCII characters runs in Node over the diff text (`git diff` piped to a script whose class is built with `String.fromCharCode(0x2013, 0x2014)`), with a control line in the same run. "Committing" step 4 caught this one through its control; this is a second shape of its `grep -P` case.
 - Status: open
 
 ## 2026-11-15: A failed run's kept folder was pushed out before the review read it
@@ -1793,7 +1800,7 @@ Format:
 - What went wrong: RS-D-jobtimeout's round 6 record said the `yaml` package reads `"30 - 0"` for X11, X13 and X14, but the output it cited showed `"30 0"` for X14. The bullet "The check" said a line deeper than a value is refused "whatever the line holds", but the checker skips a blank line, a full-line comment and a line inside a block scalar before that rule runs. The round 7 docs reviewer found both (WRONG).
 - Why: the reading was taken from the first case and written for the group. The rule's sentence was written from the rule's own line of code, not from the loop that decides which lines reach it. Round 8 then found that batch 7's fix cited a probe file for two cases that are in another file, and gave reviewer claims without "not re-run"; round 9 found batch 8 had miscounted those cases and missed three more such claims.
 - Rule going forward: a record that gives one result for several cases checks it against each case's line in the output it cites. A sentence that says what a rule refuses names the lines that skip it, read from the code above the rule. Each case a repro names is found by a search in the file the repro cites, and a reviewer's claim copied into the notes says "not re-run" unless this session ran it.
-- Status: promoted to PLAYBOOK ("Writing code and docs" steps 15 and 19)
+- Status: open
 
 ## 2026-11-15: An exemption written for one valid text opened a hole of its own
 - What went wrong: batch 5 of RS-D-jobtimeout refused an `&` or a `*` that starts a token, except one followed by `&`, so that the shell's `&&` would pass. The anchor `&&k` and its alias `*&k` passed through that exemption and got a limit of 400 past the check (review round 6). Its quote rule took any quote as the start of a quoted value, and a quote inside a plain key hid an anchor after it. Round 6's mutations also showed that three rules batch 5 added had no case that failed without them: PLAYBOOK "Testing" step 8 was not run on that batch. The fix the coordinating session first asked for (refuse every `&` or `*` that starts a token) would have refused two `if:` lines of `tests.yml`.
@@ -2941,7 +2948,7 @@ The entries below were seeded on 2026-11-07 from `dev/release-state.md`, `CLAUDE
 - What went wrong: the first PLAYBOOK.md said to follow "Release checklist" in `dev/release-state.md`, but that heading appears once per version (0.6.0 at line 536, 0.5.1 at line 580), each with its own version numbers and paths. The docs reviewer caught it.
 - Why: the heading was quoted without checking whether it was unique in the file.
 - Rule going forward: before pointing a doc at a section by name, grep for the heading and check that it occurs once, or say which one.
-- Status: promoted to PLAYBOOK ("Releasing", its first line, which now names the heading by version)
+- Status: promoted to PLAYBOOK ("Writing code and docs" step 10, and "Releasing", its first line)
 
 ## 2026-11-07: A subagent's test output landed on C:
 
