@@ -2778,6 +2778,7 @@ test('injection: at a small budget a long launcher note gives way first, and eac
   fs.unlinkSync(path.join(s.memdir, 'parked', 'idea.md'));
   // Where 150 each is still too much they go to 140: what a line is cut to
   // depends on where its words end, and main's could be a character shorter.
+  // A first line over 140 says that step wasn't needed, so the whole must fit.
   putHandoff(s, 200, now);
   setBudgets(s, { handoffChars: 100000, handoffLines: 5000, injectChars: 2000 });
   let fits = 0;
@@ -2791,6 +2792,64 @@ test('injection: at a small budget a long launcher note gives way first, and eac
     assert.ok(lines.every(l => l.includes(stop)));
   }
   assert.ok(fits > 0, 'no number of notes fits at 140 and not at 150');
+});
+
+// Without its launcher's path a session can't run a command. The step to 140
+// took a path that ends just before 150 out with the other notes' last words,
+// also where those alone made enough room or where the whole stayed too long
+// (security review of this change; main, over its budget there, kept it).
+test('injection: at the smallest budgets a note gives up its path last, and only where that makes the whole fit (Q101)', (t) => {
+  const s = sandbox();
+  const now = Date.now();
+  const launcher = S.usablePath(path.join(ROOT, 'scripts', 'trailmark.js'));
+  const start = '[trailmark] lead ';
+  // The path ends at character 145, the last place where the cut to 150 holds
+  // it. A filler word of one character or more stands before it, so that the
+  // line still starts with its tag once the path is out.
+  const filler = launcher ? 145 - start.length - launcher.length - 1 : 0;
+  if (filler < 1) return t.skip(launcher ? `the launcher path has ${launcher.length} characters, and this note has room for ${launcher.length + filler - 1}` : 'the launcher path has characters that no note writes');
+  const lead = `${start}${'x'.repeat(filler)} ${launcher} ${'more-words '.repeat(40)}`.slice(0, 289) + '.';
+  const kept = S.shortNote(lead, 150), lost = S.shortNote(lead, 140);
+  assert.ok(kept.includes(launcher) && lost.endsWith('... (a path is left out here)') && !lost.includes(launcher), `${kept}\n${lost}`);
+  // Shorter than a cut note, so it is there whole wherever the whole text fits.
+  const tiny = '# Handoff: t';
+  fs.writeFileSync(path.join(s.memdir, 'handoff.md'), tiny);
+  const seen = { 'all at 150': 0, 'the others at 140': 0, 'the path left out': 0, 'too long either way': 0 };
+  for (let n = 8; n <= 13; n++) {
+    const others = Array.from({ length: n }, (_, i) => noteOf(`n${i}`, 290));
+    for (let inject = 2000; inject <= 2400; inject += 3) {
+      setBudgets(s, { injectChars: inject });
+      const { text } = S.buildInjection(s.memdir, { now, session: SA, notes: [{ text: `${lead} ${'other-words '.repeat(20)}`, short: lead }, ...others] });
+      const what = `${n} notes at injectChars ${inject}: ${text.length} characters`;
+      const lines = [noteLine(text, 'lead'), ...others.map((_, i) => noteLine(text, `n${i}`))];
+      const sum = (list) => list.reduce((a, l) => a + l.length, 0);
+      const size = (list) => text.length - sum(lines) - inFrame(text).length + tiny.length + sum(list);
+      const at = (max) => others.map(o => S.shortNote(o, max));
+      const want = [['all at 150', [kept, ...at(150)]], ['the others at 140', [kept, ...at(140)]], ['the path left out', [lost, ...at(140)]]].find(([, list]) => size(list) <= inject) || ['too long either way', [kept, ...at(140)]];
+      // A note that is longer than its cut to 150 was not reached by that step.
+      if (lines[0].length > 150) { assert.ok(text.length <= inject, what); continue; }
+      assert.deepStrictEqual(lines, want[1], `${what}, ${want[0]}`);
+      if (want[0] !== 'too long either way') assert.ok(inFrame(text) === tiny && text.length <= inject, `${what}, ${want[0]}`);
+      seen[want[0]]++;
+    }
+  }
+  for (const [k, n] of Object.entries(seen)) assert.ok(n > 0, `no budget had ${k}: ${JSON.stringify(seen)}`);
+  // A path that the cut to 150 took out already spares its note nothing: it
+  // goes to 140 with the others.
+  const gone = `${start}${'few words '.repeat(12)}${launcher} ${'more-words '.repeat(40)}`.slice(0, 289) + '.';
+  const goneAt = (max) => S.shortNote(gone, max);
+  assert.ok(!goneAt(150).includes(launcher) && goneAt(140).length < goneAt(150).length, `${goneAt(150)}\n${goneAt(140)}`);
+  let last = 0;
+  for (let n = 8; n <= 13; n++) {
+    const others = Array.from({ length: n }, (_, i) => noteOf(`n${i}`, 290));
+    setBudgets(s, { injectChars: 2000 });
+    const { text } = S.buildInjection(s.memdir, { now, session: SA, notes: [{ text: `${gone} ${'other-words '.repeat(20)}`, short: gone }, ...others] });
+    const lines = [noteLine(text, 'lead'), ...others.map((_, i) => noteLine(text, `n${i}`))];
+    if (lines[1].length > 140) { assert.ok(text.length <= 2000, `${n} notes: ${text.length} characters`); continue; }
+    assert.deepStrictEqual(lines, [goneAt(140), ...others.map(o => S.shortNote(o, 140))], `${n} notes, a path left out at 150`);
+    last++;
+  }
+  assert.ok(last > 0, 'no number of notes went to 140');
 });
 
 // With a very short install path the cut at 150 characters fell inside the

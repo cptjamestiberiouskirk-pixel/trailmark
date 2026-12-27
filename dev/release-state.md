@@ -12,10 +12,16 @@ Added at the user's request on 2026-11-09, to work on later:
 
 **Work in progress, 2026-12-27: no PR yet, and the bullets below are out of date.** They describe commit 9b5afe3 and versions soon after it. `CHANGELOG.md`, `docs/how-it-works.md` and the comments in `store.js` describe the code as it is now. Left to do on this code, in this order:
 
-1. A security and regression review of the diff from abc9f2f. The one on this version was stopped before it reported, so this version has no finished review.
-2. The list of 110 planted faults again, since a test changed after it ran. Of its 110, 99 were caught. Nine of the other 11 gave the same text as the real code in 59,720 random inputs. The last two (a note put back in its short form where its full text fits, and no second fit of a small handoff) each have a case now that fails with the fault in place.
-3. The suites through `.github/run-tests.sh` and a full `dev/release-check.sh`: the last full run was on an earlier version. The `(Q101)` tests at more temp folder lengths, and each of them on abc9f2f and 9b5afe3.
-4. This section rewritten for the final code, a docs review, checksums, then the draft PR. It stays a draft.
+1. The list of planted faults, now 119, on the final code: not run. An earlier version caught 99 of 110. Nine of the other 11 gave the same text as the real code in 59,720 random inputs, and the last two have a case each now that fails with the fault in place. Nine faults are new, for the last step below.
+2. The suites through `.github/run-tests.sh` and a full `dev/release-check.sh`: the last full run was on an earlier version, and `--sums --quick` has not run since the last step below went in. The `(Q101)` tests at more temp folder lengths, and each of them on abc9f2f and 9b5afe3. The host run again, only if a hook's text changes.
+3. This section rewritten for the final code, a docs review, a review of the last test edit, checksums, then the draft PR. It stays a draft.
+
+Done since 789ba40:
+
+- The review of 789ba40 (security and regression) found one loss: the step to 140 characters took a launcher's path that main kept, also where the other notes made enough room or the whole stayed too long. CONFIRMED and reproduced. Now such a note goes last there, and gets its text back where the whole is too long even so. Where only leaving the path out makes the whole fit, it still goes, since nothing may be over `injectChars`: seen in the Codex copy at launcher paths of 81 to 87 characters, none at 80, 88 or 89, and main was over the limit there.
+- Its test, `injection: at the smallest budgets a note gives up its path last, and only where that makes the whole fit (Q101)`, fails on 789ba40's `store.js` in the three copies and passes with the fix.
+- A review of that fix ran 75,650 random starts: none newly over the limit, none with less of the handoff than main (CONFIRMED by the reviewer, not re-run). Its two findings in the test (a crash at a launcher path of exactly 126 characters, a wrong skip text at 127 and 128) are fixed; the crash was reproduced first.
+- Q101-twopaths, deferred (CONFIRMED by the same reviewer, not re-run): a note with two paths whose second went at 150 is not spared at 140, and of several notes with a path all give it up where one was enough. No hook hands in such a note. Repro: random notes with two launcher paths, `injectChars` 2,000 to 2,600.
 
 main at 17b69a1 (PRs 208 and 218) is merged in, at the user's request. The conflicts were in `LESSONS.md`, `SHA256SUMS` and this file, and in no code.
 

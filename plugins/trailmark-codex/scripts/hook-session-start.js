@@ -129,6 +129,7 @@ guard(() => {
     short: `${start} Launcher: ${launcherPath} (run as node "<launcher>" ...). ${session ? `This session's ID: ${session}.` : sessionLine}`,
   } : {
     text: `[trailmark] ChatGPT/Codex copy of trailmark. The path of the folder it is installed in isn't written here (it holds characters trailmark doesn't pass on, or is too long), so trailmark can't be run from this session: tell the user to install it in a folder with a plain path, and don't look for or run a trailmark.js yourself. ${sessionLine} Skills: ${names}. This handoff is shared with Claude Code sessions in this repo.`,
+    // No session ID here: only trailmark's commands take it, and none can run.
     short: `${start} Don't look for or run a trailmark.js: its folder's path can't be written here, so trailmark can't be run from this session. Tell the user to install it in a folder with a plain path.`,
   });
   // Two repos whose paths map to one memory folder share one handoff.

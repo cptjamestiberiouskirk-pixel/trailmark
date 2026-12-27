@@ -14,6 +14,20 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
+## 2026-12-27: A comparison at round path lengths missed a loss between them
+
+- What went wrong: at `injectChars` near 2,000 the step to 140 took the launcher's path out of a note that main kept at 150 characters, in the Codex copy at launcher paths of 81 to 87 characters. The comparisons with main had run at paths of 80, 120, 170 and 250 characters, and the notes said that no path was lost only here. A reviewer found it on random lengths.
+- Why: the lengths were round numbers. What decides is where a path ends against each fixed cut (150 and 140), and that window is ten characters wide.
+- Rule going forward: for each fixed length in the code, a comparison runs at each input length that puts the item's end within that window, one by one, and the figure it gives names the lengths it ran at.
+- Status: open
+
+## 2026-12-27: A merged tree's check ran on a copy without dev/
+
+- What went wrong: `--sums --quick` for the merge of main passed in a clone that `git archive` had filled. `dev/`, `CLAUDE.md`, `PLAYBOOK.md`, `REVIEW.md` and this file were still the branch's own. The script printed "same tree" only when the trees matched, and that line was missing from its output; the run went on all the same.
+- Why: `export-ignore` leaves those files out of an archive (the lesson of 2026-11-23, a second time). The compare of the two trees only printed, it did not stop the script.
+- Rule going forward: a tree to check is made with `git checkout` of its commit, and a compare that a run depends on ends the script when it fails.
+- Status: open
+
 ## 2026-12-27: A fix for a cut note shortened that note where nothing had to give way
 
 - What went wrong: at launcher paths near 950 characters the note about a shared folder lost its "don't run it yourself" to the 1,200-character limit on each note. The fix used the short form for any note over that limit. That limit is applied before anything is measured, so the Codex and Antigravity notes that name the launcher went short from a path of 413 characters on, also with thousands of characters free, where main showed them whole. The next review found it.

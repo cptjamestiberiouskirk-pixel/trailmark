@@ -4601,9 +4601,9 @@ function buildInjection(dir, { source = 'startup', now = Date.now(), session = '
   }
   // Kept lines are cut from their own short form, since that says first what
   // not to run. The room that makes is the handoff's too.
-  const keepTo = (max) => {
+  const keepTo = (max, spared = []) => {
     if (text.length <= limit) return;
-    for (const r of rest) if (r.keep && r.text.length > (max === 150 ? 160 : max)) r.text = shortNote(r.own || r.text, max);
+    for (const r of rest) if (r.keep && !spared.includes(r) && r.text.length > (max === 150 ? 160 : max)) r.text = shortNote(r.own || r.text, max);
     text = assemble();
     if (cut) growHandoff();
   };
@@ -4629,8 +4629,19 @@ function buildInjection(dir, { source = 'startup', now = Date.now(), session = '
     text = assemble();
   }
   keepTo(150);
-  // The hooks' notes say what not to run within their first 140.
-  keepTo(140);
+  // The hooks' notes say what not to run within their first 140. A note that
+  // would lose its path there (the launcher's) goes last, and keeps it where
+  // the whole is too long even so.
+  const paths = rest.filter(r => r.keep && !r.text.includes(PATH_LEFT_OUT) && shortNote(r.own || r.text, 140).includes(PATH_LEFT_OUT));
+  keepTo(140, paths);
+  if (text.length > limit && paths.length) {
+    const was = paths.map(r => r.text);
+    keepTo(140);
+    if (text.length > limit) {
+      paths.forEach((r, i) => { r.text = was[i]; });
+      text = assemble();
+    }
+  }
   return { text, summary: `handoff ${age} old, ~${estTokens(text.length)} tokens injected${cut ? ', TRUNCATED' : ''}${ho.overChars || ho.overLines ? ', over budget' : ''}` };
 }
 
