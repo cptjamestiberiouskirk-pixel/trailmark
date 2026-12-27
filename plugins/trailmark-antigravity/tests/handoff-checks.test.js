@@ -20493,3 +20493,243 @@ test('commits since the handoff: what git can\'t say about a checkout that may b
   // A number that isn't one, from a record that isn't the launcher's.
   for (const n of [0, -1, 1.5, '3', null]) assert.strictEqual(line({ base, state: 'behind', behind: n, unlisted: 'error' }), isBehind('an unknown number of commits (git could not count them)'), String(n));
 });
+
+// A session can write the record, so its maps can hold any number of keys.
+// Here each look at the clock takes a ms, and the times in the map under test
+// are one number, so each entry looked at is counted. 20,000 entries are more
+// than a sweep has ms for (3,000 here).
+test('commit sweep: a map in the record with far more keys than a save leaves ends the sweep in time, and is cut to its cap', () => {
+  const s = sandbox();
+  const T = secondsAgo(60);
+  headMoved(s.repo, T);
+  s.env.JBMEM_TEST_SWEEP_MS = '3000';
+  const N = 20000, MARK = T * 1000 + 7;
+  const log = path.join(s.base, 'looked.txt');
+  const pre = path.join(s.base, 'ticking.cjs');
+  fs.writeFileSync(pre, `let moved = 0, looked = 0;
+performance.now = () => moved++;
+const finite = Number.isFinite;
+Number.isFinite = (x) => { if (x === ${MARK}) looked++; return finite(x); };
+const path = require('path');
+const byText = path.resolve;
+path.resolve = (...parts) => { if (/[\\\\/]many\\d+$/.test(String(parts[parts.length - 1]))) looked++; return byText(...parts); };
+process.on('exit', () => require('fs').writeFileSync(${JSON.stringify(log)}, String(looked)));
+`);
+  const many = (v, n = N) => Object.fromEntries(Array.from({ length: n }, (_, i) => [path.join(s.base, `many${i}`), v]));
+  const save = () => {
+    const v = /^\[trailmark\] handoff version: (\S+)/m.exec(s.jbm(['handoff']).stdout);
+    return [['write-handoff', `--base=${v ? v[1] : 'none'}`, `--session=${SA}`], '# H\n- state\n'];
+  };
+  const begin = () => [['--hook', 'session-start'], hookPayload({ cwd: s.repo, source: 'compact', session_id: SA })];
+  const size = (m) => (m === undefined ? 0 : Object.keys(m).length);
+  for (const call of [save, begin]) {
+    // The last one has time to pick its keys once, and not to go over them again.
+    for (const [field, value, started, n = N] of [['swept', MARK, true], ['sweepTried', MARK, true], ['commitDirsAt', [MARK, MARK], true], ['commitDirsAt', [MARK, MARK], false], ['swept', MARK, true, 2000]]) {
+      const what = `${call.name} ${field} ${started} ${n}`;
+      S.updateState(s.memdir, SA, (state, rec) => {
+        for (const k of ['swept', 'sweepTried', 'commitDirsAt', 'first', 'start']) delete rec[k];
+        if (started) rec.start = (T - 10) * 1000;
+        rec.home = s.repo; rec.commitDirs = [path.join(s.base, 'many3')];
+        rec[field] = many(value, n);
+      });
+      const [args, input] = call();
+      const r = spawnSync(process.execPath, ['-r', pre, JBM, ...args], { cwd: s.repo, env: s.env, input, encoding: 'utf8', timeout: 120000 });
+      assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+      const looked = Number(fs.readFileSync(log, 'utf8'));
+      // sweepTried only sets an order: over its cap none of it is looked at.
+      // (The few are for the folder of that name in commitDirs.)
+      if (field === 'sweepTried') assert.ok(looked < 50, `${what}: ${looked}`);
+      else assert.ok(looked >= 1000 && looked < (n === N ? N / 2 : 1.5 * n), `${what}: ${looked}`);
+      if (call === save && field !== 'sweepTried') assert.match(r.stdout, /commit sweep skipped: out of time/, what);
+      const rec = S.sessionRecord(s.memdir, SA);
+      assert.deepStrictEqual([size(rec.swept) <= S.MAX_SWEPT, size(rec.sweepTried) <= S.MAX_SWEPT, size(rec.commitDirsAt) <= S.MAX_COMMIT_DIRS], [true, true, true], what);
+    }
+  }
+});
+
+test('commit sweep: maps past their caps are cut also when the sweep read and tried nothing, and keep what counts', () => {
+  const s = sandbox();
+  const root = path.parse(s.base).root;
+  const d = (i) => path.join(root, `d${i}`);
+  const map = (n, f) => Object.fromEntries(Array.from({ length: n }, (_, i) => [d(i), f(i)]));
+  const nothing = { at: 1000, folders: [], read: [], tried: [], stopped: 'out-of-time' };
+  const cut = (given, sweep = nothing) => {
+    S.updateState(s.memdir, SA, (state, rec) => { for (const k of ['swept', 'sweepTried', 'commitDirsAt', 'commitDirs']) delete rec[k]; Object.assign(rec, given); });
+    S.logFoundCommits(s.memdir, SA, sweep);
+    const { swept, sweepTried, commitDirsAt } = S.sessionRecord(s.memdir, SA);
+    return { swept, sweepTried, commitDirsAt };
+  };
+  const cap = S.MAX_SWEPT, dirs = S.MAX_COMMIT_DIRS;
+  // At the cap a map stays as it is.
+  const full = { swept: map(cap, i => i), sweepTried: map(cap, i => i), commitDirsAt: map(dirs, () => [1, 1]) };
+  assert.deepStrictEqual(cut({ ...full, commitDirs: [d(0)] }), full);
+  // Past it: the latest times (in no order here), no try, and the windows of
+  // the folders the record lists.
+  const at = (i) => (i * 37) % 101; // each of 0 to 100 once
+  const over = { swept: map(101, at), sweepTried: map(cap + 1, i => i), commitDirsAt: map(dirs + 1, i => [i, i]), commitDirs: [d(2), d(9)] };
+  const left = cut(over);
+  assert.deepStrictEqual(Object.values(left.swept).sort((a, b) => a - b), Array.from({ length: cap }, (_, i) => 101 - cap + i));
+  for (const k of Object.keys(left.swept)) assert.strictEqual(left.swept[k], over.swept[k]);
+  assert.strictEqual(left.sweepTried, undefined);
+  assert.deepStrictEqual(left.commitDirsAt, { [d(2)]: [2, 2] });
+  // One that read a folder and tried another adds them to what is left.
+  const both = cut(over, { ...nothing, read: [{ dir: d(500), at: 5000 }], tried: [{ dir: d(501), at: 5000 }] });
+  assert.strictEqual(Object.keys(both.swept).length, cap);
+  assert.deepStrictEqual([both.swept[d(500)], both.sweepTried], [5000, { [d(501)]: 5000 }]);
+});
+
+// What the launcher hands on is one environment variable, and Linux takes
+// 128 KiB in one.
+test('commit sweep: what it hands on has a size limit, and a commit that is left out is found by a later sweep', () => {
+  const { fitSweepFacts, fitCommitFacts } = require(path.join(ROOT, 'scripts', 'lib', 'gitfacts.js'));
+  const ctl = String.fromCharCode(1);
+  const long = (n, len) => `/${n}${ctl.repeat(len)}`; // six characters of JSON each
+  const bytes = (o) => Buffer.byteLength(JSON.stringify(o));
+  const id = (d) => d;
+  const commits = (n, subject) => Array.from({ length: n }, (_, i) => ({ sha: String(i).padStart(40, '0'), short: String(i).padStart(7, '0'), subject }));
+  const repo = (dir, n, subject = 'x') => ({ dir, display: 'd', own: false, entries: commits(n, subject) });
+  const none = { at: 1000, folders: [], read: [], tried: [] };
+  // Under the limit nothing changes.
+  const small = { ...none, folders: [repo('/a', 2)], read: [{ dir: '/a', at: 1 }], tried: [{ dir: '/b', at: 1 }] };
+  assert.strictEqual(fitSweepFacts(small, id), small);
+  // Seven names of 4,095 characters: some of `tried` go, the newest stay in order.
+  const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map(n => long(n, 4000));
+  const tried = { ...none, tried: names.map((dir, i) => ({ dir, at: i })), stopped: 'out-of-time' };
+  assert.ok(bytes(tried) > 128 * 1024, bytes(tried));
+  const t = fitSweepFacts(tried, id);
+  assert.ok(bytes(t) <= 30000, bytes(t));
+  assert.deepStrictEqual([t.at, t.stopped, t.tried.map(x => x.at)], [1000, 'out-of-time', [6]]);
+  const three = fitSweepFacts({ ...none, tried: names.map((dir, i) => ({ dir: dir.slice(0, 1500), at: i })) }, id);
+  assert.deepStrictEqual(three.tried.map(x => x.at), [4, 5, 6]);
+  // Repos: whole, in the order they were read, before any of `tried`. One that
+  // is left out isn't listed as read, so its next sweep starts where this did.
+  const [p, q, r] = ['p', 'q', 'r'].map(n => long(n, 2000));
+  const mixed = fitSweepFacts({ ...none, folders: [repo(p, 2), repo(q, 2), repo(r, 1)], read: [p, q, r, '/s'].map(dir => ({ dir, at: 5 })), tried: [{ dir: names[0], at: 1 }] }, id);
+  assert.ok(bytes(mixed) <= 30000, bytes(mixed));
+  assert.deepStrictEqual([mixed.folders.map(f => f.dir), mixed.read.map(x => x.dir), mixed.tried], [[p], [p, '/s'], []]);
+  // A folder inside a repo counts as read only with that repo's commits.
+  const inside = fitSweepFacts({ ...none, folders: [repo(p, 2), repo(q, 2)], read: [{ dir: p, at: 5 }, { dir: '/in-q', at: 5 }] }, (d) => (d === '/in-q' ? q : d));
+  assert.deepStrictEqual([inside.folders.map(f => f.dir), inside.read.map(x => x.dir)], [[p], [p]]);
+  // One too large by itself: its commits go on, and it isn't listed as read.
+  const huge = repo(names[0], 30, 'y'.repeat(100));
+  const one = fitSweepFacts({ ...none, folders: [huge], read: [{ dir: names[0], at: 5 }] }, id);
+  assert.ok(bytes(one) <= 30000, bytes(one));
+  assert.deepStrictEqual([one.read, one.folders.length], [[], 1]);
+  assert.ok(one.folders[0].entries.length > 0 && one.folders[0].entries.every(e => e.subject.length <= 40));
+  assert.strictEqual(one.folders[0].entries.at(-1).sha, huge.entries.at(-1).sha);
+  assert.deepStrictEqual(huge.entries.map(e => e.subject.length), Array(30).fill(100)); // the given one is as it was
+  // Characters of three bytes count as three.
+  const wide = fitSweepFacts({ ...none, tried: [1, 2].map(at => ({ dir: `/${at}${String.fromCharCode(0x20ac).repeat(6000)}`, at })) }, id);
+  assert.deepStrictEqual(wide.tried.map(x => x.at), [2]);
+  // The commit hook's facts go the same way.
+  const c = fitCommitFacts({ folders: names.slice(0, 4).map(n => repo(n, 1)), unresolved: names.map(folder => ({ why: 'x', folder })) });
+  assert.ok(JSON.stringify(c).length <= 30000, JSON.stringify(c).length);
+  assert.deepStrictEqual([c.folders.length, c.unresolved.filter(u => u.why === 'x').length, c.unresolved.filter(u => u.folder).length, c.unresolved.some(u => u.why === 'too-many-folders')], [1, 7, 0, true]);
+});
+
+// A folder of `len` characters under `base`, made step by step: the whole path
+// is longer than some calls take. Then back to where the process was.
+function deepIn(base, seg, len) {
+  const back = process.cwd();
+  let d = base;
+  try {
+    process.chdir(base);
+    while (d.length + 1 + seg.length <= len) { fs.mkdirSync(seg); process.chdir(seg); d += `/${seg}`; }
+    const left = len - d.length - 1;
+    if (left > 0) { fs.mkdirSync(seg[0].repeat(left)); d += `/${seg[0].repeat(left)}`; }
+  } finally { process.chdir(back); }
+  return d;
+}
+const NO_DEEP = process.platform === 'linux' ? false : 'a path of 4,095 characters, and names of control characters, need Linux';
+
+test('commit sweep: seven folder names of 4,095 control characters in the record don\'t stop a save or a session start', { skip: NO_DEEP }, () => {
+  const s = sandbox();
+  const names = Array.from({ length: 7 }, (_, i) => {
+    const at = path.join(s.base, `n${i}`); fs.mkdirSync(at);
+    return deepIn(at, String.fromCharCode(1).repeat(200), 4095);
+  });
+  assert.ok(JSON.stringify(names).length > 128 * 1024);
+  S.updateState(s.memdir, SA, (state, rec) => { rec.start = Date.now() - 60000; rec.home = s.repo; rec.commitDirs = names.slice(0, 6); rec.commitDir = names[6]; });
+  // On a clock that stands still, so each of them is tried.
+  assert.match(writeOnClock(s).line, / \| session 11111111 /);
+  assert.ok(S.sessionRecord(s.memdir, SA).swept[s.repo] > 0);
+  assert.match(startOnClock(s).out, /hookSpecificOutput|injectSteps/);
+});
+
+test('git checks: a path from the record that leads through long links again and again is not followed to its end, and the deepest real path is', { skip: NO_DEEP }, () => {
+  const { localPathFrom } = require(path.join(ROOT, 'scripts', 'lib', 'gitbin.js'));
+  const { sameFolder } = require(path.join(ROOT, 'scripts', 'lib', 'gitfacts.js'));
+  const s = sandbox();
+  const one = path.join(s.base, 'one'); fs.mkdirSync(one);
+  const deepest = deepIn(one, 'a', 4095);
+  assert.ok(deepest.split('/').length > 2000);
+  assert.strictEqual(localPathFrom(s.repo, deepest), fs.realpathSync.native(deepest));
+  // 39 links, one after the other, each to a folder 20 levels down.
+  let link = '';
+  for (let i = 0; i < 39; i++) {
+    const d = path.join(s.base, `c${i}`, ...Array.from({ length: 20 }, (_, k) => `level-${k}`));
+    fs.mkdirSync(d, { recursive: true });
+    const next = path.join(d, 'next');
+    if (link) fs.symlinkSync(link, next); else fs.mkdirSync(next);
+    link = next;
+  }
+  assert.strictEqual(localPathFrom(s.repo, link), fs.realpathSync.native(link));
+  // 36 links, each to a path some 1,900 levels down: the system opens it.
+  const two = path.join(s.base, 'two'); fs.mkdirSync(two);
+  const far = deepIn(two, 'b', 3900);
+  const back = process.cwd();
+  try {
+    process.chdir(far);
+    fs.mkdirSync('end'); repoAt(path.join(s.base, 'other'));
+    let to = 'end';
+    for (let i = 0; i < 36; i++) { fs.symlinkSync(`${far}/${to}`, `l${i}`); to = `l${i}`; }
+    link = `${far}/${to}`;
+  } finally { process.chdir(back); }
+  const real = `${far}/end`;
+  assert.strictEqual(fs.realpathSync.native(link), real);
+  const lstat = fs.lstatSync, native = fs.realpathSync.native;
+  let looks = 0; const reals = [];
+  fs.lstatSync = function (...a) { looks++; return lstat.apply(this, a); };
+  fs.realpathSync.native = function (p, ...a) { reals.push(p); return native.call(this, p, ...a); };
+  let got, same, single;
+  try {
+    localPathFrom(s.repo, real); single = looks; looks = 0;
+    got = localPathFrom(s.repo, link);
+    same = sameFolder(link, s.repo);
+  } finally { fs.lstatSync = lstat; fs.realpathSync.native = native; }
+  assert.deepStrictEqual([got, same, reals.includes(link)], [null, false, false]);
+  assert.ok(looks < 10 * single, `${looks} looks, ${single} for one plain path`); // for both calls
+  // In the record: a save and a start leave it alone, and name this folder.
+  const { line } = writeOnClock(s);
+  S.updateState(s.memdir, SA, (state, rec) => { rec.start = Date.now() - 60000; rec.home = link; rec.commitDir = link; rec.commitAt = Date.now(); rec.commitDirs = [link]; rec.swept = { [link]: 1000 }; });
+  const r = writeOnClock(s);
+  assert.strictEqual(r.line.replace(/^Updated: \S+ \S+/, ''), line.replace(/^Updated: \S+ \S+/, ''));
+  assert.deepStrictEqual([r.reals.includes(link), startOnClock(s).reals.includes(link)], [false, false]);
+  // As the recorded root: a start, and the MCP server, which doesn't start then.
+  const count = path.join(s.base, 'count.cjs'), log = path.join(s.base, 'count.txt');
+  fs.writeFileSync(count, `const fs = require('fs'); const l = fs.lstatSync; let n = 0;
+fs.lstatSync = function (...a) { n++; return l.apply(this, a); };
+process.on('exit', () => fs.writeFileSync(${JSON.stringify(log)}, String(n)));
+`);
+  S.updateState(s.memdir, SA, (state, rec) => { state.repoRoot = link; for (const k of ['home', 'commitDir', 'commitDirs', 'swept']) delete rec[k]; });
+  assert.strictEqual(startOnClock(s).reals.includes(link), false);
+  S.updateState(s.memdir, SA, (state) => { state.repoRoot = link; });
+  const m = spawnSync(process.execPath, ['-r', count, JBM, '--mcp', `--repo=${s.repo}`], { cwd: s.repo, env: s.env, input: '', encoding: 'utf8', timeout: 120000 });
+  assert.strictEqual(m.status, 1, m.stdout + m.stderr);
+  const n = Number(fs.readFileSync(log, 'utf8'));
+  assert.ok(n > 1000 && n < 10 * single, `${n} looks, ${single} for one plain path`);
+});
+
+test('Updated line: the folder of the last logged commit is followed through its links once', { skip: NO_LINKS }, () => {
+  const s = sandbox();
+  const T = secondsAgo(60);
+  headMoved(s.repo, T - 100);
+  const other = path.join(s.base, 'other'); repoAt(other);
+  const link = path.join(s.base, 'link'); fs.symlinkSync(other, link, 'junction');
+  gitWhen(other, T)('commit', '-q', '--allow-empty', '-m', 'made there');
+  // No start: the sweep reads no folder, so what is asked for is the line's.
+  S.updateState(s.memdir, SA, (state, rec) => { for (const k of ['start', 'first', 'home', 'commitDirs', 'commitDirsAt']) delete rec[k]; rec.commitDir = link; rec.commitAt = T * 1000; });
+  const r = writeOnClock(s);
+  assert.match(r.line, / in \S*other /);
+  assert.deepStrictEqual([r.starts.some(([, d]) => d === link), r.reals.includes(link)], [false, false], JSON.stringify([r.starts, r.reals]));
+});

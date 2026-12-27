@@ -1752,6 +1752,22 @@ function farLfsEntries(entries, top) {
   }));
 }
 // localPath with the share that `base` is on allowed (a session working on a
-// share may name folders on it).
-function localPathFrom(base, p) { return withShare(base, () => localPath(p)); }
-module.exports = { withTime, monoNow, keepConfigs, farGitConfig, farNested, farModules, farLfsFile, farLfsEntries, localPath, localPathFrom, dotEnd, localRepoRoot, shareRoot, findGit, gitPath, gitEnv, GIT_GLOBAL, MAX_GIT_PATH, MAX_SYS_PATH, notThere, nothingIn, allSeen };
+// share may name folders on it), and with the limit of localPathCapped.
+function localPathFrom(base, p) { return withShare(base, () => localPathCapped(p)); }
+// localPath for a path a session can write (its record in the state file, a
+// payload, command text): null past MAX_ONE_PATH, a limit on the work counted
+// as for a config's path values (limitedWalk), as for a path that isn't
+// local. One path through 36 links, each to a folder some 1,900 levels deep,
+// kept a save busy for 20 s and more (RS-S-linkchain). A path of 4,095
+// characters and 2,047 levels, the most Linux opens, counts about 1 million,
+// half of the limit; one of 20 levels through 39 links counts under 300,000.
+// It is a quarter of MAX_PATH_WORK, since each path in the record has a limit
+// of its own and is walked several times. Inside a check that has a limit,
+// that one counts.
+const MAX_ONE_PATH = 2 * 1024 * 1024;
+function localPathCapped(p) {
+  if (WALK_LEFT !== Infinity) return localPath(p);
+  let at = null;
+  return limitedWalk(() => { at = localPath(p); return ''; }, { left: MAX_ONE_PATH }) ? null : at;
+}
+module.exports = { withTime, monoNow, keepConfigs, farGitConfig, farNested, farModules, farLfsFile, farLfsEntries, localPath, localPathCapped, localPathFrom, dotEnd, localRepoRoot, shareRoot, findGit, gitPath, gitEnv, GIT_GLOBAL, MAX_GIT_PATH, MAX_SYS_PATH, notThere, nothingIn, allSeen };

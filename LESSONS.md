@@ -14,6 +14,13 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
+## 2026-12-27: Security points written down as "low, deferred" had to be fixed before the merge after all
+
+- What went wrong: three ways a crafted state file can hold up or stop a save (RS-S-linkchain, RS-S-longgitenv, RS-S-triedpass) went into the notes as open and low, over several review rounds. One of them, on Linux, stopped every save, and that was not known, because the guess was about Windows and nobody ran it. The owner's rule is that each security point is fixed before a merge, so they came back as one more push, the last one the gate allows.
+- Why: "needs write access to the memory folder" was taken as a reason to wait, and a HYPOTHESIZED item was deferred without the probe that would have settled it on the machine at hand.
+- Rule going forward: a security point found in the change's own code or made larger by it is fixed in the same batch. A HYPOTHESIZED one is run on the system at hand before it is deferred, with the same question asked for each system (what is Linux's limit for this?).
+- Status: open
+
 ## 2026-12-27: A note that said "only notes changed after it" went untrue with the next commit
 
 - What went wrong: `dev/release-state.md` said only notes had changed after the full check. The next commit changed a shipped script and two docs, and the sentence stayed. The PR text had two such sentences. The automatic review blocked on the first.

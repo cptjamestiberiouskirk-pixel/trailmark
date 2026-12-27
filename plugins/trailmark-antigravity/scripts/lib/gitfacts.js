@@ -9,7 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { oneLine, displayPath, inside } = require('./store');
-const { withTime, monoNow, keepConfigs, farGitConfig, farNested, farModules, farLfsFile, farLfsEntries, localPath, localPathFrom, localRepoRoot, dotEnd, gitPath, gitEnv, GIT_GLOBAL, MAX_GIT_PATH, notThere, nothingIn, allSeen } = require('./gitbin');
+const { withTime, monoNow, keepConfigs, farGitConfig, farNested, farModules, farLfsFile, farLfsEntries, localPathCapped, localPathFrom, localRepoRoot, dotEnd, gitPath, gitEnv, GIT_GLOBAL, MAX_GIT_PATH, notThere, nothingIn, allSeen } = require('./gitbin');
 
 // The snapshot shows 20 status lines. JBMEM_GIT is one environment variable,
 // and Linux caps a variable at 128 KiB (the comment on PAYLOAD_MAX in
@@ -597,8 +597,9 @@ function realOr(p, reals) {
   if (reals && reals.has(p)) return reals.get(p);
   let r = p;
   // A path from the state file or a payload may lead through a link to a
-  // share: compared by name then, never resolved.
-  if (!NET_RE.test(String(p || '')) && localPath(String(p || ''))) {
+  // share, or through more than localPathCapped follows: compared by name
+  // then, never resolved.
+  if (!NET_RE.test(String(p || '')) && localPathCapped(String(p || ''))) {
     try { r = fs.realpathSync.native(p); } catch { r = p; }
   }
   if (reals) reals.set(p, r);
@@ -822,7 +823,12 @@ function commitFacts(found, cwd, { budgetMs = 5000, now = Date.now(), window = w
 // variable at 128 KiB (PAYLOAD_MAX in hookio.js; the limit of 30,000 characters
 // takes at most 90,000 bytes): past `limit`, subjects are shortened, then
 // the oldest entries of the longest folder are dropped (too-many-commits).
-function fitCommitFacts(c, limit = 30000) {
+// Paths alone can be past it: a control character takes six characters of
+// JSON, so one folder's path of 4,095 takes 24,570. Then the folders that a
+// later sweep would read go first (unresolved's), then those with no entry
+// left, from the end.
+const FACTS_MAX = 30000;
+function fitCommitFacts(c, limit = FACTS_MAX) {
   const size = () => JSON.stringify(c).length;
   if (!c || size() <= limit) return c;
   for (const f of c.folders) for (const e of f.entries) e.subject = oneLine(e.subject, 40);
@@ -832,7 +838,53 @@ function fitCommitFacts(c, limit = 30000) {
     f.entries.splice(0, Math.max(1, Math.ceil(f.entries.length / 4)));
     if (!c.unresolved.some(u => u.why === 'too-many-commits' && u.dir === f.display)) c.unresolved.push({ why: 'too-many-commits', dir: f.display });
   }
+  for (let i = c.unresolved.length - 1; i >= 0 && size() > limit; i--) delete c.unresolved[i].folder;
+  while (c.folders.length && size() > limit) {
+    c.folders.pop();
+    if (!c.unresolved.some(u => u.why === 'too-many-folders')) c.unresolved.push({ why: 'too-many-folders' });
+  }
   return c;
+}
+
+// What a sweep found (sweepEach's `out`), in at most `limit` bytes of JSON:
+// it goes into the same variable. Past the limit, a repo goes whole, its
+// commits together with where its next sweep starts, and not its oldest
+// commits alone: a folder that counts as read is not read back again, so a
+// commit left out of it would never be logged. A repo that doesn't fit keeps
+// its old start, so the next sweep reads it first. One that doesn't fit even
+// by itself is handed over without its new start, with short subjects and, if
+// that is still too much, without its oldest commits: the others are logged,
+// and it is read from the same place again. `tried` only sets an order: it gets
+// what room is left, the newest first. `at` and `stopped` always stay.
+// repoOf gives the key (folderKey) of the top level of a folder that was read.
+function fitSweepFacts(out, repoOf, limit = FACTS_MAX) {
+  const fits = (o) => Buffer.byteLength(JSON.stringify(o)) <= limit;
+  if (fits(out)) return out;
+  const repos = new Map(); // top level -> { read, folders }, in the order read
+  const repo = (top) => { if (!repos.has(top)) repos.set(top, { read: [], folders: [] }); return repos.get(top); };
+  for (const x of out.read) repo(repoOf(x.dir)).read.push(x);
+  for (const f of out.folders) repo(folderKey(f.dir)).folders.push(f);
+  let kept = { ...out, folders: [], read: [], tried: [] };
+  const add = (more) => {
+    const next = { ...kept };
+    for (const k of Object.keys(more)) next[k] = [...kept[k], ...more[k]];
+    if (!fits(next)) return false;
+    kept = next;
+    return true;
+  };
+  for (const { read, folders } of repos.values()) {
+    if (add({ read, folders })) continue;
+    if (!folders.length) for (const x of read) add({ read: [x] });
+    else if (!fits({ ...out, tried: [], read, folders })) {
+      for (const f of folders) {
+        let entries = f.entries.map(e => ({ ...e, subject: oneLine(e.subject, 40) }));
+        while (entries.length && !fits({ ...out, tried: [], read: [], folders: [{ ...f, entries }] })) entries = entries.slice(1);
+        if (entries.length) add({ folders: [{ ...f, entries }] });
+      }
+    }
+  }
+  for (const x of [...out.tried].reverse()) if (add({ tried: [x] })) kept.tried.unshift(kept.tried.pop());
+  return kept;
 }
 
 // ---------- commits no hook logged ----------
@@ -866,6 +918,7 @@ function fitCommitFacts(c, limit = 30000) {
 // left isn't listed.
 // stopped is 'out-of-time' when time ran out (the budget, or a git
 // call that timed out) before every folder was read, so the skip is reported.
+// All of it together is held to FACTS_MAX bytes (fitSweepFacts).
 const MAX_SWEEP_FOLDERS = 6;
 // A network folder (\\\\server\\share, //server/share, or a device path) named in
 // command text is never touched unless the session itself works under it:
@@ -978,7 +1031,7 @@ function sweepEach(folders, { homeCwd, budgetMs = 3000, now = Date.now(), prepar
   if (r.hung) out.gitTimedOut = true;
   // Only when a folder was left unread.
   if (r.late && out.read.length < (folders || []).length) out.stopped = 'out-of-time';
-  return out;
+  return fitSweepFacts(out, (dir) => folderKey(tops.get(folderKey(dir))));
 }
 
 // Whether the commit a session logged in `dir` at `at` (ms) is newer work than
@@ -1077,4 +1130,4 @@ function facts(cwd, wanted) {
 }
 
 // farWorktree is here for its test, which hands it a made-up list of files.
-module.exports = { commitsSince, workMovedTo, farNetwork, farWorktree, filterOverrides, lfsStandard, gitFacts, commitFacts, fitCommitFacts, sweepCommits, facts, branchToken, sameFolder, windowMs, windowStart, STATUS_KEEP };
+module.exports = { commitsSince, workMovedTo, farNetwork, farWorktree, filterOverrides, lfsStandard, gitFacts, commitFacts, fitCommitFacts, fitSweepFacts, sweepCommits, facts, branchToken, sameFolder, windowMs, windowStart, STATUS_KEEP };

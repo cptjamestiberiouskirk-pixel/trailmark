@@ -58,7 +58,7 @@ const S = require('./lib/store');
 // stop at that folder even when it is named like a subfolder (~/notes).
 function findMemoryDir(ctx) { const l = findMemoryDirRaw(ctx); if (l && l.dir) S.addMemoryRoot(l.dir); return l; }
 const { commitsSince, workMovedTo, gitFacts, commitFacts, fitCommitFacts, sweepCommits, sameFolder, windowMs, farNetwork } = require('./lib/gitfacts');
-const { localPath, localPathFrom, localRepoRoot, allSeen } = require('./lib/gitbin');
+const { localPath, localPathCapped, localPathFrom, localRepoRoot, allSeen } = require('./lib/gitbin');
 // When the launcher's process started, as Node records it: a hook's sandboxed
 // script gets what is left of the host's hook timeout, not a fixed time on top
 // of the launcher's own work, and the hook's git work counts from here too
@@ -892,18 +892,26 @@ function sweepFacts(loc, session, homeCwd, budgetMs) {
   if (Number.isFinite(rec.first) && !(rec.first >= start)) start = rec.first;
   // A loop, not Math.min(...): the state file is untrusted, and a spread of
   // a record with enough entries throws (review round 1, S1).
+  // A map with more keys than a normal write leaves is a crafted one, and its
+  // size is up to whoever wrote it: a loop over it stops with the sweep's
+  // time, which ends the sweep as out of time (600,000 keys took 4.8 s).
+  // logFoundCommits then cuts the map to its cap.
+  const inTime = () => sinceT0() < deadline;
+  const outOfTime = () => ({ at: Math.floor(now / 1000) * 1000, folders: [], read: [], stopped: 'out-of-time' });
   if (!Number.isFinite(rec.start)) {
-    for (const v of Object.values(joined)) {
+    const windows = Object.values(joined);
+    for (const v of windows) {
+      if (windows.length > S.MAX_COMMIT_DIRS && !inTime()) return outOfTime();
       if (Array.isArray(v) && Number.isFinite(v[0]) && !(v[0] >= start)) start = v[0];
     }
   }
   if (!Number.isFinite(start)) return { at: Math.floor(now / 1000) * 1000, folders: [], read: [], stopped: 'no-start' };
-  if (!(budgetMs >= 1500)) return { at: Math.floor(now / 1000) * 1000, folders: [], read: [], stopped: 'out-of-time' };
+  if (!(budgetMs >= 1500)) return outOfTime();
   // The record names the folders, and a session can write it: a path of some
   // thousand levels takes a quarter of a second to resolve. So each is
   // resolved once, and none once the sweep's time is up (no folder is read
-  // then, so a start that is wrong for it does nothing).
-  const inTime = () => sinceT0() < deadline;
+  // then, so a start that is wrong for it does nothing). A path that takes
+  // more work than a real one can isn't resolved (gitbin.localPathCapped).
   const reals = new Map();
   const same = (a, b) => inTime() && sameFolder(a, b, reals);
   const win = windowMs();
@@ -926,12 +934,25 @@ function sweepFacts(loc, session, homeCwd, budgetMs) {
   // per key and folder took 20 s for 130,000 keys, and the hook was killed
   // holding the lock (RS-F-sinceFor). A key longer than any folder read here
   // is left out: one of a million characters took a minute to compare.
+  // newest: the map only sets an order (sweepTried), so past its cap none of
+  // it counts, and it is small enough to sort.
   const finder = (map, ok, cap, newest) => {
-    const keys = Object.keys(map).filter(x => x.length < 4096 && ok(map[x]));
+    const all = Object.keys(map);
+    const over = all.length > cap;
+    if (over && newest) return () => undefined;
+    const keys = [];
+    for (const x of all) {
+      if (over && !inTime()) return () => undefined;
+      if (x.length < 4096 && ok(map[x])) keys.push(x);
+    }
     if (newest) keys.sort((a, b) => map[b] - map[a]);
     if (keys.length <= cap) return (d) => keys.find(x => same(x, d));
     const byName = new Map();
-    for (const x of keys) { const n = x && pathKey(x); if (n && !byName.has(n)) byName.set(n, x); }
+    for (const x of keys) {
+      if (!inTime()) return () => undefined;
+      const n = x && pathKey(x);
+      if (n && !byName.has(n)) byName.set(n, x);
+    }
     return (d) => byName.get(pathKey(d));
   };
   const sweptKey = finder(swept, Number.isFinite, S.MAX_SWEPT);
@@ -945,7 +966,10 @@ function sweepFacts(loc, session, homeCwd, budgetMs) {
   // The folders come from the state file, which a session can write: a
   // network one outside the session's folder is never touched.
   const add = (d) => { if (inTime() && typeof d === 'string' && d.length < 4096 && path.isAbsolute(d) && !farNetwork(d, homeCwd) && localPathFrom(homeCwd, d) && !dirs.some(x => same(x, d))) dirs.push(d); };
-  add(rec.home); add(homeCwd);
+  add(rec.home);
+  // Added only as a local path (above): git runs there. Checked this once.
+  const recHome = dirs.length ? rec.home : homeCwd;
+  add(homeCwd);
   // No more than a normal write leaves: each one read costs real paths too.
   for (const d of Array.isArray(rec.commitDirs) ? rec.commitDirs.slice(0, S.MAX_COMMIT_DIRS) : []) add(d);
   add(rec.commitDir);
@@ -974,7 +998,7 @@ function sweepFacts(loc, session, homeCwd, budgetMs) {
     return { dir: d, since: Math.max(from, now - 24 * 3600 * 1000), until: own.until, turn: waits ? tried[k] : from, waits };
   }).sort((a, b) => a.turn - b.turn || a.waits - b.waits);
   // Out of time already, maybe before a folder was added.
-  if (!inTime()) return { at: Math.floor(now / 1000) * 1000, folders: [], read: [], stopped: 'out-of-time' };
+  if (!inTime()) return outOfTime();
   // A fixed order can fall in step with what differs from sweep to sweep (its
   // time, how fast git is): a folder that fits only some of them was then first
   // in those it doesn't fit and waited in those it does, for good. So in one
@@ -1008,9 +1032,6 @@ function sweepFacts(loc, session, homeCwd, budgetMs) {
     }
     return out;
   };
-  // rec.home comes from the state file, which a session can write: it is
-  // used only when it is a local path (git runs there).
-  const recHome = typeof rec.home === 'string' && rec.home && rec.home.length < 4096 && path.isAbsolute(rec.home) && !farNetwork(rec.home, homeCwd) && localPathFrom(homeCwd, rec.home) ? rec.home : homeCwd;
   const out = sweepCommits(items, { homeCwd: recHome, budgetMs: deadline - sinceT0(), now, prepare });
   return out.read.length || out.tried.length || out.stopped ? out : undefined;
 }
@@ -1212,8 +1233,10 @@ function handoffFacts(loc, cwd, session) {
   try {
     const rec = session ? S.sessionRecord(loc.dir, session) : null;
     const d = rec && typeof rec.commitDir === 'string' ? rec.commitDir : '';
-    if (d && d.length < 4096 && path.isAbsolute(d) && !farNetwork(d, cwd) && localPathFrom(cwd, d) && fs.statSync(d).isDirectory()
-      && !sameFolder(d, cwd) && workMovedTo(d, rec.commitAt, cwd)) target = d;
+    // Resolved once, with a limit on the work (localPathFrom): from here on it
+    // is the folder that led to, so no later step follows its links again.
+    const at = d && d.length < 4096 && path.isAbsolute(d) && !farNetwork(d, cwd) ? localPathFrom(cwd, d) : null;
+    if (at && fs.statSync(at).isDirectory() && !sameFolder(at, cwd) && workMovedTo(at, rec.commitAt, cwd)) target = at;
   } catch { /* the folder it runs in */ }
   const budgetMs = 5000;
   const seen = {};
@@ -1363,7 +1386,7 @@ function isMcpAbsLocal(p) {
 function walkMcpLocal(p) {
   if (!isMcpAbsLocal(p)) return '';
   let w = '';
-  const unseen = allSeen(() => { w = localPath(p); return ''; });
+  const unseen = allSeen(() => { w = localPathCapped(p); return ''; });
   return unseen || !w || isMcpNetPath(w) ? '' : w;
 }
 

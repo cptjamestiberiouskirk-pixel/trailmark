@@ -754,6 +754,14 @@ Result 'cd sub && commit, session left in sub: logged as this repo''s commit' 'm
 $okRepo = (CountNotes ('COMMIT ' + $repoHead + ' ')) -le 1
 Result 'this repo''s HEAD never logged for the clone''s commits' 'mechanism' $(if ($okRepo) { 'PASS' } else { 'FAIL' }) ('COMMIT lines for ' + $repoHead + ': ' + (CountNotes ('COMMIT ' + $repoHead + ' ')))
 
+# Session A again, now that this repo has a commit newer than its last one in
+# the clone: the line is this checkout's, with no folder. (Before session C's
+# save: a save by A after it would be refused for leaving C's line out.)
+$branchNow = ([string](& git -C $repo rev-parse --abbrev-ref HEAD)).Trim()
+$wa2 = Write-HandoffAs $sidA "# Handoff: hook test`n- written by session A after a newer commit in the main checkout`n"
+$okA2 = $wa2.Line -match ('^Updated: \S+ \S+ \| branch ' + [regex]::Escape($branchNow) + ' \| HEAD ' + $hs + ' \| session 11111111 \| by Claude Code\s*$')
+Result 'Updated line: a newer commit in the main checkout: its branch and HEAD, no folder' 'mechanism' $(if ($okA2) { 'PASS' } else { 'FAIL' }) $wa2.Line
+
 $wb = Write-HandoffAs $sidC "# Handoff: hook test`n- written by session C in the main checkout, no commits elsewhere`n"
 $okB = $wb.Line -match ('^Updated: \S+ \S+ \| branch \S+ \| HEAD ' + (ShortHead) + ' \| session 33333333 \| by Claude Code\s*$')
 Result 'Updated line for the main checkout unchanged (no folder)' 'mechanism' $(if ($okB) { 'PASS' } else { 'FAIL' }) $wb.Line

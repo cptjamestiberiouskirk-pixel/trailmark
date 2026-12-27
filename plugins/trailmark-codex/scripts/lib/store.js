@@ -2972,6 +2972,36 @@ function addCommitDirs(rec, dirs, from, settled = from) {
 // stopped (RS-F2b): past this many folders the oldest entry goes, and that
 // folder, if it joins again, starts at its command's window.
 const MAX_SWEPT = 64;
+// The entries of a map of times with the latest times, at most MAX_SWEPT, latest
+// first, in one pass: a session can write the map, this runs under the lock,
+// and a sort of hundreds of thousands of keys takes seconds.
+function latestSwept(map) {
+  const top = [];
+  for (const k of Object.keys(map)) {
+    const at = map[k];
+    if (k.length >= 4096 || !Number.isFinite(at)) continue;
+    if (top.length === MAX_SWEPT && !(at > top[MAX_SWEPT - 1][1])) continue;
+    let i = top.length;
+    while (i > 0 && at > top[i - 1][1]) i--;
+    top.splice(i, 0, [k, at]);
+    if (top.length > MAX_SWEPT) top.pop();
+  }
+  return Object.fromEntries(top);
+}
+// The maps the sweep reads, cut to what a normal write leaves where the record
+// holds more, also after a sweep that read nothing: it ran out of time over
+// them, and the next one would again (RS-S-triedpass). sweepTried goes whole:
+// it only sets an order, and the sweep takes none of it past the cap.
+function capSweepMaps(rec) {
+  const over = (m, cap) => isPlainObject(m) && Object.keys(m).length > cap;
+  if (over(rec.swept, MAX_SWEPT)) rec.swept = latestSwept(rec.swept);
+  if (over(rec.sweepTried, MAX_SWEPT)) delete rec.sweepTried;
+  if (over(rec.commitDirsAt, MAX_COMMIT_DIRS)) {
+    const list = Array.isArray(rec.commitDirs) ? rec.commitDirs.slice(0, MAX_COMMIT_DIRS) : [];
+    const had = rec.commitDirsAt;
+    rec.commitDirsAt = Object.fromEntries(list.filter(d => typeof d === 'string' && d.length < 4096 && Object.hasOwn(had, d)).map(d => [d, had[d]]));
+  }
+}
 function logFoundCommits(dir, session, sweep) {
   const sid = cleanSession(session);
   if (!sid || !isPlainObject(sweep)) return 0;
@@ -2990,6 +3020,7 @@ function logFoundCommits(dir, session, sweep) {
       fresh.push(e.sha);
     }
     if (fresh.length) rememberCommits(state, fresh);
+    if (rec) capSweepMaps(rec);
     if (rec && read.length) {
       const swept = isPlainObject(rec.swept) ? rec.swept : {};
       for (const r of read) {
@@ -2998,8 +3029,7 @@ function logFoundCommits(dir, session, sweep) {
         const k = Object.keys(swept).find(x => x.length < 4096 && samePath(x, r.dir)) || r.dir;
         if (!Number.isFinite(swept[k]) || r.at > swept[k]) swept[k] = r.at;
       }
-      const keys = Object.keys(swept).filter(k => k.length < 4096 && Number.isFinite(swept[k])).sort((a, b) => swept[b] - swept[a]).slice(0, MAX_SWEPT);
-      rec.swept = Object.fromEntries(keys.map(k => [k, swept[k]]));
+      rec.swept = latestSwept(swept);
     }
     // The folders that had their turn and weren't read up to that sweep, with
     // when: the next one reads the others first, but for one drawn by lot now
