@@ -69,6 +69,41 @@ Format:
 - Rule going forward: a test that needs a repo with no reflog removes the whole `logs` folder, and checks that `git log -g` prints nothing before the assertion that depends on it. A comment that speaks of HEAD's reflog names this case.
 - Status: open
 
+## 2026-12-26: A new gate test passed in the release check and would have failed in CI's gate step
+
+- What went wrong: the first version of the test of `dev/release-check.sh`'s new WARN (Q290) passed with `--only dev/review-gate.test.js` on two Node versions. In the gate step's own command it failed: "7 failed of 11" where it expects 1 of 5. The docs reviewer found it before the push. The gate step does not fail its job, so CI would have stayed green.
+- Why: the gate step runs `.github/run-tests.sh` in enforce mode, which exports `TRAILMARK_TEST_COUNTS` as a relative path. The test starts a `node --test` in a scratch repo and passed its own environment on, so each inner file tried to write its count into a folder that is not there.
+- Rule going forward: a test that starts `node --test`, or a script that does, removes `NODE_TEST_CONTEXT` and every `TRAILMARK_TEST_*` variable it does not set itself. A new test in `dev/review-gate.test.js` runs with `--only dev/review-gate.test.js` as `CLAUDE.md` says. Before the push it is also tried once under the gate step's settings: `TRAILMARK_TEST_LIMIT_MS=240000 TRAILMARK_TEST_LIMITS=enforce bash .github/run-tests.sh tap-gate.txt dev/review-gate.test.js`, from the top of a scratch clone, with `TMPDIR`, `TEMP` and `TMP` set to a folder the session made for it, and clone and folder removed after. The tap file is a bare name, as in CI: with a full path there, `TRAILMARK_TEST_COUNTS` is a full path too, and this fault does not show. The script sets no temp folder of its own, so without that a failed test's folders land in the system temp folder. This does not loosen the rule against a plain `node --test`.
+- Status: open
+
+## 2026-12-26: "Nothing is lost in an after() hook" was written from one shape
+
+- What went wrong: a comment of `.github/test-ended.js` and the Q290 notes said that a test file which exits in an `after()` hook has lost no result. With an exit at once in that hook, right after a quick failed test, the failure was lost, and `--only '<pattern>'` said PASS (`--only <file>` said "no test ran"). The second review found it; the first review's example, which the sentence was built on, waited 300 ms before the exit.
+- Why: the wait was dropped when the example became a general sentence, and the shape without it was not run, though the new test already held it (with a passing test, so nothing showed).
+- Rule going forward: a reviewer's example is taken over with every condition it states. Before a sentence says that a loss can't happen in some case, that case runs with a failed test in it, with and without each wait (`PLAYBOOK.md` "Writing code and docs" step 12 asks for the neighbor shapes).
+- Status: open
+
+## 2026-12-26: A test expected the order a shell glob lists files in
+
+- What went wrong: the Q290 test compared the files a WARN names with a list in a fixed order. With `LC_ALL=en_US.UTF-8` the script's glob lists `way-afterfail.test.js` before `way-after.test.js`, and the test failed. The third review found it. A first try to reproduce it here showed nothing, because the container has no such locale: it was built into a scratch folder with `localedef` and named in `LOCPATH`.
+- Why: bash sorts a glob by the locale's rules, and every run until then had a C locale.
+- Rule going forward: a test that compares a list whose order comes from a glob, `ls` or `sort` sorts both sides, or runs the script with `LC_ALL=C`. Before a run "under a locale" counts, `locale -a` lists it, or a control shows that the order changes.
+- Status: open
+
+## 2026-12-26: `--sums` on Linux rewrote every line of `SHA256SUMS`
+
+- What went wrong: `dev/release-check.sh --sums` in a Linux session changed all 188 old lines, where two files had changed. Seen in `git diff --cached --stat` before the commit.
+- Why: `sha256sum` there puts two spaces before the name, and the committed file, made in Git Bash on Windows, has a space and a `*`. Both forms verify, so no check says a word.
+- Rule going forward: after `--sums` on Linux or macOS, put the ` *` back (`sed 's|^\([0-9a-f]\{64\}\)  \./|\1 *./|'`), and read `git diff --stat -- SHA256SUMS` against the files changed before staging it.
+- Status: open
+
+## 2026-12-26: A new test's first runs went through a plain `node --test`
+
+- What went wrong: the first four runs of the Q290 test for `dev/release-check.sh` used `node --test --test-name-pattern`, which `CLAUDE.md` "Checking a change" and `PLAYBOOK.md` "Do not attempt" rule out. Nothing was left behind (the temp folder was set by hand and was empty after), and the runs were made again with `--only`.
+- Why: `--only <file>` runs the whole gate file and `--only '<pattern>'` does not read `dev/`, so one gate test alone has no `--only` form, and the short way was taken without saying so.
+- Rule going forward: one test of `dev/review-gate.test.js` runs with `--only dev/review-gate.test.js` (about 20 s on Linux), or is copied with the lines it needs into a file of a scratch clone and run there with `--only <that file>`.
+- Status: open
+
 ## 2026-12-25: CI passed runs whose test results never arrived (Q290)
 
 - What went wrong: `dev/review-gate.test.js` has 131 tests, and CI's gate step counted 104, 117 and 126 on three heads of PR #207, each with 0 failed. Nothing compared the count with the file.

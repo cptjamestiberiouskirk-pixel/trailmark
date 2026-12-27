@@ -36,9 +36,17 @@
 # followed by a WARN that names it.
 # TRAILMARK_TEST_LIMIT_MS sets the limit in ms, up to 2147483647; the default
 # is 400000, CI's limit on Windows, its largest; 0 runs the suites with no
-# limit, with neither --test-force-exit nor the preload, so with no WARN
+# limit, with neither --test-force-exit nor the preload, so without that WARN
 # either. The summary's first line names the limit (RS-T-localhang,
 # dev/release-state.md).
+#
+# A test file whose process stops before its tests are done (a test calls
+# process.exit(0), say) can lose results, a failed test's too, and its suite
+# can still read PASS. A WARN after the suite's line names each file that did
+# not report its end, with or without a limit, and another says when that
+# could not be checked (no .github/test-ended.js, or a list of those files that
+# is missing, was changed by something else or is not complete). Neither fails
+# the run yet (Q290, dev/release-state.md).
 set -u
 cd "$(git rev-parse --show-toplevel)" || exit 2
 
@@ -210,34 +218,83 @@ keep_suite() { # slug, output, the suite's folder, 1 if the suite passed
 # start_suite starts one in the background; finish_suites waits for them all
 # and reports each in the order started.
 SUITES=()
+# Each suite's name and slug, in the order of SUITES: kept here and not in the
+# suite's folder, where its tests could change what is printed and which file
+# the kept output goes to.
+SUITE_NAMES=(); SUITE_SLUGS=()
+# The key of each suite's list of test files that did not report their end, in
+# the order of SUITES. The tests can write to that list ($TMPDIR/../ended), so
+# the reporter seals it with this key (.github/test-ended.js) and read_ended
+# checks the seal. The key stays in this shell and in the reporter's process:
+# not exported, on no command line, in no file.
+ENDED_KEYS=()
 start_suite() { # name, slug for the kept output, then node --test arguments
   local name="$1" slug="$2"; shift 2
   local d="$T/s$(( ${#SUITES[@]} + 1 ))"; mkdir -p "$d/tmp"
-  printf '%s\n' "$slug" > "$d/slug"
-  printf '%s\n' "$name" > "$d/name"
   local dt="$d/tmp"; command -v cygpath >/dev/null 2>&1 && dt="$(cygpath -w "$d/tmp")"
+  # TAP named: newer Node prints the spec reporter even into a pipe. The second
+  # reporter names each file that did not report its end, for report_suite. When
+  # its file is not there, node --test would not start: the suite then runs
+  # without it, and report_suite says that this could not be checked.
+  local key='' reporters=(--test-reporter=tap --test-reporter-destination=stdout)
+  if [ -f .github/test-ended.js ]; then
+    key="$(od -An -v -N32 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')"
+    reporters+=(--test-reporter=./.github/test-ended.js --test-reporter-destination="$(shown "$d/ended")")
+  fi
   # Job control on just for this start: the suite gets a process group of its
   # own, which stop_suites stops.
   set -m
   (
     export TMPDIR="$d/tmp" TEMP="$dt" TMP="$dt"
     s=$(date +%s)
-    # TAP named: newer Node prints the spec reporter even into a pipe.
-    node --test --test-reporter=tap ${LIMIT_FLAGS[@]+"${LIMIT_FLAGS[@]}"} "$@" > "$d/out" 2>&1
+    # The key goes in by a pipe: a here-string can be a temp file. node --test
+    # does not hand its standard input on to the test files.
+    printf '%s\n' "$key" | TRAILMARK_TEST_ENDED_KEY=stdin node --test "${reporters[@]}" \
+      ${LIMIT_FLAGS[@]+"${LIMIT_FLAGS[@]}"} "$@" > "$d/out" 2>&1
     echo $(( $(date +%s) - s )) > "$d/secs"
   ) &
   set +m
-  SUITES+=("$d")
+  SUITES+=("$d"); SUITE_NAMES+=("$name"); SUITE_SLUGS+=("$slug")
+  ENDED_KEYS+=("$key")
+}
+# Reads a suite's list of test files that did not report their end into EARLY
+# (their names, one on each line). ENDED_OK is 1 only for a whole list with the
+# right seal that checked at least one file. From any other list EARLY gets the
+# names too, with each byte that is not printable ASCII shown as `?`: they can
+# be anything a test wrote. Only a regular file is read (a pipe put in its
+# place would block), once, and at most 64 KB of it. No here-string
+# takes the list: with a text of 65,536 bytes one hung bash 5.3.20 on Windows.
+read_ended() { # the list, its key
+  EARLY=''; ENDED_OK=0
+  [ -f "$1" ] || return 0
+  local all body want nl=$'\n'
+  # The x keeps the newlines at the end, which $(...) drops.
+  all="$(head -c 65536 "$1" 2>/dev/null | LC_ALL=C tr '\000' '?'; printf x)"; all="${all%x}"
+  # The seal line is 70 characters.
+  if [ ${#2} = 64 ] && [ ${#all} -gt 70 ]; then
+    body="${all:0:${#all}-70}"
+    # shasum where there is no sha256sum (macOS): --only needs neither otherwise.
+    want="$(printf '%s%s%s' "$2" "$body" "$2" | { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi; } 2>/dev/null)"; want="${want%% *}"
+    if [ ${#want} = 64 ] && [ "$all" = "${body}seal $want$nl" ]; then
+      EARLY="$(printf '%s' "$body" | sed -n 's/^cut //p')"
+      if printf '%s' "$body" | tail -n 1 | grep -q '^checked [1-9][0-9]*$'; then ENDED_OK=1; fi
+      return 0
+    fi
+  fi
+  EARLY="$(printf '%s\n' "$all" | LC_ALL=C tr -c '\n -~' '?' | LC_ALL=C sed -n 's/^cut //p')"
 }
 finish_suites() {
   wait
-  local d
+  local d secs i=0
   for d in ${SUITES[@]+"${SUITES[@]}"}; do
-    report_suite "$(cat "$d/name")" "$(cat "$d/slug")" "$d" "$(cat "$d/secs" 2>/dev/null)"
+    # The tests can write this file too: a whole number or nothing.
+    secs=''; [ -f "$d/secs" ] && secs="$(head -c 20 "$d/secs" 2>/dev/null | LC_ALL=C tr -cd '0-9')"
+    report_suite "${SUITE_NAMES[i]}" "${SUITE_SLUGS[i]}" "$d" "$secs" "${ENDED_KEYS[i]}"
+    i=$((i + 1))
   done
-  SUITES=()
+  SUITES=(); SUITE_NAMES=(); SUITE_SLUGS=(); ENDED_KEYS=()
 }
-report_suite() { # name, slug, the suite's folder, seconds
+report_suite() { # name, slug, the suite's folder, seconds, the key of its list of ended files
   local name="$1" slug="$2" dir="$3" secs="${4:-?}" out; out="$(cat "$dir/out")"
   local tests pass fail skip cancelled
   tests="$(sed -n 's/^# tests //p' <<<"$out" | tail -1)"; pass="$(sed -n 's/^# pass //p' <<<"$out" | tail -1)"
@@ -279,6 +336,25 @@ report_suite() { # name, slug, the suite's folder, seconds
   if [ -n "$open" ]; then
     n="$(grep -c . <<<"$open")"
     record WARN "$name: $n test file(s) left something open at exit: $(awk 'NR > 1 { s = s "; " } { s = s $0 } END { if (length(s) > 300) s = substr(s, 1, 297) "..."; print s }' <<<"$open")"
+  fi
+  # A test file that did not report its end, because a test called
+  # process.exit(0) for one: its results can be missing, a failed test's too,
+  # and the counts above can't show it (.github/test-ended.js, Q290). Every
+  # such file is named: the kept TAP doesn't tell them from files with no
+  # matching test. It only reports for now (PLAYBOOK "Pushing and CI" step 3).
+  # No list, one without the right seal, one that is not whole and one that
+  # checked no file are said too, and what such a list names is not taken as
+  # true: a test can have written it.
+  read_ended "$dir/ended" "${5:-}"
+  local count names
+  count="$(printf '%s\n' "$EARLY" | grep -c .)"
+  names="$(printf '%s\n' "$EARLY" | awk 'NR > 1 { printf "; " } { printf "%s", $0 }')"
+  if [ -n "$EARLY" ] && [ $ENDED_OK = 1 ]; then
+    record WARN "$name: $count test file(s) did not report their end (a process.exit() call, a crash, or no test made), so results can be missing, a failed test's too: $names"
+  fi
+  if [ $ENDED_OK = 0 ]; then
+    [ -z "$EARLY" ] || record WARN "$name: a list that could not be confirmed names $count test file(s) with no end: ${names:0:300}"
+    record WARN "$name: could not check that each test file got to its end"
   fi
   # Kept when the suite failed, and always with --only: a skip's reason is in it too.
   if [ $ok = 0 ] || [ -n "$ONLY" ]; then keep_suite "$slug" "$out" "$dir" $ok; fi
