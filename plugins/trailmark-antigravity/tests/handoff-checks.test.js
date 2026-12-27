@@ -2746,13 +2746,14 @@ test('injection: at a small budget a long launcher note gives way first, and eac
   }
   for (const [k, n] of Object.entries(seen)) assert.ok(n > 0, `no budget had ${k}`);
   // A launcher's note cut to 300 gets its full text back where that fits, and
-  // its short form only where it doesn't.
+  // its short form only where it doesn't. The last note keeps those budgets above
+  // the least injectChars where the path of the temp folder is short.
   const near = { text: noteOf('n0', 392), short: noteOf('n0', 380) };
   const back = { 392: 0, 380: 0 };
   fs.writeFileSync(path.join(s.memdir, 'handoff.md'), ends);
   for (let inject = 2000; inject <= 3000; inject++) {
     setBudgets(s, { handoffChars: 100000, handoffLines: 5000, injectChars: inject });
-    const { text } = S.buildInjection(s.memdir, { now, session: SA, notes: [near, ...late] });
+    const { text } = S.buildInjection(s.memdir, { now, session: SA, notes: [near, ...late, { text: noteOf('n4', 140) }] });
     const len = noteLine(text, 'n0').length, end = / (\d+) of \d+ chars shown/.exec(inFrame(text));
     if (len < 392) assert.ok(text.length - len + 392 > inject, `injectChars ${inject}: the full text fits, and the note has ${len} characters`);
     if (end && end[1] === '165' && back[len] !== undefined) back[len]++;
