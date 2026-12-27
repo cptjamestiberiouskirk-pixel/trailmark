@@ -856,13 +856,13 @@ function fitCommitFacts(c, limit = FACTS_MAX) {
 // that is still too much, without its oldest commits: the others are logged,
 // and it is read from the same place again. `tried` only sets an order: it gets
 // what room is left, the newest first. `at` and `stopped` always stay.
-// repoOf gives the key (folderKey) of the top level of a folder that was read.
+// repoOf gives the top level of a folder that was read.
 function fitSweepFacts(out, repoOf, limit = FACTS_MAX) {
   const fits = (o) => Buffer.byteLength(JSON.stringify(o)) <= limit;
   if (fits(out)) return out;
   const repos = new Map(); // top level -> { read, folders }, in the order read
   const repo = (top) => { if (!repos.has(top)) repos.set(top, { read: [], folders: [] }); return repos.get(top); };
-  for (const x of out.read) repo(repoOf(x.dir)).read.push(x);
+  for (const x of out.read) repo(folderKey(repoOf(x.dir))).read.push(x);
   for (const f of out.folders) repo(folderKey(f.dir)).folders.push(f);
   let kept = { ...out, folders: [], read: [], tried: [] };
   const add = (more) => {

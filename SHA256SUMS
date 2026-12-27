@@ -21,14 +21,14 @@ f31f76ba74260381fad218d7927387f314690a76a5a8dac8fbf4f269a3d7216a *./CHANGELOG.md
 2d172f3f7cebcf8c0ffd6db4720e86ce14fd91a6b152e07dc6102eb3c2f6ffc4 *./LICENSE
 477b56be19cb28a768dff4b6c273c088fe333a4edca361b299a504f853f9ef3a *./MANUAL.md
 b9a8319d541bdc0a13145be6c200a8814a15655d23b90f01218f40dada6b8349 *./README.md
-14f0b56acba2d380b5e9e317b855b8d4a5563c5d9d6ea8155ade9bc3fbf66d90 *./SECURITY.md
+b116746b21c8a51e4c811bb778db0cb24b766e67c042345e3429e5b2d973f591 *./SECURITY.md
 a84b42fb4f8a136e19f2f8b5e9a6c0467b66d4f023ea86a1bcdcbcbfa0dd8dcd *./docs/architecture-flow.svg
 e131aea550a2941b959490c7c6e970f5c9337374e6f72ccc9736e09487879795 *./docs/badges/agent-antigravity.svg
 2928c9f3e07547d4322fbb7f04cf0d69adbafe859a8b18781afccf6dfb3f9e48 *./docs/badges/agent-claude-code.svg
 6c9c59ae0fa234dd61cc83212bd3b02bda0a06b214e4804d86ad6e2035235d35 *./docs/badges/agent-codex.svg
 8921d8c36c24b512433b640b27c97d44d5b5b224669cf60814b0e73113af6beb *./docs/badges/license-mit.svg
 d031e13d5be815ddeb3b298e20ee27207d0c047f54effaf556da796783320052 *./docs/hero-demo.svg
-44d707924f111492280f45557151ea2572b099af081684d75bfa313d24f4880d *./docs/how-it-works.md
+5a5686cd9080656d5506a7e017882ac2fd42effb7f460cc4ad6a1769ea5ebd32 *./docs/how-it-works.md
 26c4530a1d20d6623bf9c7215b1bfa110c0865880cf6d80141141b4b31a52f92 *./docs/icon-animated.svg
 f9eb851831aa396f751f92c207c781f4f809d75d8fb0c111a4ab5e96493b7382 *./docs/screen-1-collaboration.svg
 5a48439731a3c1241a5d292678cbb8ce78f0b6a8c8cbf3c6bc84c49300247234 *./docs/screen-2-compaction.svg
@@ -52,7 +52,7 @@ e4e2239cc10136060556e3bd16d3d27acea00039d0a7f25be3b5785614c141d9 *./plugins/trai
 de0483c5663ec9f92fb051ddde93f2f6846acacfe9688b6c5f7a3435078e89a8 *./plugins/trailmark-antigravity/scripts/lib/agywatch.js
 378d09b27fa2c1b2747d385810c6024042cebaba47367a42a9aea41a81619d07 *./plugins/trailmark-antigravity/scripts/lib/commands.js
 4ee599e4d01700f74316872d8fa7009a8f280a9063a6598eb35d11b1870c3a40 *./plugins/trailmark-antigravity/scripts/lib/gitbin.js
-8f74b579d1f4797b7f6fe3260e3634d48493953007b5f92017a15bac7bbe6090 *./plugins/trailmark-antigravity/scripts/lib/gitfacts.js
+7f26b659604b24d014b7f7ef1c265af4f9590ee39ec640bcf9d721d45891d544 *./plugins/trailmark-antigravity/scripts/lib/gitfacts.js
 7ea49da453931cb77baca6538d4fd9e9991a9b54f8f97dbe7b67118116ceb3e7 *./plugins/trailmark-antigravity/scripts/lib/health.js
 3344aae2b1028e84eb5835ec00b1bbc7b2fd1488234bea04b690eb0d45b8746d *./plugins/trailmark-antigravity/scripts/lib/hookio.js
 c1f94ce372722ec183b21242493be429565dc3fa0fc82e01ab4da5f0a8cc89cc *./plugins/trailmark-antigravity/scripts/lib/host.js
@@ -93,7 +93,7 @@ bd68e9f637d019b3e9634a002ed85e8c1c24d9a9c78f42ccd64b3498b73bf529 *./plugins/trai
 df987cc76e4491ebfdf0ad961c9adb0de5e92e6208936c78afcd9381dfd727c8 *./plugins/trailmark-codex/scripts/hook-session-start.js
 378d09b27fa2c1b2747d385810c6024042cebaba47367a42a9aea41a81619d07 *./plugins/trailmark-codex/scripts/lib/commands.js
 4ee599e4d01700f74316872d8fa7009a8f280a9063a6598eb35d11b1870c3a40 *./plugins/trailmark-codex/scripts/lib/gitbin.js
-8f74b579d1f4797b7f6fe3260e3634d48493953007b5f92017a15bac7bbe6090 *./plugins/trailmark-codex/scripts/lib/gitfacts.js
+7f26b659604b24d014b7f7ef1c265af4f9590ee39ec640bcf9d721d45891d544 *./plugins/trailmark-codex/scripts/lib/gitfacts.js
 7ea49da453931cb77baca6538d4fd9e9991a9b54f8f97dbe7b67118116ceb3e7 *./plugins/trailmark-codex/scripts/lib/health.js
 3344aae2b1028e84eb5835ec00b1bbc7b2fd1488234bea04b690eb0d45b8746d *./plugins/trailmark-codex/scripts/lib/hookio.js
 8706e9b299c0786c294398e2baba64b283160d0dae3d0f9dd84e513911645def *./plugins/trailmark-codex/scripts/lib/host.js
@@ -139,7 +139,7 @@ b9088b3fb5b85c987e0bba0bccc417c7f4b52be3de48ac3337380138b8d32690 *./plugins/trai
 378d09b27fa2c1b2747d385810c6024042cebaba47367a42a9aea41a81619d07 *./plugins/trailmark/scripts/lib/commands.js
 969c2d608c4734e880bf23d94f0d3b8fe607d772466a9f56dd97b131d14af561 *./plugins/trailmark/scripts/lib/contextwatch.js
 4ee599e4d01700f74316872d8fa7009a8f280a9063a6598eb35d11b1870c3a40 *./plugins/trailmark/scripts/lib/gitbin.js
-8f74b579d1f4797b7f6fe3260e3634d48493953007b5f92017a15bac7bbe6090 *./plugins/trailmark/scripts/lib/gitfacts.js
+7f26b659604b24d014b7f7ef1c265af4f9590ee39ec640bcf9d721d45891d544 *./plugins/trailmark/scripts/lib/gitfacts.js
 7ea49da453931cb77baca6538d4fd9e9991a9b54f8f97dbe7b67118116ceb3e7 *./plugins/trailmark/scripts/lib/health.js
 3344aae2b1028e84eb5835ec00b1bbc7b2fd1488234bea04b690eb0d45b8746d *./plugins/trailmark/scripts/lib/hookio.js
 8d4ea12c8b3d39382c56f2dabdd7c905de1f20d10d5de7ff5e02a304fae181ec *./plugins/trailmark/scripts/lib/paths.js
