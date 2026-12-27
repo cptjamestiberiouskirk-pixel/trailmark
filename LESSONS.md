@@ -14,6 +14,13 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
+## 2026-12-27: A changed rule left a check stale in a script that CI only parses
+
+- What went wrong: the Updated line's new rule made one check of `tools/windows/verify-trailmark-hooks.ps1` fail always. Eight review rounds and all nine CI jobs passed; the PR's automatic review found it by reading.
+- Why: CI parses that script and doesn't run it, and the search for what depends on the old rule covered the tests and the docs, not `tools/`.
+- Rule going forward: when a change alters text or a rule that something else expects, search the whole repo for that text, `tools/` included. For a script that can't run here, replay its steps through the real hooks on the old and the new code.
+- Status: open
+
 ## 2026-12-26: Oldest first by the last success kept the folder that always fails in front
 
 - What went wrong: the first form of the sweep fix read the folder with the oldest start first. The start moves only when a folder was read, so one whose config check used up the time came first in every sweep, and the others were never read (found by the security review, and again by the regression review with a folder in no repo).

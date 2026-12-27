@@ -19,7 +19,7 @@ f31f76ba74260381fad218d7927387f314690a76a5a8dac8fbf4f269a3d7216a *./CHANGELOG.md
 682f1467e9268b79157858352d43127b83501550648229c3e9c4662e4f9cd5c7 *./CONTRIBUTING.md
 2d172f3f7cebcf8c0ffd6db4720e86ce14fd91a6b152e07dc6102eb3c2f6ffc4 *./LICENSE
 477b56be19cb28a768dff4b6c273c088fe333a4edca361b299a504f853f9ef3a *./MANUAL.md
-bfb5af8aa29475f90e258711f5c90b9468ecf3f84145fcd1215ea01f28ecc579 *./README.md
+22144122519684979aa709a86709d645f71b50cc20714490cdf8d6bc0cf2bc23 *./README.md
 c1fd3048dd2c809264893167ed98434a8005e9b82e111d15ad99b1bc2f4674ce *./SECURITY.md
 a84b42fb4f8a136e19f2f8b5e9a6c0467b66d4f023ea86a1bcdcbcbfa0dd8dcd *./docs/architecture-flow.svg
 e131aea550a2941b959490c7c6e970f5c9337374e6f72ccc9736e09487879795 *./docs/badges/agent-antigravity.svg
@@ -27,7 +27,7 @@ e131aea550a2941b959490c7c6e970f5c9337374e6f72ccc9736e09487879795 *./docs/badges/
 6c9c59ae0fa234dd61cc83212bd3b02bda0a06b214e4804d86ad6e2035235d35 *./docs/badges/agent-codex.svg
 8921d8c36c24b512433b640b27c97d44d5b5b224669cf60814b0e73113af6beb *./docs/badges/license-mit.svg
 d031e13d5be815ddeb3b298e20ee27207d0c047f54effaf556da796783320052 *./docs/hero-demo.svg
-52939346947456052c9934bf2d0e2d8a282ed8dc8492515a9c0858395ae3c6a9 *./docs/how-it-works.md
+bfc14a7dcc14013d313582ea94b55185cb9e063f15fe81d1daf4e824b4a6a50d *./docs/how-it-works.md
 26c4530a1d20d6623bf9c7215b1bfa110c0865880cf6d80141141b4b31a52f92 *./docs/icon-animated.svg
 f9eb851831aa396f751f92c207c781f4f809d75d8fb0c111a4ab5e96493b7382 *./docs/screen-1-collaboration.svg
 5a48439731a3c1241a5d292678cbb8ce78f0b6a8c8cbf3c6bc84c49300247234 *./docs/screen-2-compaction.svg
@@ -183,6 +183,6 @@ df859e3f18abb8d7be57e07df90b2ae1c9e6bbba31560bbb72d7e569c458bdd4 *./tools/window
 0daa5656437deedff929940bc34fadf7ad59996ad574bfb4c777810f044eeec5 *./tools/windows/test-trailmark-watchdog.ps1
 51270690c3b1123227b5b8546ba1cc7513781af87cc9ccea8d3c2d35ae980699 *./tools/windows/trace-handoff-writes.ps1
 a19c0013160c788d7f8da0d50df3bd89479c0ded94d48abf76427af040f121aa *./tools/windows/trailmark-watchdog.ps1
-f4d61c16631d8f1c223ef32132bbcc4aa5349f45f004410c40eec69cdede3704 *./tools/windows/verify-trailmark-hooks.ps1
+5ef08a49e0fb0d7922ab47f3ab972b08b93ad5a8ff80317dc52012ebc9b15292 *./tools/windows/verify-trailmark-hooks.ps1
 471532e5c9fa9bf8d72849969630bc1a3e0b80c3fe75f9eeec359f55b9682dd6 *./trailmark
 f4e3a3fbea791b38a6dc68ede80865cdec7842b04094c0dfefbcc9957d3f3288 *./trailmark.cmd
