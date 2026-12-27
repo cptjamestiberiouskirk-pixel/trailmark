@@ -2835,10 +2835,12 @@ test('injection: at the smallest budgets a note gives up its path last, and only
   }
   for (const [k, n] of Object.entries(seen)) assert.ok(n > 0, `no budget had ${k}: ${JSON.stringify(seen)}`);
   // A path that the cut to 150 took out already spares its note nothing: it
-  // goes to 140 with the others.
-  const gone = `${start}${'few words '.repeat(12)}${launcher} ${'more-words '.repeat(40)}`.slice(0, 289) + '.';
+  // goes to 140 with the others. The path starts before both cuts, so each says
+  // that it is left out.
+  const gone = `${start}${'few words '.repeat(11)}${launcher} ${'more-words '.repeat(40)}`.slice(0, 289) + '.';
   const goneAt = (max) => S.shortNote(gone, max);
-  assert.ok(!goneAt(150).includes(launcher) && goneAt(140).length < goneAt(150).length, `${goneAt(150)}\n${goneAt(140)}`);
+  for (const max of [150, 140]) assert.ok(goneAt(max).endsWith('... (a path is left out here)'), goneAt(max));
+  assert.ok(goneAt(140).length < goneAt(150).length, `${goneAt(150)}\n${goneAt(140)}`);
   let last = 0;
   for (let n = 8; n <= 13; n++) {
     const others = Array.from({ length: n }, (_, i) => noteOf(`n${i}`, 290));
