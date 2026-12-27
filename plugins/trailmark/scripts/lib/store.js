@@ -987,10 +987,11 @@ function stampUpdated(text, facts, now = new Date(), session = '') {
   const sshort = shortSession(session);
   // The agent goes after it, replacing any "by ..." the model copied.
   const kept = parts.flatMap(p => p.split(/\s*\|\s*/)).filter(p => p && !/^session\s/.test(p) && !/^by\s/.test(p) && !/^git:\s/.test(p));
-  // No facts from git (it ran out of time, was not found or was kept out of
-  // this folder, or this is not a repo): said on the line, so the next
-  // session start can say why there is no HEAD (RS-T-headlate). One the
-  // model copied is dropped above.
+  // No facts from git (it was not found or was kept out of this folder, or
+  // this is not a repo): said on the line, so the next session start can say
+  // why there is no HEAD (RS-T-headlate). One the model copied is dropped
+  // above. (Out of time, the launcher passes `unknown`: trailmark.js
+  // handoffFacts.)
   if (!fromGit) kept.push(NO_GIT_FACTS);
   if (sshort) kept.push(`session ${sshort}`);
   kept.push(`by ${AGENT}`);
@@ -2936,7 +2937,9 @@ const MAX_COMMIT_DIRS = 6;
 function addCommitDirs(rec, dirs, from, settled = from) {
   // A session can write the state file, and this runs under the lock. Normal
   // writes leave no more than this many, and the launcher reads no further.
-  const list = Array.isArray(rec.commitDirs) ? rec.commitDirs.slice(0, MAX_COMMIT_DIRS).filter(d => typeof d === 'string' && path.isAbsolute(d)) : [];
+  // None has 4,096 characters or more, and to compare one that long can take
+  // half a minute.
+  const list = Array.isArray(rec.commitDirs) ? rec.commitDirs.slice(0, MAX_COMMIT_DIRS).filter(d => typeof d === 'string' && d.length < 4096 && path.isAbsolute(d)) : [];
   const old = isPlainObject(rec.commitDirsAt) ? rec.commitDirsAt : {};
   const at = {};
   for (const d of list) {
@@ -2948,7 +2951,7 @@ function addCommitDirs(rec, dirs, from, settled = from) {
   // and eviction took seconds on a crafted map (RS-H-addcommitdirs).
   const sweptByName = new Map();
   for (const x of Object.keys(swept)) {
-    if (!x || !Number.isFinite(swept[x])) continue;
+    if (!x || x.length >= 4096 || !Number.isFinite(swept[x])) continue;
     const n = pathKey(x);
     if (!sweptByName.has(n)) sweptByName.set(n, swept[x]);
   }
@@ -2990,8 +2993,10 @@ function logFoundCommits(dir, session, sweep) {
   const sid = cleanSession(session);
   if (!sid || !isPlainObject(sweep)) return 0;
   const { entries } = checkCommitFacts(sweep);
-  const read = (Array.isArray(sweep.read) ? sweep.read.slice(0, 12) : [])
+  const listed = (raw) => (Array.isArray(raw) ? raw.slice(0, 12) : [])
     .filter(x => isPlainObject(x) && typeof x.dir === 'string' && x.dir.length < 4096 && path.isAbsolute(x.dir) && Number.isFinite(x.at) && x.at > 0);
+  const read = listed(sweep.read);
+  const tried = listed(sweep.tried);
   return updateState(dir, sid, (state, rec) => {
     const known = knownCommits(dir, state);
     const fresh = [];
@@ -3005,11 +3010,23 @@ function logFoundCommits(dir, session, sweep) {
     if (rec && read.length) {
       const swept = isPlainObject(rec.swept) ? rec.swept : {};
       for (const r of read) {
-        const k = Object.keys(swept).find(x => samePath(x, r.dir)) || r.dir;
+        // No folder read has a path of 4,096 characters or more. A key that
+        // long is never compared (it can take a minute, with the lock held).
+        const k = Object.keys(swept).find(x => x.length < 4096 && samePath(x, r.dir)) || r.dir;
         if (!Number.isFinite(swept[k]) || r.at > swept[k]) swept[k] = r.at;
       }
-      const keys = Object.keys(swept).filter(k => Number.isFinite(swept[k])).sort((a, b) => swept[b] - swept[a]).slice(0, MAX_SWEPT);
+      const keys = Object.keys(swept).filter(k => k.length < 4096 && Number.isFinite(swept[k])).sort((a, b) => swept[b] - swept[a]).slice(0, MAX_SWEPT);
       rec.swept = Object.fromEntries(keys.map(k => [k, swept[k]]));
+    }
+    // The folders that had their turn and weren't read up to that sweep, with
+    // when: the next one reads the others first, but for one drawn by lot now
+    // and then (trailmark.js sweepFacts). A folder that was read is taken off,
+    // unless that was only up to a commit command that still runs.
+    if (rec && (read.length || tried.length)) {
+      const was = Object.entries(isPlainObject(rec.sweepTried) ? rec.sweepTried : {}).filter(([k, at]) => k.length < 4096 && Number.isFinite(at)).slice(-MAX_SWEPT);
+      const rest = was.filter(([k]) => ![...read, ...tried].some(r => samePath(k, r.dir)));
+      const next = [...rest, ...tried.map(r => [r.dir, r.at])].slice(-MAX_SWEPT);
+      if (next.length) rec.sweepTried = Object.fromEntries(next); else delete rec.sweepTried;
     }
     return fresh.length;
   });
@@ -4262,6 +4279,7 @@ function handoffStamp(text) {
     if ((x = /^HEAD ([0-9a-f]{7,12})$/.exec(p))) out.head = x[1];
     else if ((x = /^branch (\S{1,80})$/.exec(p))) { if (!/^<[^<>]*>$/.test(x[1])) out.branch = x[1]; }
     else if (p === NO_GIT_FACTS) out.git = 'no facts';
+    else if (p === 'HEAD unknown') out.git = 'late'; // git ran out of time over it (trailmark.js handoffFacts)
     else if ((x = /^session ([0-9a-f]{8})$/.exec(p))) out.session = x[1];
     else if ((x = /^by (Claude Code|Codex|Antigravity)$/.exec(p))) out.agent = x[1];
   }
@@ -4270,7 +4288,7 @@ function handoffStamp(text) {
 
 // Commits on HEAD since the handoff's HEAD, from the launcher
 // (gitfacts.commitsSince), checked field by field.
-const SINCE_STATES = new Set(['ok', 'not-ancestor', 'unknown-base', 'late']);
+const SINCE_STATES = new Set(['ok', 'behind', 'not-ancestor', 'unknown-base', 'late']);
 const SHORT_SHA = /^[0-9a-f]{7,12}$/;
 function checkSinceFacts(raw) {
   if (!isPlainObject(raw) || !SHORT_SHA.test(String(raw.base)) || !SINCE_STATES.has(raw.state)) return null;
@@ -4279,7 +4297,9 @@ function checkSinceFacts(raw) {
     .filter(e => isPlainObject(e) && SHORT_SHA.test(String(e.short)))
     .map(e => ({ short: e.short, subject: oneLine(typeof e.subject === 'string' ? e.subject : '', 80), t: Number.isFinite(e.t) && e.t > 0 ? e.t : 0 }));
   const unlisted = raw.unlisted === 'late' || raw.unlisted === 'error' ? raw.unlisted : '';
-  return { base: raw.base, state: raw.state, count, entries, unlisted };
+  // How far a checkout that is only behind is behind; 0 where git gave no number.
+  const behind = raw.state === 'behind' && Number.isInteger(raw.behind) && raw.behind > 0 ? Math.min(raw.behind, 1000000) : 0;
+  return { base: raw.base, state: raw.state, count, behind, entries, unlisted };
 }
 
 // Next-step items (under a heading with "next" in it) that share two or more
@@ -4322,7 +4342,16 @@ const NO_GIT_HINT = "Don't run git for this: Trailmark may have kept git out of 
 function sinceSection(since, body, m, now) {
   if (!since) return [];
   if (since.state === 'unknown-base') return [`The handoff was written at HEAD ${since.base}, which this checkout doesn't have (another clone, or rewritten history). Check what it says against the repo.`];
-  if (since.state === 'not-ancestor') return [`The handoff was written at HEAD ${since.base}, which is not in the history of the current HEAD (another branch, or rewritten history). Check what still applies before acting on it.`];
+  // The same words up to "current HEAD" in each of these: only what follows
+  // tells a checkout that is behind from one on another line of history. A
+  // part git couldn't answer is said, never guessed.
+  const notIn = `The handoff was written at HEAD ${since.base}, which is not in the history of the current HEAD`;
+  if (since.state === 'behind') {
+    const far = since.behind ? `${since.behind} commit${since.behind === 1 ? '' : 's'}` : `an unknown number of commits (${since.unlisted === 'late' ? 'git ran out of time' : 'git could not count them'})`;
+    return [`${notIn}: this checkout is only behind it, by ${far}. Work the handoff describes may not be in these files. Check what is here before acting on it.`];
+  }
+  if (since.state === 'not-ancestor' && since.unlisted) return [`${notIn}. Whether this checkout is only behind it, or on another branch or rewritten history, isn't known: ${since.unlisted === 'late' ? 'git ran out of time' : 'git could not say'}. Check what still applies before acting on it.`];
+  if (since.state === 'not-ancestor') return [`${notIn} (another branch, or rewritten history). Check what still applies before acting on it.`];
   // git was too slow to answer: said, with "git ran out of time" (the sign
   // the commit-list tests repeat on), never left out in silence.
   if (since.state === 'late') return [`Whether HEAD has commits since the handoff's HEAD ${since.base} isn't known: git ran out of time. ${NO_GIT_HINT}`];
@@ -4485,7 +4514,8 @@ function buildInjection(dir, { source = 'startup', now = Date.now(), session = '
   // first, so the line does not push other kept notes into that cut
   // (auto-review round 3 on PR 128: a note lost its "never run it").
   const NO_HEAD_SHORT = 'The handoff has no HEAD, so the commits since it are not listed. Don\'t run git for this: Trailmark may have kept git out of this folder.';
-  if (stamp.git === 'no facts' && !stamp.head) add('The handoff has no HEAD, so the commits since it are not listed. Don\'t run git for this: Trailmark may have kept git out of this folder. Git gave no facts when the handoff was written (it ran out of time, was not found or was kept out of this folder, or this is not a git repo). Before redoing work, check the next steps against the files or ask the user.', 5, { short: NO_HEAD_SHORT, keep: true });
+  const noHeadWhy = stamp.git === 'late' ? 'Git ran out of time before it gave the HEAD when the handoff was written.' : 'Git gave no facts when the handoff was written (it ran out of time, was not found or was kept out of this folder, or this is not a git repo).';
+  if (stamp.git && !stamp.head) add(`${NO_HEAD_SHORT} ${noHeadWhy} Before redoing work, check the next steps against the files or ask the user.`, 5, { short: NO_HEAD_SHORT, keep: true });
   if (sinceLines.length) {
     // Kept when there are commits, or when git ran out of time before it
     // could say (one line, cut to 150 characters last, the sign first).

@@ -9,7 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { oneLine, displayPath, inside } = require('./store');
-const { withTime, monoNow, farGitConfig, farNested, farModules, farLfsFile, farLfsEntries, localPath, localPathFrom, dotEnd, gitPath, gitEnv, GIT_GLOBAL, MAX_GIT_PATH, notThere, nothingIn, allSeen } = require('./gitbin');
+const { withTime, monoNow, keepConfigs, farGitConfig, farNested, farModules, farLfsFile, farLfsEntries, localPath, localPathFrom, localRepoRoot, dotEnd, gitPath, gitEnv, GIT_GLOBAL, MAX_GIT_PATH, notThere, nothingIn, allSeen } = require('./gitbin');
 
 // The snapshot shows 20 status lines. JBMEM_GIT is one environment variable,
 // and Linux caps a variable at 128 KiB (the comment on PAYLOAD_MAX in
@@ -80,7 +80,8 @@ function runner(budgetMs, callMs = 4000) {
 // hooks carry on without it.
 // seen: an object the caller passes to learn whether git ran out of time
 // (seen.late, seen.hung), for the launcher's JBMEM_SHOW_SINCE line at a
-// handoff write. It only reports.
+// handoff write, and over the HEAD itself (seen.headLate), so that the Updated
+// line can say it isn't known. It only reports.
 function gitFacts(cwd, wanted, { budgetMs = 5000, callMs = 4000, seen } = {}) {
   const r = runner(budgetMs, callMs);
   if (seen && typeof seen === 'object') {
@@ -89,6 +90,7 @@ function gitFacts(cwd, wanted, { budgetMs = 5000, callMs = 4000, seen } = {}) {
   }
   const git = (args) => (wanted.length ? r.run(cwd, args).out.trim() : '');
   const f = {};
+  let branchFailed = false;
   // git kept out of this folder: no facts, and the reason (a fixed word).
   const refused = withTime(r.left, () => farGitConfig(cwd), 250);
   // The check ran out of the time: git isn't kept out for that, and each
@@ -99,8 +101,19 @@ function gitFacts(cwd, wanted, { budgetMs = 5000, callMs = 4000, seen } = {}) {
     // there is no current branch, or failed (not a repo), as before.
     const b = r.run(cwd, ['branch', '--no-color', '--show-current']);
     f.branch = b.ok ? branchToken(b.out.trim() || 'detached', 80) || 'detached' : b.why === 'timeout' ? 'unknown' : 'detached';
+    branchFailed = !b.ok;
   }
-  if (wanted.includes('head')) f.head = git(['rev-parse', '--short', 'HEAD']).replace(/[^0-9a-f]/gi, '').slice(0, 12);
+  let headLate = false;
+  if (wanted.includes('head')) {
+    const h = r.run(cwd, ['rev-parse', '--short', 'HEAD']);
+    f.head = h.out.trim().replace(/[^0-9a-f]/gi, '').slice(0, 12);
+    headLate = h.why === 'timeout';
+  }
+  if (seen && typeof seen === 'object') seen.headLate = headLate;
+  // The branch call failed, and not because this is no repo (there is a HEAD,
+  // or no time to ask for it): the branch wasn't read (a git before 2.22 has
+  // no --show-current), and 'detached' is a guess.
+  if (branchFailed && (f.head || headLate)) f.branch = 'unknown';
   if (wanted.includes('subject')) f.subject = oneLine(git(['log', '-1', '--no-show-signature', '--no-color', '--format=%s']), 100);
   if (wanted.includes('status')) {
     // git status may run a clean or process filter that the repo's own
@@ -580,19 +593,24 @@ function folderKey(p) {
 
 // A network path is compared by name only: resolving it would reach the
 // server. Paths reach here from command text and the state file.
-function realOr(p) {
-  if (NET_RE.test(String(p || ''))) return p;
+function realOr(p, reals) {
+  if (reals && reals.has(p)) return reals.get(p);
+  let r = p;
   // A path from the state file or a payload may lead through a link to a
   // share: compared by name then, never resolved.
-  if (!localPath(String(p || ''))) return p;
-  try { return fs.realpathSync.native(p); } catch { return p; }
+  if (!NET_RE.test(String(p || '')) && localPath(String(p || ''))) {
+    try { r = fs.realpathSync.native(p); } catch { r = p; }
+  }
+  if (reals) reals.set(p, r);
+  return r;
 }
 
 // Same folder by name or, where both resolve, by real path (an 8.3 name, a
-// junction, a mapped drive).
-function sameFolder(a, b) {
+// junction, a mapped drive). reals: a Map that keeps each real path, for a
+// caller that compares the same folders many times in one go.
+function sameFolder(a, b, reals) {
   if (!a || !b) return false;
-  return folderKey(a) === folderKey(b) || folderKey(realOr(a)) === folderKey(realOr(b));
+  return folderKey(a) === folderKey(b) || folderKey(realOr(a, reals)) === folderKey(realOr(b, reals));
 }
 
 // The top level that git status would cover from cwd: { top }, or { why }
@@ -614,7 +632,10 @@ function statusTop(r, cwd) {
 function topLevel(r, dir) {
   const t = r.run(dir, ['rev-parse', '--show-toplevel']);
   if (!t.ok) return { ok: false, why: t.why };
-  const top = t.out.split(/\r?\n/)[0].trim().slice(0, 400);
+  return topIn(t.out, dir);
+}
+function topIn(out, dir) {
+  const top = out.split(/\r?\n/)[0].trim().slice(0, 400);
   if (top && (sameFolder(top, dir) || inside(path.resolve(top), path.resolve(dir)))) return { ok: true, top: path.resolve(top) };
   return { ok: true, top: path.resolve(dir) };
 }
@@ -817,7 +838,7 @@ function fitCommitFacts(c, limit = 30000) {
 // ---------- commits no hook logged ----------
 
 // The commits a sweep should log if no hook did, folder by folder. Each item
-// of `folders` is { dir, since, until?, exclude? }: reflog entries written by
+// of `folders` is { dir, since, until?, exclude?, top? }: reflog entries written by
 // git commit from `since` on (to the second, as the reflog keeps time), and
 // before `until` (a commit command still running) and before the second the
 // sweep started (a command that starts now is the next sweep's), not amended
@@ -825,12 +846,25 @@ function fitCommitFacts(c, limit = 30000) {
 // nowhere; its copy was logged instead), and not one of `exclude` (SHA
 // prefixes logged in another memory folder). Newest last, at most
 // MAX_PER_FOLDER a folder, MAX_SWEEP_FOLDERS folders. The caller passes the
-// folders whose sweep is oldest first. homeCwd: the session's own folder (no
-// in=). The caller drops the ones already logged.
+// folders whose sweep is oldest first. prepare(item), when given, is called
+// as each folder's turn comes and returns the item to read (with top, git's
+// top level for the folder, when the caller had it from a git call of its
+// own), null to leave the folder for a later sweep, 'late' when there is no
+// time to start on it, or 'cut' when the time ran out over it. homeCwd: the
+// session's own folder (no in=). The caller drops the ones already logged.
+// Where git is slow to start, that is nearly all a sweep's time (2.1 s of a
+// write that took 2.3 s, with six worktrees and 60 ms added to each start), so
+// what counts here is how often it is started: with top known, git log alone
+// for a folder with nothing new, and one rev-list more where there is.
 // Returns { at, folders: [{ dir, display, own, entries }], read: [{ dir, at }],
-// stopped? }: `read` lists each folder read to the end, with where its next
-// sweep starts. A folder not read (missing, slow, out of time) keeps its old
-// start. stopped is 'out-of-time' when time ran out (the budget, or a git
+// tried: [{ dir, at }], stopped? }: `read` lists each folder read to the end,
+// with where its next sweep starts. A folder not read (missing, slow, out of
+// time) keeps its old start. `tried` lists those that are there, had their turn
+// and weren't read up to this sweep, with when: the caller puts them behind the
+// others in the next sweeps, so that one that uses up the time each time
+// doesn't keep the rest waiting. One that ran out of time in what others had
+// left isn't listed.
+// stopped is 'out-of-time' when time ran out (the budget, or a git
 // call that timed out) before every folder was read, so the skip is reported.
 const MAX_SWEEP_FOLDERS = 6;
 // A network folder (\\\\server\\share, //server/share, or a device path) named in
@@ -846,68 +880,154 @@ function farNetwork(dir, base, P = path) {
   return rel === '..' || rel.startsWith('..' + P.sep) || P.isAbsolute(rel);
 }
 
-function sweepCommits(folders, { homeCwd, budgetMs = 3000, now = Date.now() } = {}) {
+function sweepCommits(folders, how) { return keepConfigs(() => sweepEach(folders, how)); }
+function sweepEach(folders, { homeCwd, budgetMs = 3000, now = Date.now(), prepare } = {}) {
   const r = runner(budgetMs);
   const nowSec = Math.floor(now / 1000) * 1000;
-  const out = { at: nowSec, folders: [], read: [] };
-  const own = homeCwd ? topLevel(r, homeCwd) : { ok: false };
-  const ownTop = own.ok ? own.top : (homeCwd ? path.resolve(homeCwd) : '');
-  const seen = new Map(); // top level -> { lo, hi } of its read
-  for (const item of folders || []) {
-    if (!item || typeof item.dir !== 'string' || !Number.isFinite(item.since)) continue;
-    if (out.read.length >= MAX_SWEEP_FOLDERS) break;
-    if (r.left() < 800) { r.late = true; break; }
-    const dir = item.dir;
-    // The launcher passes only folders it checked; checked here too, so no
-    // caller can have a link to a share stat-ed.
-    if (farNetwork(dir, homeCwd) || !localPathFrom(homeCwd || dir, dir)) continue;
+  const out = { at: nowSec, folders: [], read: [], tried: [] };
+  const tops = new Map(); // folder -> its top level
+  // The session's own top level, asked for only once a commit is listed.
+  let own = null;
+  const home = () => {
+    if (!own) {
+      const known = homeCwd && tops.get(folderKey(homeCwd));
+      own = known ? { ok: true, top: known } : homeCwd ? topLevel(r, homeCwd) : { ok: false };
+    }
+    return own;
+  };
+  const seen = new Map(); // top level -> { lo, hi, found } of its read
+  // Reads one folder. true when it was read to the end, or an earlier read of
+  // its repo covers it.
+  const readOne = (item, dir) => {
     const lo = Math.floor(item.since / 1000) * 1000;
     const hi = Number.isFinite(item.until) ? Math.min(item.until, nowSec) : nowSec;
-    let isDir = false;
-    try { isDir = fs.statSync(dir).isDirectory(); } catch { isDir = false; }
-    if (!isDir) continue;
-    const t = topLevel(r, dir);
-    if (!t.ok) continue;
+    const t = item.top ? topIn(item.top, dir) : topLevel(r, dir);
+    if (!t.ok) return false;
+    tops.set(folderKey(dir), t.top);
     // Another of the session's folders in the same repo, read already from
-    // no later a start: this one is covered too.
+    // no later a start: this one is covered too. (From a later start, which
+    // the order allows after a folder was tried and not read, it isn't, and
+    // the repo is read again.)
     const key = folderKey(t.top);
-    if (seen.has(key)) {
-      const first = seen.get(key);
-      if (first.lo <= lo) out.read.push({ dir, at: Math.min(hi, first.hi) });
-      continue;
+    const first = seen.get(key);
+    if (first && first.lo <= lo) {
+      out.read.push({ dir, at: Math.min(hi, first.hi) });
+      return true;
     }
+    let found = null;
     const lg = r.run(t.top, ['log', '-g', '-n200', '--date=unix', '--no-show-signature', '--no-color', '--format=%H%x1f%h%x1f%gd%x1f%gs%x1f%s']);
-    if (!lg.ok) continue;
+    if (!lg.ok) return false;
     const entries = parseEntries(lg.out, 'reflog');
     const excluded = (sha) => Array.isArray(item.exclude) && item.exclude.some(k => sha.startsWith(k));
     const commits = entries.filter((e, i) => e.t >= lo && e.t < hi && COMMIT_ACTION.test(e.action) &&
       !(i > 0 && /^commit \(amend\): /.test(entries[i - 1].action)) && !excluded(e.sha));
     if (commits.length) {
       const reach = r.run(t.top, ['rev-list', '--all', '-n', '3000', `--since=${Math.floor(lo / 1000) - 3600}`, '--']);
-      if (!reach.ok) continue;
+      if (!reach.ok) return false;
       const onRef = new Set(reach.out.split(/\r?\n/).filter(x => SHA.test(x)));
       const keep = new Set();
       const list = commits.filter(c => onRef.has(c.sha) && (keep.has(c.sha) ? false : keep.add(c.sha))).slice(0, MAX_PER_FOLDER).reverse()
         .map(e => ({ sha: e.sha, short: e.short, subject: oneLine(e.subject, 100) }));
-      if (list.length) out.folders.push({ dir: t.top, display: displayPath(t.top), own: sameFolder(t.top, ownTop), entries: list });
+      if (list.length) {
+        const h = home();
+        // Out of time: whether the commits are the session's own folder's
+        // isn't known, so the folder stays unread, for the next sweep.
+        if (!h.ok && h.why === 'timeout') return false;
+        found = { dir: t.top, display: displayPath(t.top), own: sameFolder(t.top, h.ok ? h.top : homeCwd ? path.resolve(homeCwd) : ''), entries: list };
+        // A second read of a repo lists what the first one found again, in
+        // the order the commits were made: it takes that one's place.
+        const before = first && first.found;
+        if (before && before.entries.every(e => list.some(x => x.sha === e.sha))) out.folders.splice(out.folders.indexOf(before), 1);
+        out.folders.push(found);
+      }
     }
     out.read.push({ dir, at: hi });
-    seen.set(key, { lo, hi });
+    seen.set(key, { lo, hi, found });
+    return true;
+  };
+  let begun = false; // a folder's turn came, so part of the time is used
+  for (const given of folders || []) {
+    if (!given || typeof given.dir !== 'string' || !Number.isFinite(given.since)) continue;
+    if (out.read.length >= MAX_SWEEP_FOLDERS) break;
+    if (r.left() < 800) { r.late = true; break; }
+    const dir = given.dir;
+    // The launcher passes only folders it checked; checked here too, so no
+    // caller can have a link to a share stat-ed.
+    if (farNetwork(dir, homeCwd) || !localPathFrom(homeCwd || dir, dir)) continue;
+    let isDir = false;
+    try { isDir = fs.statSync(dir).isDirectory(); } catch { isDir = false; }
+    if (!isDir) continue;
+    const item = prepare ? prepare(given) : given;
+    if (item === 'late') { r.late = true; break; }
+    const cut = item === 'cut';
+    if (cut) r.late = true;
+    const whole = !begun; // it had all of the time
+    begun = true;
+    if (item && !cut && readOne(item, dir)) {
+      // Read only up to a commit command that still runs: its start stays
+      // where it was, and would keep it first in every sweep until then.
+      if (out.read[out.read.length - 1].at < nowSec) out.tried.push({ dir, at: now });
+      continue;
+    }
+    // Its turn came and it wasn't read. One that ran out of time after others
+    // had used some of it isn't listed: it keeps its place, which is ahead of
+    // the ones just read.
+    if (whole || !r.late) out.tried.push({ dir, at: now });
+    if (cut) break;
   }
   if (r.hung) out.gitTimedOut = true;
-  // Only when a folder was left unread: a git call that timed out before the
-  // first folder, with none to read, cut nothing short.
+  // Only when a folder was left unread.
   if (r.late && out.read.length < (folders || []).length) out.stopped = 'out-of-time';
   return out;
+}
+
+// Whether the commit a session logged in `dir` at `at` (ms) is newer work than
+// anything in `cwd`, so that dir's branch and HEAD, not cwd's, say where the
+// session stands (the Updated line, trailmark.js handoffFacts). Three things
+// must be known for that, and what git can't say counts as no:
+// - dir is in another repo. A worktree of cwd's own repo shares its git
+//   folder, and the session is in cwd now, so cwd's branch is the one to name.
+// - cwd's HEAD reflog has nothing as new as `at`. A commit, a pull or merge
+//   that brings commits, a checkout of a branch, and a reset or stash of the
+//   whole folder each write an entry, also where HEAD stays at the same commit
+//   (a checkout, reset or stash of single files writes none). The reflog keeps
+//   whole seconds, so the second the commit was logged in counts as cwd's.
+//   (Where HEAD has no reflog of its own, git answers from its branch's.) A
+//   repo with no commit yet and no reflog has nothing newer.
+// - `at` isn't in the future (a clock that was set back since).
+// Where cwd is in no repo at all, it has no branch or HEAD to name, and dir's
+// are given.
+function workMovedTo(dir, at, cwd, { budgetMs = 5000 } = {}) {
+  if (!Number.isFinite(at) || at > Date.now()) return false;
+  const r = runner(budgetMs);
+  // The plain form, which every git has, is relative to the folder.
+  const gitDir = (d) => {
+    const t = r.run(d, ['rev-parse', '--git-common-dir']);
+    return { ...t, at: t.ok && t.out.trim() ? path.resolve(d, t.out.replace(WIN ? /\r?\n$/ : /\n$/, '')) : '' };
+  };
+  const here = gitDir(cwd);
+  if (!here.at) return here.why === 'error' && here.status === 128 && localRepoRoot(cwd) === '';
+  const there = gitDir(dir);
+  if (!there.at || sameFolder(here.at, there.at)) return false;
+  const lg = r.run(cwd, ['log', '-g', '-n1', '--date=unix', '--no-show-signature', '--no-color', '--format=%H%x1f%h%x1f%gd%x1f%gs%x1f%s']);
+  const last = lg.ok ? parseEntries(lg.out, 'reflog')[0] : undefined;
+  // git log has no answer both where HEAD has no commit yet and where git
+  // failed: each of these two exits 1 only for a plain no.
+  const no = (args) => { const t = r.run(cwd, args); return t.why === 'error' && t.status === 1; };
+  if (!last) return no(['rev-parse', '--verify', '--quiet', 'HEAD']) && no(['reflog', 'exists', 'HEAD']);
+  return Number.isFinite(last.t) && at >= last.t + 1000;
 }
 
 // Facts passed by the launcher, or collected now when run directly.
 // The commits on HEAD since `base`, the short SHA on the handoff's Updated
 // line, for the session-start injection. state: ok (base is an ancestor of
-// HEAD; count and the newest 10 follow), not-ancestor (another branch, or
-// rewritten history), unknown-base (this checkout doesn't have it) or late
-// (git ran out of time before it could answer). With ok, unlisted is 'late'
-// or 'error' when the count came but git log didn't. null when git failed
+// HEAD; count and the newest 10 follow), behind (HEAD is an ancestor of base:
+// this checkout is only behind it, by `behind` commits), not-ancestor
+// (another branch, or rewritten history), unknown-base (this checkout doesn't
+// have it) or late (git ran out of time before it could answer). unlisted is
+// 'late' or 'error' when git answered only in part: with ok the count came
+// but git log didn't; with behind there is no number; with not-ancestor
+// whether the checkout is only behind isn't known. null when git failed
 // otherwise. base is checked as hex before git sees it. callMs: see runner.
 const SINCE_SHOW = 10;
 function commitsSince(cwd, base, { budgetMs = 1500, callMs = 4000 } = {}) {
@@ -928,7 +1048,17 @@ function commitsSince(cwd, base, { budgetMs = 1500, callMs = 4000 } = {}) {
   if (commits.length !== 1) return { base, state: 'unknown-base' };
   const sha = commits[0];
   const anc = r.run(cwd, ['merge-base', '--is-ancestor', sha, 'HEAD']);
-  if (!anc.ok) return anc.status === 1 ? { base, state: 'not-ancestor' } : none();
+  if (!anc.ok && anc.status !== 1) return none();
+  if (!anc.ok) {
+    // Not in HEAD's history. The same question the other way round tells a
+    // checkout that is only behind from another branch or rewritten history.
+    const partly = (t) => ({ unlisted: t.why === 'timeout' ? 'late' : 'error' });
+    const back = r.run(cwd, ['merge-base', '--is-ancestor', 'HEAD', sha]);
+    if (!back.ok) return { base, state: 'not-ancestor', ...(back.status === 1 ? {} : partly(back)) };
+    const far = r.run(cwd, ['rev-list', '--count', `HEAD..${sha}`]);
+    const behind = far.ok ? Number.parseInt(far.out.trim(), 10) : NaN;
+    return { base, state: 'behind', ...(behind > 0 ? { behind } : partly(far)) };
+  }
   const cnt = r.run(cwd, ['rev-list', '--count', `${sha}..HEAD`]);
   if (!cnt.ok) return none();
   const count = Number.parseInt(cnt.out.trim(), 10);
@@ -947,4 +1077,4 @@ function facts(cwd, wanted) {
 }
 
 // farWorktree is here for its test, which hands it a made-up list of files.
-module.exports = { commitsSince, farNetwork, farWorktree, filterOverrides, lfsStandard, gitFacts, commitFacts, fitCommitFacts, sweepCommits, facts, branchToken, sameFolder, windowMs, windowStart, STATUS_KEEP };
+module.exports = { commitsSince, workMovedTo, farNetwork, farWorktree, filterOverrides, lfsStandard, gitFacts, commitFacts, fitCommitFacts, sweepCommits, facts, branchToken, sameFolder, windowMs, windowStart, STATUS_KEEP };

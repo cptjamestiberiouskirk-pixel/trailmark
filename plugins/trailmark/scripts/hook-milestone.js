@@ -13,8 +13,9 @@
 // the commit made there, not the session folder's HEAD. A commit is logged
 // once, whichever session or folder sees it again. One made outside the
 // session's own folder is logged as COMMIT <sha> in="<folder>" <subject>, and
-// this session's record keeps that folder, so the next checkpoint's Updated
-// line shows its branch and HEAD. A commit whose folder can't be known is
+// this session's record keeps that folder. The next checkpoint's Updated line
+// shows its branch and HEAD when it is another repo and nothing newer happened
+// in the folder the write runs in (gitfacts.workMovedTo). A commit whose folder can't be known is
 // logged as COMMIT_UNRESOLVED why=<reason>, never as another folder's HEAD.
 //
 // Usage (from hooks.json, via trailmark.js --hook milestone): commit | pr-merge | subagent

@@ -19626,4 +19626,870 @@ test('[Q256] Note 8: trace-handoff-writes.ps1 scrubs line-sep, bidi, invisible f
   }
 });
 
+// ---------- the Updated line's branch and HEAD, and the sweep's git starts ----------
 
+// The launcher on a made-up clock. Both its clocks stand still but for `ms` at
+// each git start, `real` ms at each real path it asks for and `state` ms at
+// each read of the state file, and each git call gets 20 s of real time, so how
+// busy the machine is changes nothing here. at: the time they start at, in
+// seconds; now when it isn't given. lot: what Math.random gives, one after the
+// other and the last one from then on. stub: calls that don't reach git, [the
+// arguments after git's fixed options, 'time' or 'error'], stopped at once as
+// by their timeout or failing with exit 128. Gives what was printed, each git
+// start as [subcommand, folder or config file], the paths whose real path was
+// asked for, the paths it did an lstat of, and how often a path of 4,096
+// characters or more was resolved.
+let clocked = 0;
+function onClock(s, args, input, { cwd = s.repo, ms = 0, real = 0, state = 0, lot = [0.99], stub = [], old = false, whole = false, at = 0 } = {}) {
+  const pre = path.join(s.base, `clocked${++clocked}.cjs`);
+  const log = path.join(s.base, `clocked${clocked}.txt`);
+  fs.writeFileSync(pre, `const cp = require('child_process');
+const fs = require('fs');
+const real = cp.execFileSync;
+const t0 = ${at} ? ${at} * 1000 : ${whole} ? Math.ceil(performance.timeOrigin / 1000) * 1000 : Math.floor(performance.timeOrigin);
+const STUB = ${JSON.stringify(stub)};
+let moved = 0;
+Date.now = () => t0 + moved;
+performance.now = () => moved;
+const LOT = ${JSON.stringify(lot)};
+Math.random = () => (LOT.length > 1 ? LOT.shift() : LOT[0]);
+const open = fs.openSync;
+fs.openSync = function (p, ...rest) { if (/\\.jbmem-state\\.json$/.test(String(p))) moved += ${state}; return open.call(this, p, ...rest); };
+const resolve = fs.realpathSync.native;
+const reals = [];
+fs.realpathSync.native = function (p, ...rest) { reals.push(String(p)); moved += ${real}; return resolve.call(this, p, ...rest); };
+const path = require('path');
+const byText = path.resolve;
+let long = 0;
+path.resolve = (...parts) => { if (parts.some(x => String(x).length >= 4096)) long++; return byText(...parts); };
+const lstat = fs.lstatSync;
+const looked = new Set();
+fs.lstatSync = function (p, ...rest) { looked.add(String(p)); return lstat.call(this, p, ...rest); };
+process.on('exit', () => fs.writeFileSync(${JSON.stringify(`${log}.paths`)}, JSON.stringify({ reals, looked: [...looked], long })));
+cp.execFileSync = function (file, args, opts, ...rest) {
+  const a = Array.isArray(args) ? args : [];
+  const i = a.findIndex(x => /^(?:rev-parse|branch|log|rev-list|merge-base|config)$/.test(x));
+  if (i < 0) return real.call(this, file, args, opts, ...rest);
+  fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify([a[i], a[i] === 'config' ? a[a.indexOf('--file') + 1] : opts.cwd]) + '\\n');
+  moved += ${ms};
+  const p = STUB.find(([call]) => JSON.stringify(a.slice(i)) === JSON.stringify(call));
+  if (p) throw Object.assign(new Error(p[1]), p[1] === 'time' ? { code: 'ETIMEDOUT' } : { status: 128 });
+  // As git older than 2.31: an option it doesn't know is printed as a line.
+  const known = a.filter(x => x !== '--path-format=absolute');
+  if (${old} && known.length < a.length) return '--path-format=absolute\\n' + real.call(this, file, known, { ...opts, timeout: 20000 }, ...rest);
+  return real.call(this, file, args, { ...opts, timeout: 20000 }, ...rest);
+};
+`);
+  const r = spawnSync(process.execPath, ['-r', pre, JBM, ...args], { cwd, env: s.env, input, encoding: 'utf8', timeout: 120000 });
+  assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+  const starts = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').map(l => JSON.parse(l)) : [];
+  return { out: r.stdout, starts, ...JSON.parse(fs.readFileSync(`${log}.paths`, 'utf8')) };
+}
+// A write-handoff on it. Gives the Updated line too.
+function writeOnClock(s, { memdir = s.memdir, ...how } = {}) {
+  const v = /^\[trailmark\] handoff version: (\S+)/m.exec(s.jbm(['handoff'], undefined, how.cwd || s.repo).stdout);
+  const text = `- write ${clocked + 1}\n`;
+  const r = onClock(s, ['write-handoff', `--base=${v ? v[1] : 'none'}`, `--session=${SA}`], `# H\n${text}`, how);
+  const saved = fs.readFileSync(path.join(memdir, 'handoff.md'), 'utf8');
+  assert.ok(saved.includes(text), saved);
+  return { line: /^Updated: .*$/m.exec(saved)[0], ...r };
+}
+// A session start on it, of the same session after a compaction.
+const startOnClock = (s, how) => onClock(s, ['--hook', 'session-start'], hookPayload({ cwd: s.repo, source: 'compact', session_id: SA }), how);
+// git in `dir` with `when` (seconds) as the time of what it writes, the reflog's too.
+const gitWhen = (dir, when) => (...a) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...a],
+  { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], env: cleanGitEnv({ GIT_COMMITTER_DATE: `@${when} +0000`, GIT_AUTHOR_DATE: `@${when} +0000` }) }).trim();
+const reflogOf = (dir) => path.join(path.resolve(dir, gitWhen(dir, 0)('rev-parse', '--git-dir')), 'logs', 'HEAD');
+// Every move of HEAD in dir so far, dated `when`.
+const headMoved = (dir, when) => { const f = reflogOf(dir); fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace(/> \d+ ([+-]\d{4})/g, `> ${when} $1`)); };
+const secondsAgo = (n) => Math.floor(Date.now() / 1000) - n;
+// A memory folder for a session that runs in `dir`, set up.
+const setUpIn = (s, dir) => {
+  const project = path.join(s.cfg, 'projects', dir.replace(/[^a-zA-Z0-9]/g, '-'));
+  fs.mkdirSync(project, { recursive: true });
+  const r = s.jbm(['init', '--force'], undefined, dir);
+  assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+  return path.join(project, 'memory');
+};
+
+test('Updated line: branch and HEAD are the current folder\'s, unless the session\'s last logged commit is newer work in another repo', () => {
+  const s = sandbox();
+  const T = secondsAgo(600);
+  const g = gitWhen(s.repo, T);
+  g('branch', '-m', 'main-line');
+  const wt = path.join(s.base, 'wt'); g('worktree', 'add', '-q', '-b', 'wt-one', wt);
+  const wt2 = path.join(s.base, 'wt2'); g('worktree', 'add', '-q', '-b', 'wt-two', wt2);
+  const clone = path.join(s.base, 'clone'); g('clone', '-q', s.repo, clone); gitWhen(clone, T)('checkout', '-q', '-b', 'in-clone');
+  const sub = path.join(s.repo, 'sub'); fs.mkdirSync(sub);
+  // A HEAD of its own in each, so a wrong one shows.
+  for (const d of [s.repo, wt, wt2, clone]) gitWhen(d, T)('commit', '-q', '--allow-empty', '-m', path.basename(d));
+  // In no repo at all, and in a worktree of a bare repo beside another one.
+  const plain = path.join(s.base, 'plain'); fs.mkdirSync(plain);
+  const bare = path.join(s.base, 'bare.git'); g('clone', '-q', '--bare', s.repo, bare);
+  const b1 = path.join(s.base, 'b1'); gitWhen(bare, T)('worktree', 'add', '-q', '-b', 'bare-one', b1);
+  const b2 = path.join(s.base, 'b2'); gitWhen(bare, T)('worktree', 'add', '-q', '-b', 'bare-two', b2);
+  for (const d of [b1, b2]) gitWhen(d, T)('commit', '-q', '--allow-empty', '-m', path.basename(d));
+  for (const d of [s.repo, wt, wt2, clone, b1, b2]) headMoved(d, T);
+  // A branch with no commit yet: in a new repo, and in one whose HEAD has moved.
+  const fresh = path.join(s.base, 'fresh'); fs.mkdirSync(fresh); gitWhen(fresh, T)('init', '-q');
+  const orphan = path.join(s.base, 'orphan'); repoAt(orphan)('checkout', '-q', '--orphan', 'unborn');
+  const memPlain = setUpIn(s, plain); const memBare = setUpIn(s, b1); const memFresh = setUpIn(s, fresh);
+  const newer = (T + 300) * 1000, older = (T - 300) * 1000;
+  // [what, the folder it runs in, the recorded folder, when its commit was
+  // logged, the folder the line has to describe]
+  const rows = [
+    ['another worktree, newer', s.repo, wt, newer, s.repo],
+    ['another worktree, older', s.repo, wt, older, s.repo],
+    ['the main checkout, newer, from a worktree', wt, s.repo, newer, wt],
+    ['one worktree from another, newer', wt, wt2, newer, wt],
+    ['a subfolder of the same checkout', s.repo, sub, newer, s.repo],
+    ['the same folder', wt, wt, newer, wt],
+    ['another clone, older', s.repo, clone, older, s.repo],
+    ['another clone, older, from a worktree', wt, clone, older, wt],
+    ['another clone, newer', s.repo, clone, newer, clone],
+    ['another clone, newer, from a worktree', wt, clone, newer, clone],
+    ['another clone, in the second HEAD last moved here', s.repo, clone, T * 1000 + 999, s.repo],
+    ['another clone, the second after', s.repo, clone, T * 1000 + 1000, clone],
+    ['another clone, with no time recorded', s.repo, clone, undefined, s.repo],
+    ['another clone, at a time still to come', s.repo, clone, Date.now() + 3600000, s.repo],
+    ['a folder that is gone', s.repo, path.join(s.base, 'gone'), newer, s.repo],
+    ['a folder in no repo', s.repo, plain, newer, s.repo],
+    ['another worktree of a bare repo, newer', b1, b2, newer, b1, memBare],
+    ['a clone, from a folder in no repo', plain, clone, older, clone, memPlain],
+    ['a clone, from a new repo with no commit yet', fresh, clone, newer, clone, memFresh],
+  ];
+  const roots = new Map([[s.repo, ''], [b1, '']]); // the main checkout of its memory folder isn't named
+  const wrong = [];
+  const check = ([what, cwd, dir, at, want, memdir = s.memdir]) => {
+    S.updateState(memdir, SA, (state, rec) => { rec.commitDir = dir; if (at === undefined) delete rec.commitAt; else rec.commitAt = at; });
+    const { line } = writeOnClock(s, { cwd, memdir });
+    const facts = `branch ${gitWhen(want, 0)('branch', '--show-current')} | HEAD ${gitWhen(want, 0)('rev-parse', '--short', 'HEAD')}${roots.has(want) ? '' : ` | in ${S.displayPath(want)}`}`;
+    if (!line.includes(` | ${facts} | session `)) wrong.push(`${what}: wanted "${facts}" in "${line}"`);
+  };
+  rows.forEach(check);
+  // When HEAD last moved here can't be read (no reflog, the branch's
+  // included): not known to be older than the record, so the current folder.
+  fs.rmSync(path.dirname(reflogOf(s.repo)), { recursive: true });
+  assert.strictEqual(gitWhen(s.repo, 0)('log', '-g', '-n1', '--format=%H'), '', 'git still finds a reflog here');
+  check(['another clone, newer, with no reflog here', s.repo, clone, newer, s.repo]);
+  assert.deepStrictEqual(wrong, []);
+  // The same question with time for git, and with none.
+  const G = require(path.join(ROOT, 'scripts', 'lib', 'gitfacts.js'));
+  assert.strictEqual(G.workMovedTo(clone, newer, wt, { budgetMs: 30000 }), true);
+  assert.strictEqual(G.workMovedTo(clone, newer, wt, { budgetMs: 0 }), false);
+  // A repo that git refuses to read (exit 128, as in a folder in no repo) is
+  // still one: the clone's branch isn't given in its place.
+  const broken = path.join(s.base, 'broken'); repoAt(broken)('config', 'core.repositoryformatversion', '99');
+  assert.strictEqual(G.workMovedTo(clone, newer, plain, { budgetMs: 30000 }), true);
+  assert.strictEqual(G.workMovedTo(clone, newer, broken, { budgetMs: 30000 }), false);
+  // No commit on this branch, but HEAD moved here, and git log can't say when.
+  assert.strictEqual(G.workMovedTo(clone, newer, orphan, { budgetMs: 30000 }), false);
+});
+
+test('Updated line: a branch or HEAD that git didn\'t give is written as unknown, never as another value', () => {
+  const s = sandbox();
+  const BRANCH = ['branch', '--no-color', '--show-current'];
+  const HEAD = ['rev-parse', '--short', 'HEAD'];
+  s.g('branch', '-m', 'main-line');
+  const head = s.g('rev-parse', '--short', 'HEAD');
+  const facts = (stub) => /^Updated: \S+ \S+ \| (.*?) \| session /.exec(writeOnClock(s, { stub }).line)[1];
+  assert.strictEqual(facts([]), `branch main-line | HEAD ${head}`);
+  assert.strictEqual(facts([[HEAD, 'time']]), 'branch main-line | HEAD unknown');
+  assert.strictEqual(facts([[BRANCH, 'error']]), `branch unknown | HEAD ${head}`);
+  // No HEAD for the commits-since list to start from, and none is made up:
+  // session start says so.
+  facts([[HEAD, 'time']]);
+  const said = s.start().context.split('\n').filter(l => /The handoff has no HEAD/.test(l));
+  assert.deepStrictEqual(said, ['The handoff has no HEAD, so the commits since it are not listed. Don\'t run git for this: Trailmark may have kept git out of this folder. Git ran out of time before it gave the HEAD when the handoff was written. Before redoing work, check the next steps against the files or ask the user.']);
+  assert.strictEqual(S.handoffStamp('Updated: 2026-12-26 10:00 | branch main-line | HEAD unknown | by Codex').head, undefined);
+  // Out of time for both, also where the agent copied an older line.
+  assert.strictEqual(facts([[BRANCH, 'time'], [HEAD, 'time']]), 'branch unknown | HEAD unknown');
+  assert.strictEqual(facts([[BRANCH, 'error'], [HEAD, 'time']]), 'branch unknown | HEAD unknown');
+  // A detached HEAD is one, and a branch with no commit has no HEAD to name,
+  // also when a later call is the one that runs out of time.
+  s.g('checkout', '-q', '--detach');
+  assert.strictEqual(facts([]), `branch detached | HEAD ${head}`);
+  assert.strictEqual(facts([[HEAD, 'time']]), 'branch detached | HEAD unknown');
+  s.g('checkout', '-q', '--orphan', 'unborn');
+  assert.strictEqual(facts([]), 'branch unborn');
+  assert.strictEqual(facts([[['rev-parse', '--show-toplevel'], 'time']]), 'branch unborn');
+  // The work moved to another clone and git has no time there: what is missing
+  // is unknown, and this folder's value doesn't take its place.
+  const T = secondsAgo(600);
+  s.g('checkout', '-q', 'main-line');
+  const clone = path.join(s.base, 'clone'); s.g('clone', '-q', s.repo, clone); gitWhen(clone, T)('checkout', '-q', '-b', 'in-clone');
+  headMoved(s.repo, T);
+  S.updateState(s.memdir, SA, (state, rec) => { rec.commitDir = clone; rec.commitAt = (T + 300) * 1000; });
+  assert.strictEqual(facts([]), `branch in-clone | HEAD ${head} | in ${S.displayPath(clone)}`);
+  assert.strictEqual(facts([[HEAD, 'time']]), `branch in-clone | HEAD unknown | in ${S.displayPath(clone)}`);
+  // No time to see when HEAD last moved here: this folder. A branch with no
+  // commit there, which git had time to say: this folder too.
+  const MOVED = ['log', '-g', '-n1', '--date=unix', '--no-show-signature', '--no-color', '--format=%H%x1f%h%x1f%gd%x1f%gs%x1f%s'];
+  assert.strictEqual(facts([[MOVED, 'time']]), `branch main-line | HEAD ${head}`);
+  gitWhen(clone, T)('checkout', '-q', '--orphan', 'empty');
+  assert.strictEqual(facts([]), `branch main-line | HEAD ${head}`);
+});
+
+// Why the sweep ran out of time: starting git was nearly all of its time, and
+// these six folders took 24 starts: four each (the config file they share, the
+// root, the top level, the reflog), less the one config read that was already
+// done, and one more for the session's own top level. Counted here, and then
+// paid for with 100 ms a start.
+test('commit sweep: six worktree folders take two git starts each, and one sweep reads them at 100 ms a start', () => {
+  const s = sandbox();
+  s.g('remote', 'add', 'origin', 'https://example.invalid/x.git'); // a quoted section name, as a clone's config has: git reads the file
+  const T = secondsAgo(60);
+  const dirs = Array.from({ length: 5 }, (_, i) => { const d = path.join(s.base, `w${i}`); gitWhen(s.repo, T)('worktree', 'add', '-q', '-b', `b${i}`, d); return d; });
+  for (const d of [s.repo, ...dirs]) headMoved(d, T);
+  const seed = () => S.updateState(s.memdir, SA, (state, rec) => { rec.start = Date.now() - 30000; rec.home = s.repo; rec.commitDirs = dirs; delete rec.swept; });
+  const swept = () => Object.keys(S.sessionRecord(s.memdir, SA).swept || {}).map(d => path.basename(d)).sort();
+  const every = ['repo', ...dirs.map(d => path.basename(d))].sort();
+  seed();
+  const r = writeOnClock(s);
+  assert.deepStrictEqual(swept(), every);
+  assert.doesNotMatch(r.out, /commit sweep skipped/);
+  // The write's own lookups come first: the memory folder's root, then the
+  // three facts and the root again for the Updated line.
+  const own = r.starts.findIndex(([c]) => c === 'branch') + 4;
+  const count = {};
+  for (const [c] of r.starts.slice(own)) count[c] = (count[c] || 0) + 1;
+  // The config the folders share is read by git once, however many there are.
+  assert.deepStrictEqual(count, { config: 1, 'rev-parse': 6, log: 6 }, JSON.stringify(r.starts));
+  // With git older than 2.31 the root is asked for again, the top level isn't.
+  seed();
+  const older = writeOnClock(s, { old: true }).starts.filter(([, d]) => d === dirs[4]).map(([c]) => c);
+  assert.deepStrictEqual(older, ['rev-parse', 'rev-parse', 'log']);
+  seed();
+  const slow = writeOnClock(s, { ms: 100 });
+  assert.deepStrictEqual(swept(), every);
+  assert.doesNotMatch(slow.out, /commit sweep skipped/);
+});
+
+test('commit sweep: one that runs out of time has read some folders, the next ones read the rest, and the commit in the last is logged', () => {
+  const s = sandbox();
+  s.g('remote', 'add', 'origin', 'https://example.invalid/x.git');
+  const T = secondsAgo(60);
+  const dirs = Array.from({ length: 5 }, (_, i) => { const d = path.join(s.base, `w${i}`); gitWhen(s.repo, T)('worktree', 'add', '-q', '-b', `b${i}`, d); return d; });
+  for (const d of [s.repo, ...dirs]) headMoved(d, T);
+  S.updateState(s.memdir, SA, (state, rec) => { rec.start = (T - 10) * 1000; rec.home = s.repo; rec.commitDirs = dirs; });
+  gitWhen(dirs[4], T + 5)('commit', '-q', '--allow-empty', '-m', 'made by a script');
+  const sweptAt = () => ({ ...S.sessionRecord(s.memdir, SA).swept });
+  const notes = () => { const d = path.join(s.memdir, 'notes'); return fs.existsSync(d) ? fs.readdirSync(d).map(f => fs.readFileSync(path.join(d, f), 'utf8')).join('\n') : ''; };
+  const first = writeOnClock(s, { ms: 250 });
+  assert.match(first.out, /commit sweep skipped: out of time/);
+  const n = Object.keys(sweptAt()).length;
+  assert.ok(n >= 1 && n < 6, `${n} folders read`);
+  let writes = 1;
+  while (Object.keys(sweptAt()).length < 6) {
+    assert.ok(++writes <= 6, `after ${writes - 1} writes only ${Object.keys(sweptAt()).map(d => path.basename(d))} were ever read`);
+    const before = Object.keys(sweptAt()).length;
+    writeOnClock(s, { ms: 250 });
+    assert.ok(Object.keys(sweptAt()).length > before, `write ${writes} read no new folder`);
+  }
+  assert.strictEqual(notes().split('made by a script (found later)').length, 2, notes());
+});
+
+test('commit sweep: with no time to look up the session\'s own top level, a folder with a commit to log stays unread, and the next sweep logs it', () => {
+  const s = sandbox();
+  const T = secondsAgo(60);
+  const wt = path.join(s.base, 'wt'); gitWhen(s.repo, T)('worktree', 'add', '-q', '-b', 'w', wt);
+  for (const d of [s.repo, wt]) headMoved(d, T);
+  gitWhen(wt, T + 5)('commit', '-q', '--allow-empty', '-m', 'made by a script');
+  // The worktree's sweep is the older one, so its turn is before home's.
+  S.updateState(s.memdir, SA, (state, rec) => { rec.start = (T - 10) * 1000; rec.home = s.repo; rec.commitDirs = [wt]; rec.swept = { [s.repo]: T * 1000 }; });
+  const swept = () => ({ ...S.sessionRecord(s.memdir, SA).swept })[wt];
+  const logged = () => { const d = path.join(s.memdir, 'notes'); return (fs.existsSync(d) ? fs.readdirSync(d) : []).flatMap(f => fs.readFileSync(path.join(d, f), 'utf8').split('\n')).filter(l => l.includes('made by a script')); };
+  const r = writeOnClock(s, { stub: [[['rev-parse', '--show-toplevel'], 'time']] });
+  assert.match(r.out, /commit sweep skipped: out of time/);
+  assert.deepStrictEqual([swept(), logged()], [undefined, []]);
+  const next = writeOnClock(s);
+  assert.doesNotMatch(next.out, /commit sweep skipped/);
+  assert.ok(Number.isFinite(swept()));
+  assert.strictEqual(logged().length, 1);
+  assert.ok(logged()[0].includes(` in="${S.displayPath(wt)}" made by a script (found later)`), logged()[0]);
+});
+
+test('commit sweep: a folder that uses up the time in every sweep doesn\'t keep the others waiting, and is read once it can be', () => {
+  const s = sandbox();
+  const T = secondsAgo(60);
+  const [w0, w1] = ['w0', 'w1'].map(n => { const d = path.join(s.base, n); gitWhen(s.repo, T)('worktree', 'add', '-q', '-b', n, d); return d; });
+  // git itself reads each of these files, before anything else runs there.
+  const stuck = path.join(s.base, 'stuck'); repoAt(stuck);
+  const cfg = path.join(stuck, '.git', 'config');
+  const text = fs.readFileSync(cfg, 'utf8');
+  for (let i = 0; i < 60; i++) {
+    fs.writeFileSync(path.join(s.base, `i${i}`), '[a]\n\tb = "c"\n');
+    fs.appendFileSync(cfg, `[include]\n\tpath = ${path.join(s.base, `i${i}`).replace(/\\/g, '/')}\n`);
+  }
+  for (const d of [s.repo, w0, w1, stuck]) headMoved(d, T);
+  gitWhen(w1, T + 5)('commit', '-q', '--allow-empty', '-m', 'made in w1');
+  gitWhen(stuck, T + 5)('commit', '-q', '--allow-empty', '-m', 'made in stuck');
+  S.updateState(s.memdir, SA, (state, rec) => {
+    rec.start = (T - 10) * 1000; rec.home = s.repo; rec.commitDirs = [stuck, w0, w1];
+    rec.swept = Object.fromEntries([s.repo, w0, w1].map(d => [d, T * 1000])); // so stuck is the oldest
+  });
+  const rec = () => S.sessionRecord(s.memdir, SA);
+  const behindT = () => [s.repo, w0, w1, stuck].filter(d => !(rec().swept[d] > T * 1000)).map(d => path.basename(d));
+  const notes = () => { const d = path.join(s.memdir, 'notes'); return fs.existsSync(d) ? fs.readdirSync(d).map(f => fs.readFileSync(path.join(d, f), 'utf8')).join('\n') : ''; };
+  assert.match(writeOnClock(s, { ms: 60 }).out, /commit sweep skipped: out of time/);
+  assert.match(writeOnClock(s, { ms: 60 }).out, /commit sweep skipped: out of time/);
+  assert.deepStrictEqual(behindT(), ['stuck']);
+  assert.match(notes(), / made in w1 \(found later\)/);
+  assert.deepStrictEqual(Object.keys(rec().sweepTried), [stuck]);
+  // A last try still to come would put w1 behind stuck each time.
+  gitWhen(w1, T + 6)('commit', '-q', '--allow-empty', '-m', 'the next in w1');
+  S.updateState(s.memdir, SA, (state, r) => {
+    r.swept = Object.fromEntries([s.repo, w0, w1].map(d => [d, T * 1000]));
+    r.sweepTried = { [w1]: Date.now() + 3600000 };
+  });
+  for (let i = 0; i < 2; i++) assert.match(writeOnClock(s, { ms: 60 }).out, /commit sweep skipped: out of time/);
+  assert.match(notes(), / the next in w1 \(found later\)/);
+  assert.deepStrictEqual(Object.keys(rec().sweepTried), [stuck]);
+  // Its config back to what git init wrote: read from where it was.
+  fs.writeFileSync(cfg, text);
+  assert.doesNotMatch(writeOnClock(s, { ms: 60 }).out, /commit sweep skipped/);
+  assert.deepStrictEqual(behindT(), []);
+  assert.match(notes(), / made in stuck \(found later\)/);
+  assert.strictEqual(rec().sweepTried, undefined);
+  // A folder in no repo is asked about three times (the root and the top level
+  // together, then each alone), and waits behind the others too.
+  const plain = path.join(s.base, 'plain'); fs.mkdirSync(plain);
+  S.updateState(s.memdir, SA, (state, r) => { r.commitDirs = [plain, w0, w1]; });
+  // On a whole second the time of its try is the others' new start as well.
+  // (Both writes are: that clock is ahead by up to a second, and a try later
+  // than the next write's clock would not count.)
+  const asked = writeOnClock(s, { whole: true }).starts.filter(([, d]) => d === plain).map(([c]) => c);
+  assert.deepStrictEqual(asked, ['rev-parse', 'rev-parse', 'rev-parse']);
+  assert.deepStrictEqual(rec().sweepTried, { [plain]: rec().swept[w0] });
+  const order = writeOnClock(s, { whole: true }).starts.map(([, d]) => d);
+  assert.ok(order.indexOf(plain) > order.lastIndexOf(w0) && order.indexOf(plain) > order.lastIndexOf(w1), JSON.stringify(order));
+});
+
+test('commit sweep: two folders that each use up the time have a turn each, and the others are read after them', () => {
+  const s = sandbox();
+  const T = secondsAgo(60);
+  const w0 = path.join(s.base, 'w0'); gitWhen(s.repo, T)('worktree', 'add', '-q', '-b', 'w0', w0);
+  const stuck = ['stuck1', 'stuck2'].map(n => { const d = path.join(s.base, n); repoAt(d); return d; });
+  for (let i = 0; i < 60; i++) {
+    fs.writeFileSync(path.join(s.base, `i${i}`), '[a]\n\tb = "c"\n');
+    for (const d of stuck) fs.appendFileSync(path.join(d, '.git', 'config'), `[include]\n\tpath = ${path.join(s.base, `i${i}`).replace(/\\/g, '/')}\n`);
+  }
+  for (const d of [s.repo, w0, ...stuck]) headMoved(d, T);
+  gitWhen(w0, T + 5)('commit', '-q', '--allow-empty', '-m', 'made in w0');
+  const set = (dirs, tried) => S.updateState(s.memdir, SA, (state, rec) => {
+    rec.start = (T - 10) * 1000; rec.home = s.repo; rec.commitDirs = dirs;
+    rec.swept = Object.fromEntries([s.repo, w0].map(d => [d, T * 1000])); // so the two are the oldest
+    rec.sweepTried = tried;
+  });
+  const rec = () => S.sessionRecord(s.memdir, SA);
+  const swept = () => rec().swept[w0] > T * 1000;
+  set([...stuck, w0], {});
+  writeOnClock(s, { ms: 60 });
+  assert.deepStrictEqual([Object.keys(rec().sweepTried), swept()], [[stuck[0]], false]);
+  writeOnClock(s, { ms: 60 });
+  assert.deepStrictEqual([Object.keys(rec().sweepTried), swept()], [stuck, false]);
+  writeOnClock(s, { ms: 60 });
+  assert.deepStrictEqual([Object.keys(rec().sweepTried), swept()], [stuck, true]);
+  assert.strictEqual(fs.readdirSync(path.join(s.memdir, 'notes')).map(f => fs.readFileSync(path.join(s.memdir, 'notes', f), 'utf8')).join('').split('made in w0 (found later)').length, 2);
+  // A try from before the folder's last read doesn't bring its turn forward.
+  set([stuck[0], w0], { [stuck[0]]: (T - 5) * 1000 });
+  S.updateState(s.memdir, SA, (state, r) => { r.swept[stuck[0]] = (T + 2) * 1000; });
+  writeOnClock(s, { ms: 60 });
+  assert.ok(swept(), JSON.stringify(rec()));
+  // A map with 64 entries, the most a write leaves, and no try of these two
+  // in it: the oldest makes room for the new one.
+  const gone = Array.from({ length: 64 }, (_, i) => path.join(s.base, `gone${i}`));
+  set([stuck[0], w0], Object.fromEntries(gone.map(d => [d, (T + 5) * 1000])));
+  writeOnClock(s, { ms: 60 });
+  assert.deepStrictEqual(Object.keys(rec().sweepTried), [...gone.slice(1), stuck[0]]);
+  // The record can name a folder by a link too: its newest try counts.
+  if (NO_LINKS) return;
+  const link = path.join(s.base, 'link'); fs.symlinkSync(stuck[0], link, 'junction');
+  set([stuck[0], w0], { [link]: (T - 5) * 1000, [stuck[0]]: (T + 5) * 1000 });
+  writeOnClock(s, { ms: 60 });
+  assert.ok(swept(), JSON.stringify(rec()));
+});
+
+test('commit sweep: a folder that needs most of a sweep\'s time goes first in the sweep after one that was cut short over it', () => {
+  const s = sandbox();
+  const T = secondsAgo(60);
+  const [w0, w1] = ['w0', 'w1'].map(n => { const d = path.join(s.base, n); gitWhen(s.repo, T)('worktree', 'add', '-q', '-b', n, d); return d; });
+  const dear = path.join(s.base, 'dear'); repoAt(dear);
+  for (let i = 0; i < 20; i++) {
+    fs.writeFileSync(path.join(s.base, `i${i}`), '[a]\n\tb = "c"\n');
+    fs.appendFileSync(path.join(dear, '.git', 'config'), `[include]\n\tpath = ${path.join(s.base, `i${i}`).replace(/\\/g, '/')}\n`);
+  }
+  for (const d of [s.repo, w0, w1, dear]) headMoved(d, T);
+  gitWhen(dear, T + 5)('commit', '-q', '--allow-empty', '-m', 'made in dear');
+  S.updateState(s.memdir, SA, (state, rec) => {
+    rec.start = (T - 10) * 1000; rec.home = s.repo; rec.commitDirs = [w0, w1, dear];
+    rec.swept = Object.fromEntries([s.repo, w0, w1, dear].map(d => [d, T * 1000]));
+  });
+  const notes = () => { const d = path.join(s.memdir, 'notes'); return fs.existsSync(d) ? fs.readdirSync(d).map(f => fs.readFileSync(path.join(d, f), 'utf8')).join('\n') : ''; };
+  // The other three come first here, and leave it too little.
+  assert.match(writeOnClock(s, { ms: 60 }).out, /commit sweep skipped: out of time/);
+  assert.doesNotMatch(notes(), /made in dear/);
+  const first = writeOnClock(s, { ms: 60 }).starts.map(([, d]) => d);
+  assert.match(notes(), / made in dear \(found later\)/, JSON.stringify(first));
+});
+
+// A clone whose config takes git `n` more files to read.
+const cloneWithIncludes = (s, name, n, T) => {
+  const d = path.join(s.base, name); repoAt(d);
+  for (let i = 0; i < n; i++) {
+    const f = path.join(s.base, `${name}${i}.inc`);
+    fs.writeFileSync(f, '[a]\n\tb = "c"\n');
+    fs.appendFileSync(path.join(d, '.git', 'config'), `[include]\n\tpath = ${f.replace(/\\/g, '/')}\n`);
+  }
+  headMoved(d, T);
+  return d;
+};
+
+test('commit sweep: a folder that fits only some of the sweeps is read by one of those', () => {
+  // How much time a sweep has differs from one session start to the next and
+  // from write-handoff, and so does how fast git is. The clone `dear` fits the
+  // last of each shape's sweeps, [what starts it, its time, the time of a git
+  // start], which come around again and again; `stuck` fits none. With six
+  // other folders, a sweep that takes those first is full. Each shape is one
+  // in which a fixed order never read `dear`.
+  const five = ['w0', 'w1', 'w2', 'w3', 'w4'];
+  const [start3, start2, write3, write2] = [[startOnClock, 3000, 40], [startOnClock, 2000, 40], [writeOnClock, 3000, 40], [writeOnClock, 2000, 40]];
+  const shapes = [
+    [26, five, [write2, start3]],
+    [26, five, [start2, write3]],
+    [26, five, [start2, start3]],
+    [26, ['stuck', 'w0'], [write2, write2, write2, start3]],
+    [26, ['stuck', 'w0'], [write2, write2, write2, start2, write2, write2, write2, start3]],
+    [12, five, [[startOnClock, 5000, 250], [writeOnClock, 3000, 100]]],
+  ];
+  // The lots: made-up random numbers, the same in every run of this test. From
+  // each start of 1 to 24 they led to a read, after 4 to 56 sweeps of a shape;
+  // 17 took the fewest in all.
+  let last = 17;
+  const draw = () => (last = (last * 48271) % 2147483647) / 2147483647;
+  for (const [includes, names, sweeps] of shapes) {
+    const s = sandbox();
+    const T = secondsAgo(600);
+    const slow = [...(names[0] === 'stuck' ? [cloneWithIncludes(s, 'stuck', 60, T)] : []), cloneWithIncludes(s, 'dear', includes, T)];
+    const wts = names.filter(n => n !== 'stuck').map(n => { const d = path.join(s.base, n); gitWhen(s.repo, T)('worktree', 'add', '-q', '-b', n, d); headMoved(d, T); return d; });
+    headMoved(s.repo, T);
+    S.updateState(s.memdir, SA, (state, rec) => {
+      rec.start = (T - 10) * 1000; rec.home = s.repo; rec.commitDirs = [...slow, ...wts];
+      rec.swept = Object.fromEntries([...slow.map(d => [d, T * 1000]), ...[s.repo, ...wts].map(d => [d, (T + 2) * 1000])]);
+    });
+    const seen = [];
+    const all = ['dear', 'repo', ...wts.map(d => path.basename(d))].sort();
+    const read = () => [...new Set(seen.flatMap(([, dirs]) => dirs))].sort();
+    for (let i = 0; i < 120 && read().length < all.length; i++) {
+      const [sweep, time, ms] = sweeps[i % sweeps.length];
+      const at = T + 10 + 10 * i;
+      s.env.JBMEM_TEST_SWEEP_MS = String(time);
+      sweep(s, { ms, at, lot: [draw(), draw()] });
+      const { swept } = S.sessionRecord(s.memdir, SA);
+      seen.push([i % sweeps.length, Object.keys(swept).filter(d => swept[d] === at * 1000).map(d => path.basename(d))]);
+    }
+    assert.deepStrictEqual(read(), all, JSON.stringify(seen));
+    assert.ok(!seen.some(([n, dirs]) => n < sweeps.length - 1 && dirs.includes('dear')), JSON.stringify(seen));
+  }
+});
+
+test('commit sweep: in one sweep of three, by lot, one of the folders that wait goes first', () => {
+  const s = sandbox();
+  const T = secondsAgo(60);
+  const others = [s.repo, ...['w0', 'w1', 'w2', 'w3'].map(n => { const d = path.join(s.base, n); gitWhen(s.repo, T)('worktree', 'add', '-q', '-b', n, d); return d; })];
+  for (const d of others) headMoved(d, T);
+  const slow = [cloneWithIncludes(s, 'stuck', 60, T), cloneWithIncludes(s, 'dear', 26, T)];
+  const five = others.map(d => path.basename(d)).sort();
+  for (const [lot, tried, expected] of [
+    [[0.34, 0.5], [4, 5], five],
+    [[0.33, 0.49], [4, 5], []], // stuck, whose turn is longer ago
+    [[0.33, 0.5], [4, 5], ['dear']],
+    [[0, 0], [], five], // no folder waits
+  ]) {
+    S.updateState(s.memdir, SA, (state, rec) => {
+      rec.start = (T - 10) * 1000; rec.home = s.repo; rec.commitDirs = [...slow, ...others.slice(1)];
+      rec.swept = Object.fromEntries([...slow.map(d => [d, (tried.length ? T : T + 3) * 1000]), ...others.map(d => [d, (T + 2) * 1000])]);
+      rec.sweepTried = Object.fromEntries(tried.map((n, i) => [slow[i], (T + n) * 1000]));
+    });
+    writeOnClock(s, { ms: 40, at: T + 10, lot });
+    const { swept } = S.sessionRecord(s.memdir, SA);
+    assert.deepStrictEqual(Object.keys(swept).filter(d => swept[d] === (T + 10) * 1000).map(d => path.basename(d)).sort(), expected, JSON.stringify(lot));
+  }
+  // The one drawn is read first and once, and the others after it as before.
+  S.updateState(s.memdir, SA, (state, rec) => {
+    rec.commitDirs = others.slice(1);
+    rec.swept = Object.fromEntries(others.map((d, i) => [d, (T + i) * 1000]));
+    rec.sweepTried = { [others[4]]: (T + 5) * 1000 };
+  });
+  const { starts } = writeOnClock(s, { at: T + 20, lot: [0, 0] });
+  assert.deepStrictEqual(starts.filter(([c]) => c === 'log').map(([, d]) => d), [others[4], ...others.slice(0, 4)]);
+  const inFolder = (d) => starts.filter(([, x]) => x === d).map(([c]) => c);
+  assert.deepStrictEqual(inFolder(others[4]), inFolder(others[3]), JSON.stringify(starts));
+});
+
+test('commit sweep: one whose time is up before it has looked at a folder says so, and looks at none', () => {
+  const s = sandbox();
+  const T = secondsAgo(60);
+  // Its own repo: a worktree is also named in the first one's .git.
+  const other = path.join(s.base, 'other'); repoAt(other);
+  for (const d of [s.repo, other]) headMoved(d, T);
+  S.updateState(s.memdir, SA, (state, rec) => { rec.start = T * 1000; rec.home = s.repo; rec.commitDirs = [other]; });
+  // A sweep reads the state file twice first, and has 2.5 s.
+  const late = writeOnClock(s, { state: 1300 });
+  assert.match(late.out, /commit sweep skipped: out of time/);
+  assert.strictEqual(S.sessionRecord(s.memdir, SA).swept, undefined);
+  assert.ok(!late.looked.includes(other), JSON.stringify(late.looked));
+  const inTime = writeOnClock(s);
+  assert.doesNotMatch(inTime.out, /commit sweep skipped/);
+  assert.ok(inTime.looked.includes(other), JSON.stringify(inTime.looked));
+});
+
+test('commit sweep: a folder that uses up the time gives the others their turn, also when each sweep has some ms more, or comes a day later', () => {
+  // The times of two session starts are never quite the same.
+  for (const [ago, step, budgets, order] of [[60, 2, [2700, 2720, 2740], ['stuck', 'repo']], [6 * 86400, 90000, [3000, 3000, 3000, 3000], ['stuck', 'w0']]]) {
+    const s = sandbox();
+    const T = secondsAgo(ago);
+    headMoved(s.repo, T);
+    const dirs = { repo: s.repo, stuck: cloneWithIncludes(s, 'stuck', 60, T), w0: cloneWithIncludes(s, 'w0', 0, T) };
+    S.updateState(s.memdir, SA, (state, rec) => {
+      rec.start = T * 1000; rec.home = s.repo; rec.commitDirs = [dirs.stuck, dirs.w0];
+      if (order[1] === 'repo') rec.swept = { [dirs.stuck]: T * 1000, [s.repo]: (T + 2) * 1000, [dirs.w0]: (T + 2) * 1000 };
+    });
+    budgets.forEach((ms, i) => {
+      s.env.JBMEM_TEST_SWEEP_MS = String(ms);
+      writeOnClock(s, { ms: 60, at: T + (i + 1) * step + 8 });
+    });
+    const { swept } = S.sessionRecord(s.memdir, SA);
+    assert.ok(swept && swept[dirs[order[1]]] > (T + 2) * 1000 && !(swept[dirs.stuck] > T * 1000), JSON.stringify(swept));
+  }
+});
+
+// A path of some thousand levels takes a quarter of a second to resolve, and
+// the state file, which a session can write, can name 64 in each of its maps.
+test('commit sweep: the folders a record names are resolved once each, and no more once the time is up', () => {
+  const s = sandbox();
+  const T = secondsAgo(60);
+  const dirs = ['w0', 'w1', 'w2'].map(n => { const d = path.join(s.base, n); gitWhen(s.repo, T)('worktree', 'add', '-q', '-b', n, d); return d; });
+  for (const d of [s.repo, ...dirs]) headMoved(d, T);
+  gitWhen(dirs[2], T + 5)('commit', '-q', '--allow-empty', '-m', 'made in w2');
+  const keys = Array.from({ length: 60 }, (_, i) => path.join(s.base, `other${i}`));
+  for (const d of keys) fs.mkdirSync(d);
+  const set = () => S.updateState(s.memdir, SA, (state, rec) => {
+    rec.start = (T - 10) * 1000; rec.home = s.repo; rec.commitDirs = dirs;
+    rec.swept = Object.fromEntries(keys.map(d => [d, T * 1000]));
+    rec.sweepTried = Object.fromEntries(keys.map(d => [d, T * 1000]));
+  });
+  const found = () => fs.readdirSync(path.join(s.memdir, 'notes')).map(f => fs.readFileSync(path.join(s.memdir, 'notes', f), 'utf8')).join('').split('made in w2 (found later)').length - 1;
+  const ofKeys = (r) => r.reals.filter(p => keys.includes(p));
+  for (const sweep of [writeOnClock, startOnClock]) {
+    s.env.JBMEM_TEST_SWEEP_MS = '3000';
+    set();
+    const slow = sweep(s, { real: 100 });
+    // 2.5 s of a sweep's 3 s are for this.
+    assert.ok(ofKeys(slow).length > 0 && ofKeys(slow).length <= 25, `${ofKeys(slow).length} keys resolved`);
+    assert.match(slow.out, /commit sweep skipped: out of time/);
+    assert.strictEqual(slow.starts.filter(([, d]) => dirs.includes(d)).length, 0, JSON.stringify(slow.starts));
+    assert.strictEqual(found(), sweep === writeOnClock ? 0 : 1);
+    set();
+    assert.deepStrictEqual(ofKeys(sweep(s)).sort(), [...keys].sort());
+    assert.strictEqual(found(), 1);
+  }
+});
+
+// A key of a million characters took a minute to compare, with the memory
+// folder's lock held. No folder that a sweep reads has a path that long.
+test('commit sweep: a key in the record that is longer than a folder\'s path can be is never compared, and a save drops it', () => {
+  const s = sandbox();
+  const T = secondsAgo(60);
+  const w0 = path.join(s.base, 'w0'); gitWhen(s.repo, T)('worktree', 'add', '-q', '-b', 'w0', w0);
+  for (const d of [s.repo, w0]) headMoved(d, T);
+  gitWhen(w0, T + 5)('commit', '-q', '--allow-empty', '-m', 'made in w0');
+  const root = path.parse(s.base).root;
+  const fits = path.join(root, 'x'.repeat(4095 - root.length)), long = `${fits}x`;
+  assert.deepStrictEqual([fits.length, long.length], [4095, 4096]);
+  S.updateState(s.memdir, SA, (state, rec) => {
+    rec.start = (T - 10) * 1000; rec.home = s.repo; rec.commitDirs = [w0];
+    rec.swept = { [long]: T * 1000, [fits]: T * 1000 };
+    rec.sweepTried = { ...rec.swept };
+    rec.commitDirsAt = { [long]: [T * 1000, T * 1000] };
+  });
+  assert.strictEqual(writeOnClock(s).long, 0);
+  const { swept, sweepTried } = S.sessionRecord(s.memdir, SA);
+  assert.deepStrictEqual(Object.keys(swept).sort(), [fits, s.repo, w0].sort());
+  assert.deepStrictEqual(sweepTried, { [fits]: T * 1000 });
+  assert.match(fs.readdirSync(path.join(s.memdir, 'notes')).map(f => fs.readFileSync(path.join(s.memdir, 'notes', f), 'utf8')).join(''), /made in w0 \(found later\)/);
+  // The same for the folders the record names outside those maps.
+  S.updateState(s.memdir, SA, (state, rec) => { rec.home = long; rec.commitDir = long; rec.commitAt = Date.now(); rec.commitDirs = [long, w0]; });
+  const r = writeOnClock(s);
+  assert.strictEqual(r.long, 0);
+  assert.ok(r.starts.some(([, d]) => d === w0), JSON.stringify(r.starts));
+  // And where the sweep is logged, which runs in another process.
+  S.updateState(s.memdir, SA, (state, rec) => { rec.swept = { [long]: T * 1000 }; rec.sweepTried = { [long]: T * 1000 }; });
+  const resolve = path.resolve;
+  let compared = 0;
+  path.resolve = (...parts) => { if (parts.some(x => String(x).length >= 4096)) compared++; return resolve(...parts); };
+  // The commit hook's part: with a seventh folder one has to go, and the first
+  // that was swept since it joined is the one.
+  const d = (n) => path.join(root, `d${n}`);
+  const hook = { commitDirs: [d(1), fits, long, d(2), d(3), d(4)], commitDirsAt: { [fits]: [1, 1], [long]: [1, 1] }, swept: { [long]: 5, [fits]: 5 } };
+  let six;
+  try {
+    S.logFoundCommits(s.memdir, SA, { at: T * 1000, folders: [], read: [{ dir: w0, at: (T + 6) * 1000 }], tried: [{ dir: s.repo, at: (T + 6) * 1000 }] });
+    S.addCommitDirs(hook, [d(5)], 2);
+    six = [hook.commitDirs, hook.commitDirsAt];
+    S.addCommitDirs(hook, [d(6)], 2);
+  } finally { path.resolve = resolve; }
+  assert.strictEqual(compared, 0);
+  const after = S.sessionRecord(s.memdir, SA);
+  assert.deepStrictEqual([after.swept, after.sweepTried], [{ [w0]: (T + 6) * 1000 }, { [s.repo]: (T + 6) * 1000 }]);
+  assert.deepStrictEqual(six, [[d(1), fits, d(2), d(3), d(4), d(5)], { [fits]: [1, 1], [d(5)]: [2, 2] }]);
+  assert.deepStrictEqual([hook.commitDirs, hook.commitDirsAt], [[1, 2, 3, 4, 5, 6].map(d), { [d(5)]: [2, 2], [d(6)]: [2, 2] }]);
+});
+
+test('commit sweep: a commit from more than a day before the sweep is not read back', () => {
+  const s = sandbox();
+  const T = secondsAgo(3 * 86400);
+  headMoved(s.repo, T);
+  S.updateState(s.memdir, SA, (state, rec) => { rec.start = T * 1000; rec.home = s.repo; });
+  const at = T + 2 * 86400;
+  for (const [ago, name] of [[86400 + 60, 'too old'], [86400 - 60, 'in time']]) gitWhen(s.repo, at - ago)('commit', '-q', '--allow-empty', '-m', name);
+  writeOnClock(s, { at });
+  const notes = fs.readdirSync(path.join(s.memdir, 'notes')).map(f => fs.readFileSync(path.join(s.memdir, 'notes', f), 'utf8')).join('');
+  assert.match(notes, /in time \(found later\)/);
+  assert.doesNotMatch(notes, /too old/);
+});
+
+test('commit sweep: a folder read up to a commit command that still runs gives the next ones their turn', () => {
+  const s = sandbox();
+  const T = secondsAgo(60);
+  const w0 = path.join(s.base, 'w0'); gitWhen(s.repo, T)('worktree', 'add', '-q', '-b', 'w0', w0);
+  for (const d of [s.repo, w0]) headMoved(d, T);
+  gitWhen(w0, T + 5)('commit', '-q', '--allow-empty', '-m', 'made in w0');
+  const stuck = cloneWithIncludes(s, 'stuck', 60, T);
+  // A clone with a memory folder of its own, where another session's commit
+  // command is running: its next sweep starts where this one stops.
+  const held = cloneWithIncludes(s, 'held', 0, T);
+  assert.ok(S.recordCommitStart(setUpIn(s, held), 'toolu_held', { cwd: held, at: (T + 1) * 1000, session: SB }));
+  s.env.JBMEM_TEST_SWEEP_MS = '3000';
+  // The second time session starts come in between, with turns of their own.
+  for (const sweeps of [[writeOnClock, writeOnClock, writeOnClock], [writeOnClock, startOnClock, writeOnClock, startOnClock, writeOnClock]]) {
+    S.updateState(s.memdir, SA, (state, rec) => {
+      rec.start = (T - 10) * 1000; rec.home = s.repo; rec.commitDirs = [w0, stuck, held];
+      rec.swept = { [held]: T * 1000, [stuck]: (T + 2) * 1000, [s.repo]: (T + 3) * 1000, [w0]: (T + 3) * 1000 };
+      delete rec.sweepTried;
+    });
+    sweeps.forEach((sweep, i) => sweep(s, { ms: 60, at: T + 10 + 2 * i }));
+    const rec = S.sessionRecord(s.memdir, SA);
+    assert.strictEqual(rec.swept[held], T * 1000, JSON.stringify(rec));
+    assert.ok(rec.swept[w0] > (T + 3) * 1000 && rec.swept[s.repo] > (T + 3) * 1000, JSON.stringify(rec));
+  }
+});
+
+test('commit sweep: a folder cut short after one that failed at once still gets the whole of a sweep', () => {
+  const s = sandbox();
+  const T = secondsAgo(60);
+  headMoved(s.repo, T);
+  const plain = path.join(s.base, 'plain'); fs.mkdirSync(plain);
+  const dear = cloneWithIncludes(s, 'dear', 22, T);
+  S.updateState(s.memdir, SA, (state, rec) => {
+    rec.start = (T - 10) * 1000; rec.home = s.repo; rec.commitDirs = [plain, dear];
+    rec.swept = { [plain]: T * 1000, [dear]: T * 1000, [s.repo]: (T + 3) * 1000 };
+  });
+  const read = (i) => { writeOnClock(s, { ms: 60, at: T + 10 + 2 * i }); return S.sessionRecord(s.memdir, SA).swept[dear] > T * 1000; };
+  assert.deepStrictEqual([read(0), read(1)], [false, true]);
+});
+
+test('commit sweep: folders that are gone, however many, don\'t push the session\'s own out', () => {
+  const s = sandbox();
+  const T = secondsAgo(60);
+  headMoved(s.repo, T);
+  gitWhen(s.repo, T + 5)('commit', '-q', '--allow-empty', '-m', 'made here');
+  const gone = Array.from({ length: 8 }, (_, i) => path.join(s.base, `gone${i}`));
+  S.updateState(s.memdir, SA, (state, rec) => {
+    rec.start = (T - 10) * 1000; rec.home = gone[0]; rec.commitDirs = gone.slice(1, 7); rec.commitDir = gone[7];
+    rec.swept = { [s.repo]: T * 1000 }; // so the gone ones are the oldest
+  });
+  const r = writeOnClock(s);
+  assert.doesNotMatch(r.out, /commit sweep skipped/);
+  assert.match(fs.readdirSync(path.join(s.memdir, 'notes')).map(f => fs.readFileSync(path.join(s.memdir, 'notes', f), 'utf8')).join(''), / made here \(found later\)/);
+});
+
+test('commit sweep: a folder in a repo that was read from a later start is read from its own', () => {
+  const { sweepCommits } = require(path.join(ROOT, 'scripts', 'lib', 'gitfacts.js'));
+  const s = sandbox();
+  const T = secondsAgo(60);
+  headMoved(s.repo, T - 5);
+  gitWhen(s.repo, T + 5)('commit', '-q', '--allow-empty', '-m', 'between the two');
+  gitWhen(s.repo, T + 15)('commit', '-q', '--allow-empty', '-m', 'after both');
+  const sub = path.join(s.repo, 'sub'); fs.mkdirSync(sub);
+  const swept = (a, b, until) => {
+    const r = sweepCommits([{ dir: s.repo, since: a * 1000 }, { dir: sub, since: b * 1000, until }], { homeCwd: s.repo, budgetMs: 60000 });
+    return [r.read.map(x => path.basename(x.dir)), r.folders.map(f => f.entries.map(e => e.subject)), r.tried.map(x => path.basename(x.dir))];
+  };
+  // Each commit once, in the order they were made.
+  assert.deepStrictEqual(swept(T + 10, T), [['repo', 'sub'], [['between the two', 'after both']], []]);
+  assert.deepStrictEqual(swept(T, T + 10), [['repo', 'sub'], [['between the two', 'after both']], []]);
+  // One that can't be read for another reason than time is listed as tried,
+  // wherever it comes.
+  const plain = path.join(s.base, 'plain'); fs.mkdirSync(plain);
+  for (const order of [[s.repo, plain], [plain, s.repo]]) {
+    const r = sweepCommits(order.map(dir => ({ dir, since: T * 1000 })), { homeCwd: s.repo, budgetMs: 60000 });
+    assert.deepStrictEqual([r.read.map(x => x.dir), r.tried.map(x => x.dir)], [[s.repo], [plain]]);
+  }
+  // The second read stops before the later commit: the first one's list stays,
+  // and the folder has had its turn.
+  assert.deepStrictEqual(swept(T + 10, T, (T + 12) * 1000), [['repo', 'sub'], [['after both'], ['between the two']], ['sub']]);
+});
+
+test('git checks: in a sweep, what git read in a config is not taken for one with other bytes that Node reads as the same text', () => {
+  const { farGitConfig, keepConfigs } = require(path.join(ROOT, 'scripts', 'lib', 'gitbin.js'));
+  const base = realTemp('jbmem-cfgbytes-');
+  const shared = path.join(base, 'shared');
+  const at = (hex) => Buffer.concat([Buffer.from(`[include]\n\tpath = "${base.replace(/\\/g, '/')}/`), Buffer.from(hex, 'hex'), Buffer.from('/x.cfg"\n')]);
+  // git joins what the quotes part: a euro sign, and two bytes that aren't UTF-8.
+  const euro = at('e282' + '2222' + 'ac'); const bad = at('ff' + '2222' + 'ff');
+  assert.strictEqual(euro.toString('utf8'), bad.toString('utf8'));
+  const [r1, r2] = ['r1', 'r2'].map(n => { const r = path.join(base, n); repoAt(r); fs.appendFileSync(path.join(r, '.git', 'config'), `[include]\n\tpath = ${shared.replace(/\\/g, '/')}\n`); return r; });
+  keepConfigs(() => {
+    fs.writeFileSync(shared, euro);
+    assert.strictEqual(farGitConfig(r1), '');
+    fs.writeFileSync(shared, bad);
+    assert.strictEqual(farGitConfig(r2), 'odd-config-path');
+  });
+});
+
+test('git checks: a config git has read in a sweep is not read again there for another worktree, and is once its text changes', () => {
+  const cp = require('child_process');
+  const real = cp.execFileSync;
+  const lib = require.resolve(path.join(ROOT, 'scripts', 'lib', 'gitbin.js'));
+  const kept = require.cache[lib];
+  const base = realTemp('jbmem-cfgkept-');
+  const repo = path.join(base, 'repo'); const g = repoAt(repo);
+  g('remote', 'add', 'origin', 'https://example.invalid/x.git');
+  // One for each question: the answer for a folder is kept as well.
+  const wts = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'].map(n => { const d = path.join(base, n); g('worktree', 'add', '-q', '-b', n, d); return d; });
+  let reads = 0;
+  let before = () => {}; // run as git is about to read the file
+  cp.execFileSync = function (bin, args, ...rest) { if (Array.isArray(args) && args.includes('--file')) { reads++; before(); } return real.call(this, bin, args, ...rest); };
+  delete require.cache[lib];
+  try {
+    const { farGitConfig, keepConfigs } = require(lib);
+    const cfg = path.join(repo, '.git', 'config');
+    const text = fs.readFileSync(cfg, 'utf8');
+    const say = (d) => { reads = 0; return [farGitConfig(d), reads]; };
+    keepConfigs(() => {
+      assert.deepStrictEqual(say(wts[0]), ['', 1]);
+      assert.deepStrictEqual(say(wts[1]), ['', 0]);
+      // Another text, with a network path in it: read, and git is kept out.
+      const far = text.replace(/(\[remote "origin"\])/, '[core]\n\tattributesFile = "//evil.invalid/share/a"\n$1');
+      fs.writeFileSync(cfg, far);
+      assert.deepStrictEqual(say(wts[2]), ['network-config', 1]);
+      fs.writeFileSync(cfg, text);
+      assert.deepStrictEqual(say(wts[3]), ['', 1]);
+      // Changed between the read here and git's: what git read isn't kept
+      // for the text it wasn't read from.
+      fs.writeFileSync(cfg, far);
+      before = () => fs.writeFileSync(cfg, text);
+      assert.strictEqual(say(wts[4])[1], 1);
+      before = () => {};
+      fs.writeFileSync(cfg, far);
+      assert.deepStrictEqual(say(wts[5]), ['network-config', 1]);
+      fs.writeFileSync(cfg, text);
+      assert.deepStrictEqual(say(wts[6]), ['', 1]);
+    });
+    // Outside a sweep git is asked each time, also about a text a sweep kept.
+    assert.deepStrictEqual([say(wts[7]), say(wts[8])], [['', 1], ['', 1]]);
+  } finally {
+    cp.execFileSync = real;
+    require.cache[lib] = kept;
+  }
+});
+
+test('repo root: asked for together with the top level, it is the same root in every kind of folder', () => {
+  const { repoRoot } = require(path.join(ROOT, 'scripts', 'lib', 'paths.js'));
+  const base = realTemp('jbmem-both-');
+  const repo = path.join(base, 'repo'); const g = repoAt(repo);
+  const wt = path.join(base, 'wt'); g('worktree', 'add', '-q', '-b', 'w', wt);
+  const bare = path.join(base, 'bare.git'); g('clone', '-q', '--bare', repo, bare);
+  const bwt = path.join(base, 'bwt'); gitWhen(bare, secondsAgo(60))('worktree', 'add', '-q', '-b', 'bw', bwt);
+  const sub = path.join(repo, 'in', 'side'); fs.mkdirSync(sub, { recursive: true });
+  const none = path.join(base, 'none'); fs.mkdirSync(none);
+  const rows = [[repo, repo], [sub, repo], [wt, wt], [bwt, bwt], [bare, undefined], [none, undefined]];
+  // A line feed in the name: two answers are then more than two lines.
+  // (In the second one each of the four lines reads as a full path.)
+  if (!WIN) for (const n of ['two\nlines', 'ends\n/in']) { const odd = path.join(base, n); repoAt(odd); rows.push([odd, undefined]); }
+  for (const [d, top] of rows) {
+    const seen = {};
+    assert.strictEqual(repoRoot(d, undefined, undefined, seen), repoRoot(d), JSON.stringify(d));
+    assert.strictEqual(seen.top && path.resolve(seen.top), top, JSON.stringify(d));
+    assert.strictEqual(!!seen.none, d === bare || d === none, JSON.stringify(d));
+  }
+});
+
+// Session start said "another branch, or rewritten history" of a checkout
+// that was only behind the handoff's commit.
+test('commits since the handoff: a checkout that is only behind says so and how far, and one on another line of history does not', sinceTest(() => {
+  const s = sandbox();
+  for (const m of ['one', 'two', 'three']) s.g('commit', '-q', '--allow-empty', '-m', m);
+  s.write('# H\n- state\n');
+  const base = stampedHead(s);
+  const tip = s.g('rev-parse', 'HEAD');
+  const said = () => sinceInTime(s, () => s.start(SB)).context.split('\n').filter(l => /The handoff was written at HEAD/.test(l));
+  const behind = (n) => [`The handoff was written at HEAD ${base}, which is not in the history of the current HEAD: this checkout is only behind it, by ${n}. Work the handoff describes may not be in these files. Check what is here before acting on it.`];
+  const elsewhere = [`The handoff was written at HEAD ${base}, which is not in the history of the current HEAD (another branch, or rewritten history). Check what still applies before acting on it.`];
+  assert.deepStrictEqual(said(), []); // at the commit itself
+  s.g('reset', '-q', '--hard', `${tip}~1`);
+  assert.deepStrictEqual(said(), behind('1 commit'));
+  s.g('checkout', '-q', '-b', 'older', `${tip}~3`);
+  assert.deepStrictEqual(said(), behind('3 commits'));
+  s.g('checkout', '-q', '--detach', `${tip}~2`);
+  assert.deepStrictEqual(said(), behind('2 commits'));
+  // Behind it and with a commit of its own; the commit amended; no history in common.
+  s.g('commit', '-q', '--allow-empty', '-m', 'mine');
+  assert.deepStrictEqual(said(), elsewhere);
+  s.g('checkout', '-q', '-b', 'amended', tip); s.g('commit', '-q', '--amend', '--allow-empty', '-m', 'three again');
+  assert.deepStrictEqual(said(), elsewhere);
+  s.g('checkout', '-q', '--orphan', 'apart'); s.g('commit', '-q', '--allow-empty', '-m', 'first');
+  assert.deepStrictEqual(said(), elsewhere);
+}));
+
+test('commits since the handoff: what git can\'t say about a checkout that may be behind is said as not known', () => {
+  const cp = require('child_process');
+  const real = cp.execFileSync;
+  const lib = require.resolve(path.join(ROOT, 'scripts', 'lib', 'gitfacts.js'));
+  const kept = require.cache[lib];
+  const s = sandbox();
+  s.g('commit', '-q', '--allow-empty', '-m', 'one');
+  const sha = s.g('rev-parse', 'HEAD'); const base = sha.slice(0, 7);
+  s.g('reset', '-q', '--hard', 'HEAD~1');
+  let plan;
+  cp.execFileSync = function (bin, args, opts, ...rest) {
+    const a = Array.isArray(args) ? args : [];
+    const hit = plan && (plan[0] === 'ancestor' ? a.includes('--is-ancestor') && a[a.length - 1] === sha : a.includes('--count'));
+    if (hit) throw Object.assign(new Error(plan[1]), plan[1] === 'time' ? { code: 'ETIMEDOUT' } : { status: 128 });
+    return real.call(this, bin, args, { ...opts, timeout: 20000 }, ...rest);
+  };
+  delete require.cache[lib];
+  const got = [];
+  try {
+    const { commitsSince } = require(lib);
+    for (plan of [null, ['ancestor', 'time'], ['ancestor', 'error'], ['count', 'time'], ['count', 'error']]) got.push(commitsSince(s.repo, base, SINCE_CONTROL));
+  } finally {
+    cp.execFileSync = real;
+    require.cache[lib] = kept;
+  }
+  assert.deepStrictEqual(got, [
+    { base, state: 'behind', behind: 1 },
+    { base, state: 'not-ancestor', unlisted: 'late' }, { base, state: 'not-ancestor', unlisted: 'error' },
+    { base, state: 'behind', unlisted: 'late' }, { base, state: 'behind', unlisted: 'error' },
+  ]);
+  s.write('# H\n- state\n');
+  const line = (since) => S.buildInjection(s.memdir, { since }).text.split('\n').find(l => l.startsWith('The handoff was written at HEAD'));
+  const start = `The handoff was written at HEAD ${base}, which is not in the history of the current HEAD`;
+  const isBehind = (far) => `${start}: this checkout is only behind it, by ${far}. Work the handoff describes may not be in these files. Check what is here before acting on it.`;
+  const notKnown = (why) => `${start}. Whether this checkout is only behind it, or on another branch or rewritten history, isn't known: ${why}. Check what still applies before acting on it.`;
+  assert.deepStrictEqual(got.map(line), [isBehind('1 commit'), notKnown('git ran out of time'), notKnown('git could not say'),
+    isBehind('an unknown number of commits (git ran out of time)'), isBehind('an unknown number of commits (git could not count them)')]);
+  // A number that isn't one, from a record that isn't the launcher's.
+  for (const n of [0, -1, 1.5, '3', null]) assert.strictEqual(line({ base, state: 'behind', behind: n, unlisted: 'error' }), isBehind('an unknown number of commits (git could not count them)'), String(n));
+});
