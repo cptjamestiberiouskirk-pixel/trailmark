@@ -123,7 +123,7 @@ The `Updated:` line is written by Trailmark when it saves, not by the agent. It 
 
 The skills tell the agent to label each claim in Current state as CONFIRMED (seen in code, output or logs), INFERRED (follows from confirmed facts) or HYPOTHESIZED (plausible, not checked). Under Decisions, `[user <date>]` marks a decision you made or confirmed, and `[proposed]` marks a suggestion of the agent's that you haven't confirmed. This is so that a later session doesn't treat a guess as a fact or a suggestion as your decision.
 
-The note is meant to stay short: 120 lines and 7,000 characters at most by default (about 1,750 tokens). A save that goes over still goes through, but the command says `OVER BUDGET` and ends with exit code 2, so that the agent shortens the note next time. What a new session receives stays within 8,500 characters. When not everything fits, Trailmark first shortens its own longer messages, as many as it takes, and only then cuts the end of the note. The cut says which sections were left out and where the whole file is.
+The note is meant to stay short: 120 lines and 7,000 characters at most by default (about 1,750 tokens). A save that goes over still goes through, but the command says `OVER BUDGET` and ends with exit code 2, so that the agent shortens the note next time. What a new session receives stays within 8,500 characters. When not everything fits, Trailmark first shortens its own longer warnings (and, in the Codex and Antigravity copies, the message that says where Trailmark is installed), as many as it takes, and only then cuts the end of the note. The cut says which sections were left out and where the whole file is.
 
 ## How Trailmark differs from other memory plugins
 

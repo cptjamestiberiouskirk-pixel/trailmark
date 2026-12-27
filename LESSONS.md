@@ -14,11 +14,109 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
+## 2026-12-27: A fix for a cut note shortened that note where nothing had to give way
+
+- What went wrong: at launcher paths near 950 characters the note about a shared folder lost its "don't run it yourself" to the 1,200-character limit on each note. The fix used the short form for any note over that limit. That limit is applied before anything is measured, so the Codex and Antigravity notes that name the launcher went short from a path of 413 characters on, also with thousands of characters free, where main showed them whole. The next review found it.
+- Why: the fix was compared with main for stops lost and texts over the limit, and not for how much of each note is shown when there is room.
+- A second fault of the same day in the same place: two written short forms were up to 19 characters longer than the cut they took the place of, so a small handoff that had fit beside them was cut.
+- Rule going forward: a comparison of two versions of a text that has to fit counts what each part shows, with room and without, and not only what is lost. A text written in place of a cut is measured against that cut's length.
+- Status: open
+
+## 2026-12-27: A planted fault landed in the clone another run was using
+
+- What went wrong: a run of the Q101 tests at every temp folder length showed 23 failures in one of its three clones. A script that plants faults had been started in that clone meanwhile, and left its last fault there. The failures were that fault being caught, and those 23 lengths had not been tested at all.
+- Why: both scripts had the clone's name written into them, and nothing in either looked whether the other was running.
+- Rule going forward: a script that changes a clone takes it for itself first (`mkdir <clone>.busy`, removed at its end) and stops when it is taken. A failure that shows in one clone only starts with a comparison of that clone's files with the ones under test.
+- Status: open
+
+## 2026-12-27: A small file stood in for a large one that had one line more
+
+- What went wrong: a new test looks for the budget where a search needs many tries. Looking with the handoff of 200,000 characters took 27 seconds, so a small one with the same headings was used to find it. The test then failed with the right code and with the planted fault: the large one was over `handoffChars`, so its text had a line about that which the small one's didn't, and the budget was another one.
+- Why: the two were compared by what the test needs (their headings) and not by the text the code makes from them.
+- Rule going forward: when a cheap input finds a value for a costly one, print the value for both once and compare, before the test relies on it.
+- Status: open
+
+## 2026-12-27: A test took its expected values from the code's own other answers
+
+- What went wrong: a test named "a cut shows as much of the handoff as fits" passed while a cut left up to 922 characters empty beside a long line. It compared each cut with the cuts seen at other budgets. The code never showed that place at any budget, so nothing in the test could name it. The regression reviewer found it with a search over each place.
+- Why: comparing the code with itself was easy to write, and the planted faults it caught were all of the kind that shows at some budgets.
+- Rule going forward: a test that says "as much as fits" or "the best" works the expected value out from the input, or tries each place. Comparing the code's answers with each other only shows that they agree.
+- Status: open
+
+## 2026-12-27: The comparison looked for four of the five stops, at budgets too far apart
+
+- What went wrong: a comparison with main said that no stop sentence was lost over 14,400 cases. The security reviewer found one that was: the note about a Node program in the session's folder lost its "never run it". The script's list of stops did not have that one. With it added, and 14 budgets in place of 5, the same version lost it in 510 of 40,320 cases, and lost the launcher's path in 45.
+- Why: the list of stops was written from the notes over 300 characters, the ones the change was about. The budgets were round numbers, and a reviewer measured the range where main keeps the stop at 14 to 19 characters wide.
+- Rule going forward: a list of what has to survive is made from each place that writes such a text (here each `notes.push`), and the script counts them. Before a sweep's result is written down as "none", its steps are compared with the narrowest range a boundary can make.
+- Status: open
+
+## 2026-12-26: One letter in a folder name looked like a difference between two versions
+
+- What went wrong: a random comparison said that one form of a fix shows more of the handoff in 1,527 of 53,652 inputs. The forms gave the same text in each input once their folders had names of the same length. The Codex and Antigravity copies print their install path, and `any` is one letter shorter than `grow`.
+- A second time the same day: a folder named `grow2` beside names of four letters gave false differences in the same two copies.
+- Why: the first time the names were made equal and nothing in the script held them to it.
+- Rule going forward: a script that compares versions of code that prints a path checks that their folders have paths of the same length, and stops when they don't.
+- Seen twice, so it is due as a step in `PLAYBOOK.md` "Testing", in a PR of its own.
+- Status: open
+
+## 2026-12-26: A limit on the tries counted each search and not the start
+
+- What went wrong: the search for the last place that fits had a limit on its tries, by the size of the handoff. A later change let it run up to three times in one start, each with the full limit, and a handoff of 3 MB was read up to 22 times where main reads it 12 times. The security reviewer counted it.
+- Why: the limit stood inside the function, and the change that added calls was read for its results only. The lesson of 2026-11-09 ("Limits on three counts missed their product") says to bound the work where it is done.
+- Rule going forward: when a function with a limit gets a further call, the work of a whole run is counted again beside main's, at a small size, at the size where the limit bites and far above it. The limit stands where the run starts.
+- Status: open
+
+## 2026-12-26: A fault this change brought in was put on the deferred list
+
+- What went wrong: a cut handoff could show up to 655 characters less than on main (Q101-manyheadings). It was CONFIRMED, new on the branch, and it went on the list for the next version with the reason that one more try at the cut didn't take all cases away. It was taken back and fixed before the push.
+- Why: the one more try was aimed at the symptom. The cause is that the cut takes off a length the cut note no longer has at the new place, so it ends short of what fits. Looking for the last place that fits, from the top down, took about 15 lines and ended each case found, and the room that the last step makes went to the handoff with the same lines.
+- Rule going forward: a fault that the change itself brings in is not deferred. The list is for faults that the parent commit has too. If a first fix leaves cases over, the cause is written down before the item is.
+- Status: open
+
+## 2026-12-26: A check loosened for one known case also let a different fault pass
+
+- What went wrong: a new test failed with a long TMPDIR, and I put the cases that end at the last step in a count of their own, with no check on them. The reviewer planted a fault that is not the known one (a 450-character handoff that fits was shown as 0 characters), and it ended in that count and passed. My mutation list had run in `/tmp` only, where that fault could not show at all, and its results for a first cut that is too long were wrong for longer paths.
+- Why: I took the assertion out without asking why it failed there. It failed because the last step shortens one more line than the check counted. With that line counted the assertion holds in each of those cases.
+- The same day the next review planted three faults that cut the notes to 150 characters where that was not needed, and the corrected check passed them: it looked at how much of the handoff was shown and not at whether the step was needed at all. An assertion for that is in the test now.
+- Rule going forward: a check that fails in a known case is first made to count what that case does. A case goes out of a check only after a planted fault of another kind in the same case is still caught. Where the text under test holds a path, the mutation list also runs with a TMPDIR of about 50 and about 120 characters, or the test sets the path's length itself.
+- Status: open
+
+## 2026-12-26: A second pass over the same text could undo what the first had won
+
+- What went wrong: a fix from the regression review fits the handoff a second time once a line under it was left out. In some texts that second fit ended at the 300-character floor and still over the limit, and the step after it then showed less of the handoff (167 characters) than before the fix (234). The security reviewer of the next round found it. The first two versions of its test never reached the fault: one used another session's snapshot, which is not shown, and counted the cut note as part of the handoff.
+- Why: the second pass was taken to be at least as good as the first, since it has more room. A cut that goes back to a line's end does not promise that.
+- Then the first fix kept the old result beside the new one and took the better. It worked, and it was eight lines around the symptom. The cause was one character: the loop stopped at exactly 300 (`> 300`) while still over the limit, on main too. With `>= 300` the eight lines and the guard before them could go. That showed only once three findings of two reviewers were read side by side.
+- Rule going forward: before a fix compares two results and keeps the better, the reason the worse one can happen is found and removed. The test of a cut sweeps the place of a line's end by one character around each fixed number in the code.
+- Status: open
+
+## 2026-12-26: Notes shortened first lost their "don't run it yourself" at the default budget
+
+- What went wrong: the first Q101 commit moved the notes' short form ahead of the handoff's cut and used the short form that was there, the first 300 characters. Three of the hook's notes say what not to run after that, so a handoff of about 7,400 characters was enough to lose it. The security and the regression reviewer both found it.
+- Why: the short form had been reached only when almost nothing of the handoff was left, so nobody had read what each note keeps in it. The change made it common, and the notes tried were made of filler words.
+- Rule going forward: when a change makes a cut or shortened text reachable more often, each real text that can be cut there is printed in its cut form and read for what it no longer says, before the first commit.
+- Status: open
+
+## 2026-12-26: A fixed reserve covered two things besides the one it was removed for
+
+- What went wrong: with the 1,100 characters gone, four tries at the cut were no longer enough among many headings (a line under the handoff was left out with thousands of characters of it still shown), and with long lines a note was shortened though the cut fell where it had before. The regression reviewer found both.
+- Why: the reserve also held room for the longest cut note and for the end of a long line. Its removal was tested with lines of 70 characters and one heading.
+- Rule going forward: before a fixed margin is removed, each thing that ever used it is listed, and the inputs that use it most (many headings, lines of 1,000 characters) are run on the old and the new code.
+- Status: open
+
+## 2026-12-26: A new test for a reviewer's finding passed on the faulty code
+
+- What went wrong: the test for the cut among many headings swept the length of the first line and still passed on 9b5afe3. The fill after that line brought the headings back to the same place each time, so the sweep moved nothing.
+- Why: the swept value was not the one the fault depends on, and nothing in the test printed where the headings start.
+- Rule going forward: `PLAYBOOK.md` "Testing" step 8 caught it (the new test is run on the faulty commit first). In a sweep, the value the fault depends on is the loop's own variable.
+- Status: open
+
 ## 2026-12-26: An existing test broke with the fix and was found only by the full handoff-checks run
 
 - What went wrong: the Q101 fix was written, mutated, probed in a host and documented before `--sums --quick` showed that `commits since the handoff: no hint names a git command, full or short` fails with it. Its set-up counts on the old order, in which the commit list is dropped while two long notes are still whole.
 - Why: only the new tests were in the `--only` pattern. `PLAYBOOK.md` "Planning a change" step 5 says to grep the tests that call the function and put their names in the pattern from the first run on; 9 lines of the file on d83140a call `buildInjection`, this test's among them.
-- Rule going forward: before the first run of a change to a function, the names of the tests that call it are listed with a grep and run with the new tests.
+- Rule going forward: before the first run of a change to a function, the names of the tests that call it are listed with a grep and run with the new tests. For a change to a text a hook prints, the tests are searched for that text's words too: a test that starts the hook as a process names no function.
+- A second time the same day: a note's new short form said "Never run the trailmark.js or memory.js of the other copy", and `session start: a huge handoff plus the copies note still fits the size cap` in `copies.test.js` reads "Never run their trailmark.js". That test starts the hook as a process, so a grep for `buildInjection` does not find it; a grep for the note's words does.
+- Seen twice, so it is due as an addition to `PLAYBOOK.md` "Planning a change" step 5, in a PR of its own ("The lessons check" step 7). It was first written into this branch's change, and taken out before the push.
 - Status: open
 
 ## 2026-12-26: A wildcard pathspec showed an empty diff after a real change
@@ -2596,6 +2694,9 @@ Format:
 - What went wrong: 0bbd0f9 failed CI on the three Ubuntu jobs. A bound of "5 times the baseline's calls" on a refused case held on Windows, macOS and WSL and failed on the runner (5.5 times), one push after the same kind of bound was widened for `.lfsconfig` and this one was left.
 - Why: the number of values walked before the work limit depends on the repo path's length, and the temp folder is part of that path. The first failure was fixed where it showed, without asking what made the number move.
 - Rule going forward: when a counted bound fails or is close on one system, find what the count depends on, vary that across its range (shortest and longest temp path, both systems), and check every assertion of that kind in the test, not the one that failed. Catch a mutation by an answer that flips with a wide margin, not by a ratio near its bound.
+- A second time (2026-12-26): a new Q101 test held at temp folders up to 117 characters and failed from 157 on, since the injected text names the path of `handoff.md`. The last review round ran it at five lengths and found it; its owner had run it at one.
+- A third time (2026-12-27): a check added to a Q101 test passed at five temp folder lengths and failed at 16 to 25, 51 to 60 and 86 to 95 characters, where a note had room for its full wording again. The reviewer found it by running every length. The five had been set outside `dev/release-check.sh`, which puts the tests in a folder of its own, so the lengths written down were not the ones the tests had.
+- Rule, sharper: a test whose text holds a path runs at every length from 4 to 100 of the folder the tests themselves get (`TMPDIR` as they read it), not only at the shortest and the longest. The change to `PLAYBOOK.md` "Testing" step 3 is due in a PR of its own.
 - Status: open
 
 ## 2026-11-10: A promoted playbook step was skipped (pair script with `\n`)
