@@ -49,7 +49,7 @@ Every change gets a regression, security and double-check pass, scoped to the ch
 
 | Task | Model |
 |---|---|
-| Security of the files in "The security row" under this table | Fable (Opus if Fable's safeguards stop it) |
+| Security of the files in "The security row" under this table | Opus |
 | Regression and design judgment | Opus |
 | Docs accuracy, style and links | Opus |
 | Tests, checksums, zip | `dev/release-check.sh`, no model |
