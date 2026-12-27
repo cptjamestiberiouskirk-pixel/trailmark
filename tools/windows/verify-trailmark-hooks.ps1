@@ -34,7 +34,8 @@
 # as a Git Bash path (/c/...), and through the PowerShell tool; the same
 # command again logs nothing (the 0.3.2 bug logged the session folder's HEAD
 # again here); the Updated line takes branch and HEAD from the clone and names
-# it, and stays as before for a session in the main checkout (since 0.4.5 both
+# it while nothing in the session's folder is newer than the commit there,
+# and names no folder for a session with no commit elsewhere (since 0.4.5 both
 # lines also end with "| by Claude Code", the agent that wrote them); a commit
 # whose folder can't be known is logged as COMMIT_UNRESOLVED; and a clone whose
 # config would run a program on a lazy fetch runs nothing when the hook reads

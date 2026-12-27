@@ -14,6 +14,13 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
+## 2026-12-27: A note that said "only notes changed after it" went untrue with the next commit
+
+- What went wrong: `dev/release-state.md` said only notes had changed after the full check. The next commit changed a shipped script and two docs, and the sentence stayed. The PR text had two such sentences. The automatic review blocked on the first.
+- Why: the sentence described "this head", which moves with each push, and the reread before the push covered the lines that changed, not the ones the change made untrue.
+- Rule going forward: a note on a test run names the commit it ran on and what it covered. Before each push, reread the run notes and the PR text against `git diff --stat` since that commit.
+- Status: open
+
 ## 2026-12-27: A changed rule left a check stale in a script that CI only parses
 
 - What went wrong: the Updated line's new rule made one check of `tools/windows/verify-trailmark-hooks.ps1` fail always. Eight review rounds and all nine CI jobs passed; the PR's automatic review found it by reading.
