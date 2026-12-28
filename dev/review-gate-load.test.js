@@ -2,9 +2,9 @@
 // dev/review-evals/run.js takes its fixed facts from dev/review-gate.js, and
 // review-evals.yml, which runs it, does not run for a pull request. A name that
 // review-gate.js no longer exports comes in as undefined and fails only where run.js
-// uses it. tests.yml runs this file on each system and Node version in a step that
-// can fail the job; the step for dev/review-gate.test.js, which loads both files too,
-// only reports (RS-G-devtestsci in dev/release-state.md).
+// uses it. tests.yml runs this file in its step "Gate tests (reports only)": a failure
+// there is an annotation on the job and does not fail it yet (RS-G-devtestsci in
+// dev/release-state.md).
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
