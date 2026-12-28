@@ -124,6 +124,9 @@ jobs:
       # A few tests need a shell script in place of git; they say so and
       # skip themselves on Windows, where trailmark runs git.exe only. Each
       # copy's test files other than handoff-checks run here, side by side.
+      # dev/review-gate-load.test.js runs here too, in a step that can fail the
+      # job on each system: it checks that dev/review-evals/run.js loads with
+      # dev/review-gate.js, which no other job of a pull request does in such a step.
       - name: trailmark tests
         if: always()
         timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && 8 || matrix.os == 'macos-latest' && 12 || 15 }}
@@ -131,7 +134,7 @@ jobs:
         env:
           TRAILMARK_TEST_LIMIT_MS: ${{ matrix.os == 'ubuntu-latest' && 240000 || matrix.os == 'macos-latest' && 300000 || 400000 }}
           TRAILMARK_TEST_LIMITS: enforce
-        run: bash .github/run-tests.sh tap-claude.txt $(ls plugins/trailmark/tests/*.test.js | grep -v '/handoff-checks.test.js$')
+        run: bash .github/run-tests.sh tap-claude.txt $(ls plugins/trailmark/tests/*.test.js | grep -v '/handoff-checks.test.js$') dev/review-gate-load.test.js
       - name: trailmark-codex tests
         if: always()
         timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && 8 || matrix.os == 'macos-latest' && 12 || 15 }}

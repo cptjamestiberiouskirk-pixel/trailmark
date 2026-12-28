@@ -1980,7 +1980,7 @@ test('workflow: both review steps print failure text only through one tails(), a
   // A worker never writes to the step's stderr itself.
   for (const fn of [lens.text, vote.text]) assert.ok(!/>&2/.test(fn), 'no >&2 in a worker');
 });
-test('workflow: a lens that gives nothing is asked once more, prints its stderr tail, and still fails on a second empty answer', (t) => {
+test('workflow: a lens that gives nothing is asked once more, says why in fixed facts, and still fails on a second empty answer', (t) => {
   if (spawnSync('bash', ['-c', 'true'], { timeout: 20000 }).status !== 0) return t.skip('bash is needed');
   const wf = wfText();
   const fn = wfFn(wf, 'run() { # lens model').text + '\n' + tailsText(wf);
@@ -2814,7 +2814,7 @@ test('merge: a failed verifier is named with its file and reason; only vote-1 to
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
-test('workflow: a verifier that gives nothing is asked once more, prints its stderr tail, and still fails on a second empty answer (RS-G-emptyverifier)', (t) => {
+test('workflow: a verifier that gives nothing is asked once more, says why in fixed facts, and still fails on a second empty answer (RS-G-emptyverifier)', (t) => {
   if (spawnSync('bash', ['-c', 'true'], { timeout: 20000 }).status !== 0) return t.skip('bash is needed');
   const wf = wfText();
   const fn = wfFn(wf, 'vote() { # verifier').text + '\n' + tailsText(wf);
