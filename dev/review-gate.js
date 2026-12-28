@@ -5,6 +5,7 @@
 //   node dev/review-gate.js candidates      <dir>             reviewers' output -> dir/candidates.json
 //   node dev/review-gate.js lens-ok         <file>            exit 1 unless the file holds JSON with a findings array
 //   node dev/review-gate.js vote-ok         <file> <cands>    exit 1 unless the file holds a verdict for each blocking candidate
+//   node dev/review-gate.js facts           cli|jq|vote-ok <exit code> <file>...  how a program of a failed attempt ended, in fixed facts
 //   node dev/review-gate.js merge           <verifiers> <dir> candidates + votes -> dir/findings.json
 //   node dev/review-gate.js payload         <dir>             -> dir/comments.jsonl and dir/review.json
 //   node dev/review-gate.js landed          <before> <after> <item>  exit 0 if a POST of item that failed landed anyway, 1 if not, 2 if it can't tell
@@ -16,6 +17,7 @@
 // decide fails a tier it does not know.
 'use strict';
 const fs = require('node:fs');
+const { constants } = require('node:os');
 const path = require('node:path');
 
 // Markers are only read from the last line of a comment the bot wrote.
@@ -56,6 +58,84 @@ function candidates(reviewerOutputs) {
   }
   if (new Set(out.map((c) => c.id)).size !== out.length) throw new Error('two findings share an id');
   return out;
+}
+
+// Fixed facts. The job logs, the step summaries and the uploaded answers are public.
+// What a failed program printed (the CLI, jq, gh, git) can hold a secret in any form,
+// so none of it goes there, not even cleaned. Printed are how the program ended (a
+// number, or a name from Node's own lists), how many bytes it printed, and which texts
+// of the lists below it holds. The text shown is always the one written here, never the
+// one that was read. An answer in prose that quotes a text of KNOWN counts as holding
+// it. Exit 0 points to that: the CLI's own errors in dev/review-evals/cli-outputs.json
+// all came with exit 1. dev/review-evals/run.js uses these functions too.
+//
+// The CLI's messages. The first group is what the real CLI printed (2.1.358): the
+// whole outputs are in dev/review-evals/cli-outputs.json, which says how each was made.
+const KNOWN = [
+  '"subtype":"error_max_turns"', '"api_error":"no_credential"', '"api_error":"connection_failed"',
+  '"api_error_status":400', '"api_error_status":401', '"api_error_status":403', '"api_error_status":404',
+  '"api_error_status":429', '"api_error_status":500', '"api_error_status":529',
+  'Not logged in', 'Invalid API key', 'Credit balance is too low', 'Prompt is too long',
+  'issue with the selected model', 'Request rejected (429)', 'error: unknown option',
+  // From the CLI's documentation, not seen here: "Handle the result" in
+  // https://code.claude.com/docs/en/agent-sdk/agent-loop
+  '"subtype":"error_during_execution"',
+  // and "Find your error" in https://code.claude.com/docs/en/errors
+  'hit your session limit', 'hit your weekly limit', 'hit your Opus limit', 'temporarily limiting requests',
+  'OAuth token revoked', 'OAuth session expired', 'Login expired', 'Request timed out', 'Unable to connect to API',
+];
+// jq's messages, as jq 1.7 printed them on Linux for an answer that is not JSON, for one
+// that is JSON and no object, and for a file that is not there.
+const JQ_KNOWN = ['jq: parse error', 'Cannot index', 'Could not open file'];
+// Of a text over two times this, only this much of its start and of its end is read.
+const END = 1 << 20;
+// One output of a program. `part(at, length)` gives bytes of it. `list` is the texts
+// looked for, each in one line, and `known(line, text)` says how a line holds one.
+function output(name, size, part, known = (line, k) => line.includes(k), list = KNOWN) {
+  if (size === 0) return `${name} 0 bytes`;
+  const cut = size > 2 * END;
+  const text = cut ? `${part(0, END)}\n${part(size - END, END)}` : String(part(0, size));
+  const lines = text.split(/[\r\n]+/).filter((line) => line.trim());
+  const said = list.filter((k) => lines.some((line) => known(line, k)));
+  if (lines.some((line) => !said.some((k) => known(line, k)))) said.push('an unknown message');
+  return `${name} ${size} bytes (${cut ? 'its first and last 1 MiB: ' : ''}${said.join(', ') || 'blank'})`;
+}
+function outputFile(name, file, known, list) {
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+    return output(name, fs.fstatSync(fd).size, (at, length) => {
+      const buf = Buffer.alloc(length);
+      return buf.subarray(0, fs.readSync(fd, buf, 0, length, at));
+    }, known, list);
+  } catch (e) { return `${name} not read (${codeOf(e)})`; } finally { if (fd !== undefined) fs.closeSync(fd); }
+}
+// An error's code when Node's list of system errors or the first list here has it,
+// else its kind when the second has it.
+const NODE_CODES = ['ERR_FS_EISDIR', 'ERR_FS_FILE_TOO_LARGE', 'ERR_STRING_TOO_LONG'];
+const KINDS = ['TypeError', 'SyntaxError', 'RangeError', 'ReferenceError'];
+const codeOf = (e) => (Object.hasOwn(constants.errno, String(e.code)) || NODE_CODES.includes(e.code) ? e.code
+  : KINDS.includes(e.name) ? e.name : 'an unknown error');
+// How a program ended. `error` is what codeOf() gave.
+function ended({ code, signal, error, timedOut }) {
+  if (timedOut) return `stopped at the time limit${error ? ` (${error})` : ''}`;
+  if (error) return `failed with ${error}`;
+  if (signal) return `ended by ${Object.hasOwn(constants.signals, signal) ? signal : 'an unknown signal'}`;
+  return Number.isInteger(code) ? `exit ${code}` : 'ended with no exit code';
+}
+// The line for one program of a failed attempt in auto-review.yml: "cli" with its
+// output and its stderr, "jq" with its stderr, or "vote-ok" (below) with its stderr, the
+// vote file it read and the candidates. Of vote-ok a line counts as known only when
+// it is a whole reason of its own, with an id that candidates() made.
+function facts(what, code, files) {
+  const end = ended({ code: /^\d{1,3}$/.test(code) ? Number(code) : null });
+  if (what === 'cli') return `the CLI: ${end}, ${outputFile('stdout', files[0])}, ${outputFile('stderr', files[1])}`;
+  if (what === 'jq') return `jq: ${end}, ${outputFile('stderr', files[0], undefined, JQ_KNOWN)}`;
+  if (what !== 'vote-ok') throw new Error('facts: cli, jq or vote-ok');
+  let ids = [];
+  try { ids = JSON.parse(fs.readFileSync(files[2], 'utf8')).map((c) => c.id).filter((id) => /^[a-z]{1,20}-\d{1,6}$/.test(id)); } catch { /* vote-ok says so itself */ }
+  const reasons = [`no candidates in ${files[2]}`, ...['missing', 'not JSON', 'no votes array', ...ids.flatMap((id) => [`no verdict for ${id}`, `bad verdict for ${id}`])].map((r) => `${path.basename(files[1])}: ${r}`)];
+  return `vote-ok: ${end}, ${outputFile('stderr', files[0], (line, k) => line === k, reasons)}`;
 }
 
 // A blocking finding needs every verifier to confirm it. Each verifier has one
@@ -368,7 +448,7 @@ function landed(before, after, item) {
   return after.some((x) => !seen.has(x.id) && x.user && x.user.login === BOT && lastLine(x.body) === mark);
 }
 
-module.exports = { candidates, lensesStarted, mergeFindings, voteProblem, decide, holds, REVIEW_MINUTES, RUNNING, payload, landed, sections, shipped, shipParts, shipMessage, shipCandidates, sigInfo, signersOk, SHIP_NS, breaker, clean };
+module.exports = { KNOWN, JQ_KNOWN, END, output, outputFile, codeOf, ended, facts, candidates, lensesStarted, mergeFindings, voteProblem, decide, holds, REVIEW_MINUTES, RUNNING, payload, landed, sections, shipped, shipParts, shipMessage, shipCandidates, sigInfo, signersOk, SHIP_NS, breaker, clean };
 
 if (require.main === module) {
   const [cmd, a, b] = process.argv.slice(2);
@@ -405,6 +485,8 @@ if (require.main === module) {
     const v = tryRead(a);
     const why = v === null ? 'not JSON' : voteProblem(v, cands);
     if (why) fail(`${path.basename(a)}: ${why}`);
+  } else if (cmd === 'facts') {
+    console.log(facts(a, b, process.argv.slice(5)));
   } else if (cmd === 'merge') {
     const cands = read(path.join(b, 'candidates.json'));
     if (!/^[1-9][0-9]{0,2}$/.test(String(a))) fail(`bad verifier count ${JSON.stringify(String(a)).slice(0, 20)}`);
@@ -461,7 +543,7 @@ if (require.main === module) {
     const more = { reviewResult: process.argv[5], statuses, now: new Date().toISOString() };
     fs.writeFileSync(path.join(b, 'gate.json'), JSON.stringify(decide({ ...d, ...more }, read(a))));
   } else {
-    console.error('usage: review-gate.js candidates|lens-ok|vote-ok|merge|payload|landed|signers|ship-candidates|decide ...');
+    console.error('usage: review-gate.js candidates|lens-ok|vote-ok|facts|merge|payload|landed|signers|ship-candidates|decide ...');
     process.exit(2);
   }
 }

@@ -6,8 +6,9 @@ name: auto-review
 # dev/risk-tiers.json) and the gate all come from main. The PR's files are
 # written into .review/head as plain data, one blob at a time with no git
 # attributes applied: nothing from the PR is installed or run, and the
-# reviewers are given file reads only, no shell. That --restricted keeps those
-# reads inside the working folder is what its help says; no run has tested it.
+# reviewers are given file reads only, no shell. --restricted keeps those reads
+# inside the working folder: tried on CLI 2.1.319 and 2.1.358 with a made-up token
+# (dev/release-state.md, RS-G-answerforms).
 #
 # In observe mode (dev/risk-tiers.json "mode") the gate writes the status
 # "auto-review/observe", always success, saying what it would have done. In
@@ -40,9 +41,9 @@ env:
   MODEL_VERIFY: claude-opus-5-6
   VERIFIERS: '2'
   # Reviewers read the workspace only. These may be made stricter, never looser.
-  # TOOLS is the whole built-in set the CLI loads (--tools); --restricted is
-  # meant to keep the file tools inside the working folder (untested on a run),
-  # and --strict-mcp-config loads no MCP server.
+  # TOOLS is the whole built-in set the CLI loads (--tools); --restricted keeps
+  # the file tools inside the working folder, and --strict-mcp-config loads no MCP
+  # server.
   TOOLS: 'Read,Glob,Grep'
   READ_TOOLS: 'Read(./**),Glob,Grep'
   DENY_TOOLS: 'Bash,Write,Edit,NotebookEdit,WebFetch,WebSearch,Task,Agent,Skill,Read(//proc/**),Read(//sys/**),Read(//etc/**),Read(//tmp/**),Read(~/.*/**)'
@@ -165,8 +166,9 @@ jobs:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.REVIEW_OAUTH_TOKEN }}
         run: |
           set -uo pipefail
-          # The runner reads stderr for `::command::` lines. A worker writes its
-          # failure text to .review/tail-<step>-<name>.txt and never to stderr, so
+          # The runner reads stderr for `::command::` lines. A worker writes why it
+          # failed to .review/tail-<step>-<name>.txt and never to stderr (only bash
+          # itself names a CLI that a signal killed there, by this file's own line), so
           # parallel workers can't nest their stop blocks; after `wait` each file is
           # printed in turn between stop-commands and a random resume token made
           # after the text was written, which the text therefore cannot hold.
@@ -180,11 +182,14 @@ jobs:
             done
           }
           # A lens that gives no usable JSON is asked once more; the second empty
-          # answer stays in place and `candidates` fails the job on it. Each failed
-          # attempt keeps a short tail of the CLI's stderr, so the log says why.
+          # answer stays in place and `candidates` fails the job on it. For each failed
+          # attempt the log says why in fixed facts: this log is public, so nothing a
+          # program printed goes there ("Fixed facts" in dev/review-gate.js). That file
+          # comes from main, as this one does: the checkout is main's, and the PR's own
+          # copy lies in .review/head and is never run.
           # The runner starts this step as `bash -e`, so a worker turns errexit off:
           # a CLI that exits nonzero, or jq failing on what it printed, then still
-          # reaches the check, the tail and the second attempt. A worker runs in the
+          # reaches the check, the facts and the second attempt. A worker runs in the
           # background, so this stays in its own subshell.
           run() { # lens model
             set +e
@@ -193,10 +198,13 @@ jobs:
                 --model "$2" --tools "$TOOLS" --restricted --strict-mcp-config \
                 --allowedTools "$READ_TOOLS" --disallowedTools "$DENY_TOOLS" --max-turns 80 --output-format json \
                 > ".review/raw-$1.json" 2> ".review/err-$1.txt"
-              jq -r '.result // ""' ".review/raw-$1.json" 2>> ".review/tail-lens-$1.txt" | sed -e '/^```/d' > ".review/find-$1.json"
+              cli=$?
+              jq -r '.result // ""' ".review/raw-$1.json" 2> ".review/jq-lens-$1.txt" | sed -e '/^```/d' > ".review/find-$1.json"
+              jq=${PIPESTATUS[0]}
               node dev/review-gate.js lens-ok ".review/find-$1.json" && return 0
-              { echo "the $1 reviewer gave no usable output (attempt $attempt of 2); stderr tail:"
-                tail -n 20 ".review/err-$1.txt" | cut -b1-300; } >> ".review/tail-lens-$1.txt"
+              { echo "the $1 reviewer gave no usable output (attempt $attempt of 2)"
+                node dev/review-gate.js facts cli "$cli" ".review/raw-$1.json" ".review/err-$1.txt"
+                node dev/review-gate.js facts jq "$jq" ".review/jq-lens-$1.txt"; } >> ".review/tail-lens-$1.txt"
             done
             return 1
           }
@@ -236,10 +244,15 @@ jobs:
                 --model "$MODEL_VERIFY" --tools "$TOOLS" --restricted --strict-mcp-config \
                 --allowedTools "$READ_TOOLS" --disallowedTools "$DENY_TOOLS" \
                 --max-turns 80 --output-format json > ".review/rawvote-$1.json" 2> ".review/errvote-$1.txt"
-              jq -r '.result // ""' ".review/rawvote-$1.json" 2>> ".review/tail-vote-$1.txt" | sed -e '/^```/d' > ".review/vote-$1.json"
-              node dev/review-gate.js vote-ok ".review/vote-$1.json" .review/candidates.json 2>> ".review/tail-vote-$1.txt" && return 0
-              { echo "verifier $1 gave no usable output (attempt $attempt of 2); stderr tail:"
-                tail -n 20 ".review/errvote-$1.txt" | cut -b1-300; } >> ".review/tail-vote-$1.txt"
+              cli=$?
+              jq -r '.result // ""' ".review/rawvote-$1.json" 2> ".review/jq-vote-$1.txt" | sed -e '/^```/d' > ".review/vote-$1.json"
+              jq=${PIPESTATUS[0]}
+              node dev/review-gate.js vote-ok ".review/vote-$1.json" .review/candidates.json 2> ".review/ok-vote-$1.txt" && return 0
+              ok=$?
+              { echo "verifier $1 gave no usable output (attempt $attempt of 2)"
+                node dev/review-gate.js facts cli "$cli" ".review/rawvote-$1.json" ".review/errvote-$1.txt"
+                node dev/review-gate.js facts jq "$jq" ".review/jq-vote-$1.txt"
+                node dev/review-gate.js facts vote-ok "$ok" ".review/ok-vote-$1.txt" ".review/vote-$1.json" .review/candidates.json; } >> ".review/tail-vote-$1.txt"
             done
             return 1
           }

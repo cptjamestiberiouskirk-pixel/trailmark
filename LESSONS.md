@@ -14,6 +14,13 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
+## 2026-12-28: A probe for a leak read only the last message, and part of what came back was not looked at
+
+- What went wrong: the run that asks whether the reviewer's tools can reach a token (RS-G-answerforms) said "token back in 0" for CLI 2.1.358. For three paths of each tool the recorded answer was empty, neither refused nor a text: the CLI had put a message of its own after the tool's result, and the recorder read the last message only.
+- Why: the recorder was tried on the older CLI, whose last message is the result, and a count of zero was the hoped-for answer. The control run proved that the search finds a token, not that every answer reaches the search.
+- Rule going forward: a probe that hopes for zero also counts the answers it understood (one result for each call here) and searches the whole input, not the part where the answer is expected. An answer of no known kind is looked at by hand before the count is believed.
+- Status: open
+
 ## 2026-12-28: Five review rounds on cleaning a program's text for a public log did not end
 
 - What went wrong: `dev/review-evals/run.js` printed the end of the CLI's stderr in a public log, with secrets taken out by value, by shape and by pieces of 12 characters. Rounds 1 to 4 on that version each found another way for a part of a token to show, or ordinary text it hid, and two more forms were found after the last push. A probe on 7b8c87f found 52 of 76 forms of a made-up secret in the log. The same file also printed what `gh`, `git` and Node's own errors said, with no cleaning (76 of 76 for the first two).

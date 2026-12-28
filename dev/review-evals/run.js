@@ -19,8 +19,8 @@
 // err-<id>.txt there hold what the CLI printed on its last try, as it was: don't
 // share those. An answer with no findings list is asked for once more, as the
 // workflow asks a lens, unless the case's time limit stopped the reviewer. The
-// summary has a line for each such answer that says why in fixed facts (see KNOWN
-// below). A case whose last answer has no findings list is "no result".
+// summary has a line for each such answer that says why in fixed facts.
+// A case whose last answer has no findings list is "no result".
 // Exit 0 at or above "evalFloor" of dev/risk-tiers.json, 1 below it, 2 when
 // any case could not run (no PR text, no usable output): a partial run is no
 // score. It removes each worktree it made, and on Ctrl+C stops the reviewers
@@ -32,8 +32,9 @@
 'use strict';
 const { execFileSync, spawn } = require('node:child_process');
 const fs = require('node:fs');
-const { constants } = require('node:os');
 const path = require('node:path');
+
+const { KNOWN, END, output, outputFile, codeOf, ended } = require('../review-gate.js');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const NEAR = 10;
@@ -51,66 +52,13 @@ const reviewerArgs = (env, prompt) => ['-p', prompt, '--model', env.MODEL_REGRES
 // The job's log, its summary and the uploaded answers are public. What a failed
 // step printed (the CLI, gh, git, or Node's own error message) can hold a secret
 // in any form, so none of it goes there, not even cleaned. Printed are fixed
-// facts only: how the program ended (a number, or a name from Node's own lists),
-// how many bytes it printed, and which texts of the lists below it holds. The
-// text shown is always the one written here, never the one that was read. An answer
-// in prose that quotes a text of KNOWN counts as holding it. Exit 0 points to that:
-// the CLI's own errors in cli-outputs.json all came with exit 1.
-//
-// The CLI's messages. The first group is what the real CLI printed (2.1.358): the
-// whole outputs are in cli-outputs.json, which says how each was made.
-const KNOWN = [
-  '"subtype":"error_max_turns"', '"api_error":"no_credential"', '"api_error":"connection_failed"',
-  '"api_error_status":400', '"api_error_status":401', '"api_error_status":403', '"api_error_status":404',
-  '"api_error_status":429', '"api_error_status":500', '"api_error_status":529',
-  'Not logged in', 'Invalid API key', 'Credit balance is too low', 'Prompt is too long',
-  'issue with the selected model', 'Request rejected (429)', 'error: unknown option',
-  // From the CLI's documentation, not seen here: "Handle the result" in
-  // https://code.claude.com/docs/en/agent-sdk/agent-loop
-  '"subtype":"error_during_execution"',
-  // and "Find your error" in https://code.claude.com/docs/en/errors
-  'hit your session limit', 'hit your weekly limit', 'hit your Opus limit', 'temporarily limiting requests',
-  'OAuth token revoked', 'OAuth session expired', 'Login expired', 'Request timed out', 'Unable to connect to API',
-];
+// facts only, from the same functions as in the workflow (dev/review-gate.js,
+// "Fixed facts"), and for this file's own errors a text of STOPS.
 // How this file's own errors begin, for the reason a case stopped.
 const LINKS = ['REVIEW.md', '.review'];
 const FOLDER_THERE = 'the case\'s folder is already there; if an earlier run left it, remove it with git worktree remove --force (or, when git says it is not a working tree, delete the folder)';
 const STOPS = ['no PR text', 'no PR title', 'bad case id', 'unsafe path', FOLDER_THERE, ...LINKS.map((name) => `${name} is a link`),
   ...['worktree', 'ls-tree', 'cat-file', 'diff', 'log'].map((command) => `git ${command} failed`)];
-// Of a text over two times this, only this much of its start and of its end is read.
-const END = 1 << 20;
-// One output of a program. `part(at, length)` gives bytes of it.
-function output(name, size, part) {
-  if (size === 0) return `${name} 0 bytes`;
-  const cut = size > 2 * END;
-  const text = cut ? `${part(0, END)}\n${part(size - END, END)}` : String(part(0, size));
-  const said = KNOWN.filter((k) => text.includes(k));
-  if (text.split(/[\r\n]+/).some((line) => line.trim() && !said.some((k) => line.includes(k)))) said.push('an unknown message');
-  return `${name} ${size} bytes (${cut ? 'its first and last 1 MiB: ' : ''}${said.join(', ') || 'blank'})`;
-}
-function outputFile(name, file) {
-  let fd;
-  try {
-    fd = fs.openSync(file, 'r');
-    return output(name, fs.fstatSync(fd).size, (at, length) => {
-      const buf = Buffer.alloc(length);
-      return buf.subarray(0, fs.readSync(fd, buf, 0, length, at));
-    });
-  } catch (e) { return `${name} not read (${codeOf(e)})`; } finally { if (fd !== undefined) fs.closeSync(fd); }
-}
-// An error's code when Node's list of system errors or the first list here has it,
-// else its kind when the second has it.
-const NODE_CODES = ['ERR_FS_EISDIR', 'ERR_FS_FILE_TOO_LARGE', 'ERR_STRING_TOO_LONG'];
-const KINDS = ['TypeError', 'SyntaxError', 'RangeError', 'ReferenceError'];
-const codeOf = (e) => (Object.hasOwn(constants.errno, String(e.code)) || NODE_CODES.includes(e.code) ? e.code
-  : KINDS.includes(e.name) ? e.name : 'an unknown error');
-// How a program ended. `error` is what codeOf() gave.
-function ended({ code, signal, error, timedOut }) {
-  if (timedOut) return `stopped at the time limit${error ? ` (${error})` : ''}`;
-  if (error) return `failed with ${error}`;
-  if (signal) return `ended by ${Object.hasOwn(constants.signals, signal) ? signal : 'an unknown signal'}`;
-  return Number.isInteger(code) ? `exit ${code}` : 'ended with no exit code';
-}
 // Why something failed. An error of this file has a text of STOPS, and as its
 // `cause` the one it stands for. One of execFileSync has the program's end and
 // its stderr. Of any other, the line of this file it came from is given too: the

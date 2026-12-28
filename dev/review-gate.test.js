@@ -2027,9 +2027,9 @@ test('workflow: a lens that gives nothing is asked once more, prints its stderr 
     const blocks = stopBlocks(once.err);
     assert.equal(blocks.length, 1);
     assert.match(blocks[0], /regression reviewer gave no usable output \(attempt 1 of 2\)/);
-    assert.match(blocks[0], /^jq: parse error \(stand-in\)$/m, "jq's stderr is kept with the worker's text");
-    assert.match(blocks[0], /boom: transient error 1/);
-    assert.match(blocks[0], /^::error title=spoof::from stderr$/m);
+    assert.match(blocks[0], /^jq: exit 2, stderr 27 bytes \(jq: parse error\)$/m, "jq's stderr is named with the worker's facts");
+    assert.match(blocks[0], /^the CLI: exit 1, stdout 14 bytes \(an unknown message\), stderr 57 bytes \(an unknown message\)$/m);
+    assert.doesNotMatch(blocks[0], /boom|spoof|stand-in|crashed/);
     assert.deepEqual(JSON.parse(once.found), { findings: [] });
     // Empty twice: two calls, no more, and the failure stays so `candidates` fails the job.
     const twice = go(2);
@@ -2224,7 +2224,7 @@ test('evals: the tries are those of the workflow\'s run()', () => {
   const fn = wfFn(wfText(), 'run() { # lens model').text;
   const tries = fn.match(/for attempt in ([\d ]+); do/)[1].split(' ');
   assert.deepEqual(tries, Array.from({ length: TRIES }, (_, i) => String(i + 1)));
-  assert.ok(fn.includes(`(attempt $attempt of ${TRIES}); stderr tail:`));
+  assert.ok(fn.includes(`(attempt $attempt of ${TRIES})"\n`));
 });
 // What output() says about `text`, which it is handed as run.js hands it a file's bytes.
 const outputOf = (text, name = 'stderr') => {
@@ -2542,7 +2542,7 @@ const evalRun = (plan, opts = {}) => {
   try {
     const root = at('repo');
     fs.mkdirSync(path.join(root, 'dev', 'review-evals'), { recursive: true });
-    for (const f of ['dev/review-evals/run.js', 'dev/tier.js', 'dev/risk-tiers.json', 'REVIEW.md']) fs.copyFileSync(path.join(__dirname, '..', f), path.join(root, f));
+    for (const f of ['dev/review-evals/run.js', 'dev/review-gate.js', 'dev/tier.js', 'dev/risk-tiers.json', 'REVIEW.md']) fs.copyFileSync(path.join(__dirname, '..', f), path.join(root, f));
     const git = (...a) => { const r = spawnSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...a], { encoding: 'utf8', timeout: 30000 }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
     git('init', '-q');
     // One file in the commits: run.js asks git for each one of a case.
@@ -2867,8 +2867,8 @@ test('workflow: a verifier that gives nothing is asked once more, prints its std
     assert.equal(blocks.length, 1);
     assert.match(blocks[0], /vote-2\.json: not JSON/);
     assert.match(blocks[0], /verifier 2 gave no usable output \(attempt 1 of 2\)/);
-    assert.match(blocks[0], /boom: transient error 1/);
-    assert.match(blocks[0], /^::error title=spoof::from stderr$/m);
+    assert.match(blocks[0], /^the CLI: exit 1, stdout 14 bytes \(an unknown message\), stderr 57 bytes \(an unknown message\)$/m);
+    assert.doesNotMatch(blocks[0], /boom|spoof/);
     assert.equal(JSON.parse(once.vote).votes.length, 2);
     // Bad twice (the second a vote missing a blocking finding): two calls, no more, and the failure stays so `merge` fails the job.
     const twice = go(2);
@@ -2927,8 +2927,8 @@ test('workflow: two verifiers that fail at once print their tails one after the 
       const other = 3 - w;
       assert.match(b, new RegExp(`verifier ${w} gave no usable output \\(attempt 1 of 2\\)`));
       assert.match(b, new RegExp(`verifier ${w} gave no usable output \\(attempt 2 of 2\\)`));
-      assert.match(b, new RegExp(`^::error title=w${w}::from worker ${w}$`, 'm'));
-      assert.equal(b.split('\n').filter((l) => l === 'jq: parse error (stand-in)').length, 2, "jq's stderr from both attempts stays in the block");
+      assert.deepEqual(b.split('\n').filter((l) => /CLI|::|worker/.test(l)), Array(2).fill('the CLI: exit 1, stdout 12 bytes (an unknown message), stderr 346 bytes (an unknown message)'));
+      assert.equal(b.split('\n').filter((l) => l === 'jq: exit 2, stderr 27 bytes (jq: parse error)').length, 2, "jq's facts from both attempts stay in the block");
       assert.doesNotMatch(b, new RegExp(`worker ${other}|verifier ${other} `), `block ${w} holds only its own text`);
     });
     // Each resume token is new: a token in an earlier block's text could not be the one that closes a later block.
@@ -2985,7 +2985,7 @@ test('workflow: under the runner\'s bash -e, a worker whose CLI exits nonzero or
         const blocks = stopBlocks(x.r.stderr);
         assert.equal(blocks.length, 1, `${worker}() ${mode}: one tail block`);
         assert.match(blocks[0], /gave no usable output \(attempt 1 of 2\)/);
-        assert.match(blocks[0], /^boom 1$/m, "the CLI's stderr is kept");
+        assert.match(blocks[0], new RegExp(`^the CLI: exit ${mode === 'exit1' ? 1 : 0}, stdout 28 bytes \\(an unknown message\\), stderr 7 bytes \\(an unknown message\\)$`, 'm'), "the CLI's stderr is named");
       }
       // Failing every time: two calls, no more, both attempts in the tail, and the output stays unusable.
       const x = go(worker, 'always');
@@ -2994,11 +2994,125 @@ test('workflow: under the runner\'s bash -e, a worker whose CLI exits nonzero or
       assert.match(x.r.stdout, /step end/);
       const both = stopBlocks(x.r.stderr).join('\n');
       assert.match(both, /\(attempt 1 of 2\)[\s\S]*\(attempt 2 of 2\)/);
-      assert.match(both, /^boom 2$/m);
+      assert.equal(both.split('\n').filter((l) => l === 'the CLI: exit 1, stdout 28 bytes (an unknown message), stderr 7 bytes (an unknown message)').length, 2);
     }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+// The three tests below are for the reasons a failed attempt gives in the workflow's log.
+test('workflow: a failed attempt of a lens or a verifier gives fixed facts, and nothing the CLI, jq or vote-ok printed in any form of a secret (RS-G-tailnoscrub)', (t) => {
+  if (NO_SH) return t.skip(NO_SH);
+  const wf = wfText();
+  const forms = leakForms();
+  const spoof = '::error title=spoof::from stderr\n::add-mask::e\n';
+  // Each worker, one for each form and step, has its own answers. On the first try the CLI prints the text as it is
+  // and on stderr, and jq and vote-ok fail with it in their message. On the second the CLI's answer is JSON around it.
+  for (const step of ['lens', 'vote']) {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'jbmem-wfleak-'));
+    try {
+      const at = (...p) => path.join(tmp, ...p);
+      const sh = (name, text) => fs.writeFileSync(at('bin', name), `#!/bin/sh\n${text}\n`, { mode: 0o755 });
+      for (const d of ['bin', 'dev', 'say', '.review']) fs.mkdirSync(at(d));
+      fs.copyFileSync(path.join(__dirname, 'review-gate.js'), at('dev', 'review-gate.js'));
+      fs.writeFileSync(at('.review', 'candidates.json'), JSON.stringify(VCANDS));
+      const size = (s) => Buffer.byteLength(s);
+      const want = {};
+      for (const { id, text, known } of forms) {
+        const said = known ? 'Invalid API key, an unknown message' : 'an unknown message';
+        const inner = JSON.stringify({ findings: text, votes: text });
+        const say = { out1: `${spoof}${text}\n`, err1: `${spoof}${text}`, jq1: `${spoof}jq: parse error: ${text}\n`, ok1: `${spoof}vote-${id}.json: not JSON ${text}\n`, out2: JSON.stringify({ result: inner }), err2: `${text}\n${spoof}`, find2: `${inner}\n` };
+        for (const [k, v] of Object.entries(say)) fs.writeFileSync(at('say', `${id}.${k}`), v);
+        const who = step === 'lens' ? `the ${id} reviewer` : `verifier ${id}`;
+        want[id] = [`${who} gave no usable output (attempt 1 of 2)`, `the CLI: exit 3, stdout ${size(say.out1)} bytes (${said}), stderr ${size(say.err1)} bytes (${said})`,
+          `jq: exit 5, stderr ${size(say.jq1)} bytes (jq: parse error, an unknown message)`, ...(step === 'vote' ? [`vote-ok: exit 7, stderr ${size(say.ok1)} bytes (an unknown message)`] : []),
+          `${who} gave no usable output (attempt 2 of 2)`, `the CLI: exit 0, stdout ${size(say.out2)} bytes (${known ? 'Invalid API key' : 'an unknown message'}), stderr ${size(say.err2)} bytes (${said})`,
+          'jq: exit 0, stderr 0 bytes', ...(step === 'vote' ? [`vote-ok: exit 1, stderr ${size(`vote-${id}.json: no votes array\n`)} bytes (vote-${id}.json: no votes array)`] : [])].join('\n');
+      }
+      sh('cli', `printf x >>"say/$FORM.n"; n=$(wc -c <"say/$FORM.n"); n=$((n)); cat "say/$FORM.out$n"; cat "say/$FORM.err$n" >&2; [ "$n" = 2 ] || exit 3`);
+      sh('jq', `if [ "$(wc -c <"say/$FORM.n")" -eq 1 ]; then cat "say/$FORM.jq1" >&2; exit 5; fi; cat "say/$FORM.find2"`);
+      sh('node', `if [ "$2" = vote-ok ] && [ "$(wc -c <"say/$FORM.n")" -eq 1 ]; then cat "say/$FORM.ok1" >&2; exit 7; fi; exec "$REAL_NODE" "$@"`);
+      const [header, call] = step === 'lens' ? ['run() { # lens model', 'run "$id" m'] : ['vote() { # verifier', 'vote "$id"'];
+      const script = ['set -uo pipefail', wfFn(wf, header).text, tailsText(wf), 'i=0', `for id in ${forms.map((f) => f.id).join(' ')}; do FORM=$id ${call} & i=$((i+1)); [ $((i%8)) -ne 0 ] || wait; done`, 'wait', `tails ${step}`].join('\n');
+      const r = spawnSync('bash', ['-e', '-c', script], { cwd: tmp, encoding: 'utf8', timeout: 120000, maxBuffer: 64 << 20, env: { ...process.env, PATH: at('bin') + path.delimiter + process.env.PATH, REAL_NODE: process.execPath,
+        PR: '7', TOOLS: 'a', READ_TOOLS: 'b', DENY_TOOLS: 'c', MODEL_VERIFY: 'm', CLAUDE_BIN: at('bin', 'cli') } });
+      // Only the stop blocks' own lines are left out: a resume token is random hex, which can hold 4 characters of a form by chance.
+      const blocks = stopBlocks(r.stderr);
+      const shown = [r.stdout, ...blocks].join('\n');
+      assert.deepEqual(forms.filter(({ mark }) => traces(shown, mark)).map(({ id }) => id), [], `${step}: these forms are in the log`);
+      // The control: the files that stay on the runner hold each form.
+      for (const { id, mark } of forms) assert.ok(traces(fs.readFileSync(at('.review', `${step === 'lens' ? 'err' : 'errvote'}-${id}.txt`), 'utf8'), mark), id);
+      assert.equal(r.stdout, '');
+      const who = (b) => /^(?:the (\S+) reviewer|verifier (\S+)) gave/.exec(b).slice(1).find(Boolean);
+      assert.deepEqual(Object.fromEntries(blocks.map((b) => [who(b), b])), want);
+      assert.equal(blocks.length, forms.length);
+    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  }
+});
+test('facts: the line for each program of a failed attempt, from its exit code and its files (RS-G-tailnoscrub)', () => {
+  const run = require('./review-evals/run.js');
+  // One function for both logs, not two that can drift apart.
+  for (const k of ['KNOWN', 'END', 'output']) assert.equal(run[k], g[k], k);
+  assert.deepEqual(g.JQ_KNOWN, ['jq: parse error', 'Cannot index', 'Could not open file']);
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'jbmem-facts-'));
+  try {
+    const put = (name, text) => { const f = path.join(tmp, name); fs.writeFileSync(f, text); return f; };
+    const facts = (...a) => spawnSync(process.execPath, [CLI, 'facts', ...a], { encoding: 'utf8', timeout: 20000 });
+    const line = (...a) => { const r = facts(...a); assert.deepEqual([r.status, r.stderr], [0, '']); return r.stdout; };
+    const none = path.join(tmp, 'none');
+    assert.equal(line('cli', '137', put('o', 'x "api_error_status":529 y'), put('e', '')), 'the CLI: exit 137, stdout 26 bytes ("api_error_status":529), stderr 0 bytes\n');
+    assert.equal(line('cli', '0', none, none), 'the CLI: exit 0, stdout not read (ENOENT), stderr not read (ENOENT)\n');
+    // A folder has a size of its own on each system; on Windows it may be 0, which reads as an empty file (not tried).
+    if (process.platform !== 'win32') assert.equal(line('jq', '0', tmp), 'jq: exit 0, stderr not read (EISDIR)\n');
+    for (const odd of ['', 'x', '-1', '1e3', '1 sk-ant-x', '1000']) assert.equal(line('jq', odd, none), 'jq: ended with no exit code, stderr not read (ENOENT)\n', odd);
+    // What jq 1.7 printed on Linux: not JSON (two), JSON that is no object (two), no file.
+    for (const [text, known] of [['jq: parse error: Invalid numeric literal at line 1, column 4', 'jq: parse error'], ['jq: parse error: Unfinished JSON term at EOF at line 1, column 10', 'jq: parse error'],
+      ['jq: error (at /tmp/j:0): Cannot index string with string "result"', 'Cannot index'], ['jq: error (at /tmp/j:0): Cannot index array with string "result"', 'Cannot index'],
+      ['jq: error: Could not open file /nonexist: No such file or directory', 'Could not open file'], ['Invalid API key', 'an unknown message']]) {
+      assert.equal(line('jq', '5', put('j', `${text}\n`)), `jq: exit 5, stderr ${text.length + 1} bytes (${known})\n`);
+    }
+    // vote-ok: a whole reason of its own for this file, and for an id of these candidates.
+    const cands = put('c.json', JSON.stringify([{ id: 'security-1' }, { id: 'security-10' }, { id: 'made up <b>' }, { id: 7 }]));
+    const vote = (text, c = cands) => line('vote-ok', '1', put('v.txt', text), path.join(tmp, 'vote-2.json'), c).replace(/^vote-ok: exit 1, stderr \d+ bytes \((.*)\)\n$/, '$1');
+    for (const why of ['missing', 'not JSON', 'no votes array', 'no verdict for security-1', 'no verdict for security-10', 'bad verdict for security-10']) assert.equal(vote(`vote-2.json: ${why}\n`), `vote-2.json: ${why}`);
+    assert.equal(vote(`no candidates in ${none}\n`, none), `no candidates in ${none}`);
+    for (const why of ['vote-2.json: no verdict for security-2', 'vote-2.json: no verdict for made up <b>', 'vote-2.json: no verdict for 7', 'vote-1.json: missing', 'vote-2.json: not JSON sk-ant-x', 'x vote-2.json: not JSON', 'Not logged in']) assert.equal(vote(`${why}\n`), 'an unknown message', why);
+    // The reason that vote-ok itself gives is one of them.
+    put('vote-2.json', '{"votes":[{"id":"security-1","verdict":"maybe"}]}');
+    put('c.json', JSON.stringify([{ id: 'security-1', severity: 'blocking' }]));
+    const own = spawnSync(process.execPath, [CLI, 'vote-ok', path.join(tmp, 'vote-2.json'), cands], { encoding: 'utf8', timeout: 20000 });
+    assert.equal(vote(own.stderr), 'vote-2.json: bad verdict for security-1');
+    const other = facts('other', '1', none);
+    assert.deepEqual([other.status, other.stdout], [1, '']);
+    assert.match(other.stderr, /^Error: facts: cli, jq or vote-ok$/m);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+test('workflow: the review job runs only code of the base branch: its checkout names no ref, and the PR\'s files are data under .review', () => {
+  const wf = wfText();
+  const job = wf.slice(wf.indexOf('\n  review:\n'), wf.indexOf('\n  gate:\n'));
+  // With pull_request_target a checkout with no `ref` takes the base branch, and this job runs for no other event.
+  assert.match(job, /\n    if: >-\n      github\.event_name == 'pull_request_target' &&\n/);
+  assert.deepEqual(job.match(/\n      - uses: actions\/checkout@[^\n]*\n(?:        [^\n]*\n)*/g).map((s) => s.replace(/@[^\n]*/, '')), ['\n      - uses: actions/checkout\n        with:\n          persist-credentials: false\n          fetch-depth: 0\n']);
+  const code = job.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
+  // Every script node is given is in dev/ of that checkout, and no step changes the checkout or leaves it.
+  const scripts = [...code.matchAll(/\bnode\s+(\S+)/g)].map((m) => m[1]);
+  assert.ok(scripts.length >= 6, String(scripts.length));
+  assert.deepEqual([...new Set(scripts)].sort(), ['dev/review-gate.js', 'dev/tier.js']);
+  assert.doesNotMatch(code, /\bgit\b[^\n]*\b(checkout|switch|restore|reset|merge|pull|apply|am|worktree|read-tree|checkout-index)\b|\bcd\s|working-directory|\b(source|eval)\s/);
+  // Nor does one copy, unpack or edit files, which could put the PR's own review-gate.js in that place (`npm install` is the CLI's, in RUNNER_TEMP).
+  const copies = /(?<![.\w-])(cp|mv|ln|tar|rsync|unzip|tee|dd|patch|perl|python3?|archive|update-index|sparse-checkout|submodule)\b|(?<!npm )\binstall\b|\bsed\s+(-\S+\s+)*-i|\bnode\s+-|GITHUB_PATH/;
+  const lines = code.split('\n').filter((l) => !/^\s*- name: /.test(l));
+  assert.deepEqual(lines.filter((l) => copies.test(l)), []);
+  for (const l of ['cp -r .review/head/dev .', 'git archive "$HEAD_SHA" dev | tar x', 'install -m 755 a b', 'sed -E -i s/a/b/ dev/tier.js']) assert.match(l, copies);
+  // What is written goes to .review, to nowhere, to stderr or to the runner's own files.
+  // Two are no writes: the block mark of `if: >-` and jq's `length > 0`.
+  const targets = [...code.matchAll(/(?:^|[^<>=-])>>?\s*("[^"]*"|[^\s;)&|]+)/gm)].map((m) => m[1].replace(/"/g, ''));
+  const inReview = targets.filter((p) => /^\.review\//.test(p) && !p.includes('..'));
+  assert.ok(inReview.length >= 20, String(inReview.length));
+  assert.deepEqual([...new Set(targets.filter((p) => !inReview.includes(p)))].sort(), ['$GITHUB_ENV', '$GITHUB_STEP_SUMMARY', '$item', '$item.file', '-', '/dev/null', '0']);
+  assert.match(code, /item="\.review\/item-\$n\.json"/);
+  // Only what .github/workflows/auto-review.yml puts there: a path of the PR that would leave .review/head stops the run.
+  assert.match(code, /case "\/\$p\/" in \*\/\.\.\/\*\|\/\/\*\) echo "unsafe path in the PR"; exit 1 ;; esac/);
 });
 test('workflow tests: every CLI stand-in is written executable, since Linux runs it as "$CLAUDE_BIN" (RS-G-stubmode)', () => {
   // Git Bash runs a file with a #! line whatever its mode, so only this check catches a missing mode here.

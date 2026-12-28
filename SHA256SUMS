@@ -11,7 +11,7 @@ eb113761be8a2f141a99a39439cf7e5adc31ba52e9146c98a4969a8096dad613 *./.github/test
 230e47128c4d4499b29333b7e9085bc9426ce516d9aa89def6d242cc55145315 *./.github/test-limits-check.js
 14c5d6e533c35a5e841b27ef3fc033a3e4a2466c7579e46d2dcf1724d218c3d3 *./.github/test-limits-fixture.js
 1a584b3eb293aa35bff972ad494dc3850855385d8e9be40cdbdffb3ce5ec7bf0 *./.github/test-limits.js
-9b4660d251cfcfcba04d2f7205a5e3db63a49858fc9c19a66f5aa634e7852d84 *./.github/workflows/auto-review.yml
+443a21d31004541d9327188432d65f2a6bb3e10a14d51f66b8b94885c5e01424 *./.github/workflows/auto-review.yml
 58aa2555721f29db8cff4757671ac9e4f9b9bb9859c5f19613b03b3138e4a943 *./.github/workflows/release-draft.yml
 38088bc1bcc39b76e026ee3d3adaa3d121c232fa24ee98fa0f91d4a1cab0c381 *./.github/workflows/review-evals.yml
 31f4b673c4bd889beb2d4666c8784cdf279d31d05794b0ed3c9293fbeae38e3f *./.github/workflows/tests.yml
