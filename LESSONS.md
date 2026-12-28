@@ -14,6 +14,13 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
+## 2026-12-28: A new size limit broke one test on macOS and left two others checking nothing
+
+- What went wrong: c080b17 passed on Linux and failed on macOS, in one test of each copy ("a map in the record with far more keys"). The test puts 20,000 paths below its temp folder into the state file. With the long temp path of macOS the file passes the new limit of 2 MiB, so it was set aside and the map was not there to be looked at. Two tests that are on main write a record over the limit on every system. They still passed, since an empty record gives the answer they expect, but with the fault they were made for put back in they passed too.
+- Why: every run before the push had a short temp path. The launcher's path length was varied, the temp folder's was not. And after the limit went in, only tests that failed were looked at.
+- Rule going forward: after adding a limit on something that is read, log each test that goes past it (or near it), once with a short `TMPDIR` and once with one of 120 characters or more, and put the fault back that each such test is for. Test data that has to be large uses short paths, and the test asserts its size.
+- Status: open
+
 ## 2026-12-28: A limit on one part of a variable was taken for a limit on the variable
 
 - What went wrong: the batch after 9dd1ffc held what the sweep puts into `JBMEM_GIT` to 30,000 bytes and called the size of `JBMEM_GIT` fixed. Four other parts of a session start's facts had no limit. With each as large as a crafted folder can make it, the variable took 132,616 bytes and the hook's script did not start on Linux.

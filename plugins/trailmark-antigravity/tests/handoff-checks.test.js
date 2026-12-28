@@ -20494,6 +20494,13 @@ test('commits since the handoff: what git can\'t say about a checkout that may b
   for (const n of [0, -1, 1.5, '3', null]) assert.strictEqual(line({ base, state: 'behind', behind: n, unlisted: 'error' }), isBehind('an unknown number of commits (git could not count them)'), String(n));
 });
 
+// For a test with a large record: a state file over the limit is set aside, and
+// what the test then sees is an empty record.
+const stateIsRead = (s, what) => {
+  const { size } = fs.statSync(path.join(s.memdir, '.jbmem-state.json'));
+  assert.ok(size <= S.STATE_MAX, `${what}: the state file this test wrote has ${size} bytes, over STATE_MAX (${S.STATE_MAX}), so it would be set aside and not read`);
+};
+
 // A session can write the record, so its maps can hold any number of keys.
 // Here each look at the clock takes a ms, and the times in the map under test
 // are one number, so each entry looked at is counted. 20,000 entries are more
@@ -20515,7 +20522,11 @@ const byText = path.resolve;
 path.resolve = (...parts) => { if (/[\\\\/]many\\d+$/.test(String(parts[parts.length - 1]))) looked++; return byText(...parts); };
 process.on('exit', () => require('fs').writeFileSync(${JSON.stringify(log)}, String(looked)));
 `);
-  const many = (v, n = N) => Object.fromEntries(Array.from({ length: n }, (_, i) => [path.join(s.base, `many${i}`), v]));
+  // Right below the root, so that the state file stays under its size limit
+  // however long the temp folder's path is (on macOS it went over). No such
+  // folder is there or needed.
+  const top = path.parse(s.base).root;
+  const many = (v, n = N) => Object.fromEntries(Array.from({ length: n }, (_, i) => [path.join(top, `many${i}`), v]));
   const save = () => {
     const v = /^\[trailmark\] handoff version: (\S+)/m.exec(s.jbm(['handoff']).stdout);
     return [['write-handoff', `--base=${v ? v[1] : 'none'}`, `--session=${SA}`], '# H\n- state\n'];
@@ -20529,9 +20540,10 @@ process.on('exit', () => require('fs').writeFileSync(${JSON.stringify(log)}, Str
       S.updateState(s.memdir, SA, (state, rec) => {
         for (const k of ['swept', 'sweepTried', 'commitDirsAt', 'first', 'start']) delete rec[k];
         if (started) rec.start = (T - 10) * 1000;
-        rec.home = s.repo; rec.commitDirs = [path.join(s.base, 'many3')];
+        rec.home = s.repo; rec.commitDirs = [path.join(top, 'many3')];
         rec[field] = many(value, n);
       });
+      stateIsRead(s, what);
       const [args, input] = call();
       const r = spawnSync(process.execPath, ['-r', pre, JBM, ...args], { cwd: s.repo, env: s.env, input, encoding: 'utf8', timeout: 120000 });
       assert.strictEqual(r.status, 0, r.stdout + r.stderr);
@@ -20545,6 +20557,68 @@ process.on('exit', () => require('fs').writeFileSync(${JSON.stringify(log)}, Str
       assert.deepStrictEqual([size(rec.swept) <= S.MAX_SWEPT, size(rec.sweepTried) <= S.MAX_SWEPT, size(rec.commitDirsAt) <= S.MAX_COMMIT_DIRS], [true, true, true], what);
     }
   }
+});
+
+// The same record as in 'sweep: huge swept, commitDirsAt and commitDirs in a
+// state file cost the launcher a pass by name' (RS-F-sinceFor), whose keys are
+// below the temp folder: with a long path of that folder the file is over its
+// size limit, and the launcher sees none of them. These are below the root.
+test('sweep: huge swept, commitDirsAt and commitDirs under the size limit cost the launcher a pass by name, not a real path per key', startTest(() => {
+  const s = sandbox();
+  s.write('# H\n- state\n');
+  s.g('commit', '-q', '--allow-empty', '-m', 'by a script');
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1100);
+  const count = path.join(s.base, 'real-count.txt');
+  const spy = path.join(s.base, 'real-spy.cjs');
+  // looked: keys of the record that the launcher compares by name.
+  fs.writeFileSync(spy, `const fs = require('fs'), path = require('path'); let n = 0, looked = 0;
+const r = fs.realpathSync.native; fs.realpathSync.native = function () { n++; return r.apply(this, arguments); };
+const byText = path.resolve; path.resolve = (...p) => { if (/no-such-[sj]\\d+$/.test(String(p[p.length - 1]))) looked++; return byText(...p); };
+process.on('exit', () => fs.writeFileSync(${JSON.stringify(count)}, JSON.stringify([n, looked])));`);
+  const now = Date.now(), top = path.parse(s.base).root;
+  const swept = {}, joined = {};
+  for (let i = 0; i < 20000; i++) { swept[path.join(top, `no-such-s${i}`)] = 1; joined[path.join(top, `no-such-j${i}`)] = [1, 2]; }
+  const dirs = Array.from({ length: 500 }, (_, i) => path.join(top, `no-such-d${i}`));
+  // By name the session's folder still counts: the sweep starts past the
+  // commit above.
+  swept[s.repo] = now + 60000;
+  S.updateState(s.memdir, SA, (state, rec) => { Object.assign(rec, { start: now - 60000, home: s.repo, swept, commitDirsAt: joined, commitDirs: dirs }); });
+  stateIsRead(s, 'before the start');
+  const env = { ...s.env, NODE_OPTIONS: `--require ${JSON.stringify(spy)}` };
+  const input = hookPayload({ cwd: s.repo, source: 'resume', session_id: SA });
+  let first = true;
+  const r = startInTime(() => {
+    fs.rmSync(count, { force: true });
+    const one = spawnSync(process.execPath, [JBM, '--hook', 'session-start'], { cwd: s.repo, env, input, encoding: 'utf8', timeout: 120000 });
+    const [calls, looked] = JSON.parse(fs.readFileSync(count, 'utf8'));
+    assert.ok(calls < 2000, `${calls} real-path calls in a try (status ${one.status})`);
+    if (first) assert.ok(looked > 1000, `${looked} keys looked at (status ${one.status})`);
+    first = false;
+    return one;
+  }, () => spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'hook-session-start.js')], { cwd: s.repo, env, input, encoding: 'utf8', timeout: 30000 }));
+  assert.strictEqual(r.status, 0, String(r.stderr).slice(0, 500));
+  assert.doesNotMatch(dayLog(s), /by a script \(found later\)/);
+}));
+
+// commit-folders.test.js has this with 200,000 keys, 2.8 MB, which is over the
+// size limit now. Under it there is room for more keys than one call takes as
+// arguments as well.
+test('commit sweep: a record with no start and as many commitDirsAt entries as the size limit has room for still starts the session and saves', () => {
+  const s = sandbox();
+  s.write('# H\n- x\n');
+  const big = Object.fromEntries(Array.from({ length: 180000 }, (_, i) => [i.toString(36), [1]]));
+  const put = (what) => {
+    S.updateState(s.memdir, SA, (state, rec) => { delete rec.first; delete rec.start; rec.commitDirsAt = big; });
+    stateIsRead(s, what);
+    assert.throws(() => Math.min(...Object.values(big).map(x => x[0])), RangeError); // too many for a spread
+  };
+  put('before the start');
+  const st = s.jbm(['--hook', 'session-start'], hookPayload({ cwd: s.repo, session_id: SA, source: 'resume', hook_event_name: 'SessionStart' }));
+  assert.strictEqual(st.status, 0, st.stderr.slice(0, 500));
+  put('before the save');
+  const r = s.write('# H\n- y\n');
+  assert.strictEqual(r.status, 0, r.stderr.slice(0, 500));
+  assert.match(s.jbm(['handoff']).stdout, /^- y$/m);
 });
 
 test('commit sweep: maps past their caps are cut also when the sweep read and tried nothing, and keep what counts', () => {
