@@ -1962,7 +1962,8 @@ function noLongerForm(text, line, n, inject, what) {
   assert.ok(forms.includes(line), `${what}: not a form of its note: ${line}`);
   for (const f of forms) if (f.length > line.length) assert.ok(text.length - line.length + f.length > inject, `${what}: a note has ${line.length} characters, and its form of ${f.length} fits: ${text.length} in all`);
 }
-const noteLine = (text, tag) => text.split('\n').find(l => l.startsWith(`[trailmark] ${tag} `));
+// A path that stood right after the tag leaves "..." where it is left out.
+const noteLine = (text, tag) => text.split('\n').find(l => [' ', '...'].some(end => l.startsWith(`[trailmark] ${tag}${end}`)));
 // What the handoff's frame holds: the handoff, and the cut note after a cut.
 const inFrame = (text) => {
   const all = text.split('\n');
