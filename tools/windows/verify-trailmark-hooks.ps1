@@ -34,7 +34,8 @@
 # as a Git Bash path (/c/...), and through the PowerShell tool; the same
 # command again logs nothing (the 0.3.2 bug logged the session folder's HEAD
 # again here); the Updated line takes branch and HEAD from the clone and names
-# it, and stays as before for a session in the main checkout (since 0.4.5 both
+# it while nothing in the session's folder is newer than the commit there,
+# and names no folder for a session with no commit elsewhere (since 0.4.5 both
 # lines also end with "| by Claude Code", the agent that wrote them); a commit
 # whose folder can't be known is logged as COMMIT_UNRESOLVED; and a clone whose
 # config would run a program on a lazy fetch runs nothing when the hook reads
@@ -735,6 +736,12 @@ $c3 = HeadOf $clone
 $okPs = (CountNotes ('COMMIT ' + $c3 + $inPat + 'clone commit 3')) -gt 0
 Result 'commit in another clone (PowerShell Set-Location) logged from that clone' 'mechanism' $(if ($okPs) { 'PASS' } else { 'FAIL' }) ('COMMIT ' + $c3 + ' in= line ' + $okPs)
 
+# Saved before the next commit in this repo: the line names the clone only
+# while nothing in this repo is newer than the session's commit there.
+$wa = Write-HandoffAs $sidA "# Handoff: hook test`n- written by session A after committing in the clone`n"
+$okA = $wa.Line -match ('\| branch audit \| HEAD ' + $c3 + ' \| in ' + [regex]::Escape($cloneTop) + ' \| session 11111111 \| by Claude Code\s*$')
+Result 'Updated line: branch and HEAD from the clone, folder named' 'mechanism' $(if ($okA) { 'PASS' } else { 'FAIL' }) $wa.Line
+
 # cd sub && git commit: Claude Code then leaves the session in sub, and gives
 # PostToolUse that folder. The PreToolUse record says where it started.
 New-Item -ItemType Directory -Force -Path (Join-Path $repo 'sub') | Out-Null
@@ -747,9 +754,14 @@ Result 'cd sub && commit, session left in sub: logged as this repo''s commit' 'm
 $okRepo = (CountNotes ('COMMIT ' + $repoHead + ' ')) -le 1
 Result 'this repo''s HEAD never logged for the clone''s commits' 'mechanism' $(if ($okRepo) { 'PASS' } else { 'FAIL' }) ('COMMIT lines for ' + $repoHead + ': ' + (CountNotes ('COMMIT ' + $repoHead + ' ')))
 
-$wa = Write-HandoffAs $sidA "# Handoff: hook test`n- written by session A after committing in the clone`n"
-$okA = $wa.Line -match ('\| branch audit \| HEAD ' + $c3 + ' \| in ' + [regex]::Escape($cloneTop) + ' \| session 11111111 \| by Claude Code\s*$')
-Result 'Updated line: branch and HEAD from the clone, folder named' 'mechanism' $(if ($okA) { 'PASS' } else { 'FAIL' }) $wa.Line
+# Session A again, now that this repo has a commit newer than its last one in
+# the clone: the line is this checkout's, with no folder. (Before session C's
+# save: a save by A after it would be refused for leaving C's line out.)
+$branchNow = ([string](& git -C $repo rev-parse --abbrev-ref HEAD)).Trim()
+$wa2 = Write-HandoffAs $sidA "# Handoff: hook test`n- written by session A after a newer commit in the main checkout`n"
+$okA2 = $wa2.Line -match ('^Updated: \S+ \S+ \| branch ' + [regex]::Escape($branchNow) + ' \| HEAD ' + $hs + ' \| session 11111111 \| by Claude Code\s*$')
+Result 'Updated line: a newer commit in the main checkout: its branch and HEAD, no folder' 'mechanism' $(if ($okA2) { 'PASS' } else { 'FAIL' }) $wa2.Line
+
 $wb = Write-HandoffAs $sidC "# Handoff: hook test`n- written by session C in the main checkout, no commits elsewhere`n"
 $okB = $wb.Line -match ('^Updated: \S+ \S+ \| branch \S+ \| HEAD ' + (ShortHead) + ' \| session 33333333 \| by Claude Code\s*$')
 Result 'Updated line for the main checkout unchanged (no folder)' 'mechanism' $(if ($okB) { 'PASS' } else { 'FAIL' }) $wb.Line

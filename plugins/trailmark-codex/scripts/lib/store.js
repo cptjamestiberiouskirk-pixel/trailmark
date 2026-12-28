@@ -145,7 +145,8 @@ function readDirPlain(d, opts) {
   plainSubs(d);
   return opts ? fs.readdirSync(d, opts) : fs.readdirSync(d);
 }
-// max (bytes): a bigger file counts as not plain, and isn't read at all.
+// max (bytes): a bigger file counts as not plain, and isn't read at all; the
+// error then says so (large).
 function readPlain(file, max = 0) {
   try { plainSubs(path.dirname(file)); } catch { throw notPlain(file); }
   const l = fs.lstatSync(file, { bigint: true });
@@ -154,7 +155,7 @@ function readPlain(file, max = 0) {
   try {
     const st = fs.fstatSync(fd, { bigint: true });
     if (!st.isFile() || (l.ino && (st.ino !== l.ino || st.dev !== l.dev))) throw notPlain(file);
-    if (max && st.size > BigInt(max)) throw notPlain(file);
+    if (max && st.size > BigInt(max)) throw Object.assign(notPlain(file), { large: true });
     return fs.readFileSync(fd, 'utf8');
   } finally { fs.closeSync(fd); }
 }
@@ -187,9 +188,9 @@ function unlinkPlain(file) {
 // For a read whose result is written back: null only when the file doesn't
 // exist. Any other failure (on Windows, a file held open for a moment is
 // retried first) throws, so the command stops instead of writing back a copy
-// that is missing what it couldn't read.
-function readTextStrict(file) {
-  try { return retryWin(() => readPlain(file)); } catch (e) {
+// that is missing what it couldn't read. max: as readPlain takes it.
+function readTextStrict(file, max = 0) {
+  try { return retryWin(() => readPlain(file, max)); } catch (e) {
     if (e.code === 'ENOENT') return null;
     throw e;
   }
@@ -660,9 +661,15 @@ function configInt(v, [lo, hi], dflt) {
   return Math.min(hi, Math.max(lo, Math.round(n)));
 }
 
+// A file over CONFIG_MAX bytes counts as one that isn't valid: a session can
+// write it, a real one has less than 2 KB, and one of 44 MB took the session
+// start's 9 s. tooLarge then says so to session start and status, and keeps
+// note() from deleting day logs that the settings may have kept for longer.
+const CONFIG_MAX = 1024 * 1024;
+const CONFIG_NOTE = `${MARKER} is larger than 1 MiB, so none of its settings count (notes, notesKeepDays and publicRepo among them), and the defaults hold. Old day logs are not deleted until it is smaller. A normal one has less than 2 KB`;
 function loadConfig(dir) {
-  let user = {};
-  try { user = JSON.parse(readPlain(path.join(dir, MARKER)).replace(/^\uFEFF/, '')); } catch { /* defaults */ }
+  let user = {}, tooLarge = false;
+  try { user = JSON.parse(readPlain(path.join(dir, MARKER), CONFIG_MAX).replace(/^\uFEFF/, '')); } catch (e) { tooLarge = !!(e && e.large); /* defaults */ }
   if (!isPlainObject(user)) user = {};
   const ub = isPlainObject(user.budgets) ? user.budgets : {};
   const uh = isPlainObject(user.hints) ? user.hints : {};
@@ -683,15 +690,43 @@ function loadConfig(dir) {
   // Kept only so session start can warn that it is ignored (trailmark.js: the
   // sandbox is turned off by JBMEM_SANDBOX=off alone, since 0.3.8).
   if (user.sandbox === false) cfg.sandbox = false;
+  if (tooLarge) cfg.tooLarge = true;
   return cfg;
 }
 
 function isPlainObject(v) { return v !== null && typeof v === 'object' && !Array.isArray(v); }
 
+// The most of the state file that is read, in bytes. A session can write the
+// file, each hook reads it, and what it costs to read and write back goes with
+// its size: one of 31 MB used up a session start's 9 s (RS-S-bigstate). In
+// normal use (measured) one session's record takes about 1.5 KB, one with each
+// of its lists full 17 KB, and 700 sessions in the 14 days a record is kept
+// 1.1 MB. The slowest crafted file of 2 MiB took a start 4.2 s with the machine
+// overloaded, one of 4 MiB 8.6 s. A larger file is set aside (setStateAside).
+// The launcher's --mcp check, which has no such time limit, reads the recorded
+// repo root from a file of up to 4 MiB.
+const STATE_MAX = 2 * 1024 * 1024;
+// And how deep it may nest; a normal one is 5 deep. Written back, 300 KB of
+// brackets nested 3,000 deep was more text than one string can hold, after
+// 7 s, and deeper ones can't be written at all.
+const STATE_DEPTH = 64;
+function nestedTooDeep(text) {
+  let depth = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (c === 34) { // a string: on to its closing quote
+      for (i++; i < text.length && text.charCodeAt(i) !== 34; i++) if (text.charCodeAt(i) === 92) i++;
+    } else if (c === 91 || c === 123) { if (++depth > STATE_DEPTH) return true; } else if (c === 93 || c === 125) depth--;
+  }
+  return false;
+}
+
 // The state is a plain object; "sessions", when present, maps IDs to records.
-// Anything else (null, an array, a sessions list) counts as not valid.
+// Anything else (null, an array, a sessions list) counts as not valid, and so
+// does one nested deeper than STATE_DEPTH.
 function parseState(text) {
   let v;
+  if (nestedTooDeep(String(text))) return null;
   try { v = JSON.parse(String(text).replace(/^\uFEFF/, '')); } catch { return null; }
   if (!isPlainObject(v)) return null;
   if ('sessions' in v && !isPlainObject(v.sessions)) v.sessions = {};
@@ -699,33 +734,84 @@ function parseState(text) {
 }
 
 function readState(dir) {
-  return parseState(readText(path.join(dir, STATE)) || '{}') || {};
+  let text = '';
+  try { text = readPlain(path.join(dir, STATE), STATE_MAX); } catch { /* none, or not to be read */ }
+  return parseState(text || '{}') || {};
 }
 
 // The state as the handoff check reads it (writeHandoff), with why it could
 // not be read: '' when the file was read, or when there is none yet (a new
 // state, as readStateStrict takes it). Otherwise a short word for the output
-// and the day's log: the read's error code, or that the text is not a JSON
-// object (text that does not parse, an empty file, a list). Like readState
-// it does not retry and writes nothing; the check then has no lists, and the
-// caller says so (review round 1, Fable's F3).
+// and the day's log: that the file is larger than STATE_MAX, the read's error
+// code, or that the text is not a JSON object (text that does not parse, an
+// empty file, a list, one nested too deep). Like readState it does not retry
+// and writes nothing; the check then has no lists, and the caller says so
+// (review round 1, Fable's F3).
+const OVER_LIMIT = 'over its size limit';
 function readStateWhy(dir) {
   let text;
-  try { text = readPlain(path.join(dir, STATE)); } catch (e) {
+  try { text = readPlain(path.join(dir, STATE), STATE_MAX); } catch (e) {
     if (e && e.code === 'ENOENT') return { state: {}, why: '' };
+    if (e && e.large) return { state: {}, why: OVER_LIMIT };
     return { state: {}, why: e && typeof e.code === 'string' && /^[A-Z][A-Z0-9_]{1,31}$/.test(e.code) ? e.code : 'read error' };
   }
   const state = parseState(text);
   return state ? { state, why: '' } : { state: {}, why: 'not a JSON object' };
 }
 
+// A state file over STATE_MAX, under the lock: renamed, never deleted or
+// written over, to a name that is still free. Throws when it can't be, and the
+// file then stays where it is. The note is fixed text. It goes into the day's
+// log here, and once to whoever starts or saves next (takeAsideNote), since
+// what the record held is gone from the checks that use it.
+const ASIDE_NOTE = `The session record (${STATE}) was larger than 2 MiB, so it was not read. It is kept in the memory folder as ${STATE}.large-<number>, and a new record was started. The old one no longer counts for which handoff lines each session wrote (until it saves again), nor for how far the commit sweep had got, so commits since then that no hook logged may be missing from the log.`;
+const STUCK_NOTE = `The session record (${STATE}) is larger than 2 MiB, so it is not read, and it could not be set aside yet. Another program may have it open. Each save and session start tries again.`;
+function setStateAside(dir) {
+  const file = path.join(dir, STATE);
+  const free = (p) => { try { fs.lstatSync(p); return false; } catch (e) { if (e && e.code === 'ENOENT') return true; throw e; } };
+  const from = Date.now();
+  let n = from;
+  while (n < from + 100 && !free(`${file}.large-${n}`)) n++;
+  if (n === from + 100) throw new Error(`no free name to set ${STATE} aside under`);
+  retryWin(() => fs.renameSync(file, `${file}.large-${n}`));
+  try { note(dir, ASIDE_NOTE); } catch { /* said at the next start or save */ }
+}
+
+// The note above when a state file was set aside since the last start or save,
+// else ''. The new record says so (asideAt) until this has taken it. While the
+// file is still too large, the start or save that asks could not set it aside:
+// it says that instead.
+function takeAsideNote(dir) {
+  if (readStateWhy(dir).why === OVER_LIMIT) return STUCK_NOTE;
+  if (!('asideAt' in readState(dir))) return '';
+  try {
+    return updateState(dir, '', (state) => {
+      if (!('asideAt' in state)) return '';
+      delete state.asideAt;
+      return ASIDE_NOTE;
+    }, { waitMs: 200 }); // a session start has waited for the lock before this
+  } catch (e) {
+    if (e && e.code === 'ERR_ACCESS_DENIED') throw e;
+    return ''; // the lock is busy: the next one says it
+  }
+}
+
 // For read-modify-write under the lock. A missing file is a new state; a file
 // that can't be read throws (writing back would drop every other session's
-// record); a file that isn't JSON is set aside as .jbmem-state.json.bad and
-// replaced.
+// record); one over STATE_MAX is set aside and replaced (setStateAside); a
+// file that isn't JSON is set aside as .jbmem-state.json.bad and replaced.
 function readStateStrict(dir) {
   const file = path.join(dir, STATE);
-  const text = readTextStrict(file);
+  let text;
+  try { text = readTextStrict(file, STATE_MAX); } catch (e) {
+    if (!e || !e.large) throw e;
+    try { setStateAside(dir); } catch (why) {
+      // The plain words, for a command that stops on it (memory.js).
+      if (why && why.code !== 'ERR_ACCESS_DENIED') why.plain = STUCK_NOTE;
+      throw why;
+    }
+    return { asideAt: Date.now() };
+  }
   if (text === null) return {};
   const v = parseState(text);
   if (v) return v;
@@ -741,8 +827,9 @@ function readStateStrict(dir) {
 
 // Throws when the state file can't be saved. Callers that change the handoff
 // report it as a warning (the handoff itself was saved); hooks skip quietly.
+// With no indent: with one, a crafted 4 MB file was 22 MB when written back.
 function writeState(dir, state) {
-  atomicWrite(path.join(dir, STATE), JSON.stringify(state, null, 2) + '\n');
+  atomicWrite(path.join(dir, STATE), JSON.stringify(state) + '\n');
 }
 
 const SESSION_KEEP_MS = 14 * 24 * 3600 * 1000;
@@ -970,10 +1057,11 @@ function stampUpdated(text, facts, now = new Date(), session = '') {
   const sshort = shortSession(session);
   // The agent goes after it, replacing any "by ..." the model copied.
   const kept = parts.flatMap(p => p.split(/\s*\|\s*/)).filter(p => p && !/^session\s/.test(p) && !/^by\s/.test(p) && !/^git:\s/.test(p));
-  // No facts from git (it ran out of time, was not found or was kept out of
-  // this folder, or this is not a repo): said on the line, so the next
-  // session start can say why there is no HEAD (RS-T-headlate). One the
-  // model copied is dropped above.
+  // No facts from git (it was not found or was kept out of this folder, or
+  // this is not a repo): said on the line, so the next session start can say
+  // why there is no HEAD (RS-T-headlate). One the model copied is dropped
+  // above. (Out of time, the launcher passes `unknown`: trailmark.js
+  // handoffFacts.)
   if (!fromGit) kept.push(NO_GIT_FACTS);
   if (sshort) kept.push(`session ${sshort}`);
   kept.push(`by ${AGENT}`);
@@ -1059,7 +1147,7 @@ function recordWrite(dir, sid, entry, own = null) {
     });
     return '';
   } catch (e) {
-    return `the state file could not be updated (${e.code || e.message}); undo-handoff will refuse until this session's next write`;
+    return `the state file could not be updated (${e.code || e.message}); undo-handoff will refuse until a later write of this session is recorded`;
   }
 }
 
@@ -2693,7 +2781,7 @@ function undoHandoff(dir, { session = '', force = false } = {}) {
         let msg;
         if (!sid) msg = 'undo-handoff needs --session=<this session\'s ID> so it can check that this session wrote the current handoff. Nothing was restored. Run it with --force to undo anyway.';
         else if (!mine && known) msg = `the current handoff (version ${curV}) was written by ${who}, not this session, so undo would throw that work away. Nothing was restored. Run it with --force only if that is what you want.`;
-        else if (!mine) msg = `the current handoff (version ${curV}) is not recorded as this session's write. Another session or an edit by hand may have changed it, so undo could throw that work away. Nothing was restored. Run it with --force only if that is what you want.`;
+        else if (!mine) msg = `the current handoff (version ${curV}) is not recorded as this session's write. Another session or an edit by hand may have changed it, or the record of this session's write was lost, so undo could throw that work away. Nothing was restored. Run it with --force only if that is what you want.`;
         else msg = `handoff.prev.md is not the version this session replaced (another session undid or rewrote in between), so undo would not restore what you expect. Nothing was restored. See \`list history\` for older versions.`;
         const e = new Error(msg);
         e.code = 'JBMEM_CONFLICT';
@@ -2767,7 +2855,7 @@ function note(dir, text, session = '') {
   // once can't overwrite each other's first line.
   try {
     fs.writeFileSync(file, `---\nname: notes-${localDate()}\ndescription: Session log ${localDate()}\ntype: project\n---\n# ${localDate()}\n\n`, { flag: 'ax' });
-    pruneNotes(dir, cfg.notesKeepDays);
+    if (!cfg.tooLarge) pruneNotes(dir, cfg.notesKeepDays);
   } catch (e) { if (e.code !== 'EEXIST') throw e; }
   // Appending would follow a link planted in place of the day's log or of the
   // notes folder, so neither may be one. The log is appended to in place, so
@@ -2855,8 +2943,10 @@ function checkCommitFacts(raw) {
   // yet); own: the session's own repo. Used only as paths, for the sweep.
   const folders = [];
   for (const fo of Array.isArray(c.folders) ? c.folders.slice(0, 8) : []) {
-    if (!isPlainObject(fo) || typeof fo.dir !== 'string' || !path.isAbsolute(fo.dir)) continue;
-    if (fo.dir.length < 4096) folders.push({ dir: fo.dir, own: fo.own === true });
+    // A sweep over its size limit gives display alone (gitfacts.fitSweepFacts).
+    const bare = isPlainObject(fo) && fo.dir === undefined && typeof fo.display === 'string' && !!fo.display;
+    if (!bare && (!isPlainObject(fo) || typeof fo.dir !== 'string' || !path.isAbsolute(fo.dir))) continue;
+    if (!bare && fo.dir.length < 4096) folders.push({ dir: fo.dir, own: fo.own === true });
     // display is displayPath's output already; fieldText only makes sure.
     const folder = { dir: fo.dir, display: fieldText(typeof fo.display === 'string' && fo.display ? fo.display : displayPath(fo.dir)), own: fo.own === true };
     for (const e of Array.isArray(fo.entries) ? fo.entries.slice(0, 40) : []) {
@@ -2919,7 +3009,9 @@ const MAX_COMMIT_DIRS = 6;
 function addCommitDirs(rec, dirs, from, settled = from) {
   // A session can write the state file, and this runs under the lock. Normal
   // writes leave no more than this many, and the launcher reads no further.
-  const list = Array.isArray(rec.commitDirs) ? rec.commitDirs.slice(0, MAX_COMMIT_DIRS).filter(d => typeof d === 'string' && path.isAbsolute(d)) : [];
+  // None has 4,096 characters or more, and to compare one that long can take
+  // half a minute.
+  const list = Array.isArray(rec.commitDirs) ? rec.commitDirs.slice(0, MAX_COMMIT_DIRS).filter(d => typeof d === 'string' && d.length < 4096 && path.isAbsolute(d)) : [];
   const old = isPlainObject(rec.commitDirsAt) ? rec.commitDirsAt : {};
   const at = {};
   for (const d of list) {
@@ -2931,7 +3023,7 @@ function addCommitDirs(rec, dirs, from, settled = from) {
   // and eviction took seconds on a crafted map (RS-H-addcommitdirs).
   const sweptByName = new Map();
   for (const x of Object.keys(swept)) {
-    if (!x || !Number.isFinite(swept[x])) continue;
+    if (!x || x.length >= 4096 || !Number.isFinite(swept[x])) continue;
     const n = pathKey(x);
     if (!sweptByName.has(n)) sweptByName.set(n, swept[x]);
   }
@@ -2969,12 +3061,44 @@ function addCommitDirs(rec, dirs, from, settled = from) {
 // stopped (RS-F2b): past this many folders the oldest entry goes, and that
 // folder, if it joins again, starts at its command's window.
 const MAX_SWEPT = 64;
+// The entries of a map of times with the latest times, at most MAX_SWEPT, latest
+// first, in one pass: a session can write the map, this runs under the lock,
+// and a sort of hundreds of thousands of keys takes seconds.
+function latestSwept(map) {
+  const top = [];
+  for (const k of Object.keys(map)) {
+    const at = map[k];
+    if (k.length >= 4096 || !Number.isFinite(at)) continue;
+    if (top.length === MAX_SWEPT && !(at > top[MAX_SWEPT - 1][1])) continue;
+    let i = top.length;
+    while (i > 0 && at > top[i - 1][1]) i--;
+    top.splice(i, 0, [k, at]);
+    if (top.length > MAX_SWEPT) top.pop();
+  }
+  return Object.fromEntries(top);
+}
+// The maps the sweep reads, cut to what a normal write leaves where the record
+// holds more, also after a sweep that read nothing: it ran out of time over
+// them, and the next one would again (RS-S-triedpass). sweepTried goes whole:
+// it only sets an order, and the sweep takes none of it past the cap.
+function capSweepMaps(rec) {
+  const over = (m, cap) => isPlainObject(m) && Object.keys(m).length > cap;
+  if (over(rec.swept, MAX_SWEPT)) rec.swept = latestSwept(rec.swept);
+  if (over(rec.sweepTried, MAX_SWEPT)) delete rec.sweepTried;
+  if (over(rec.commitDirsAt, MAX_COMMIT_DIRS)) {
+    const list = Array.isArray(rec.commitDirs) ? rec.commitDirs.slice(0, MAX_COMMIT_DIRS) : [];
+    const had = rec.commitDirsAt;
+    rec.commitDirsAt = Object.fromEntries(list.filter(d => typeof d === 'string' && d.length < 4096 && Object.hasOwn(had, d)).map(d => [d, had[d]]));
+  }
+}
 function logFoundCommits(dir, session, sweep) {
   const sid = cleanSession(session);
   if (!sid || !isPlainObject(sweep)) return 0;
   const { entries } = checkCommitFacts(sweep);
-  const read = (Array.isArray(sweep.read) ? sweep.read.slice(0, 12) : [])
+  const listed = (raw) => (Array.isArray(raw) ? raw.slice(0, 12) : [])
     .filter(x => isPlainObject(x) && typeof x.dir === 'string' && x.dir.length < 4096 && path.isAbsolute(x.dir) && Number.isFinite(x.at) && x.at > 0);
+  const read = listed(sweep.read);
+  const tried = listed(sweep.tried);
   return updateState(dir, sid, (state, rec) => {
     const known = knownCommits(dir, state);
     const fresh = [];
@@ -2985,14 +3109,26 @@ function logFoundCommits(dir, session, sweep) {
       fresh.push(e.sha);
     }
     if (fresh.length) rememberCommits(state, fresh);
+    if (rec) capSweepMaps(rec);
     if (rec && read.length) {
       const swept = isPlainObject(rec.swept) ? rec.swept : {};
       for (const r of read) {
-        const k = Object.keys(swept).find(x => samePath(x, r.dir)) || r.dir;
+        // No folder read has a path of 4,096 characters or more. A key that
+        // long is never compared (it can take a minute, with the lock held).
+        const k = Object.keys(swept).find(x => x.length < 4096 && samePath(x, r.dir)) || r.dir;
         if (!Number.isFinite(swept[k]) || r.at > swept[k]) swept[k] = r.at;
       }
-      const keys = Object.keys(swept).filter(k => Number.isFinite(swept[k])).sort((a, b) => swept[b] - swept[a]).slice(0, MAX_SWEPT);
-      rec.swept = Object.fromEntries(keys.map(k => [k, swept[k]]));
+      rec.swept = latestSwept(swept);
+    }
+    // The folders that had their turn and weren't read up to that sweep, with
+    // when: the next one reads the others first, but for one drawn by lot now
+    // and then (trailmark.js sweepFacts). A folder that was read is taken off,
+    // unless that was only up to a commit command that still runs.
+    if (rec && (read.length || tried.length)) {
+      const was = Object.entries(isPlainObject(rec.sweepTried) ? rec.sweepTried : {}).filter(([k, at]) => k.length < 4096 && Number.isFinite(at)).slice(-MAX_SWEPT);
+      const rest = was.filter(([k]) => ![...read, ...tried].some(r => samePath(k, r.dir)));
+      const next = [...rest, ...tried.map(r => [r.dir, r.at])].slice(-MAX_SWEPT);
+      if (next.length) rec.sweepTried = Object.fromEntries(next); else delete rec.sweepTried;
     }
     return fresh.length;
   });
@@ -4245,6 +4381,7 @@ function handoffStamp(text) {
     if ((x = /^HEAD ([0-9a-f]{7,12})$/.exec(p))) out.head = x[1];
     else if ((x = /^branch (\S{1,80})$/.exec(p))) { if (!/^<[^<>]*>$/.test(x[1])) out.branch = x[1]; }
     else if (p === NO_GIT_FACTS) out.git = 'no facts';
+    else if (p === 'HEAD unknown') out.git = 'late'; // git ran out of time over it (trailmark.js handoffFacts)
     else if ((x = /^session ([0-9a-f]{8})$/.exec(p))) out.session = x[1];
     else if ((x = /^by (Claude Code|Codex|Antigravity)$/.exec(p))) out.agent = x[1];
   }
@@ -4253,7 +4390,7 @@ function handoffStamp(text) {
 
 // Commits on HEAD since the handoff's HEAD, from the launcher
 // (gitfacts.commitsSince), checked field by field.
-const SINCE_STATES = new Set(['ok', 'not-ancestor', 'unknown-base', 'late']);
+const SINCE_STATES = new Set(['ok', 'behind', 'not-ancestor', 'unknown-base', 'late']);
 const SHORT_SHA = /^[0-9a-f]{7,12}$/;
 function checkSinceFacts(raw) {
   if (!isPlainObject(raw) || !SHORT_SHA.test(String(raw.base)) || !SINCE_STATES.has(raw.state)) return null;
@@ -4262,7 +4399,9 @@ function checkSinceFacts(raw) {
     .filter(e => isPlainObject(e) && SHORT_SHA.test(String(e.short)))
     .map(e => ({ short: e.short, subject: oneLine(typeof e.subject === 'string' ? e.subject : '', 80), t: Number.isFinite(e.t) && e.t > 0 ? e.t : 0 }));
   const unlisted = raw.unlisted === 'late' || raw.unlisted === 'error' ? raw.unlisted : '';
-  return { base: raw.base, state: raw.state, count, entries, unlisted };
+  // How far a checkout that is only behind is behind; 0 where git gave no number.
+  const behind = raw.state === 'behind' && Number.isInteger(raw.behind) && raw.behind > 0 ? Math.min(raw.behind, 1000000) : 0;
+  return { base: raw.base, state: raw.state, count, behind, entries, unlisted };
 }
 
 // Next-step items (under a heading with "next" in it) that share two or more
@@ -4305,7 +4444,16 @@ const NO_GIT_HINT = "Don't run git for this: Trailmark may have kept git out of 
 function sinceSection(since, body, m, now) {
   if (!since) return [];
   if (since.state === 'unknown-base') return [`The handoff was written at HEAD ${since.base}, which this checkout doesn't have (another clone, or rewritten history). Check what it says against the repo.`];
-  if (since.state === 'not-ancestor') return [`The handoff was written at HEAD ${since.base}, which is not in the history of the current HEAD (another branch, or rewritten history). Check what still applies before acting on it.`];
+  // The same words up to "current HEAD" in each of these: only what follows
+  // tells a checkout that is behind from one on another line of history. A
+  // part git couldn't answer is said, never guessed.
+  const notIn = `The handoff was written at HEAD ${since.base}, which is not in the history of the current HEAD`;
+  if (since.state === 'behind') {
+    const far = since.behind ? `${since.behind} commit${since.behind === 1 ? '' : 's'}` : `an unknown number of commits (${since.unlisted === 'late' ? 'git ran out of time' : 'git could not count them'})`;
+    return [`${notIn}: this checkout is only behind it, by ${far}. Work the handoff describes may not be in these files. Check what is here before acting on it.`];
+  }
+  if (since.state === 'not-ancestor' && since.unlisted) return [`${notIn}. Whether this checkout is only behind it, or on another branch or rewritten history, isn't known: ${since.unlisted === 'late' ? 'git ran out of time' : 'git could not say'}. Check what still applies before acting on it.`];
+  if (since.state === 'not-ancestor') return [`${notIn} (another branch, or rewritten history). Check what still applies before acting on it.`];
   // git was too slow to answer: said, with "git ran out of time" (the sign
   // the commit-list tests repeat on), never left out in silence.
   if (since.state === 'late') return [`Whether HEAD has commits since the handoff's HEAD ${since.base} isn't known: git ran out of time. ${NO_GIT_HINT}`];
@@ -4468,7 +4616,8 @@ function buildInjection(dir, { source = 'startup', now = Date.now(), session = '
   // first, so the line does not push other kept notes into that cut
   // (auto-review round 3 on PR 128: a note lost its "never run it").
   const NO_HEAD_SHORT = 'The handoff has no HEAD, so the commits since it are not listed. Don\'t run git for this: Trailmark may have kept git out of this folder.';
-  if (stamp.git === 'no facts' && !stamp.head) add('The handoff has no HEAD, so the commits since it are not listed. Don\'t run git for this: Trailmark may have kept git out of this folder. Git gave no facts when the handoff was written (it ran out of time, was not found or was kept out of this folder, or this is not a git repo). Before redoing work, check the next steps against the files or ask the user.', 5, { short: NO_HEAD_SHORT, keep: true });
+  const noHeadWhy = stamp.git === 'late' ? 'Git ran out of time before it gave the HEAD when the handoff was written.' : 'Git gave no facts when the handoff was written (it ran out of time, was not found or was kept out of this folder, or this is not a git repo).';
+  if (stamp.git && !stamp.head) add(`${NO_HEAD_SHORT} ${noHeadWhy} Before redoing work, check the next steps against the files or ask the user.`, 5, { short: NO_HEAD_SHORT, keep: true });
   if (sinceLines.length) {
     // Kept when there are commits, or when git ran out of time before it
     // could say (one line, cut to 150 characters last, the sign first).
@@ -4490,7 +4639,10 @@ function buildInjection(dir, { source = 'startup', now = Date.now(), session = '
     // With no session ID there's no telling whose it is.
     label = sid ? 'this session, taken just before compaction' : 'the newest snapshot in this repo';
   } else {
-    const here = x => !worktree || !x.worktree || samePath(x.worktree, worktree);
+    // A session can write the snapshot. A path of 4,096 characters or more in it
+    // is no worktree's, and to compare a crafted one took the hook's 9 s, in
+    // each start (RS-S-longtext).
+    const here = x => !worktree || !x.worktree || (x.worktree.length < 4096 && samePath(x.worktree, worktree));
     snap = snaps.find(x => (!sid || x.session !== sid) && x.mtime > handoffTime && here(x)) || null;
     if (snap) label = `${snap.session ? 'session ' + shortSession(snap.session) : 'a session'} compacted after the last checkpoint`;
   }
@@ -4561,7 +4713,7 @@ module.exports = { addCommitDirs, MAX_COMMIT_DIRS, MAX_SWEPT, addMemoryRoot, pla
   recordSessionStart, checkpointTime, ageText,
   CC_MEMORY_MD_LINES, CC_MEMORY_MD_BYTES, CC_CONTEXT_CHARS,
   localDate, localTime, estTokens, oneLine, inside, displayPath, fieldText, usablePath, visibleName, splitFrontmatter, atomicWrite, readText,
-  isEnabled, loadConfig, readState, writeState, init,
+  isEnabled, loadConfig, CONFIG_NOTE, readState, writeState, STATE_MAX, takeAsideNote, init,
   writeHandoff, PATCH_CMDS, PATCH_SECTIONS, handoffSections, verifyPatchedHandoff, cleanEvidenceLine, cleanDecisionText, cleanNextLines, applyMarkDone, applyAddDecision, applySetNext, stampUpdated, undoHandoff, measureHandoff, rotate,
   note, lastNote, loggedCommitShas, recordCommitStart, readCommitStart, cleanAgent, markCommitDone, openCommitStart, concurrentCommitStarts, park, listDir, search, SEARCH_SCOPES, parseSearchSince, stemSearchToken, topicFiles,
   checkCommitFacts, commitLine, knownCommits, rememberCommits, logFoundCommits, KEEP_SHAS,

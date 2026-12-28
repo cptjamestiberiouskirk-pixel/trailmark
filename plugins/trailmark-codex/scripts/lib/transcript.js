@@ -95,7 +95,9 @@ function findTranscriptForSession(cwd, session, recorded, platform = process.pla
   // folder).
   const mine = [...candidateKeys(path.resolve(cwd)).map(k => path.join(root, k)), ...(Array.isArray(ownDirs) ? ownDirs : [])]
     .filter(d => typeof d === 'string' && d).map(d => fold(path.resolve(d)));
-  if (typeof recorded === 'string' && recorded) {
+  // One of 4,096 characters or more is no path of a transcript, and to resolve
+  // a crafted one took 19 s (RS-S-longtext).
+  if (typeof recorded === 'string' && recorded && recorded.length < 4096) {
     const p = path.resolve(recorded);
     // Only a path inside Claude Code's projects folder: the state file is data,
     // and the sandbox grants reads there and nowhere else. And only in one of
@@ -226,7 +228,9 @@ function findCodexTranscript(session, recorded, platform = process.platform) {
   // The recorded path is data from the state file, which a session can write:
   // it counts only when its name carries this session's ID, as the search
   // below checks, so it can't lead to another chat's rollout.
-  if (typeof recorded === 'string' && recorded) {
+  // One of 4,096 characters or more is no path of a transcript, and to resolve
+  // a crafted one took 19 s (RS-S-longtext).
+  if (typeof recorded === 'string' && recorded && recorded.length < 4096) {
     const rawRec = plainPath(recorded);
     if (path.isAbsolute(rawRec) && !NET_PATH.test(rawRec)) {
       const p = path.resolve(rawRec);

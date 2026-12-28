@@ -549,6 +549,20 @@ function plainConfig(text) {
   }
   return out;
 }
+// While fn runs, what git read in a config file is kept, with the text the file
+// had: the worktrees of one repo share its config, and starting git again for
+// each of them was 5 of the 24 git starts of a commit sweep over six folders.
+// The file is read each time all the same, and the answer counts only for that
+// same text. Kept only where the file still held that text after git had read
+// it, and where that text says what bytes it came from (U+FFFD stands for any
+// that aren't UTF-8). For the sweep alone: any other check that reads a config asks git anew.
+let CONFIG_READ = null;
+const MAX_CONFIG_KEPT = 64 * 1024;
+function keepConfigs(fn) {
+  const before = CONFIG_READ;
+  CONFIG_READ = new Map();
+  try { return fn(); } finally { CONFIG_READ = before; }
+}
 // [key, value] pairs of one config file as git reads it, includes not
 // followed; null when the file is missing, UNSAFE when git can't read it.
 function configEntries(file) {
@@ -566,6 +580,8 @@ function configEntries(file) {
   // (a submodule's worktree = ../../sub, say): with nothing to decode, the
   // text is read here without starting git, as git reads such a file.
   if (!/[\\"]|\/\/|%\(|include/i.test(st)) { const e = plainConfig(st); if (e) return e; }
+  const kept = CONFIG_READ && CONFIG_READ.get(file);
+  if (kept && kept.text === st) return kept.entries;
   const bin = gitPath(__dirname);
   if (!bin) return UNSAFE;
   // No longer than the caller has left, in whole ms (Node refuses another
@@ -578,10 +594,15 @@ function configEntries(file) {
       cwd: __dirname, env: { ...gitEnv(), GIT_CEILING_DIRECTORIES: path.dirname(__dirname) },
       encoding: 'utf8', timeout, maxBuffer: 8 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true,
     });
-    return out.split('\0').filter(Boolean).map(r => {
+    const entries = out.split('\0').filter(Boolean).map(r => {
       const i = r.indexOf('\n');
       return i < 0 ? [r, ''] : [r.slice(0, i), r.slice(i + 1)];
     });
+    if (CONFIG_READ && st.length <= MAX_CONFIG_KEPT && !st.includes('\uFFFD') && readSmall(file, MAX_CONFIG_KEPT * 4) === st) {
+      if (CONFIG_READ.size >= 64) CONFIG_READ.clear();
+      CONFIG_READ.set(file, { text: st, entries });
+    }
+    return entries;
   } catch (e) {
     // git stopped by a timeout shorter than its own 3 s: the caller's time
     // ran out, and the file may be fine.
@@ -1731,6 +1752,22 @@ function farLfsEntries(entries, top) {
   }));
 }
 // localPath with the share that `base` is on allowed (a session working on a
-// share may name folders on it).
-function localPathFrom(base, p) { return withShare(base, () => localPath(p)); }
-module.exports = { withTime, monoNow, farGitConfig, farNested, farModules, farLfsFile, farLfsEntries, localPath, localPathFrom, dotEnd, localRepoRoot, shareRoot, findGit, gitPath, gitEnv, GIT_GLOBAL, MAX_GIT_PATH, MAX_SYS_PATH, notThere, nothingIn, allSeen };
+// share may name folders on it), and with the limit of localPathCapped.
+function localPathFrom(base, p) { return withShare(base, () => localPathCapped(p)); }
+// localPath for a path a session can write (its record in the state file, a
+// payload, command text): null past MAX_ONE_PATH, a limit on the work counted
+// as for a config's path values (limitedWalk), as for a path that isn't
+// local. One path through 36 links, each to a folder some 1,900 levels deep,
+// kept a save busy for 20 s and more (RS-S-linkchain). A path of 4,095
+// characters and 2,047 levels, the most Linux opens, counts about 1 million,
+// half of the limit; one of 20 levels through 39 links counts under 300,000.
+// It is a quarter of MAX_PATH_WORK, since each path in the record has a limit
+// of its own and is walked several times. Inside a check that has a limit,
+// that one counts.
+const MAX_ONE_PATH = 2 * 1024 * 1024;
+function localPathCapped(p) {
+  if (WALK_LEFT !== Infinity) return localPath(p);
+  let at = null;
+  return limitedWalk(() => { at = localPath(p); return ''; }, { left: MAX_ONE_PATH }) ? null : at;
+}
+module.exports = { withTime, monoNow, keepConfigs, farGitConfig, farNested, farModules, farLfsFile, farLfsEntries, localPath, localPathCapped, localPathFrom, dotEnd, localRepoRoot, shareRoot, findGit, gitPath, gitEnv, GIT_GLOBAL, MAX_GIT_PATH, MAX_SYS_PATH, notThere, nothingIn, allSeen };

@@ -107,7 +107,11 @@ const LEAST_MS = 250;
 // for 10 s with nothing looking at the time (RS-A-firstcheck). Without left
 // (a command) nothing changes: timeoutMs for each git call, and no limit on
 // the check.
-function repoRoot(cwd = process.cwd(), timeoutMs = 3000, left) {
+// seen: an object that gets git's top level for cwd (seen.top), asked for in
+// the call that asks for the root: starting git is what costs the time, about
+// the same for one answer as for two (the commit sweep needs both for each of
+// its folders). seen.none: git gave no top level there and wasn't out of time.
+function repoRoot(cwd = process.cwd(), timeoutMs = 3000, left, seen) {
   const t = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 3000;
   const timed = typeof left === 'function';
   const inTime = (fn) => (timed ? withTime(left, fn, LEAST_MS) : fn());
@@ -128,8 +132,27 @@ function repoRoot(cwd = process.cwd(), timeoutMs = 3000, left) {
     if (ms < LEAST_MS) throw late();
     return git(cwd, args, Number.isFinite(ms) ? Math.min(t, Math.floor(ms)) : t);
   });
+  const asked = ['rev-parse', '--path-format=absolute', '--git-common-dir'];
+  if (seen) {
+    try {
+      // Two answers, each a full path on a line of its own. Anything else (a
+      // line feed in a folder's name, git older than 2.31) is asked again
+      // below, one at a time.
+      const both = run([...asked, '--show-toplevel']).split(process.platform === 'win32' ? /\r?\n/ : '\n');
+      if (both.length === 2 && both.every(p => path.isAbsolute(p))) {
+        seen.top = both[1];
+        return path.basename(both[0]) === '.git' ? path.dirname(both[0]) : path.resolve(both[1]);
+      }
+      // git older than 2.31 prints the option it doesn't know as a line, and
+      // its root can be relative. The top level is a full path there too.
+      if (both.length === 3 && both[0] === asked[1] && path.isAbsolute(both[2])) seen.top = both[2];
+    } catch (e) {
+      if (e && e.code === 'ETIMEDOUT') return slow();
+      /* not a repo, or one with no worktree */
+    }
+  }
   try {
-    const common = run(['rev-parse', '--path-format=absolute', '--git-common-dir']);
+    const common = run(asked);
     if (common && path.basename(common) === '.git') return path.dirname(common);
   } catch (e) {
     if (e && e.code === 'ETIMEDOUT') return slow();
@@ -141,6 +164,7 @@ function repoRoot(cwd = process.cwd(), timeoutMs = 3000, left) {
   } catch (e) {
     if (e && e.code === 'ETIMEDOUT') return slow();
     /* not a repo */
+    if (seen) seen.none = true;
   }
   return path.resolve(cwd);
 }
@@ -196,10 +220,11 @@ function scanForRoot(root, platform) {
   return null;
 }
 
-// ctx: { cwd, transcriptPath, platform, gitTimeoutMs, left, noScan }. noScan
+// ctx: { cwd, transcriptPath, platform, gitTimeoutMs, left, seen, noScan }. noScan
 // skips reading other project folders' transcripts (the commit sweep asks
 // about several folders and has a time budget). left: what is left of a
-// hook's time for git, a function (see repoRoot).
+// hook's time for git, a function; seen: an object for git's top level (see
+// repoRoot for both).
 function findMemoryDir(ctx = {}) {
   const cwd = ctx.cwd || process.cwd();
   const platform = ctx.platform || process.platform;
@@ -217,15 +242,15 @@ function findMemoryDir(ctx = {}) {
   const pdn = process.env.CLAUDE_CODE_PROJECT_DIR_NAME;
   if (pdn && /^[A-Za-z0-9._-]{1,255}$/.test(pdn) && pdn !== '.' && pdn !== '..') {
     return out(path.join(projectsRoot(), process.env.CLAUDE_CODE_PROJECT_DIR_NAME, 'memory'),
-      'CLAUDE_CODE_PROJECT_DIR_NAME', repoRoot(cwd, ctx.gitTimeoutMs, ctx.left));
+      'CLAUDE_CODE_PROJECT_DIR_NAME', repoRoot(cwd, ctx.gitTimeoutMs, ctx.left, ctx.seen));
   }
 
   const settings = readUserSettings();
   if (typeof settings.autoMemoryDirectory === 'string' && settings.autoMemoryDirectory) {
-    return out(path.resolve(expandHome(settings.autoMemoryDirectory)), 'autoMemoryDirectory', repoRoot(cwd, ctx.gitTimeoutMs, ctx.left));
+    return out(path.resolve(expandHome(settings.autoMemoryDirectory)), 'autoMemoryDirectory', repoRoot(cwd, ctx.gitTimeoutMs, ctx.left, ctx.seen));
   }
 
-  const root = repoRoot(cwd, ctx.gitTimeoutMs, ctx.left);
+  const root = repoRoot(cwd, ctx.gitTimeoutMs, ctx.left, ctx.seen);
 
   // Antigravity: its transcripts live under ~/.gemini/antigravity/brain,
   // never in Claude Code's projects folder, so a transcript path never picks

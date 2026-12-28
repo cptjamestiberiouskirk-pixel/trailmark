@@ -38,8 +38,8 @@ const { findMemoryDir: findMemoryDirRaw, projectsRoot, samePath, pathKey, repoRo
 const { nodeAdvice, otherCopies, nodeInside } = require('./lib/health');
 const S = require('./lib/store');
 function findMemoryDir(ctx) { const l = findMemoryDirRaw(ctx); if (l && l.dir) S.addMemoryRoot(l.dir); return l; }
-const { commitsSince, gitFacts, commitFacts, fitCommitFacts, sweepCommits, sameFolder, windowMs, farNetwork } = require('./lib/gitfacts');
-const { localPath, localPathFrom, localRepoRoot, allSeen } = require('./lib/gitbin');
+const { commitsSince, workMovedTo, gitFacts, commitFacts, fitCommitFacts, handedFacts, sweepCommits, sameFolder, windowMs, farNetwork } = require('./lib/gitfacts');
+const { localPath, localPathCapped, localPathFrom, localRepoRoot, allSeen } = require('./lib/gitbin');
 const T0 = Math.floor(performance.timeOrigin);
 const sinceT0 = () => Math.floor(performance.now());
 const { isMilestoneCommand, commitSites } = require('./lib/commands');
@@ -156,7 +156,13 @@ function run(script, args, { dir, method, root, cwd, stdin, from, payload, reads
     env.JBMEM_PAYLOAD = payload;
   } else delete env.JBMEM_PAYLOAD;
   if (from) { env.JBMEM_FROM = from.file; env.JBMEM_FROM_ID = from.id; } else { delete env.JBMEM_FROM; delete env.JBMEM_FROM_ID; }
-  if (facts) env.JBMEM_GIT = JSON.stringify(facts);
+  // Held to a size a variable can have (gitfacts.handedFacts): past it the
+  // script would not start at all.
+  if (facts) {
+    const handed = handedFacts(facts);
+    env.JBMEM_GIT = handed.text;
+    if (handed.left.length) process.stderr.write(`trailmark: ${script} runs without the facts on ${handed.left.join(', ')}: together they were too large to hand on.\n`);
+  }
   if (Array.isArray(agyRoots)) env.JBMEM_AGY_ROOTS = JSON.stringify(agyRoots); else delete env.JBMEM_AGY_ROOTS;
   if (sb.on && [...reads, ...writes].some(p => path.resolve(p).includes('*'))) {
     process.stderr.write('trailmark: a folder it would grant has * in its path, which the sandbox reads as a wildcard; nothing was run.\n');
@@ -430,7 +436,10 @@ function hookMode(name, extraIn) {
       let copies = [];
       let incomplete = '';
       try { ({ copies, incomplete } = otherCopies(configDir(), PLUGIN_ROOT)); } catch { copies = []; incomplete = 'the check failed'; }
-      facts.health = { node: nodeAdvice(process.version), copies, incomplete, nodeHere: nodeInside(process.execPath, [cwd, loc.root]) };
+      // The hook only counts the copies and asks whether the other two are
+      // empty, so no path or folder name is handed on: ten paths and the
+      // reasons for 189 folders took 83,000 bytes of the variable.
+      facts.health = { node: nodeAdvice(process.version), copies: copies.map(() => ({})), incomplete: incomplete ? 'yes' : '', nodeHere: nodeInside(process.execPath, [cwd, loc.root]) ? 'yes' : '' };
     }
   }
 
@@ -588,14 +597,28 @@ function sweepFacts(loc, session, homeCwd, budgetMs) {
   // session start is recorded (rec.start), and commits fall in between.
   let start = Number.isFinite(rec.start) ? rec.start : NaN;
   if (Number.isFinite(rec.first) && !(rec.first >= start)) start = rec.first;
+  // A map with more keys than a normal write leaves is a crafted one, and its
+  // size is up to whoever wrote it: a loop over it stops with the sweep's
+  // time, which ends the sweep as out of time (600,000 keys took 4.8 s).
+  // logFoundCommits then cuts the map to its cap.
+  const inTime = () => sinceT0() < deadline;
+  const outOfTime = () => ({ at: Math.floor(now / 1000) * 1000, folders: [], read: [], stopped: 'out-of-time' });
   if (!Number.isFinite(rec.start)) {
-    for (const v of Object.values(joined)) {
+    const windows = Object.values(joined);
+    for (const v of windows) {
+      if (windows.length > S.MAX_COMMIT_DIRS && !inTime()) return outOfTime();
       if (Array.isArray(v) && Number.isFinite(v[0]) && !(v[0] >= start)) start = v[0];
     }
   }
   if (!Number.isFinite(start)) return { at: Math.floor(now / 1000) * 1000, folders: [], read: [], stopped: 'no-start' };
-  const late = () => ({ at: Math.floor(now / 1000) * 1000, folders: [], read: [], stopped: 'out-of-time' });
-  if (!(budgetMs >= 1500)) return late();
+  if (!(budgetMs >= 1500)) return outOfTime();
+  // The record names the folders, and a session can write it: a path of some
+  // thousand levels takes a quarter of a second to resolve. So each is
+  // resolved once, and none once the sweep's time is up (no folder is read
+  // then, so a start that is wrong for it does nothing). A path that takes
+  // more work than a real one can isn't resolved (gitbin.localPathCapped).
+  const reals = new Map();
+  const same = (a, b) => inTime() && sameFolder(a, b, reals);
   const win = windowMs();
   const held = (dir, mine) => {
     let state = {};
@@ -605,52 +628,106 @@ function sweepFacts(loc, session, homeCwd, budgetMs) {
   };
   const own = held(loc.dir, session);
   const swept = rec.swept && typeof rec.swept === 'object' && !Array.isArray(rec.swept) ? rec.swept : {};
-  const home = (d) => sameFolder(d, homeCwd) || (typeof rec.home === 'string' && path.isAbsolute(rec.home) && sameFolder(d, rec.home));
-  const finder = (map, ok, cap) => {
-    const keys = Object.keys(map).filter(x => ok(map[x]));
-    if (keys.length <= cap) return (d) => keys.find(x => sameFolder(x, d));
+  const home = (d) => same(d, homeCwd) || (typeof rec.home === 'string' && rec.home.length < 4096 && path.isAbsolute(rec.home) && same(d, rec.home));
+  // A key longer than any folder read here is left out: one of a million
+  // characters took a minute to compare.
+  // newest: the map only sets an order (sweepTried), so past its cap none of
+  // it counts, and it is small enough to sort.
+  const finder = (map, ok, cap, newest) => {
+    const all = Object.keys(map);
+    const over = all.length > cap;
+    if (over && newest) return () => undefined;
+    const keys = [];
+    for (const x of all) {
+      if (over && !inTime()) return () => undefined;
+      if (x.length < 4096 && ok(map[x])) keys.push(x);
+    }
+    if (newest) keys.sort((a, b) => map[b] - map[a]);
+    if (keys.length <= cap) return (d) => keys.find(x => same(x, d));
     const byName = new Map();
-    for (const x of keys) { const n = x && pathKey(x); if (n && !byName.has(n)) byName.set(n, x); }
+    for (const x of keys) {
+      if (!inTime()) return () => undefined;
+      const n = x && pathKey(x);
+      if (n && !byName.has(n)) byName.set(n, x);
+    }
     return (d) => byName.get(pathKey(d));
   };
   const sweptKey = finder(swept, Number.isFinite, S.MAX_SWEPT);
   const joinedKey = finder(joined, v => Array.isArray(v) && Number.isFinite(v[0]), S.MAX_COMMIT_DIRS);
-  const sinceFor = (d) => {
+  const startOf = (d) => {
     const k = sweptKey(d);
     const j = home(d) ? undefined : joinedKey(d);
-    return Math.max(k ? swept[k] : start, j ? joined[j][0] : -Infinity, now - 24 * 3600 * 1000);
+    return Math.max(k ? swept[k] : start, j ? joined[j][0] : -Infinity);
   };
   const dirs = [];
-  const add = (d) => { if (typeof d === 'string' && d.length < 4096 && path.isAbsolute(d) && !farNetwork(d, homeCwd) && localPathFrom(homeCwd, d) && !dirs.some(x => sameFolder(x, d))) dirs.push(d); };
-  add(rec.home); add(homeCwd);
+  const add = (d) => { if (inTime() && typeof d === 'string' && d.length < 4096 && path.isAbsolute(d) && !farNetwork(d, homeCwd) && localPathFrom(homeCwd, d) && !dirs.some(x => same(x, d))) dirs.push(d); };
+  add(rec.home);
+  // Added only as a local path (above): git runs there. Checked this once.
+  const recHome = dirs.length ? rec.home : homeCwd;
+  add(homeCwd);
   for (const d of Array.isArray(rec.commitDirs) ? rec.commitDirs.slice(0, S.MAX_COMMIT_DIRS) : []) add(d);
   add(rec.commitDir);
-  const items = [];
-  let short = false;
-  for (const d of dirs.slice(0, 8)) {
-    const left = deadline - sinceT0();
-    if (left < 1300) { short = true; break; }
+  // Oldest sweep first, and each folder is looked up and read before the next
+  // one is started: a sweep that runs out of time has read some of them, and
+  // the ones it left are the first of the next sweep. (All were looked up
+  // first, in the order of the record, which could use up the time for none
+  // read, and never reached the last ones.) A folder that was tried and not
+  // read waits from when it was tried, behind one read in that same sweep: one
+  // that uses up the time in every sweep would otherwise be first each time,
+  // with no other read again. (One that ran out of time in what others had
+  // left is no try, and keeps its place.) It isn't put behind all the others
+  // for good, since a folder can fail once and be fine the next time. A try
+  // later than now (a clock set back since, a record edited by hand) is no try.
+  // The newest one counts, where the record names a folder in two ways. None is
+  // cut from the list, which is nine at most: folders that are gone have the
+  // oldest starts, and would push the session's own one out.
+  const tried = rec.sweepTried && typeof rec.sweepTried === 'object' && !Array.isArray(rec.sweepTried) ? rec.sweepTried : {};
+  const triedKey = finder(tried, v => Number.isFinite(v) && v <= now, S.MAX_SWEPT, true);
+  const items = dirs.map(d => {
+    const from = startOf(d);
+    const k = triedKey(d);
+    const waits = !!k && tried[k] >= from;
+    // Read back a day at most. The turn goes by the start as it is: past a day
+    // all of them would be equal, and the record's order would decide.
+    return { dir: d, since: Math.max(from, now - 24 * 3600 * 1000), until: own.until, turn: waits ? tried[k] : from, waits };
+  }).sort((a, b) => a.turn - b.turn || a.waits - b.waits);
+  // Out of time already, maybe before a folder was added.
+  if (!inTime()) return outOfTime();
+  // A fixed order can fall in step with what differs from sweep to sweep (its
+  // time, how fast git is): a folder that fits only some of them was then first
+  // in those it doesn't fit and waited in those it does, for good. So in one
+  // sweep of three, by lot, one of the folders that wait goes first.
+  const waiting = items.filter(x => x.waits);
+  if (waiting.length && Math.random() < 1 / 3) {
+    const [x] = items.splice(items.indexOf(waiting[Math.floor(Math.random() * waiting.length)]), 1);
+    items.unshift(x);
+  }
+  // What a folder needs before it is read: git's top level for it, and what a
+  // memory folder of its own holds. null: not known, so it is left for a later
+  // sweep. 'late': no time to start on it. 'cut': the time ran out over it.
+  const prepare = (item) => {
+    // 800 ms are kept back to read the folder.
+    const left = () => deadline - sinceT0() - 800;
+    if (left() < 500) return 'late';
+    const git = {};
     let other = null;
     try {
-      const l2 = findMemoryDir({ cwd: d, gitTimeoutMs: Math.min(500, left - 800), noScan: true, left: () => deadline - sinceT0() - 800 });
+      // The check before git runs in that folder stops with the sweep's time too.
+      const l2 = findMemoryDir({ cwd: item.dir, gitTimeoutMs: 500, noScan: true, left, seen: git });
       if (l2 && l2.dir && !samePath(l2.dir, loc.dir) && S.isEnabled(l2.dir)) other = l2.dir;
-    } catch { continue; }
-    const item = { dir: d, since: sinceFor(d), until: own.until };
+    } catch { return null; }
+    if (git.none) return null; // no repo, or one with no worktree
+    if (!git.top && left() < 250) return 'cut';
+    const out = { ...item, top: git.top };
     if (other) {
       const h = held(other, '');
-      if (Number.isFinite(h.until)) item.until = Number.isFinite(item.until) ? Math.min(item.until, h.until) : h.until;
-      try { item.exclude = S.knownCommits(other, h.state); } catch { continue; }
+      if (Number.isFinite(h.until)) out.until = Number.isFinite(out.until) ? Math.min(out.until, h.until) : h.until;
+      try { out.exclude = S.knownCommits(other, h.state); } catch { return null; }
     }
-    items.push(item);
-  }
-  items.sort((a, b) => a.since - b.since);
-  const left = deadline - sinceT0();
-  if (left < 1000 || (!items.length && short)) return late();
-  if (!items.length) return undefined;
-  const recHome = typeof rec.home === 'string' && rec.home && path.isAbsolute(rec.home) && !farNetwork(rec.home, homeCwd) && localPathFrom(homeCwd, rec.home) ? rec.home : homeCwd;
-  const out = sweepCommits(items, { homeCwd: recHome, budgetMs: Math.min(left, 3000), now });
-  if (short) out.stopped = 'out-of-time';
-  return out;
+    return out;
+  };
+  const out = sweepCommits(items, { homeCwd: recHome, budgetMs: deadline - sinceT0(), now, prepare });
+  return out.read.length || out.tried.length || out.stopped ? out : undefined;
 }
 
 function initForced(argv) {
@@ -786,18 +863,31 @@ function sessionArg(opts) {
   return S.cleanSession(given ? given.slice('--session='.length) : '');
 }
 
+// Branch and HEAD for the Updated line: those of the folder it runs in. The
+// folder of this session's last logged commit (the commit hook records it) is
+// named instead only when that is another repo and the commit is newer than
+// anything here (gitfacts.workMovedTo): the record stays where the last commit
+// a hook saw went, so it can be older than this folder's work, or belong to
+// another worktree of this repo. The folder is named on the line unless it is
+// the main checkout, so a worktree or another clone is never mistaken for it.
 function handoffFacts(loc, cwd, session) {
   let target = cwd;
   try {
     const rec = session ? S.sessionRecord(loc.dir, session) : null;
     const d = rec && typeof rec.commitDir === 'string' ? rec.commitDir : '';
-    if (d && path.isAbsolute(d) && !farNetwork(d, cwd) && localPathFrom(cwd, d) && fs.statSync(d).isDirectory()) target = d;
-  } catch { /* the session's own folder */ }
+    // Resolved once, with a limit on the work (localPathFrom): from here on it
+    // is the folder that led to, so no later step follows its links again.
+    const at = d && d.length < 4096 && path.isAbsolute(d) && !farNetwork(d, cwd) ? localPathFrom(cwd, d) : null;
+    if (at && fs.statSync(at).isDirectory() && !sameFolder(at, cwd) && workMovedTo(at, rec.commitAt, cwd)) target = at;
+  } catch { /* the folder it runs in */ }
   const budgetMs = 5000;
   const seen = {};
   let t0 = sinceT0();
   let f = gitFacts(target, ['branch', 'head', 'toplevel'], { budgetMs, seen });
-  if (!f.head && target !== cwd) { target = cwd; t0 = sinceT0(); f = gitFacts(cwd, ['branch', 'head', 'toplevel'], { budgetMs, seen }); }
+  // No HEAD there and git had time to say so (no commit yet, git kept out):
+  // the folder it runs in. Out of time, what is missing is unknown, and this
+  // folder's values don't take its place.
+  if (!f.head && target !== cwd && !seen.headLate) { target = cwd; t0 = sinceT0(); f = gitFacts(cwd, ['branch', 'head', 'toplevel'], { budgetMs, seen }); }
   if (!f.head && seen.late && process.env.JBMEM_SHOW_SINCE === '1') process.stderr.write(`trailmark head: late budget=${budgetMs} spent=${sinceT0() - t0} hung=${seen.hung ? 1 : 0}\n`);
   let top = path.resolve(target);
   if (f.toplevel) {
@@ -807,6 +897,9 @@ function handoffFacts(loc, cwd, session) {
   const out = {};
   if (f.branch) out.branch = f.branch;
   if (f.head) out.head = f.head;
+  // Git ran out of time over the HEAD: the line says it is unknown. (A branch
+  // with no commit yet has no HEAD, and none is named.)
+  else if (seen.headLate) out.head = 'unknown';
   let main = '';
   try { main = repoRoot(cwd); } catch { main = ''; }
   if ((out.head || out.branch) && !sameFolder(top, main) && !sameFolder(top, loc.root)) out.folder = S.displayPath(top);
@@ -901,7 +994,7 @@ function isMcpAbsLocal(p) {
 function walkMcpLocal(p) {
   if (!isMcpAbsLocal(p)) return '';
   let w = '';
-  const unseen = allSeen(() => { w = localPath(p); return ''; });
+  const unseen = allSeen(() => { w = localPathCapped(p); return ''; });
   return unseen || !w || isMcpNetPath(w) ? '' : w;
 }
 

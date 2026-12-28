@@ -54,7 +54,7 @@ process.on('uncaughtException', (e) => {
     try { t = require('./lib/hookio').refusalText(e); } catch { t = `sandbox refused ${e.permission || 'access'} to ${e.resource || 'a path'}. Nothing was written there.`; }
     process.stderr.write(`memory.js: ${t}\n`);
   } else {
-    process.stderr.write(`memory.js: ${e && e.stack ? e.stack : e}\n`);
+    process.stderr.write(`memory.js: ${e && (e.plain || e.stack) || e}\n`);
   }
   process.exit(1);
 });
@@ -305,6 +305,13 @@ function logWrite(text) {
   try { S.note(dir, text, session); } catch (e) { if (e && e.code === 'ERR_ACCESS_DENIED') throw e; }
 }
 
+// On stderr, once: the state file was too large and was set aside, by this
+// save or since the last start or save (store.js, setStateAside).
+function sayAside() {
+  const t = S.takeAsideNote(dir);
+  if (t) console.error(`[trailmark] ${t}`);
+}
+
 function fmtKb(n) { return n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`; }
 
 function printBudget(m) {
@@ -340,7 +347,9 @@ switch (cmd) {
     const sandbox = process.env.JBMEM_SANDBOX || 'off (run directly, not via trailmark.js)';
     let recorded = '';
     try { const st = S.readState(dir); recorded = typeof st.repoRoot === 'string' ? st.repoRoot : ''; } catch { recorded = ''; }
-    const clash = !!recorded && !samePath(recorded, loc.root);
+    // One of 4,096 characters or more is no repo's, and to compare a crafted one
+    // took 20 s (RS-S-longtext).
+    const clash = !!recorded && (recorded.length >= 4096 || !samePath(recorded, loc.root));
     // From the state file, which a session can write: shown escaped, and
     // after a label saying it is data. The checkpoint, park and session-end
     // skills run dir (code scanning on PR #4).
@@ -383,6 +392,7 @@ switch (cmd) {
       const f = path.join(dir, S.HANDOFF);
       const age = S.plainExists(f) ? `${Math.round((Date.now() - S.plainStat(f).mtimeMs) / 60000)} min ago` : 'missing';
       console.log(`  handoff: ${ho.lines} lines, updated ${age}; parked: ${S.listDir(dir, 'parked').length}; public repo: ${cfg.publicRepo}`);
+      if (cfg.tooLarge) console.log(`  WARNING: ${S.CONFIG_NOTE}.`);
       const w = S.lastWriterOf(S.readState(dir));
       if (w) console.log(`  last handoff write: ${writerText(w)}, version ${w.version || 'unknown'}`);
       // From the day's log, which sessions write: after a label saying it is
@@ -452,6 +462,8 @@ switch (cmd) {
     // A sweep cut short by the time budget: the folders it didn't read keep
     // their start, and the next sweep logs what it missed.
     if (gitNow && gitNow.sweep && gitNow.sweep.stopped === 'out-of-time') console.log('[trailmark] commit sweep skipped: out of time (git was slow). Commits no hook logged are found by the next sweep, at a checkpoint or the next session start.');
+    // More was found than one sweep hands on: what was left out keeps its start.
+    if (gitNow && gitNow.sweep && gitNow.sweep.stopped === 'too-much') console.log('[trailmark] commit sweep: more commits were found than one sweep can log. The next sweep, at a checkpoint or the next session start, looks for the rest.');
     const a = m.archived;
     if (a && (a.moved || a.already)) {
       console.log(`[done] items: ${a.moved} archived verbatim to ${path.relative(dir, a.archive)}${a.already ? `, ${a.already} already archived today (not added twice)` : ''}; they are out of the handoff.`);
@@ -473,6 +485,7 @@ switch (cmd) {
       console.error(off);
       logWrite(off);
     }
+    sayAside();
     console.log(versionLine(m.version, 'this session\'s next write goes'));
     if (m.overChars || m.overLines) {
       console.log(`OVER BUDGET (${cfg.budgets.handoffChars} chars / ${cfg.budgets.handoffLines} lines). It was saved. Mark more finished items [done] (the next write archives them), move detail into topic files, or shorten wording, then write again.`);
@@ -574,6 +587,7 @@ switch (cmd) {
       console.error(off);
       logWrite(off);
     }
+    sayAside();
     console.log(versionLine(m.version, 'this session\'s next write goes'));
     if (m.overChars || m.overLines) {
       console.log(`OVER BUDGET (${cfg.budgets.handoffChars} chars / ${cfg.budgets.handoffLines} lines). It was saved. Run a full checkpoint (or mark-done on finished items) to trim the handoff within budget.`);

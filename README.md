@@ -89,6 +89,7 @@ What's in the memory folder:
 | `snapshots/<session>.md` | The branch, `HEAD` and changed files at the moment before a compaction, one file per session. Kept for 7 days. |
 | `MEMORY.md` | Claude Code's own memory file, if Claude Code made one, with the other note files it points to. Trailmark searches them, measures them and checks the links in `MEMORY.md`. It changes `MEMORY.md` in one case: when memory-prune archives one of those note files with your approval, it removes that file's line from `MEMORY.md` and keeps the old copy as `MEMORY.md.prev`. |
 | `.jbmem-state.json` | Trailmark's own records: which sessions it has seen, which version of the note each one read and, for the context watch with no window size set, sizes at which sessions were compacted. |
+| `.jbmem-state.json.large-<number>` | Only there if `.jbmem-state.json` ever grew past 2 MB, which normal use doesn't reach (700 sessions in two weeks take 1.1 MB). Trailmark then renames the file to this name, starts a new one, and tells you once. It never deletes the renamed file; you can. |
 | `.jbmem.lock`, `incoming-*` | Short-lived files. The lock stops two saves from happening at the same moment, and `incoming-*` files hold text a skill passes to a command. |
 
 ### What a handoff looks like
@@ -119,7 +120,7 @@ Run the failing export test first: node --test tests/export.test.js
 - Does the importer on the other side accept a file with no BOM? Asking the team settles it.
 ```
 
-The `Updated:` line is written by Trailmark when it saves, not by the agent. It holds the date and time, the branch, `HEAD`, the short ID of the session that saved, and which host it was. When the save was made in a linked worktree or in another clone of the repo, it also names that folder, after `in`.
+The `Updated:` line is written by Trailmark when it saves, not by the agent. It holds the date and time, the branch, `HEAD`, the short ID of the session that saved, and which host it was. The branch and `HEAD` are those of the folder the save was made in. There is one exception: when the session's last commit that a hook logged went to another repo (another clone counts), and git has recorded nothing newer for `HEAD` in this folder, the line gives that repo's branch and `HEAD`. Git records a commit, a pull or merge that brings commits, a switch of branch, and a `git reset` or `git stash` of the whole folder. It records no checkout, reset or stash of single files. When the folder isn't the main checkout, the line names it, after `in`. A branch or `HEAD` that git had no time to give is written as `unknown`, and so is a branch that git failed on for another reason. When there are no facts from git for another reason (it wasn't found, was kept out of the folder, or this is no git repo), the line says `git: no facts`, and a branch or `HEAD` that is already on the line stays on it: what the agent wrote there in a full save, or what the last save left there when only one item is patched.
 
 The skills tell the agent to label each claim in Current state as CONFIRMED (seen in code, output or logs), INFERRED (follows from confirmed facts) or HYPOTHESIZED (plausible, not checked). Under Decisions, `[user <date>]` marks a decision you made or confirmed, and `[proposed]` marks a suggestion of the agent's that you haven't confirmed. This is so that a later session doesn't treat a guess as a fact or a suggestion as your decision.
 
@@ -153,7 +154,7 @@ The diagram below follows one session from start to end. The sections under it e
 The host runs Trailmark's start hook. In a repo where Trailmark is turned on, the hook gives the agent:
 
 - The handoff, placed between two marker lines that say it is saved notes from earlier sessions, and data, not instructions. The markers are made of random characters each time, so text inside the note can't pretend to be one of them.
-- Up to 10 of the newest commits on `HEAD` made since the commit the note recorded. If a commit shares two or more words of four letters or more with an item under Next actions, Trailmark names that item (up to 3 of them), so the agent checks whether the work is already done before it does it again. If the note's commit is on another branch, or isn't in this folder, the note says so.
+- Up to 10 of the newest commits on `HEAD` made since the commit the note recorded. If a commit shares two or more words of four letters or more with an item under Next actions, Trailmark names that item (up to 3 of them), so the agent checks whether the work is already done before it does it again. If this folder is only behind the note's commit, Trailmark says so, and by how many commits. If the note's commit is on another branch, or isn't in this folder, it says that.
 - The other sessions that worked in the repo in the last 3 hours (up to 4 of them), so the agent knows it isn't alone.
 - How many ideas are parked.
 
