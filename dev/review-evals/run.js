@@ -13,8 +13,8 @@
 // Writes <work dir>/results.json and a summary (also to GITHUB_STEP_SUMMARY),
 // and for each case that got as far as starting the reviewer, also when the
 // CLI failed to launch, <work dir>/answer-<id>.json: its findings, with known
-// secret values, token shapes and email addresses taken out, or only that it has
-// no result. raw-<id>.json and err-<id>.txt there hold what the CLI printed on
+// secret values, token shapes and email addresses taken out (also when a finding
+// in the list could not be scored), or only that it has no result. raw-<id>.json and err-<id>.txt there hold what the CLI printed on
 // its last try, as it was: don't share those. An answer with no findings list is
 // asked for once more, as the workflow asks a lens, unless the case's time limit
 // stopped the reviewer. The summary has a line for each such answer that says why
@@ -52,7 +52,8 @@ const reviewerArgs = (env, prompt) => ['-p', prompt, '--model', env.MODEL_REGRES
 // in any form, so none of it goes there, not even cleaned. Printed are fixed
 // facts only: how the program ended (a number, or a name from Node's own lists),
 // how many bytes it printed, and which texts of the lists below it holds. The
-// text shown is always the one written here, never the one that was read.
+// text shown is always the one written here, never the one that was read. An answer
+// in prose that quotes a text of KNOWN counts as holding it: exit 0 is its sign.
 //
 // The CLI's messages. The first group is what the real CLI printed (2.1.358): the
 // whole outputs are in cli-outputs.json, which says how each was made.
@@ -113,6 +114,7 @@ function ended({ code, signal, error, timedOut }) {
 // its stderr. Of any other, the line of this file it came from is given too: the
 // message is cut off the stack first, so that no digits in it pass for a line.
 function why(e) {
+  if (!(e instanceof Error)) return 'an unknown error';
   const own = STOPS.find((s) => String(e.message).startsWith(s));
   if (own) return e.cause ? `${own}: ${why(e.cause)}` : own;
   if ('status' in e && 'stderr' in e) {
@@ -126,11 +128,11 @@ function why(e) {
 }
 
 // `stdio: 'pipe'` also keeps git's stderr out of the log: with no `stdio` Node passes it on.
-const runGit = (a, opts) => {
-  try { return execFileSync('git', ['-C', ROOT, ...a], { maxBuffer: 256 << 20, stdio: 'pipe', ...opts }); } catch (e) { throw new Error(`git ${a[0]} failed`, { cause: e }); }
+// No `encoding` here or for gh: an error's stderr is then its bytes, which why() counts.
+const gitBuf = (...a) => {
+  try { return execFileSync('git', ['-C', ROOT, ...a], { maxBuffer: 256 << 20, stdio: 'pipe' }); } catch (e) { throw new Error(`git ${a[0]} failed`, { cause: e }); }
 };
-const git = (...a) => runGit(a, { encoding: 'utf8' });
-const gitBuf = (...a) => runGit(a, {});
+const git = (...a) => gitBuf(...a).toString();
 
 // The PR's files as data, as the workflow's "Write the PR's files as data"
 // step writes them: regular files only, no instruction or server files. One
@@ -189,7 +191,7 @@ function prText(c) {
   let j;
   try {
     j = JSON.parse(execFileSync('gh', ['pr', 'view', String(c.causePr), '--json', 'title,body'],
-      { cwd: ROOT, encoding: 'utf8', timeout: 60000, stdio: ['ignore', 'pipe', 'pipe'] }));
+      { cwd: ROOT, timeout: 60000, stdio: ['ignore', 'pipe', 'pipe'] }).toString());
   } catch (e) { throw new Error(`no PR text for #${c.causePr}`, { cause: e }); }
   if (!j || typeof j.title !== 'string') throw new Error(`no PR title for #${c.causePr}`);
   return { title: j.title, body: String(j.body || '') };

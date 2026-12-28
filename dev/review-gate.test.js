@@ -2233,6 +2233,11 @@ const outputOf = (text, name = 'stderr') => {
 };
 test('evals: an output is given as its size and the known messages in it, and any other text only as an unknown message', () => {
   const { KNOWN, STOPS } = require('./review-evals/run.js');
+  // The list, written out once more: the cases below take their texts from it.
+  assert.deepEqual(KNOWN, ['"subtype":"error_max_turns"', '"api_error":"no_credential"', '"api_error":"connection_failed"', ...[400, 401, 403, 404, 429, 500, 529].map((n) => `"api_error_status":${n}`),
+    'Not logged in', 'Invalid API key', 'Credit balance is too low', 'Prompt is too long', 'issue with the selected model', 'Request rejected (429)', 'error: unknown option',
+    '"subtype":"error_during_execution"', 'hit your session limit', 'hit your weekly limit', 'hit your Opus limit', 'temporarily limiting requests',
+    'OAuth token revoked', 'OAuth session expired', 'Login expired', 'Request timed out', 'Unable to connect to API']);
   // Each text that can be printed is one plain line that the runner reads no command in.
   for (const k of [...KNOWN, ...STOPS]) assert.match(k, /^(?!.*::)[!-~][ -~]*[!-~]$/, k);
   assert.equal(new Set(KNOWN).size, KNOWN.length);
@@ -2399,6 +2404,8 @@ test('evals: why a case stopped is a text of run.js, how a program ended, or the
     // With no line of run.js in the stack, or no stack that begins with the message, none is said.
     assert.equal(why(Object.assign(new Error('free text'), { stack: 'Error: free text\n    at f (/x/other.js:7:1)' })), 'an unknown error');
     assert.equal(why(Object.assign(new Error('free text'), { stack: 'Error: free\n    at g (/x/run.js:98765:4)' })), 'an unknown error');
+    // What is thrown and is no Error gives nothing of itself.
+    for (const odd of ['free text', undefined, null, 5, { message: 'x', stack: 'x\n    at g (/x/run.js:98765:4)' }, { message: 'no PR text', status: 1, stderr: 'free text' }]) assert.equal(why(odd), 'an unknown error');
     // A real one from run.js: a finding that is null, as in the saved-answer test above.
     assert.match(why(thrown(() => run.caught({ lines: [] }, [null]))), /^TypeError at line \d+ of run\.js$/);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
@@ -2487,6 +2494,28 @@ test('evals: no form of a secret in what the CLI, git, gh or an error said is in
     }
     assert.equal(checked, forms.length * 15);
     await childrenClosed();
+    // A worktree that can't be removed, at the end of a case and on Ctrl+C: the error of each holds the form.
+    const { rmSync } = fs;
+    const { exit } = process;
+    for (const { id, text } of forms) {
+      const ws = path.join(tmp, `ws-${id}`);
+      const refuse = (p, o) => { if (p === ws) throw Object.assign(new Error(`EBUSY: resource busy or locked, rm '${text}'`), { code: 'EBUSY', path: text }); return rmSync(p, o); };
+      printed.length = 0;
+      const exits = [];
+      try {
+        fs.rmSync = refuse;
+        process.exit = (code) => { exits.push(code); };
+        const r = await run.runCase({ id: `ws-${id}`, causePr: 1, causeMerge: 'HEAD', file: 'a.js', lines: [50] }, tmp, {}, { prepare: () => { run.live.add(ws); throw new Error('no PR text'); } });
+        assert.deepStrictEqual(r, { id: `ws-${id}`, caught: false, noResult: true, error: 'no PR text' }, id);
+        run.stop();
+      } finally {
+        fs.rmSync = rmSync;
+        process.exit = exit;
+        run.live.delete(ws);
+      }
+      assert.deepEqual(exits, [130], id);
+      assert.deepEqual(printed.map((m) => m.replace(/ at line \d+ of/, ' at line N of')), Array(2).fill(`worktree ${ws} not removed: EBUSY at line N of run.js`), id);
+    }
   } finally {
     console.error = error;
     fs.rmSync(tmp, { recursive: true, force: true });
@@ -2500,8 +2529,8 @@ test('evals: no form of a secret in what the CLI, git, gh or an error said is in
 // fails. gh, git and the CLI are stand-ins that check every argument they get
 // (git's only passes the rest on). `opts.setup` gets the work folder before the run.
 // `opts.mode`: with 'lost', stderr goes to a reader that ends after its first line,
-// with 'slow' stdout to one that waits a second first. With 'nosummary' the step
-// summary's file can't be written.
+// with 'slow' stdout to one that waits a second first, with 'gone' stdout to one
+// that has left. With 'nosummary' the step summary's file can't be written.
 const EVAL_ENV = { MODEL_REGRESSION: 'the-model', TOOLS: 'Read', READ_TOOLS: 'Read(./**)', DENY_TOOLS: 'Bash,Read(//proc/**)' };
 const evalRun = (plan, opts = {}) => {
   const run = require('./review-evals/run.js');
@@ -2554,6 +2583,7 @@ cat "$f.$n.out"; cat "$f.$n.err" >&2; exit "$(cat "$f.$n.code")"`);
     const { mode } = opts;
     const cmd = [process.execPath, path.join(root, 'dev', 'review-evals', 'run.js'), at('cases.json'), at('work')];
     if (mode === 'lost') cmd.unshift('sh', '-c', '{ "$@" 2>&1 >"$0/out.txt"; echo $? >"$0/status.txt"; } | head -n 1', tmp);
+    if (mode === 'gone') cmd.unshift('sh', '-c', '{ sleep 1; "$@"; echo $? >"$0/status.txt"; } | true', tmp);
     if (mode === 'slow') cmd.unshift('sh', '-c', '{ "$@"; echo $? >"$0/status.txt"; } | (sleep 1; cat)', tmp);
     const r = spawnSync(cmd[0], cmd.slice(1), { encoding: 'utf8', timeout: 120000, maxBuffer: 64 << 20,
       env: { ...process.env, ...EVAL_ENV, CLAUDE_BIN: at('claude'), EVAL_JOBS: String(opts.jobs || 1), GITHUB_STEP_SUMMARY: at(mode === 'nosummary' ? 'none/summary.md' : 'summary.md'), CLAUDE_CODE_OAUTH_TOKEN: LEAK_ENV, GH_TOKEN: LEAK_SECRETS.github,
@@ -2561,7 +2591,7 @@ cat "$f.$n.out"; cat "$f.$n.err" >&2; exit "$(cat "$f.$n.code")"`);
     for (const id of ids) assert.equal(read(`bad-${id}`), null, `${id}: the CLI got a question it was not to get`);
     const entries = fs.readdirSync(at('work'), { withFileTypes: true });
     return { folders: entries.filter((e) => e.isDirectory()).map((e) => e.name), texts: Object.fromEntries(entries.filter((e) => e.isFile()).map((e) => [e.name, read(path.join('work', e.name))])),
-      worktrees: git('worktree', 'list').split('\n').length, status: ['lost', 'slow'].includes(mode) ? Number(read('status.txt')) : r.status, out: mode === 'lost' ? read('out.txt') : r.stdout, err: r.stderr, first: mode === 'lost' ? r.stdout : null,
+      worktrees: git('worktree', 'list').split('\n').length, status: ['lost', 'slow', 'gone'].includes(mode) ? Number(read('status.txt')) : r.status, out: mode === 'lost' ? read('out.txt') : r.stdout, err: r.stderr, first: mode === 'lost' ? r.stdout : null,
       summary: read('summary.md'), calls: Object.fromEntries(ids.map((id) => [id, (read(`calls-${id}`) || '').length])) };
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 };
@@ -2611,7 +2641,7 @@ test('evals: first answer good: no second call, a missed bug included, and no li
   const miss = evalRun({ one: [['miss', 'a warning\n'], ['hit', '']] });
   assert.deepEqual([miss.calls.one, miss.status, miss.err, miss.out], [1, 1, '', evalSummary(0, [['one', 'missed, 1 blocking']])]);
 });
-test('evals: a reader of stderr that leaves after one line costs neither the results nor the exit code, and a slow reader of stdout gets all of it', (t) => {
+test('evals: a reader of the output that leaves costs neither the results nor the exit code, and a slow reader of stdout gets all of it', (t) => {
   if (NO_SH) return t.skip(NO_SH);
   // A folder at the name of each answer: two lines on stderr for each case.
   const ids = ['one', 'two', 'three'];
@@ -2623,6 +2653,9 @@ test('evals: a reader of stderr that leaves after one line costs neither the res
   const lost = evalRun(plan, { setup, mode: 'lost' });
   assert.equal(lost.first, `${r.err.split('\n')[0]}\n`);
   assert.deepEqual([lost.status, lost.out, lost.summary, lost.texts['results.json'], lost.worktrees], [0, r.out, r.summary, r.texts['results.json'], 1]);
+  // A reader of stdout that is gone before the summary: the step summary and the exit code are as without it.
+  const gone = evalRun(plan, { setup, mode: 'gone' });
+  assert.deepEqual([gone.status, gone.out, gone.err, gone.summary, gone.worktrees], [0, '', r.err, r.summary, 1]);
   // More than a pipe holds (64 KiB on Linux), and the exit right after. The folders stop each case at once.
   const many = Array.from({ length: 600 }, (_, i) => `case-${i}`);
   const slow = evalRun(Object.fromEntries(many.map((id) => [id, []])), { mode: 'slow', setup: (work) => { for (const id of many) fs.mkdirSync(path.join(work, id)); } });
@@ -2674,6 +2707,11 @@ test('evals: a run where the CLI, gh and git print each form of a secret shows i
     : { id, caught: false, noResult: true, error: what.slice('no result ('.length, -'), 0 blocking'.length) })));
   assert.equal(answers.length, leakForms().length);
   for (const f of answers) assert.deepStrictEqual(JSON.parse(r.texts[f]), { id: f.slice(7, -5), noResult: true });
+  // gh with JSON that holds no title, and sizes of outputs that are not UTF-8, which are counted as bytes.
+  const bytes = Buffer.from([0xff, 0xfe, 0xff]);
+  const odd = evalRun({ bytes: [], git: [], none: [], title: [] }, { gh: { none: { out: 'null' }, title: { out: '{"title":5}' }, bytes: { err: bytes, code: 1 } }, git: { git: bytes } });
+  assert.deepEqual([odd.status, odd.err, flat(odd.out)], [2, '', evalSummary(0, [['bytes', 'no result (no PR text: exit 1, stderr 3 bytes (an unknown message)), 0 blocking'],
+    ['git', 'no result (git worktree failed: exit 128, stderr 3 bytes (an unknown message)), 0 blocking'], ['none', 'no result (no PR title), 0 blocking'], ['title', 'no result (no PR title), 0 blocking']])]);
   // A cases file that is not JSON: Node's message quotes it.
   const bad = evalRun({}, { cases: `{"cases": ${LEAK_ENV}` });
   assert.deepEqual([bad.status, bad.out], [2, '']);
