@@ -73,7 +73,9 @@ guard(() => {
   // own .claude/settings*.json env block can set: always said, as a warning.
   if (/^off/i.test(String(sb || ''))) warn.push(`the sandbox is ${sandboxWord(sb)}; if you didn't turn it off, look for JBMEM_SANDBOX in this repo's .claude/settings*.json and in your own settings`)
   try {
-    if (S.loadConfig(dir).sandbox === false) warn.push('.jbmem.json has "sandbox": false, which trailmark ignores; the sandbox stays on. To turn it off, set JBMEM_SANDBOX=off in the environment the app starts with');
+    const cfg = S.loadConfig(dir);
+    if (cfg.tooLarge) warn.push(S.CONFIG_NOTE);
+    if (cfg.sandbox === false) warn.push('.jbmem.json has "sandbox": false, which trailmark ignores; the sandbox stays on. To turn it off, set JBMEM_SANDBOX=off in the environment the app starts with');
   } catch (e) { if (e && e.code === 'ERR_ACCESS_DENIED') throw e; }
   // Counted only (0.6.0): no folder is named, so every copy found is counted.
   const copies = Array.isArray(health.copies) ? health.copies.filter(c => c && typeof c === 'object') : [];
@@ -132,6 +134,11 @@ guard(() => {
   // A sweep cut short by the time budget (git was slow): the folders it
   // didn't read keep their start, and the next sweep logs what it missed.
   if (f.sweep && f.sweep.stopped === 'out-of-time') warn.push('commit sweep skipped: out of time (git was slow). Commits no hook logged are found by the next sweep, at a checkpoint or the next session start');
+  // More was found than one sweep hands on: what was left out keeps its start.
+  if (f.sweep && f.sweep.stopped === 'too-much') warn.push('commit sweep: more commits were found than one sweep can log. The next sweep, at a checkpoint or the next session start, looks for the rest');
+  // The state file was too large and was set aside (store.js, setStateAside).
+  const aside = S.takeAsideNote(dir);
+  if (aside) warn.push(aside);
   // Codex shows systemMessage as a warning, so it is sent only for one: a
   // handoff cut short is one.
   if (/TRUNCATED/.test(summary)) warn.push('the handoff was cut short to fit; run the tm-memory-prune skill');

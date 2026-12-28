@@ -850,12 +850,17 @@ function fitCommitFacts(c, limit = FACTS_MAX) {
 // it goes into the same variable. Past the limit, a repo goes whole, its
 // commits together with where its next sweep starts, and not its oldest
 // commits alone: a folder that counts as read is not read back again, so a
-// commit left out of it would never be logged. A repo that doesn't fit keeps
-// its old start, so the next sweep reads it first. One that doesn't fit even
-// by itself is handed over without its new start, with short subjects and, if
-// that is still too much, without its oldest commits: the others are logged,
-// and it is read from the same place again. `tried` only sets an order: it gets
-// what room is left, the newest first. `at` and `stopped` always stay.
+// commit left out of it would never be logged. Its path goes once, in `read`:
+// a path alone can take 24,570 bytes, and the script needs only the short
+// form (display) with the commits. A repo that the others leave no room for
+// keeps its old start, so the next sweep reads it first. One that doesn't fit
+// even by itself goes with shorter subjects, and with where one of its
+// folders starts when it has several: the others are read again. What still
+// doesn't fit then counts as tried, so it waits behind the others and isn't
+// read first in each sweep (RS-S-bigrepofirst), and its newest commits that
+// do fit are logged. The caller's `tried` only sets an order: it gets what
+// room is left, the newest first. `at` always stays, and `stopped` too: it is
+// 'too-much' when commits were left out and time didn't run out as well.
 // repoOf gives the top level of a folder that was read.
 function fitSweepFacts(out, repoOf, limit = FACTS_MAX) {
   const fits = (o) => Buffer.byteLength(JSON.stringify(o)) <= limit;
@@ -863,28 +868,70 @@ function fitSweepFacts(out, repoOf, limit = FACTS_MAX) {
   const repos = new Map(); // top level -> { read, folders }, in the order read
   const repo = (top) => { if (!repos.has(top)) repos.set(top, { read: [], folders: [] }); return repos.get(top); };
   for (const x of out.read) repo(folderKey(repoOf(x.dir))).read.push(x);
-  for (const f of out.folders) repo(folderKey(f.dir)).folders.push(f);
-  let kept = { ...out, folders: [], read: [], tried: [] };
+  for (const { dir, ...f } of out.folders) repo(folderKey(dir)).folders.push(f);
+  const none = { ...out, folders: [], read: [], tried: [], stopped: out.stopped || 'too-much' };
+  let kept = none;
+  let left = false; // commits were left out
+  const join = (to, more) => {
+    const next = { ...to };
+    for (const k of Object.keys(more)) next[k] = [...to[k], ...more[k]];
+    return next;
+  };
+  const alone = (more) => fits(join(none, more));
   const add = (more) => {
-    const next = { ...kept };
-    for (const k of Object.keys(more)) next[k] = [...kept[k], ...more[k]];
+    const next = join(kept, more);
     if (!fits(next)) return false;
     kept = next;
     return true;
   };
   for (const { read, folders } of repos.values()) {
     if (add({ read, folders })) continue;
-    if (!folders.length) for (const x of read) add({ read: [x] });
-    else if (!fits({ ...out, tried: [], read, folders })) {
-      for (const f of folders) {
-        let entries = f.entries.map(e => ({ ...e, subject: oneLine(e.subject, 40) }));
-        while (entries.length && !fits({ ...out, tried: [], read: [], folders: [{ ...f, entries }] })) entries = entries.slice(1);
-        if (entries.length) add({ folders: [{ ...f, entries }] });
-      }
+    if (!folders.length) { for (const x of read) add({ read: [x] }); continue; }
+    if (alone({ read, folders })) { left = true; continue; }
+    const cut = (max) => folders.map(f => ({ ...f, entries: f.entries.map(e => ({ ...e, subject: oneLine(e.subject, max) })) }));
+    let some = null;
+    for (const max of [100, 40, 12]) {
+      const short = cut(max);
+      const x = read.find(y => alone({ read: [y], folders: short }));
+      if (x) { some = { read: [x], folders: short }; break; }
     }
+    if (some) {
+      if (!add(some)) { left = true; continue; }
+      for (const x of read) if (x !== some.read[0]) add({ read: [x] });
+      continue;
+    }
+    left = true;
+    const marks = read.map(x => ({ dir: x.dir, at: out.at }));
+    // The mark first, then the commits, then the repo's other folders.
+    const first = marks.find(m => add({ tried: [m] }));
+    for (const f of cut(12)) {
+      let entries = f.entries;
+      while (entries.length && !add({ folders: [{ ...f, entries }] })) entries = entries.slice(1);
+    }
+    for (const m of marks) if (m !== first) add({ tried: [m] });
   }
   for (const x of [...out.tried].reverse()) if (add({ tried: [x] })) kept.tried.unshift(kept.tried.pop());
+  if (!left && !out.stopped) delete kept.stopped;
   return kept;
+}
+
+// Everything the launcher hands a script in JBMEM_GIT, as JSON of at most
+// `limit` bytes: { text, left }. Linux takes 131,072 bytes for one variable,
+// its name included, and past that no script starts at all. Each part has a
+// limit of its own (FACTS_MAX and the caps in the launcher), and those add up
+// to less. This is the check on the sum: the largest part goes until the rest
+// fits, and `left` names what went.
+const HANDED_MAX = 120000;
+function handedFacts(facts, limit = HANDED_MAX) {
+  const bytes = (v) => (v === undefined ? 0 : Buffer.byteLength(JSON.stringify(v)));
+  const kept = { ...facts };
+  const left = [];
+  while (bytes(kept) > limit) {
+    const k = Object.keys(kept).reduce((a, b) => (bytes(kept[b]) > bytes(kept[a]) ? b : a));
+    delete kept[k];
+    left.push(k);
+  }
+  return { text: JSON.stringify(kept), left };
 }
 
 // ---------- commits no hook logged ----------
@@ -918,7 +965,8 @@ function fitSweepFacts(out, repoOf, limit = FACTS_MAX) {
 // left isn't listed.
 // stopped is 'out-of-time' when time ran out (the budget, or a git
 // call that timed out) before every folder was read, so the skip is reported.
-// All of it together is held to FACTS_MAX bytes (fitSweepFacts).
+// All of it together is held to FACTS_MAX bytes (fitSweepFacts); 'too-much'
+// says that commits were left out for that.
 const MAX_SWEEP_FOLDERS = 6;
 // A network folder (\\\\server\\share, //server/share, or a device path) named in
 // command text is never touched unless the session itself works under it:
@@ -1130,4 +1178,4 @@ function facts(cwd, wanted) {
 }
 
 // farWorktree is here for its test, which hands it a made-up list of files.
-module.exports = { commitsSince, workMovedTo, farNetwork, farWorktree, filterOverrides, lfsStandard, gitFacts, commitFacts, fitCommitFacts, fitSweepFacts, sweepCommits, facts, branchToken, sameFolder, windowMs, windowStart, STATUS_KEEP };
+module.exports = { commitsSince, workMovedTo, farNetwork, farWorktree, filterOverrides, lfsStandard, gitFacts, commitFacts, fitCommitFacts, fitSweepFacts, handedFacts, HANDED_MAX, sweepCommits, facts, branchToken, sameFolder, windowMs, windowStart, STATUS_KEEP };

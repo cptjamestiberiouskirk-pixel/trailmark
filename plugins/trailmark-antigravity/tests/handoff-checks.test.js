@@ -20603,20 +20603,20 @@ test('commit sweep: what it hands on has a size limit, and a commit that is left
   assert.deepStrictEqual(three.tried.map(x => x.at), [4, 5, 6]);
   // Repos: whole, in the order they were read, before any of `tried`. One that
   // is left out isn't listed as read, so its next sweep starts where this did.
-  const [p, q, r] = ['p', 'q', 'r'].map(n => long(n, 2000));
-  const mixed = fitSweepFacts({ ...none, folders: [repo(p, 2), repo(q, 2), repo(r, 1)], read: [p, q, r, '/s'].map(dir => ({ dir, at: 5 })), tried: [{ dir: names[0], at: 1 }] }, id);
+  // Its commits go with the short form of its path alone (display).
+  const [p, q, r] = ['p', 'q', 'r'].map(n => long(n, 4000));
+  const named = (dir, n, subject) => ({ ...repo(dir, n, subject), display: dir.slice(0, 2) });
+  const mixed = fitSweepFacts({ ...none, folders: [named(p, 2), named(q, 2), named(r, 1)], read: [p, q, r, '/s'].map(dir => ({ dir, at: 5 })), tried: [{ dir: names[0], at: 1 }] }, id);
   assert.ok(bytes(mixed) <= 30000, bytes(mixed));
-  assert.deepStrictEqual([mixed.folders.map(f => f.dir), mixed.read.map(x => x.dir), mixed.tried], [[p], [p, '/s'], []]);
+  assert.deepStrictEqual([mixed.folders.map(f => [f.display, f.dir]), mixed.read.map(x => x.dir), mixed.tried, mixed.stopped], [[['/p', undefined]], [p, '/s'], [], 'too-much']);
   // A folder inside a repo counts as read only with that repo's commits.
-  const inside = fitSweepFacts({ ...none, folders: [repo(p, 2), repo(q, 2)], read: [{ dir: p, at: 5 }, { dir: '/in-q', at: 5 }] }, (d) => (d === '/in-q' ? q : d));
-  assert.deepStrictEqual([inside.folders.map(f => f.dir), inside.read.map(x => x.dir)], [[p], [p]]);
-  // One too large by itself: its commits go on, and it isn't listed as read.
+  const inside = fitSweepFacts({ ...none, folders: [named(p, 2), named(q, 30, String.fromCharCode(0x20ac).repeat(100))], read: [{ dir: p, at: 5 }, { dir: '/in-q', at: 5 }] }, (d) => (d === '/in-q' ? q : d));
+  assert.deepStrictEqual([inside.folders.map(f => f.display), inside.read.map(x => x.dir)], [['/p'], [p]]);
+  // One too large by itself as it is: with shorter subjects all of it goes.
   const huge = repo(names[0], 30, 'y'.repeat(100));
   const one = fitSweepFacts({ ...none, folders: [huge], read: [{ dir: names[0], at: 5 }] }, id);
   assert.ok(bytes(one) <= 30000, bytes(one));
-  assert.deepStrictEqual([one.read, one.folders.length], [[], 1]);
-  assert.ok(one.folders[0].entries.length > 0 && one.folders[0].entries.every(e => e.subject.length <= 40));
-  assert.strictEqual(one.folders[0].entries.at(-1).sha, huge.entries.at(-1).sha);
+  assert.deepStrictEqual([one.read.map(x => x.dir), one.folders[0].entries.map(e => e.sha), one.tried, one.stopped], [[names[0]], huge.entries.map(e => e.sha), [], undefined]);
   assert.deepStrictEqual(huge.entries.map(e => e.subject.length), Array(30).fill(100)); // the given one is as it was
   // Characters of three bytes count as three.
   const wide = fitSweepFacts({ ...none, tried: [1, 2].map(at => ({ dir: `/${at}${String.fromCharCode(0x20ac).repeat(6000)}`, at })) }, id);
@@ -20732,4 +20732,412 @@ test('Updated line: the folder of the last logged commit is followed through its
   const r = writeOnClock(s);
   assert.match(r.line, / in \S*other /);
   assert.deepStrictEqual([r.starts.some(([, d]) => d === link), r.reals.includes(link)], [false, false], JSON.stringify([r.starts, r.reals]));
+});
+
+// Every pair of repos from the kinds below, each with commits of its own, held
+// to a small limit. The markers are the SHAs: what a repo's folder counts as
+// read for must all have been handed on.
+test('commit sweep: a repo whose facts don\'t fit counts as tried, and none that counts as read lost a commit (RS-S-bigrepofirst)', () => {
+  const { fitSweepFacts } = require(path.join(ROOT, 'scripts', 'lib', 'gitfacts.js'));
+  const LIMIT = 3000, AT = 1000;
+  const kinds = [];
+  for (const len of [5, 1000, 2600]) for (const n of [0, 1, 30]) for (const subject of ['x', String.fromCharCode(0x20ac).repeat(100)]) for (const dirs of [1, 3]) kinds.push({ len, n, subject, dirs });
+  assert.strictEqual(kinds.length, 36);
+  const make = (k, i) => {
+    const top = `/${i}`.padEnd(k.len, 'p');
+    return {
+      top, shas: Array.from({ length: k.n }, (_, j) => `${i}${String(j).padStart(39, '0')}`), subject: k.subject,
+      read: Array.from({ length: k.dirs }, (_, j) => ({ dir: j ? `${top}/${j}` : top, at: 5 })),
+    };
+  };
+  const fit = (repos) => fitSweepFacts({
+    at: AT, tried: [], read: repos.flatMap(r => r.read),
+    folders: repos.filter(r => r.shas.length).map(r => ({ dir: r.top, display: 'd', own: false, entries: r.shas.map(sha => ({ sha, short: sha.slice(0, 7), subject: r.subject })) })),
+  }, (dir) => repos.find(r => dir === r.top || dir.startsWith(`${r.top}/`)).top, LIMIT);
+  const seen = { whole: 0, waits: 0, tried: 0 };
+  for (const a of kinds) for (const b of kinds) {
+    const repos = [make(a, 1), make(b, 2)], what = JSON.stringify([a, b]);
+    const out = fit(repos);
+    assert.ok(Buffer.byteLength(JSON.stringify(out)) <= LIMIT, what);
+    const given = new Set(out.folders.flatMap(f => f.entries.map(e => e.sha)));
+    const missing = repos.some(r => r.shas.some(x => !given.has(x)));
+    assert.strictEqual(out.stopped, missing ? 'too-much' : undefined, what);
+    repos.forEach((r, i) => {
+      const has = r.shas.filter(x => given.has(x));
+      // Commits left out are the oldest, and then none of its folders counts as read.
+      assert.deepStrictEqual(has, r.shas.slice(r.shas.length - has.length), what);
+      const isRead = out.read.some(x => r.read.some(y => y.dir === x.dir));
+      if (isRead) assert.strictEqual(has.length, r.shas.length, what);
+      // And then each of its folders does that there is room for ('too-much'
+      // has its room kept until all repos are in).
+      if (isRead) for (const y of r.read) {
+        if (!out.read.some(x => x.dir === y.dir)) assert.ok(Buffer.byteLength(JSON.stringify({ ...out, stopped: 'too-much', read: [...out.read, y] })) > LIMIT, what);
+      }
+      const isTried = out.tried.some(x => x.at === AT && r.read.some(y => y.dir === x.dir));
+      if (isRead) { seen.whole++; return; }
+      if (isTried) { seen.tried++; return; }
+      // Neither: only for want of room beside the other one. By itself, or
+      // first in the next sweep, it is.
+      seen.waits++;
+      assert.strictEqual(i, 1, what);
+      const alone = fit([r]);
+      assert.ok(alone.read.length + alone.tried.length > 0, what);
+    });
+  }
+  assert.ok(Object.values(seen).every(n => n > 50), JSON.stringify(seen));
+});
+
+// n commits in the repo at `dir`, on a branch of their own, that its reflog
+// shows as made with git commit at `when`. Gives their SHAs, oldest first.
+function commitsIn(dir, n, subject, when) {
+  const env = cleanGitEnv();
+  const bytes = Buffer.byteLength(subject);
+  const git = (args, input) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', env, input, stdio: ['pipe', 'pipe', 'ignore'] });
+  git(['fast-import', '--quiet'], Array.from({ length: n }, (_, i) => `commit refs/heads/many\ncommitter Test <${i}@t> ${when} +0000\ndata ${bytes}\n${subject}\n`).join('\n'));
+  const shas = git(['rev-list', '--reverse', 'refs/heads/many']).trim().split('\n');
+  const log = reflogOf(dir);
+  let was = fs.readFileSync(log, 'utf8').trim().split('\n').at(-1).split(' ')[1];
+  for (const sha of shas) { fs.appendFileSync(log, `${was} ${sha} Test <t@t> ${when} +0000\tcommit: ${subject}\n`); was = sha; }
+  assert.strictEqual(shas.length, n);
+  return shas;
+}
+const dayLog = (s) => fs.readdirSync(path.join(s.memdir, 'notes')).map(f => fs.readFileSync(path.join(s.memdir, 'notes', f), 'utf8')).join('');
+const loggedOf = (s, shas) => { const t = dayLog(s); return shas.filter(x => new RegExp(`COMMIT ${x.slice(0, 7)}`).test(t)); };
+
+test('commit sweep: a repo with 30 commits whose path alone takes 23 KB is read once, with all its commits', { skip: NO_DEEP }, () => {
+  const s = sandbox();
+  const T = secondsAgo(60);
+  headMoved(s.repo, T - 100);
+  const at = path.join(s.base, 'far'); fs.mkdirSync(at);
+  const far = deepIn(at, String.fromCharCode(1).repeat(200), 3900);
+  assert.ok(JSON.stringify(far).length > 22000);
+  repoAt(far); headMoved(far, T - 100);
+  const shas = commitsIn(far, 30, String.fromCharCode(0x20ac).repeat(100), T);
+  for (const sweep of [writeOnClock, startOnClock]) {
+    fs.rmSync(path.join(s.memdir, 'notes'), { recursive: true, force: true });
+    S.updateState(s.memdir, SA, (state, rec) => {
+      delete state.loggedCommits; delete rec.swept; delete rec.sweepTried;
+      rec.start = (T - 10) * 1000; rec.home = s.repo; rec.commitDirs = [far];
+    });
+    sweep(s);
+    assert.deepStrictEqual(loggedOf(s, shas), shas, sweep.name);
+    const rec = S.sessionRecord(s.memdir, SA);
+    assert.ok(rec.swept[far] > T * 1000, sweep.name);
+    assert.strictEqual(rec.sweepTried, undefined, sweep.name);
+  }
+});
+
+test('commit sweep: more commits than one sweep can hand on are said, and the next one logs the rest', () => {
+  const s = sandbox();
+  const T = secondsAgo(60);
+  headMoved(s.repo, T - 100);
+  const dirs = ['one', 'two', 'three'].map(n => path.join(s.base, n));
+  const shas = dirs.flatMap((d, i) => { repoAt(d); headMoved(d, T - 100); return commitsIn(d, 30, `${i} ${String.fromCharCode(0x20ac).repeat(98)}`, T); });
+  assert.strictEqual(new Set(shas).size, 90);
+  const SAID = /commit sweep: more commits were found than one sweep can log/;
+  for (const sweep of [writeOnClock, startOnClock]) {
+    fs.rmSync(path.join(s.memdir, 'notes'), { recursive: true, force: true });
+    S.updateState(s.memdir, SA, (state, rec) => {
+      delete state.loggedCommits; delete rec.swept; delete rec.sweepTried;
+      rec.start = (T - 10) * 1000; rec.home = s.repo; rec.commitDirs = dirs;
+    });
+    assert.match(sweep(s).out, SAID, sweep.name);
+    assert.deepStrictEqual(loggedOf(s, shas), shas.slice(0, 60), sweep.name);
+    assert.doesNotMatch(sweep(s).out, SAID, sweep.name);
+    assert.deepStrictEqual(loggedOf(s, shas), shas, sweep.name);
+  }
+});
+
+// What the launcher hands the script of a session start (JBMEM_GIT). first:
+// code that runs before the launcher loads.
+function handedAtStart(s, first = '') {
+  const pre = path.join(s.base, 'handed.cjs'), log = path.join(s.base, 'handed.txt');
+  fs.writeFileSync(pre, `${first}
+const cp = require('child_process'); const real = cp.spawnSync;
+cp.spawnSync = function (f, a, o, ...r) { if (o && o.env && o.env.JBMEM_GIT) require('fs').writeFileSync(${JSON.stringify(log)}, o.env.JBMEM_GIT); return real.call(this, f, a, o, ...r); };
+`);
+  const r = spawnSync(process.execPath, ['-r', pre, JBM, '--hook', 'session-start'], { cwd: s.repo, env: s.env, input: hookPayload({ cwd: s.repo, source: 'compact', session_id: SA }), encoding: 'utf8', timeout: 120000 });
+  assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+  const a = hookAnswer(r.stdout);
+  return { text: fs.readFileSync(log, 'utf8'), message: a.systemMessage || '', context: (a.hookSpecificOutput || {}).additionalContext || '', answered: !!a.hookSpecificOutput, stderr: r.stderr };
+}
+
+test('launcher: the paths of other copies are not handed on, only that they are there', copiesTest(() => {
+  const s = sandbox();
+  const cache = path.join(s.cfg, 'plugins', 'cache');
+  for (let i = 0; i < 3; i++) {
+    const at = path.join(cache, `MARKmarket${i}`, 'trailmark', '0.1.0', 'scripts');
+    fs.mkdirSync(at, { recursive: true }); fs.writeFileSync(path.join(at, 'trailmark.js'), '');
+  }
+  // And a node program in the session's folder.
+  const start = () => handedAtStart(s, `require(${JSON.stringify(path.join(ROOT, 'scripts', 'lib', 'health.js'))}).nodeInside = () => 'MARKnode';`);
+  const h = copiesInTime(s, start);
+  assert.ok(!h.text.includes('MARK'), h.text);
+  assert.match(h.message, /the Node running trailmark is inside this session's folder or repo/);
+  assert.match(h.message, /3 other trailmark copies are/);
+  // One marketplace folder with more in it than the check lists.
+  const crowd = path.join(cache, 'MARKcrowd'); fs.mkdirSync(crowd);
+  for (let i = 0; i < 201; i++) fs.mkdirSync(path.join(crowd, `f${i}`));
+  const c = start();
+  assert.ok(!c.text.includes('MARK'), c.text);
+  assert.match(c.message, /the check for other trailmark copies .* stopped early/);
+}));
+
+test('launcher: everything a session start is handed stays under what one variable can hold, with each part as large as it gets', { skip: NO_DEEP }, copiesTest(() => {
+  const s = sandbox();
+  const ctl = String.fromCharCode(1);
+  const names = Array.from({ length: 7 }, (_, i) => {
+    const at = path.join(s.base, `n${i}`); fs.mkdirSync(at);
+    return deepIn(at, ctl.repeat(200), 4095);
+  });
+  for (let i = 0; i < 10; i++) {
+    const at = path.join(s.cfg, 'plugins', 'cache', `${ctl.repeat(248)}${i}`, ctl.repeat(250), `${ctl.repeat(250)}${i}`, 'scripts');
+    fs.mkdirSync(at, { recursive: true }); fs.writeFileSync(path.join(at, 'trailmark.js'), '');
+  }
+  S.updateState(s.memdir, SA, (state, rec) => {
+    state.repoRoot = `/${ctl.repeat(4094)}`;
+    Object.assign(rec, { start: Date.now() - 60000, home: s.repo, commitDirs: names.slice(0, 6), commitDir: names[6] });
+  });
+  const h = copiesInTime(s, () => handedAtStart(s));
+  assert.ok(h.answered, h.stderr);
+  // The sweep's 30,000 and the recorded root's 24,600, and little more.
+  assert.ok(Buffer.byteLength(h.text) < 60000, Buffer.byteLength(h.text));
+  assert.match(h.message, /10 other trailmark copies are/);
+}));
+
+test('launcher: facts over the limit for one variable lose their largest part, and the script still runs and says so', () => {
+  const { handedFacts, HANDED_MAX } = require(path.join(ROOT, 'scripts', 'lib', 'gitfacts.js'));
+  assert.ok(HANDED_MAX + 'JBMEM_GIT='.length + 1 <= 131072);
+  const euro = String.fromCharCode(0x20ac); // three bytes
+  const facts = { branch: 'main', sweep: { a: euro.repeat(100) }, since: { b: 'b'.repeat(200) }, none: undefined };
+  const all = Buffer.byteLength(JSON.stringify(facts));
+  // At the limit nothing goes. One byte less, and the largest part does.
+  assert.deepStrictEqual(handedFacts(facts, all), { text: JSON.stringify(facts), left: [] });
+  assert.deepStrictEqual(handedFacts(facts, all - 1), { text: JSON.stringify({ branch: 'main', since: facts.since }), left: ['sweep'] });
+  assert.deepStrictEqual(handedFacts(facts, 20), { text: '{"branch":"main"}', left: ['sweep', 'since'] });
+  assert.deepStrictEqual(Object.keys(facts), ['branch', 'sweep', 'since', 'none']); // the given ones are as they were
+  // In the launcher: facts of 200,000 bytes, made by a git that answers so.
+  const s = sandbox();
+  const pre = path.join(s.base, 'large.cjs');
+  fs.writeFileSync(pre, `const g = require(${JSON.stringify(path.join(ROOT, 'scripts', 'lib', 'gitfacts.js'))});
+const real = g.gitFacts; g.gitFacts = (...a) => ({ ...real(...a), subject: 'z'.repeat(200000) });
+`);
+  const r = spawnSync(process.execPath, ['-r', pre, JBM, '--hook', 'session-start'], { cwd: s.repo, env: s.env, input: hookPayload({ cwd: s.repo, source: 'compact', session_id: SA }), encoding: 'utf8', timeout: 120000 });
+  assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+  assert.ok(hookAnswer(r.stdout).hookSpecificOutput, r.stdout);
+  assert.match(r.stderr, /hook-session-start\.js runs without the facts on subject: together they were too large to hand on/);
+});
+
+// Outside the sweep, three places compare or resolve a path from the memory
+// folder. Of 1,000,000 characters each took 19 s or more. The same path, made
+// longer without changing where it leads: 4,095 characters still count.
+test('long paths: a snapshot\'s worktree, the recorded root and a recorded transcript of 4,096 characters are not compared (RS-S-longtext)', () => {
+  const s = sandbox();
+  const pad = (p, len) => {
+    const [d, b] = [path.dirname(p), path.basename(p)];
+    const more = len - p.length;
+    const out = d + path.sep + (more % 2 ? path.sep : '') + `.${path.sep}`.repeat(more >> 1) + b;
+    assert.deepStrictEqual([out.length, path.resolve(out)], [len, path.resolve(p)]);
+    return out;
+  };
+  s.write('# H\n- state\n');
+  const top = fs.realpathSync.native(s.repo);
+  const snaps = path.join(s.memdir, 'snapshots'); fs.mkdirSync(snaps, { recursive: true });
+  const [env, own] = AGY ? ['ANTIGRAVITY_HOME', path.join('brain', SA)] : path.basename(ROOT) === 'trailmark-codex' ? ['CODEX_HOME', path.join('sessions', 'odd')] : ['', ''];
+  const home = path.join(s.base, 'agent');
+  if (env) s.env[env] = home;
+  // Not where the search by session ID looks, so only the record leads there.
+  const file = env ? path.join(home, own, `rollout-x-${SA}.jsonl`) : path.join(path.dirname(s.memdir), 'other-name.jsonl');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, `${JSON.stringify({ type: 'user', cwd: s.repo, message: { role: 'user', content: 'MARKED' } })}\n`);
+  // With none for the session, the Claude Code copy takes the folder's newest.
+  if (!env) {
+    const newer = path.join(path.dirname(file), 'newer.jsonl');
+    fs.writeFileSync(newer, fs.readFileSync(file, 'utf8').replace('MARKED', 'the newest'));
+    const later = new Date(Date.now() + 60000); fs.utimesSync(newer, later, later);
+  }
+  for (const [len, counts] of [[top.length + 2, true], [4095, true], [4096, false]]) {
+    const snap = path.join(snaps, `${SB}.md`);
+    fs.writeFileSync(snap, `---\nworktree: ${pad(top, len)}\n---\n- SNAPPED\n`);
+    const later = new Date(Date.now() + 60000); fs.utimesSync(snap, later, later);
+    assert.strictEqual(/SNAPPED/.test(S.buildInjection(s.memdir, { session: SA, worktree: top }).text), counts, `snapshot ${len}`);
+    S.updateState(s.memdir, SA, (state, rec) => { state.repoRoot = pad(top, len); rec.transcript = pad(file, Math.max(len, file.length + 2)); });
+    const d = s.jbm(['dir']);
+    assert.strictEqual(d.status, 0, d.stderr);
+    assert.strictEqual(/first used for another path/.test(d.stdout), !counts, `dir ${len}: ${d.stdout.slice(0, 300)}`);
+    const t = s.jbm(['transcript', `--session=${SA}`]);
+    assert.strictEqual(/MARKED/.test(t.stdout), counts, `transcript ${len}: ${(t.stdout + t.stderr).slice(0, 300)}`);
+  }
+});
+
+// ---------- the state file's size and depth ----------
+
+const STATE_LIMIT = 2 * 1024 * 1024;
+const NOTE = /The session record \(\.jbmem-state\.json\) was larger than 2 MiB, so it was not read\./g;
+const stateFile = (s) => path.join(s.memdir, '.jbmem-state.json');
+const setAside = (s) => fs.readdirSync(s.memdir).filter(f => f.startsWith('.jbmem-state.json.')).sort();
+// The state file at exactly `bytes`, with a marker in SA's record.
+function stateOf(s, bytes) {
+  const now = Date.now();
+  const text = (pad) => JSON.stringify({ sessions: { [SA]: { start: now - 60000, first: now - 60000, seen: now, mark: 'MARKED' } }, x: 'x'.repeat(pad) });
+  const t = text(bytes - text(0).length);
+  assert.strictEqual(Buffer.byteLength(t), bytes);
+  fs.writeFileSync(stateFile(s), t);
+  return t;
+}
+
+test('state file: at its size limit it is read, one byte over it is set aside whole under a free name (RS-S-bigstate)', () => {
+  const s = sandbox();
+  assert.strictEqual(S.STATE_MAX, STATE_LIMIT);
+  const f = stateFile(s);
+  const change = () => S.updateState(s.memdir, SA, (state, rec) => { delete state.x; return rec.mark; });
+  stateOf(s, STATE_LIMIT);
+  assert.strictEqual(S.readState(s.memdir).sessions[SA].mark, 'MARKED');
+  assert.strictEqual(change(), 'MARKED');
+  assert.deepStrictEqual([setAside(s), S.takeAsideNote(s.memdir)], [[], '']);
+  // One byte more. The first two names are taken, one by a link to nothing.
+  const over = stateOf(s, STATE_LIMIT + 1);
+  assert.deepStrictEqual(S.readState(s.memdir), {});
+  const now = Date.now, T = now();
+  fs.writeFileSync(`${f}.large-${T}`, 'taken');
+  if (NO_LINKS) fs.writeFileSync(`${f}.large-${T + 1}`, 'taken'); else fs.symlinkSync(path.join(s.base, 'nothing'), `${f}.large-${T + 1}`);
+  let mark;
+  Date.now = () => T;
+  try { mark = change(); } finally { Date.now = now; }
+  assert.strictEqual(mark, undefined);
+  assert.deepStrictEqual(setAside(s), [0, 1, 2].map(i => `.jbmem-state.json.large-${T + i}`));
+  assert.strictEqual(fs.readFileSync(`${f}.large-${T}`, 'utf8'), 'taken');
+  if (!NO_LINKS) assert.deepStrictEqual([fs.readlinkSync(`${f}.large-${T + 1}`), fs.existsSync(path.join(s.base, 'nothing'))], [path.join(s.base, 'nothing'), false]);
+  assert.strictEqual(fs.readFileSync(`${f}.large-${T + 2}`, 'utf8'), over);
+  assert.deepStrictEqual(Object.keys(S.readState(s.memdir).sessions), [SA]);
+  // The note is told once.
+  assert.strictEqual(S.takeAsideNote(s.memdir).match(NOTE).length, 1);
+  assert.strictEqual(S.takeAsideNote(s.memdir), '');
+  assert.strictEqual(dayLog(s).match(NOTE).length, 1);
+  // It can't be renamed: nothing is written over it, and the call says why.
+  stateOf(s, STATE_LIMIT + 1);
+  const rename = fs.renameSync;
+  fs.renameSync = () => { throw Object.assign(new Error('no'), { code: 'EXDEV' }); };
+  try { assert.throws(change, { code: 'EXDEV' }); } finally { fs.renameSync = rename; }
+  assert.strictEqual(fs.readFileSync(f, 'utf8').length, STATE_LIMIT + 1);
+  // A start or save after that says that it is still there.
+  assert.match(S.takeAsideNote(s.memdir), /is larger than 2 MiB, so it is not read, and it could not be set aside yet/);
+});
+
+// A note is waited for by a session start that has waited before, so not long.
+// And a command that stops on such a file says it in plain words.
+test('state file: the note waits for a busy lock only shortly and is told later, and init says plainly that the file could not be set aside', () => {
+  const s = sandbox();
+  S.updateState(s.memdir, '', (state) => { state.asideAt = Date.now(); });
+  S.withLock(s.memdir, () => {
+    const from = process.hrtime.bigint();
+    assert.strictEqual(S.takeAsideNote(s.memdir), '');
+    const ms = Number(process.hrtime.bigint() - from) / 1e6;
+    assert.ok(ms < 1500, `${ms} ms`); // 2,000 for other calls
+  });
+  assert.strictEqual(S.takeAsideNote(s.memdir).match(NOTE).length, 1);
+  stateOf(s, STATE_LIMIT + 1);
+  const pre = path.join(s.base, 'stuck.cjs');
+  fs.writeFileSync(pre, `const fs = require('fs'), real = fs.renameSync;
+fs.renameSync = function (a, b) { if (String(b).includes('.large-')) throw Object.assign(new Error('no'), { code: 'EPERM' }); return real.apply(this, arguments); };
+`);
+  const r = spawnSync(process.execPath, ['-r', pre, path.join(ROOT, 'scripts', 'memory.js'), 'init', '--force'], { cwd: s.repo, env: s.env, encoding: 'utf8', timeout: 120000 });
+  assert.deepStrictEqual([r.status, setAside(s), fs.statSync(stateFile(s)).size], [1, [], STATE_LIMIT + 1], r.stdout + r.stderr);
+  assert.match(r.stderr, /^memory\.js: The session record \(\.jbmem-state\.json\) is larger than 2 MiB, so it is not read, and it could not be set aside yet\.[^\n]*\n$/);
+});
+
+test('settings file: at 1 MiB it is read, one byte over it counts as not valid, start and status say so, and no old day log is deleted', () => {
+  const warned = /\.jbmem\.json is larger than 1 MiB, so none of its settings count/;
+  // Each size with each way the settings can keep an old day's log or not:
+  // the defaults (90 days) would delete it.
+  for (const [bytes, read] of [[1024 * 1024, true], [1024 * 1024 + 1, false]]) for (const notes of [true, false]) for (const [keep, old] of [[3650, true], [30, false]]) {
+    const what = `${bytes} notes ${notes} keep ${keep}`;
+    const s = sandbox();
+    const f = path.join(s.memdir, '.jbmem.json');
+    const text = (pad) => JSON.stringify({ notes, notesKeepDays: keep, publicRepo: true, x: 'x'.repeat(pad) });
+    const given = text(bytes - text(0).length);
+    fs.writeFileSync(f, given);
+    assert.strictEqual(fs.statSync(f).size, bytes);
+    const cfg = S.loadConfig(s.memdir);
+    assert.deepStrictEqual([cfg.notes, cfg.notesKeepDays, cfg.publicRepo, cfg.tooLarge], read ? [notes, keep, true, undefined] : [true, 90, false, true], what);
+    const logs = path.join(s.memdir, 'notes');
+    fs.rmSync(logs, { recursive: true, force: true }); fs.mkdirSync(logs);
+    const day = new Date(Date.now() - 200 * 86400000).toISOString().slice(0, 10);
+    fs.writeFileSync(path.join(logs, `${day}.md`), 'MARKED\n');
+    const { message } = s.start();
+    assert.strictEqual(warned.test(message), !read, what + message);
+    assert.strictEqual(warned.test(s.jbm(['status']).stdout), !read, what);
+    // Kept where its settings say so, where no log is written, and where the
+    // settings can't be read.
+    assert.strictEqual(fs.existsSync(path.join(logs, `${day}.md`)), old || !notes || !read, what);
+    assert.strictEqual(fs.readdirSync(logs).length > 1 || !fs.existsSync(path.join(logs, `${day}.md`)), notes || !read, what);
+    assert.strictEqual(fs.readFileSync(f, 'utf8'), given, what);
+  }
+});
+
+// Each call that reads the state file, with one over the limit. What follows
+// says the note once, in a start or a save, and not again.
+test('state file: one over its size limit costs a start, a save and a commit hook nothing, and one fixed note says it was set aside', () => {
+  const save = (s) => { const r = s.write('# H\n- state\n'); assert.match(r.stdout, /handoff (?:saved|updated)/); return r.stderr; };
+  const start = (s) => { const r = s.start(); return r.context + r.message; };
+  let n = 0;
+  const patch = (s) => {
+    const v = /^\[trailmark\] handoff version: (\S+)/m.exec(s.jbm(['handoff']).stdout)[1];
+    const r = s.jbm(['add-decision', `--base=${v}`, `--session=${SA}`, '--by=user'], `decision ${++n}\n`);
+    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+    return r.stderr;
+  };
+  const commit = (s) => {
+    const r = s.jbm(['--hook', 'milestone', 'commit'], hookPayload({ cwd: s.repo, session_id: SA, hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: 'git commit -q -m x' }, tool_response: { exit_code: 0 }, tool_use_id: 'toolu_1' }));
+    assert.strictEqual(r.status, 0, r.stderr);
+    return r.stdout + r.stderr;
+  };
+  const count = (t) => (t.match(NOTE) || []).length;
+  for (const first of [start, save, patch, commit]) for (const next of [start, save, patch]) {
+    const what = `${first.name} then ${next.name}`;
+    const s = sandbox();
+    S.updateState(s.memdir, SA, (state, rec) => { rec.start = Date.now() - 60000; });
+    save(s);
+    const over = stateOf(s, STATE_LIMIT + 1);
+    const said = first(s);
+    const kept = setAside(s);
+    assert.ok(kept.length === 1 && /^\.jbmem-state\.json\.large-\d+$/.test(kept[0]), `${what}: ${kept}`);
+    assert.strictEqual(fs.readFileSync(path.join(s.memdir, kept[0]), 'utf8'), over, what);
+    assert.ok(fs.statSync(stateFile(s)).size < 5000, what);
+    // A save can't check other sessions' lines then, and says that too.
+    if (first === save || first === patch) assert.match(said, /handoff guard off for this write: state file unreadable: over its size limit/, what);
+    assert.strictEqual(count(said), first === commit ? 0 : 1, what);
+    assert.strictEqual(count(next(s)), first === commit ? 1 : 0, what);
+    assert.strictEqual(count(start(s)) + count(save(s)), 0, what);
+    assert.strictEqual(count(dayLog(s)), 1, what);
+    assert.deepStrictEqual(setAside(s), kept, what);
+  }
+});
+
+test('state file: one nested deeper than 64 is set aside as not valid, and nesting makes none larger when it is written back', () => {
+  const s = sandbox();
+  const f = stateFile(s);
+  const put = (x) => { const t = `{"sessions":{},"x":${x}}`; fs.writeFileSync(f, t); return t; };
+  const touch = () => S.updateState(s.memdir, '', (state) => state.x !== undefined);
+  const nest = (n) => '['.repeat(n) + ']'.repeat(n);
+  // The object is level 1, so x may nest 63 deep. Brackets in a string, also
+  // after an escaped quote, are text.
+  const text = '[{'.repeat(100);
+  for (const [x, ok] of [[nest(63), true], [nest(64), false], [`${'{"a":'.repeat(63)}1${'}'.repeat(63)}`, true], [`${'{"a":'.repeat(64)}1${'}'.repeat(64)}`, false],
+    [`[${Array(200).fill(nest(62)).join(',')}]`, true], [`"${text}"`, true], [`["\\"${text}",${nest(62)}]`, true], [`["\\\\",${nest(63)}]`, false]]) {
+    const given = put(x), what = x.slice(0, 80);
+    const before = setAside(s);
+    assert.strictEqual(S.readState(s.memdir).x !== undefined, ok, what);
+    assert.strictEqual(touch(), ok, what);
+    const more = setAside(s).filter(n => !before.includes(n));
+    if (ok) assert.deepStrictEqual([more, fs.readFileSync(f, 'utf8').length <= given.length + 1], [[], true], what);
+    else assert.deepStrictEqual([more.length, fs.readFileSync(path.join(s.memdir, more[0]), 'utf8')], [1, given], what);
+    for (const n of setAside(s)) if (n !== '.jbmem-state.json.bad') fs.rmSync(path.join(s.memdir, n)); // the names hold a time in ms
+  }
+  // 18 KB of it, before a start and before a save.
+  for (const call of [() => s.start(), () => s.write('# H\n- state\n')]) {
+    put(`[${Array(3).fill(nest(3000)).join(',')}]`);
+    call();
+    assert.ok(fs.statSync(f).size < 5000, fs.statSync(f).size);
+  }
 });

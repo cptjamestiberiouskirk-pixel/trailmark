@@ -89,6 +89,7 @@ What's in the memory folder:
 | `snapshots/<session>.md` | The branch, `HEAD` and changed files at the moment before a compaction, one file per session. Kept for 7 days. |
 | `MEMORY.md` | Claude Code's own memory file, if Claude Code made one, with the other note files it points to. Trailmark searches them, measures them and checks the links in `MEMORY.md`. It changes `MEMORY.md` in one case: when memory-prune archives one of those note files with your approval, it removes that file's line from `MEMORY.md` and keeps the old copy as `MEMORY.md.prev`. |
 | `.jbmem-state.json` | Trailmark's own records: which sessions it has seen, which version of the note each one read and, for the context watch with no window size set, sizes at which sessions were compacted. |
+| `.jbmem-state.json.large-<number>` | Only there if `.jbmem-state.json` ever grew past 2 MB, which normal use doesn't reach (700 sessions in two weeks take 1.1 MB). Trailmark then renames the file to this name, starts a new one, and tells you once. It never deletes the renamed file; you can. |
 | `.jbmem.lock`, `incoming-*` | Short-lived files. The lock stops two saves from happening at the same moment, and `incoming-*` files hold text a skill passes to a command. |
 
 ### What a handoff looks like

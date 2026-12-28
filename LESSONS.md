@@ -14,6 +14,34 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
+## 2026-12-28: A limit on one part of a variable was taken for a limit on the variable
+
+- What went wrong: the batch after 9dd1ffc held what the sweep puts into `JBMEM_GIT` to 30,000 bytes and called the size of `JBMEM_GIT` fixed. Four other parts of a session start's facts had no limit. With each as large as a crafted folder can make it, the variable took 132,616 bytes and the hook's script did not start on Linux.
+- Why: the probe that showed the bug filled one part, and the fix and its test covered that part. Nobody added up what else goes into the same variable.
+- Rule going forward: a fix for "X is too large" measures X, not the part that made it large that time: list each thing that goes in, put each at its largest at once, and test the sum.
+- Status: open
+
+## 2026-12-28: A size limit where a file is read did not hold up a small file that grows
+
+- What went wrong: the first form of the state file's size limit looked at the size alone. A file of 0.1 MiB with brackets nested 3,000 deep passed it, was written back with indentation as 309 MiB, and the next save ran out of time. With 0.3 MiB each start took 7.6 s and the record could not be saved again.
+- Why: the limit was chosen from what a large file costs. What the write makes of a small one was tried only when the crafted shapes were listed one by one.
+- Rule going forward: for a file that is read, changed and written back, measure the size after the write as well, with each shape the format allows (long, wide, deep, numbers that get longer), before a limit counts as enough.
+- Status: open
+
+## 2026-12-28: A new limit on the settings file turned settings off without a word, and old logs were deleted
+
+- What went wrong: over 1 MiB `.jbmem.json` counted as not valid, so the defaults held. A review ran it with `"notesKeepDays": 3650`: the next session start deleted the older day logs, by the default of 90 days, and nothing was said.
+- Why: the limit was checked for time only. What the defaults then do, and that one of them deletes files, was not looked at.
+- Rule going forward: when a file stops being read, list each setting or record it held and what happens without it. Nothing is deleted on a default that stands in for a setting that can't be read, and the user is told.
+- Status: open
+
+## 2026-12-28: 13 tests failed on unchanged code because of the machine's own `git`
+
+- What went wrong: the full check of a4fda34 failed 13 tests in a cloud workspace (three names in each copy of `handoff-checks`, two in the long suites of the Claude Code and Codex copies), while all nine CI jobs passed.
+- Why: `git` on that machine is a wrapper that runs reads without the programs a repo's config names. Those tests first show that a plain git does run them, and stop when it doesn't.
+- Rule going forward: before a change, run the full check once on the unchanged head and keep the list of failed names. Afterwards compare names, not counts. `type -a git` shows a wrapper.
+- Status: open
+
 ## 2026-12-27: Security points written down as "low, deferred" had to be fixed before the merge after all
 
 - What went wrong: three ways a crafted state file can hold up or stop a save (RS-S-linkchain, RS-S-longgitenv, RS-S-triedpass) went into the notes as open and low, over several review rounds. One of them, on Linux, stopped every save, and that was not known, because the guess was about Windows and nobody ran it. The owner's rule is that each security point is fixed before a merge, so they came back as one more push, the last one the gate allows.

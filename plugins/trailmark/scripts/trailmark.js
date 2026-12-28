@@ -56,7 +56,7 @@ const S = require('./lib/store');
 // Every memory folder found here is told to the store, so its link checks
 // stop at that folder even when it is named like a subfolder (~/notes).
 function findMemoryDir(ctx) { const l = findMemoryDirRaw(ctx); if (l && l.dir) S.addMemoryRoot(l.dir); return l; }
-const { commitsSince, workMovedTo, gitFacts, commitFacts, fitCommitFacts, sweepCommits, sameFolder, windowMs, farNetwork } = require('./lib/gitfacts');
+const { commitsSince, workMovedTo, gitFacts, commitFacts, fitCommitFacts, handedFacts, sweepCommits, sameFolder, windowMs, farNetwork } = require('./lib/gitfacts');
 const { localPath, localPathCapped, localPathFrom, localRepoRoot, allSeen } = require('./lib/gitbin');
 // When the launcher's process started, as Node records it: a hook's sandboxed
 // script gets what is left of the host's hook timeout, not a fixed time on top
@@ -240,7 +240,13 @@ function run(script, args, { dir, method, root, cwd, stdin, from, payload, reads
   } else delete env.JBMEM_PAYLOAD;
   // A checked --from file, which the script opens itself (checkFromFile).
   if (from) { env.JBMEM_FROM = from.file; env.JBMEM_FROM_ID = from.id; } else { delete env.JBMEM_FROM; delete env.JBMEM_FROM_ID; }
-  if (facts) env.JBMEM_GIT = JSON.stringify(facts);
+  // Held to a size a variable can have (gitfacts.handedFacts): past it the
+  // script would not start at all.
+  if (facts) {
+    const handed = handedFacts(facts);
+    env.JBMEM_GIT = handed.text;
+    if (handed.left.length) process.stderr.write(`trailmark: ${script} runs without the facts on ${handed.left.join(', ')}: together they were too large to hand on.\n`);
+  }
   // Node reads * in a grant as a wildcard, so a granted path with one in it
   // would allow more than that folder. Such a path is refused, not granted.
   if (sb.on && [...reads, ...writes].some(p => path.resolve(p).includes('*'))) {
@@ -428,7 +434,10 @@ function hookMode(name, extra) {
       let copies = [];
       let incomplete = '';
       try { ({ copies, incomplete } = otherCopies(configDir(), PLUGIN_ROOT)); } catch { copies = []; incomplete = 'the check failed'; }
-      facts.health = { node: nodeAdvice(process.version), copies, incomplete, nodeHere: nodeInside(process.execPath, [cwd, loc.root]) };
+      // The hook only counts the copies and asks whether the other two are
+      // empty, so no path or folder name is handed on: ten paths and the
+      // reasons for 189 folders took 83,000 bytes of the variable.
+      facts.health = { node: nodeAdvice(process.version), copies: copies.map(() => ({})), incomplete: incomplete ? 'yes' : '', nodeHere: nodeInside(process.execPath, [cwd, loc.root]) ? 'yes' : '' };
     }
   }
   process.exit(run(spec.script, extra, { ...opts, facts }));

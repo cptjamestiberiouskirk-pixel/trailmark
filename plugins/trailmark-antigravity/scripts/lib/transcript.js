@@ -90,7 +90,9 @@ function findTranscriptForSession(cwd, session, recorded, platform = process.pla
   const isFile = p => { try { return !netLinkBelow(root, path.dirname(p)) && fs.lstatSync(p).isFile() && !!require('./gitbin').localPath(p); } catch { return false; } };
   const mine = [...candidateKeys(path.resolve(cwd)).map(k => path.join(root, k)), ...(Array.isArray(ownDirs) ? ownDirs : [])]
     .filter(d => typeof d === 'string' && d).map(d => fold(path.resolve(d)));
-  if (typeof recorded === 'string' && recorded) {
+  // One of 4,096 characters or more is no path of a transcript, and to resolve
+  // a crafted one took 19 s (RS-S-longtext).
+  if (typeof recorded === 'string' && recorded && recorded.length < 4096) {
     const p = path.resolve(recorded);
     if (underRoot(p) && /\.jsonl$/i.test(p) && mine.includes(fold(path.dirname(p))) && isFile(p)) return p;
   }
@@ -233,7 +235,9 @@ function findAntigravityTranscript(session, recorded, platform = process.platfor
     const segs = path.relative(path.resolve(plainPath(r)), path.resolve(plainPath(p))).split(path.sep);
     return segs.length >= 2 && fold(segs[0]) === fold(session);
   });
-  if (typeof recorded === 'string' && recorded) {
+  // One of 4,096 characters or more is no path of a transcript, and to resolve
+  // a crafted one took 19 s (RS-S-longtext).
+  if (typeof recorded === 'string' && recorded && recorded.length < 4096) {
     const rawRec = plainPath(recorded);
     if (path.isAbsolute(rawRec) && !NET_PATH.test(rawRec)) {
       const p = path.resolve(rawRec);

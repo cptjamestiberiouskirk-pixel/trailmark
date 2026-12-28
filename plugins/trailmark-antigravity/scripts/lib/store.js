@@ -150,7 +150,8 @@ function readDirPlain(d, opts) {
   plainSubs(d);
   return opts ? fs.readdirSync(d, opts) : fs.readdirSync(d);
 }
-// max (bytes): a bigger file counts as not plain, and isn't read at all.
+// max (bytes): a bigger file counts as not plain, and isn't read at all; the
+// error then says so (large).
 function readPlain(file, max = 0) {
   try { plainSubs(path.dirname(file)); } catch { throw notPlain(file); }
   const l = fs.lstatSync(file, { bigint: true });
@@ -159,7 +160,7 @@ function readPlain(file, max = 0) {
   try {
     const st = fs.fstatSync(fd, { bigint: true });
     if (!st.isFile() || (l.ino && (st.ino !== l.ino || st.dev !== l.dev))) throw notPlain(file);
-    if (max && st.size > BigInt(max)) throw notPlain(file);
+    if (max && st.size > BigInt(max)) throw Object.assign(notPlain(file), { large: true });
     return fs.readFileSync(fd, 'utf8');
   } finally { fs.closeSync(fd); }
 }
@@ -192,9 +193,9 @@ function unlinkPlain(file) {
 // For a read whose result is written back: null only when the file doesn't
 // exist. Any other failure (on Windows, a file held open for a moment is
 // retried first) throws, so the command stops instead of writing back a copy
-// that is missing what it couldn't read.
-function readTextStrict(file) {
-  try { return retryWin(() => readPlain(file)); } catch (e) {
+// that is missing what it couldn't read. max: as readPlain takes it.
+function readTextStrict(file, max = 0) {
+  try { return retryWin(() => readPlain(file, max)); } catch (e) {
     if (e.code === 'ENOENT') return null;
     throw e;
   }
@@ -667,9 +668,15 @@ function configInt(v, [lo, hi], dflt) {
   return Math.min(hi, Math.max(lo, Math.round(n)));
 }
 
+// A file over CONFIG_MAX bytes counts as one that isn't valid: a session can
+// write it, a real one has less than 2 KB, and one of 44 MB took the session
+// start's 9 s. tooLarge then says so to session start and status, and keeps
+// note() from deleting day logs that the settings may have kept for longer.
+const CONFIG_MAX = 1024 * 1024;
+const CONFIG_NOTE = `${MARKER} is larger than 1 MiB, so none of its settings count (notes, notesKeepDays and publicRepo among them), and the defaults hold. Old day logs are not deleted until it is smaller. A normal one has less than 2 KB`;
 function loadConfig(dir) {
-  let user = {};
-  try { user = JSON.parse(readPlain(path.join(dir, MARKER)).replace(/^\uFEFF/, '')); } catch { /* defaults */ }
+  let user = {}, tooLarge = false;
+  try { user = JSON.parse(readPlain(path.join(dir, MARKER), CONFIG_MAX).replace(/^\uFEFF/, '')); } catch (e) { tooLarge = !!(e && e.large); /* defaults */ }
   if (!isPlainObject(user)) user = {};
   const ub = isPlainObject(user.budgets) ? user.budgets : {};
   const uh = isPlainObject(user.hints) ? user.hints : {};
@@ -691,6 +698,7 @@ function loadConfig(dir) {
   // Kept only so session start can warn that it is ignored (trailmark.js: the
   // sandbox is turned off by JBMEM_SANDBOX=off alone, since 0.3.8).
   if (user.sandbox === false) cfg.sandbox = false;
+  if (tooLarge) cfg.tooLarge = true;
   return cfg;
 }
 
@@ -719,10 +727,37 @@ function contextWatchConfig(v) {
 
 function isPlainObject(v) { return v !== null && typeof v === 'object' && !Array.isArray(v); }
 
+// The most of the state file that is read, in bytes. A session can write the
+// file, each hook reads it, and what it costs to read and write back goes with
+// its size: one of 31 MB used up a session start's 9 s (RS-S-bigstate). In
+// normal use (measured) one session's record takes about 1.5 KB, one with each
+// of its lists full 17 KB, and 700 sessions in the 14 days a record is kept
+// 1.1 MB. The slowest crafted file of 2 MiB took a start 4.2 s with the machine
+// overloaded, one of 4 MiB 8.6 s. A larger file is set aside (setStateAside).
+// The launcher's --mcp check, which has no such time limit, reads the recorded
+// repo root from a file of up to 4 MiB.
+const STATE_MAX = 2 * 1024 * 1024;
+// And how deep it may nest; a normal one is 5 deep. Written back, 300 KB of
+// brackets nested 3,000 deep was more text than one string can hold, after
+// 7 s, and deeper ones can't be written at all.
+const STATE_DEPTH = 64;
+function nestedTooDeep(text) {
+  let depth = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (c === 34) { // a string: on to its closing quote
+      for (i++; i < text.length && text.charCodeAt(i) !== 34; i++) if (text.charCodeAt(i) === 92) i++;
+    } else if (c === 91 || c === 123) { if (++depth > STATE_DEPTH) return true; } else if (c === 93 || c === 125) depth--;
+  }
+  return false;
+}
+
 // The state is a plain object; "sessions", when present, maps IDs to records.
-// Anything else (null, an array, a sessions list) counts as not valid.
+// Anything else (null, an array, a sessions list) counts as not valid, and so
+// does one nested deeper than STATE_DEPTH.
 function parseState(text) {
   let v;
+  if (nestedTooDeep(String(text))) return null;
   try { v = JSON.parse(String(text).replace(/^\uFEFF/, '')); } catch { return null; }
   if (!isPlainObject(v)) return null;
   if ('sessions' in v && !isPlainObject(v.sessions)) v.sessions = {};
@@ -730,33 +765,84 @@ function parseState(text) {
 }
 
 function readState(dir) {
-  return parseState(readText(path.join(dir, STATE)) || '{}') || {};
+  let text = '';
+  try { text = readPlain(path.join(dir, STATE), STATE_MAX); } catch { /* none, or not to be read */ }
+  return parseState(text || '{}') || {};
 }
 
 // The state as the handoff check reads it (writeHandoff), with why it could
 // not be read: '' when the file was read, or when there is none yet (a new
 // state, as readStateStrict takes it). Otherwise a short word for the output
-// and the day's log: the read's error code, or that the text is not a JSON
-// object (text that does not parse, an empty file, a list). Like readState
-// it does not retry and writes nothing; the check then has no lists, and the
-// caller says so (review round 1, Fable's F3).
+// and the day's log: that the file is larger than STATE_MAX, the read's error
+// code, or that the text is not a JSON object (text that does not parse, an
+// empty file, a list, one nested too deep). Like readState it does not retry
+// and writes nothing; the check then has no lists, and the caller says so
+// (review round 1, Fable's F3).
+const OVER_LIMIT = 'over its size limit';
 function readStateWhy(dir) {
   let text;
-  try { text = readPlain(path.join(dir, STATE)); } catch (e) {
+  try { text = readPlain(path.join(dir, STATE), STATE_MAX); } catch (e) {
     if (e && e.code === 'ENOENT') return { state: {}, why: '' };
+    if (e && e.large) return { state: {}, why: OVER_LIMIT };
     return { state: {}, why: e && typeof e.code === 'string' && /^[A-Z][A-Z0-9_]{1,31}$/.test(e.code) ? e.code : 'read error' };
   }
   const state = parseState(text);
   return state ? { state, why: '' } : { state: {}, why: 'not a JSON object' };
 }
 
+// A state file over STATE_MAX, under the lock: renamed, never deleted or
+// written over, to a name that is still free. Throws when it can't be, and the
+// file then stays where it is. The note is fixed text. It goes into the day's
+// log here, and once to whoever starts or saves next (takeAsideNote), since
+// what the record held is gone from the checks that use it.
+const ASIDE_NOTE = `The session record (${STATE}) was larger than 2 MiB, so it was not read. It is kept in the memory folder as ${STATE}.large-<number>, and a new record was started. The old one no longer counts for which handoff lines each session wrote (until it saves again), nor for how far the commit sweep had got, so commits since then that no hook logged may be missing from the log.`;
+const STUCK_NOTE = `The session record (${STATE}) is larger than 2 MiB, so it is not read, and it could not be set aside yet. Another program may have it open. Each save and session start tries again.`;
+function setStateAside(dir) {
+  const file = path.join(dir, STATE);
+  const free = (p) => { try { fs.lstatSync(p); return false; } catch (e) { if (e && e.code === 'ENOENT') return true; throw e; } };
+  const from = Date.now();
+  let n = from;
+  while (n < from + 100 && !free(`${file}.large-${n}`)) n++;
+  if (n === from + 100) throw new Error(`no free name to set ${STATE} aside under`);
+  retryWin(() => fs.renameSync(file, `${file}.large-${n}`));
+  try { note(dir, ASIDE_NOTE); } catch { /* said at the next start or save */ }
+}
+
+// The note above when a state file was set aside since the last start or save,
+// else ''. The new record says so (asideAt) until this has taken it. While the
+// file is still too large, the start or save that asks could not set it aside:
+// it says that instead.
+function takeAsideNote(dir) {
+  if (readStateWhy(dir).why === OVER_LIMIT) return STUCK_NOTE;
+  if (!('asideAt' in readState(dir))) return '';
+  try {
+    return updateState(dir, '', (state) => {
+      if (!('asideAt' in state)) return '';
+      delete state.asideAt;
+      return ASIDE_NOTE;
+    }, { waitMs: 200 }); // a session start has waited for the lock before this
+  } catch (e) {
+    if (e && e.code === 'ERR_ACCESS_DENIED') throw e;
+    return ''; // the lock is busy: the next one says it
+  }
+}
+
 // For read-modify-write under the lock. A missing file is a new state; a file
 // that can't be read throws (writing back would drop every other session's
-// record); a file that isn't JSON is set aside as .jbmem-state.json.bad and
-// replaced.
+// record); one over STATE_MAX is set aside and replaced (setStateAside); a
+// file that isn't JSON is set aside as .jbmem-state.json.bad and replaced.
 function readStateStrict(dir) {
   const file = path.join(dir, STATE);
-  const text = readTextStrict(file);
+  let text;
+  try { text = readTextStrict(file, STATE_MAX); } catch (e) {
+    if (!e || !e.large) throw e;
+    try { setStateAside(dir); } catch (why) {
+      // The plain words, for a command that stops on it (memory.js).
+      if (why && why.code !== 'ERR_ACCESS_DENIED') why.plain = STUCK_NOTE;
+      throw why;
+    }
+    return { asideAt: Date.now() };
+  }
   if (text === null) return {};
   const v = parseState(text);
   if (v) return v;
@@ -772,8 +858,9 @@ function readStateStrict(dir) {
 
 // Throws when the state file can't be saved. Callers that change the handoff
 // report it as a warning (the handoff itself was saved); hooks skip quietly.
+// With no indent: with one, a crafted 4 MB file was 22 MB when written back.
 function writeState(dir, state) {
-  atomicWrite(path.join(dir, STATE), JSON.stringify(state, null, 2) + '\n');
+  atomicWrite(path.join(dir, STATE), JSON.stringify(state) + '\n');
 }
 
 const SESSION_KEEP_MS = 14 * 24 * 3600 * 1000;
@@ -1091,7 +1178,7 @@ function recordWrite(dir, sid, entry, own = null) {
     });
     return '';
   } catch (e) {
-    return `the state file could not be updated (${e.code || e.message}); undo-handoff will refuse until this session's next write`;
+    return `the state file could not be updated (${e.code || e.message}); undo-handoff will refuse until a later write of this session is recorded`;
   }
 }
 
@@ -2725,7 +2812,7 @@ function undoHandoff(dir, { session = '', force = false } = {}) {
         let msg;
         if (!sid) msg = 'undo-handoff needs --session=<this session\'s ID> so it can check that this session wrote the current handoff. Nothing was restored. Run it with --force to undo anyway.';
         else if (!mine && known) msg = `the current handoff (version ${curV}) was written by ${who}, not this session, so undo would throw that work away. Nothing was restored. Run it with --force only if that is what you want.`;
-        else if (!mine) msg = `the current handoff (version ${curV}) is not recorded as this session's write. Another session or an edit by hand may have changed it, so undo could throw that work away. Nothing was restored. Run it with --force only if that is what you want.`;
+        else if (!mine) msg = `the current handoff (version ${curV}) is not recorded as this session's write. Another session or an edit by hand may have changed it, or the record of this session's write was lost, so undo could throw that work away. Nothing was restored. Run it with --force only if that is what you want.`;
         else msg = `handoff.prev.md is not the version this session replaced (another session undid or rewrote in between), so undo would not restore what you expect. Nothing was restored. See \`list history\` for older versions.`;
         const e = new Error(msg);
         e.code = 'JBMEM_CONFLICT';
@@ -2799,7 +2886,7 @@ function note(dir, text, session = '') {
   // once can't overwrite each other's first line.
   try {
     fs.writeFileSync(file, `---\nname: notes-${localDate()}\ndescription: Session log ${localDate()}\ntype: project\n---\n# ${localDate()}\n\n`, { flag: 'ax' });
-    pruneNotes(dir, cfg.notesKeepDays);
+    if (!cfg.tooLarge) pruneNotes(dir, cfg.notesKeepDays);
   } catch (e) { if (e.code !== 'EEXIST') throw e; }
   // Appending would follow a link planted in place of the day's log or of the
   // notes folder, so neither may be one. The log is appended to in place, so
@@ -2887,8 +2974,10 @@ function checkCommitFacts(raw) {
   // yet); own: the session's own repo. Used only as paths, for the sweep.
   const folders = [];
   for (const fo of Array.isArray(c.folders) ? c.folders.slice(0, 8) : []) {
-    if (!isPlainObject(fo) || typeof fo.dir !== 'string' || !path.isAbsolute(fo.dir)) continue;
-    if (fo.dir.length < 4096) folders.push({ dir: fo.dir, own: fo.own === true });
+    // A sweep over its size limit gives display alone (gitfacts.fitSweepFacts).
+    const bare = isPlainObject(fo) && fo.dir === undefined && typeof fo.display === 'string' && !!fo.display;
+    if (!bare && (!isPlainObject(fo) || typeof fo.dir !== 'string' || !path.isAbsolute(fo.dir))) continue;
+    if (!bare && fo.dir.length < 4096) folders.push({ dir: fo.dir, own: fo.own === true });
     // display is displayPath's output already; fieldText only makes sure.
     const folder = { dir: fo.dir, display: fieldText(typeof fo.display === 'string' && fo.display ? fo.display : displayPath(fo.dir)), own: fo.own === true };
     for (const e of Array.isArray(fo.entries) ? fo.entries.slice(0, 40) : []) {
@@ -4584,7 +4673,10 @@ function buildInjection(dir, { source = 'startup', now = Date.now(), session = '
     // With no session ID there's no telling whose it is.
     label = sid ? 'this session, taken just before compaction' : 'the newest snapshot in this repo';
   } else {
-    const here = x => !worktree || !x.worktree || samePath(x.worktree, worktree);
+    // A session can write the snapshot. A path of 4,096 characters or more in it
+    // is no worktree's, and to compare a crafted one took the hook's 9 s, in
+    // each start (RS-S-longtext).
+    const here = x => !worktree || !x.worktree || (x.worktree.length < 4096 && samePath(x.worktree, worktree));
     snap = snaps.find(x => (!sid || x.session !== sid) && x.mtime > handoffTime && here(x)) || null;
     if (snap) label = `${snap.session ? 'session ' + shortSession(snap.session) : 'a session'} compacted after the last checkpoint`;
   }
@@ -4783,7 +4875,7 @@ module.exports = { addCommitDirs, MAX_COMMIT_DIRS, MAX_SWEPT, addMemoryRoot, pla
   queueReminder, drainReminders, reminderText, reminderCodes, REMINDER_MAX, claimPreInvocationInput,
   CC_MEMORY_MD_LINES, CC_MEMORY_MD_BYTES, CC_CONTEXT_CHARS,
   localDate, localTime, estTokens, oneLine, inside, displayPath, fieldText, usablePath, visibleName, splitFrontmatter, atomicWrite, readText,
-  isEnabled, loadConfig, readState, writeState, init,
+  isEnabled, loadConfig, CONFIG_NOTE, readState, writeState, STATE_MAX, takeAsideNote, init,
   writeHandoff, PATCH_CMDS, PATCH_SECTIONS, handoffSections, verifyPatchedHandoff, cleanEvidenceLine, cleanDecisionText, cleanNextLines, applyMarkDone, applyAddDecision, applySetNext, stampUpdated, undoHandoff, measureHandoff, rotate,
   note, lastNote, loggedCommitShas, recordCommitStart, readCommitStart, cleanAgent, markCommitDone, openCommitStart, concurrentCommitStarts, park, listDir, search, SEARCH_SCOPES, parseSearchSince, stemSearchToken, topicFiles,
   checkCommitFacts, commitLine, knownCommits, rememberCommits, logFoundCommits, KEEP_SHAS,
