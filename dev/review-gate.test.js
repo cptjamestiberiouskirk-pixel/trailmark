@@ -2050,7 +2050,8 @@ test('workflow: a lens that gives nothing is asked once more, prints its stderr 
 });
 // The eval runner (dev/review-evals/run.js) asks a case once more as run() above
 // asks a lens. The kinds of answer a try can give, each with what it must count
-// as, written here and not taken from the code: the bug is at a.js line 50.
+// as, written here and not taken from the code: the bug is at a.js line 50. `how`
+// is how the log must say an unusable one ended.
 const evalAnswer = (o) => JSON.stringify({ result: typeof o === 'string' ? o : JSON.stringify(o) });
 const evalFinding = (line) => ({ severity: 'blocking', path: 'a.js', line, title: 't', evidence: 'e', repro: 'r' });
 const EVAL_KINDS = {
@@ -2063,16 +2064,23 @@ const EVAL_KINDS = {
   emptyresult: { raw: evalAnswer(''), code: 0, how: 'exit 0' },
   prose: { raw: evalAnswer('I found nothing.'), code: 0, how: 'exit 0' },
   nolist: { raw: evalAnswer({ findings: null }), code: 0, how: 'exit 0' },
+  // An object with text where the list goes: nothing of it is saved.
+  textlist: { raw: evalAnswer({ findings: 'free text', checkedClean: ['free text'] }), code: 0, how: 'exit 0' },
   clierror: { raw: 'cli crashed', code: 1, how: 'exit 1' },
   apierror: { raw: JSON.stringify({ is_error: true, result: 'API Error' }), code: 1, how: 'exit 1' },
   crashed: { raw: '', code: null, signal: 'SIGSEGV', how: 'ended by SIGSEGV' },
-  nostart: { raw: '', code: null, error: 'spawn none ENOENT', how: 'did not run: spawn none ENOENT' },
+  oddsignal: { raw: '', code: null, signal: 'free text', how: 'ended by an unknown signal' },
+  noexit: { raw: '', code: null, signal: null, how: 'ended with no exit code' },
+  nostart: { raw: '', code: null, error: 'ENOENT', how: 'failed with ENOENT' },
   // Stopped by the runner at the case's time limit: no time is left to ask again.
   stopped: { raw: '', code: null, signal: 'SIGKILL', timedOut: true, how: 'stopped at the time limit' },
-  notstopped: { raw: '', code: null, error: 'kill EPERM', timedOut: true, how: 'stopped at the time limit: kill EPERM' },
+  notstopped: { raw: '', code: null, error: 'EPERM', timedOut: true, how: 'stopped at the time limit (EPERM)' },
   // Stopped there after it had written its answer: the answer counts, as it did with one try.
   stoppedhit: { raw: evalAnswer({ findings: [evalFinding(50)] }), code: null, signal: 'SIGKILL', timedOut: true, usable: true, caught: true, lines: [50] },
 };
+// The line for an unusable answer, when nothing the CLI printed is a text of KNOWN.
+const evalSaid = (name, text) => `${name} ${Buffer.byteLength(text)} bytes${text === '' ? '' : ' (an unknown message)'}`;
+const evalNo = (n, how, out, err) => `try ${n} of 2 gave no usable answer: ${how}, ${evalSaid('stdout', out)}, ${evalSaid('stderr', err)}`;
 test('evals: an unusable answer is asked for once more and a usable one never, for every pair of answers, and only the last answer counts', async () => {
   const run = require('./review-evals/run.js');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'jbmem-evalpairs-'));
@@ -2085,7 +2093,8 @@ test('evals: an unusable answer is asked for once more and a usable one never, f
         const c = { id, causePr: 1, causeMerge: 'HEAD', file: 'a.js', lines: [50] };
         const tries = [EVAL_KINDS[a], EVAL_KINDS[b]];
         let calls = 0;
-        const result = await run.runCase(c, tmp, {}, { prepare: () => {},
+        const said = [];
+        const result = await run.runCase(c, tmp, {}, { prepare: () => {}, unusable: (line) => said.push(line),
           runReviewer: async (x, ws, env, out) => {
             const k = tries[calls++];
             assert.ok(k, `${id}: a third try`);
@@ -2097,17 +2106,15 @@ test('evals: an unusable answer is asked for once more and a usable one never, f
         const once = tries[0].usable || tries[0].timedOut;
         const last = once ? tries[0] : tries[1];
         assert.equal(calls, once ? 1 : 2, id);
-        assert.deepEqual(result, { id, caught: Boolean(last.caught), noResult: !last.usable, exit: last.code,
+        assert.deepStrictEqual(result, { id, caught: Boolean(last.caught), noResult: !last.usable, exit: last.code,
           blocking: (last.lines || []).map((line) => ({ path: 'a.js', line, title: 't' })) }, id);
         // Two unusable answers are "no result" (2), whatever the floor.
         for (const floor of [0, 0.5]) assert.equal(run.exitCode([result], floor), !last.usable ? 2 : last.caught || floor === 0 ? 0 : 1, id);
+        // An unusable answer saves nothing of what it held.
         const saved = JSON.parse(fs.readFileSync(path.join(tmp, `answer-${id}.json`), 'utf8'));
-        assert.deepEqual([saved.noResult, Array.isArray(saved.findings) ? saved.findings.map((f) => f.line) : null], [!last.usable, last.lines || null], id);
-        // The stderr of each unusable answer is kept, and of a usable one never.
-        const want = tries.slice(0, calls).map((k, i) => (k.usable ? '' :
-          `${id}: the regression reviewer gave no usable output (attempt ${i + 1} of 2, ${k.how}); stderr tail:\nstderr of try ${i + 1}\n`)).join('');
-        const tail = path.join(tmp, `tail-${id}.txt`);
-        assert.equal(fs.existsSync(tail) ? fs.readFileSync(tail, 'utf8') : '', want, id);
+        assert.deepStrictEqual(saved, last.usable ? { id, noResult: false, findings: last.lines.map(evalFinding) } : { id, noResult: true }, id);
+        // Each unusable answer has its line, in order, and a usable one none.
+        assert.deepStrictEqual(said, tries.slice(0, calls).flatMap((k, i) => (k.usable ? [] : [evalNo(i + 1, k.how, k.raw, `stderr of try ${i + 1}\n`)])), id);
         pairs++;
       }
     }
@@ -2123,11 +2130,12 @@ test('evals: the second try gets only the time the first one left, and a real CL
   try {
     const go = async (id, env, opts) => {
       const limits = [];
+      const said = [];
       const began = performance.now();
       const reviewer = opts.runReviewer || run.runReviewer;
       const result = await run.runCase({ id, causePr: 1, causeMerge: 'HEAD', file: 'a.js', lines: [50] }, tmp, env,
-        { prepare: () => fs.mkdirSync(path.join(tmp, id)), ...opts, runReviewer: (...a) => { limits.push(a[4]); return reviewer(...a); } });
-      return { limits, result, took: performance.now() - began, tail: fs.readFileSync(path.join(tmp, `tail-${id}.txt`), 'utf8') };
+        { prepare: () => fs.mkdirSync(path.join(tmp, id)), unusable: (line) => said.push(line), ...opts, runReviewer: (...a) => { limits.push(a[4]); return reviewer(...a); } });
+      return { limits, result, said, took: performance.now() - began };
     };
     const timers = () => process.getActiveResourcesInfo().filter((r) => r === 'Timeout').length;
     const timersBefore = timers();
@@ -2146,6 +2154,9 @@ test('evals: the second try gets only the time the first one left, and a real CL
     assert.ok(shared.limits[0] <= 60000 && shared.limits[1] <= shared.limits[0] - 290, String(shared.limits));
     // And no more than that is taken off: the whole case took at least the 290 of the second try longer.
     assert.ok(shared.limits[1] >= shared.limits[0] - (shared.took - 290), `${shared.limits} ${shared.took}`);
+    // The stand-in leaves no err-<id>.txt: that is said, and changes nothing else.
+    assert.deepStrictEqual(shared.said, [1, 2].map((n) => `try ${n} of 2 gave no usable answer: exit 0, stdout 0 bytes, stderr not read (ENOENT)`));
+    assert.deepStrictEqual(shared.result, { id: 'shared', caught: false, noResult: true, exit: 0, blocking: [] });
     // With no limit given, the case has 25 minutes, as the workflow's step does.
     const full = await go('full', {}, { runReviewer: slow });
     assert.ok(full.limits[0] <= 25 * 60000 && full.limits[0] > 24 * 60000, String(full.limits));
@@ -2154,20 +2165,17 @@ test('evals: the second try gets only the time the first one left, and a real CL
     // Node refuses the CLI's options, so it stands for a CLI that fails: exit 9 and a line on stderr.
     const fails = await go('fails', { ...args, CLAUDE_BIN: process.execPath }, {});
     assert.deepEqual([fails.limits.length, fails.result.noResult, fails.result.caught, fails.result.exit], [2, true, false, 9]);
-    for (const n of [1, 2]) assert.match(fails.tail, new RegExp(`\\(attempt ${n} of 2, exit 9\\); stderr tail:\\n[^\\n]*bad option: --model\\n`));
+    const printed = fs.readFileSync(path.join(tmp, 'err-fails.txt'), 'utf8');
+    assert.match(printed, /bad option: --model/);
+    assert.deepStrictEqual(fails.said, [1, 2].map((n) => evalNo(n, 'exit 9', '', printed)));
     const gone = await go('gone', { ...args, CLAUDE_BIN: path.join(tmp, 'no-such-cli') }, {});
     assert.deepEqual([gone.limits.length, gone.result.noResult, gone.result.caught, gone.result.exit], [2, true, false, null]);
-    for (const n of [1, 2]) assert.match(gone.tail, new RegExp(`\\(attempt ${n} of 2, did not run: spawn [^\\n]*no-such-cli ENOENT\\); stderr tail:\\n\\(empty\\)\\n`));
+    assert.deepStrictEqual(gone.said, [1, 2].map((n) => evalNo(n, 'failed with ENOENT', '', '')));
     // A path through a file: Node throws that error on Linux and macOS, where it sends the one above as an event.
     const thrown = await go('thrown', { ...args, CLAUDE_BIN: path.join(tmp, 'raw-gone.json', 'cli') }, {});
-    assert.deepEqual([thrown.limits.length, thrown.result], [2, { id: 'thrown', caught: false, noResult: true, exit: null, blocking: [] }]);
-    for (const n of [1, 2]) assert.match(thrown.tail, new RegExp(`\\(attempt ${n} of 2, did not run: spawn [^\\n]*(ENOTDIR|ENOENT)\\); stderr tail:\\n\\(empty\\)\\n`));
-    // The text of a launch error is scrubbed as well.
-    const named = await go('named', { ...args, CLAUDE_BIN: path.join(tmp, 'no-such-cli'), A_KEY: 'no-such-cli' }, {});
-    assert.match(named.tail, /did not run: spawn [^\n]*\[removed\] ENOENT\)/);
-    assert.ok(!named.tail.includes('no-such-cli'));
-    const part = await go('part', { ...args, CLAUDE_BIN: path.join(tmp, 'no-such-cli'), A_KEY: 'no-such-cli ENOENT and more' }, {});
-    assert.match(part.tail, /did not run: \(not shown: it may hold a part of a secret value\)\)/);
+    assert.deepStrictEqual([thrown.limits.length, thrown.result], [2, { id: 'thrown', caught: false, noResult: true, exit: null, blocking: [] }]);
+    const code = process.platform === 'win32' ? 'ENOENT' : 'ENOTDIR';
+    assert.deepStrictEqual(thrown.said, [1, 2].map((n) => evalNo(n, `failed with ${code}`, '', '')));
     await childrenClosed();
     // No try leaves its timer running, which would act on a CLI that is gone.
     assert.equal(timers(), timersBefore);
@@ -2185,390 +2193,491 @@ test('evals: a reviewer stopped at the time limit is not asked again', async (t)
     const cli = path.join(tmp, 'cli');
     fs.writeFileSync(cli, '#!/bin/sh\nexec sleep 60\n', { mode: 0o755 });
     let calls = 0;
+    const said = [];
+    const go = (id) => run.runCase({ id, causePr: 1, causeMerge: 'HEAD', file: 'a.js', lines: [50] }, tmp, { CLAUDE_BIN: cli, MODEL_REGRESSION: 'm', TOOLS: 't', READ_TOOLS: 'r', DENY_TOOLS: 'd' },
+      { prepare: () => fs.mkdirSync(path.join(tmp, id)), limitMs: 500, unusable: (line) => said.push(line), runReviewer: (...a) => { calls++; return run.runReviewer(...a); } });
     const began = performance.now();
-    const r = await run.runCase({ id: 'stop', causePr: 1, causeMerge: 'HEAD', file: 'a.js', lines: [50] }, tmp, { CLAUDE_BIN: cli, MODEL_REGRESSION: 'm', TOOLS: 't', READ_TOOLS: 'r', DENY_TOOLS: 'd' },
-      { prepare: () => fs.mkdirSync(path.join(tmp, 'stop')), limitMs: 500, runReviewer: (...a) => { calls++; return run.runReviewer(...a); } });
+    const r = await go('stop');
     assert.ok(performance.now() - began < 30000, 'the limit ended it, not the sleep');
     assert.equal(calls, 1);
-    assert.deepEqual(r, { id: 'stop', caught: false, noResult: true, exit: null, blocking: [] });
-    assert.equal(fs.readFileSync(path.join(tmp, 'tail-stop.txt'), 'utf8'), 'stop: the regression reviewer gave no usable output (attempt 1 of 2, stopped at the time limit); stderr tail:\n(empty)\n');
+    assert.deepStrictEqual(r, { id: 'stop', caught: false, noResult: true, exit: null, blocking: [] });
+    assert.deepStrictEqual(said.splice(0), [evalNo(1, 'stopped at the time limit', '', '')]);
     // A stop that fails gives `error` while the CLI still runs, and `exit` when it ends later: one try all
     // the same, and its files are closed once (a second close would throw here, outside the test's own code).
     const { ChildProcess } = require('child_process');
     const { kill } = ChildProcess.prototype;
     const left = [];
-    ChildProcess.prototype.kill = function () { left.push(this); this.emit('error', new Error('kill EPERM')); return false; };
+    ChildProcess.prototype.kill = function () { left.push(this); this.emit('error', Object.assign(new Error('kill EPERM'), { code: 'EPERM' })); return false; };
     let late;
-    try {
-      late = await run.runCase({ id: 'late', causePr: 1, causeMerge: 'HEAD', file: 'a.js', lines: [50] }, tmp, { CLAUDE_BIN: cli, MODEL_REGRESSION: 'm', TOOLS: 't', READ_TOOLS: 'r', DENY_TOOLS: 'd' },
-        { prepare: () => fs.mkdirSync(path.join(tmp, 'late')), limitMs: 500, runReviewer: (...a) => { calls++; return run.runReviewer(...a); } });
-    } finally {
+    try { late = await go('late'); } finally {
       ChildProcess.prototype.kill = kill;
       await Promise.all(left.map((p) => new Promise((done) => { p.once('exit', done); p.kill('SIGKILL'); })));
     }
     assert.deepEqual([calls, left.length], [2, 1]);
-    assert.deepEqual(late, { id: 'late', caught: false, noResult: true, exit: null, blocking: [] });
-    assert.equal(fs.readFileSync(path.join(tmp, 'tail-late.txt'), 'utf8'), 'late: the regression reviewer gave no usable output (attempt 1 of 2, stopped at the time limit: kill EPERM); stderr tail:\n(empty)\n');
+    assert.deepStrictEqual(late, { id: 'late', caught: false, noResult: true, exit: null, blocking: [] });
+    assert.deepStrictEqual(said, [evalNo(1, 'stopped at the time limit (EPERM)', '', '')]);
     await childrenClosed();
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
-test('evals: the tries and the length of a stderr tail are those of the workflow\'s run()', () => {
-  const { TRIES, TAIL_LINES, TAIL_CHARS } = require('./review-evals/run.js');
+test('evals: the tries are those of the workflow\'s run()', () => {
+  const { TRIES } = require('./review-evals/run.js');
   const fn = wfFn(wfText(), 'run() { # lens model').text;
   const tries = fn.match(/for attempt in ([\d ]+); do/)[1].split(' ');
   assert.deepEqual(tries, Array.from({ length: TRIES }, (_, i) => String(i + 1)));
   assert.ok(fn.includes(`(attempt $attempt of ${TRIES}); stderr tail:`));
-  assert.ok(fn.includes(`tail -n ${TAIL_LINES} ".review/err-$1.txt" | cut -b1-${TAIL_CHARS};`));
 });
-// The job log is public. `leaks` finds any 12 characters in a row of a value in
-// a text, also when they are broken by white space.
-const leaks = (text, value) => {
-  const flat = text.replace(/\s/g, '');
-  return Array.from({ length: value.length - 11 }, (_, i) => value.slice(i, i + 12)).some((p) => text.includes(p) || flat.includes(p));
+// What output() says about `text`, which it is handed as run.js hands it a file's bytes.
+const outputOf = (text, name = 'stderr') => {
+  const buf = Buffer.from(text);
+  return require('./review-evals/run.js').output(name, buf.length, (at, length) => buf.subarray(at, at + length));
 };
-test('evals: a stderr tail is the last 20 lines, 300 characters each, and holds no secret, no part of one and no address', () => {
-  const { stderrTail, TAIL_LINES, TAIL_CHARS } = require('./review-evals/run.js');
-  const X = '[removed]';
-  const HIDDEN = '(not shown: it may hold a part of a secret value)';
-  // Built here, so no token-shaped text is in this file.
-  const secret = 'q7' + 'ZxW3vB9kLmN4pRtY'.repeat(3);
-  const env = { CLAUDE_CODE_OAUTH_TOKEN: secret };
-  assert.ok(leaks(`a ${secret.slice(5, 17)} b`, secret) && leaks(`${secret.slice(0, 6)}\n${secret.slice(6, 12)}`, secret) && !leaks(secret.slice(0, 11), secret), 'the check itself');
-  // Length: one item at each limit and one past it.
-  const lines = (n) => Array.from({ length: n }, (_, i) => `line ${i + 1}`);
-  assert.equal(stderrTail(lines(TAIL_LINES).join('\n') + '\n', env), lines(TAIL_LINES).join('\n'));
-  assert.equal(stderrTail(lines(TAIL_LINES + 1).join('\n') + '\n', env), lines(TAIL_LINES + 1).slice(1).join('\n'));
-  for (const eol of ['\r\n', '\r']) assert.equal(stderrTail(lines(TAIL_LINES + 1).join(eol), env), lines(TAIL_LINES + 1).slice(1).join('\n'));
-  assert.equal(stderrTail('a'.repeat(TAIL_CHARS), env), 'a'.repeat(TAIL_CHARS));
-  assert.equal(stderrTail('a'.repeat(TAIL_CHARS) + 'b', env), 'a'.repeat(TAIL_CHARS));
-  for (const none of ['', '\n', ' \r\n\n']) assert.equal(stderrTail(none, env), '(empty)');
-  // A whole value, an address and a token shape the environment does not hold.
-  assert.equal(stderrTail(`401 for Bearer ${secret}, jim@example.com, sk-ant-${'oat01-Ab_9'}`, env), `401 for Bearer ${X}, ${X}, ${X}`);
-  // The value at every place around the cut at 300: no part of it is left at the end of the line.
-  for (let at = TAIL_CHARS - secret.length - 1; at <= TAIL_CHARS + 1; at++) {
-    const got = stderrTail('.'.repeat(at) + secret + ' after', env);
-    assert.equal(got, ('.'.repeat(at) + X + ' after').slice(0, TAIL_CHARS), String(at));
+test('evals: an output is given as its size and the known messages in it, and any other text only as an unknown message', () => {
+  const { KNOWN, STOPS } = require('./review-evals/run.js');
+  // Each text that can be printed is one plain line that the runner reads no command in.
+  for (const k of [...KNOWN, ...STOPS]) assert.match(k, /^(?!.*::)[!-~][ -~]*[!-~]$/, k);
+  assert.equal(new Set(KNOWN).size, KNOWN.length);
+  const bytes = (s) => Buffer.byteLength(s);
+  assert.equal(outputOf(''), 'stderr 0 bytes');
+  assert.equal(outputOf('', 'stdout'), 'stdout 0 bytes');
+  for (const blank of [' ', '\n', '\r\n \t\n']) assert.equal(outputOf(blank), `stderr ${bytes(blank)} bytes (blank)`);
+  for (const other of ['x', 'some text\n', 'a\nb\n', String.fromCharCode(0), String.fromCharCode(0xe9)]) {
+    assert.equal(outputOf(other), `stderr ${bytes(other)} bytes (an unknown message)`);
   }
-  // A token known by its shape there, for each place where the cut falls into what is shown for it.
-  for (let at = TAIL_CHARS - 12; at <= TAIL_CHARS + 1; at++) {
-    assert.equal(stderrTail('.'.repeat(at) + ' sk-ant-' + 'oat01-Ab_9 after', {}), ('.'.repeat(at) + ` ${X} after`).slice(0, TAIL_CHARS), String(at));
-  }
-  // The value at the cut to 20 lines, and in a line that is dropped.
-  assert.equal(stderrTail(`${secret}\n${lines(TAIL_LINES).join('\n')}`, env), lines(TAIL_LINES).join('\n'));
-  assert.ok(!leaks(stderrTail(`${secret}\n${lines(TAIL_LINES - 1).join('\n')}`, env), secret));
-  // A color code inside it, at every place.
-  const esc = String.fromCharCode(27);
-  for (let i = 1; i < secret.length; i++) assert.equal(stderrTail(`x ${secret.slice(0, i)}${esc}[31m${secret.slice(i)} y`, env), `x ${X} y`, String(i));
-  // Broken over two lines, or by a mark that does not print, at every place: nothing of the text is shown.
-  for (let i = 1; i < secret.length; i++) {
-    for (const mark of ['\n', '\r\n    ', ' ', String.fromCharCode(0), String.fromCharCode(0x200b)]) {
-      assert.equal(stderrTail(`before\n${secret.slice(0, i)}${mark}${secret.slice(i)}\nafter`, env), HIDDEN, `${i} ${JSON.stringify(mark)}`);
+  // No text of the list is a part of another, so that each case below has one answer.
+  for (const a of KNOWN) for (const b of KNOWN) assert.ok(a === b || !a.includes(b), `${a} holds ${b}`);
+  for (const k of KNOWN) {
+    // Alone, and with other text on its line: the text of the list is shown and the rest of the line is not.
+    for (const s of [k, `${k}\n`, `\r\n${k}\r\n\n`, `before ${k} after`, `{"a":1,${k},"b":2}`, `${k} ${k}\n${k}`]) assert.equal(outputOf(s), `stderr ${bytes(s)} bytes (${k})`, s);
+    // Text on a line of its own is said as well.
+    for (const s of [`${k}\nmore`, `more\n${k}`, `${k}\rmore`]) assert.equal(outputOf(s), `stderr ${bytes(s)} bytes (${k}, an unknown message)`, s);
+    // One edit away it is unknown: a character left out, put in or changed at every place, and other capitals.
+    const near = [k.toUpperCase(), k.toLowerCase()].filter((s) => s !== k);
+    for (let i = 0; i < k.length; i++) {
+      near.push(k.slice(0, i) + k.slice(i + 1), `${k.slice(0, i)}${k[i] === '~' ? '#' : '~'}${k.slice(i + 1)}`);
+      if (i > 0) near.push(`${k.slice(0, i)}~${k.slice(i)}`, `${k.slice(0, i)}\n${k.slice(i)}`);
     }
+    for (const s of near) if (!s.includes(k)) assert.equal(outputOf(s), `stderr ${bytes(s)} bytes (an unknown message)`, s);
   }
-  // Broken into pieces that are each too short to count alone.
-  for (const mark of ['\n', '\r\n    ', ' ', String.fromCharCode(0), String.fromCharCode(0x200b)]) {
-    assert.equal(stderrTail(`before\n${secret.match(/.{1,11}/g).join(mark)}\nafter`, env), HIDDEN, JSON.stringify(mark));
-  }
-  // Only a part of it: 12 characters are hidden and 11 are not, from every place.
-  for (let i = 0; i + 12 <= secret.length; i++) {
-    assert.equal(stderrTail(`<${secret.slice(i, i + 12)}>`, env), HIDDEN, String(i));
-    assert.equal(stderrTail(`<${secret.slice(i, i + 11)}>`, env), `<${secret.slice(i, i + 11)}>`, String(i));
-  }
-  // A value shorter than 12 counts whole, and an environment with no secret hides nothing.
-  assert.equal(stderrTail('x abcd\nefgh y', { A_KEY: 'abcdefgh' }), HIDDEN);
-  assert.equal(stderrTail('x abcd\nefg y', { A_KEY: 'abcdefgh' }), 'x abcd\nefg y');
-  assert.equal(stderrTail(`x ${secret}`, { TOOLS: secret }), `x ${secret}`);
-  // Two secrets: a part of either one hides the text, the shorter one's as well.
-  const short = 'k3' + 'HrT6yUw1'.repeat(3);
-  for (const v of [secret, short]) assert.equal(stderrTail(`x ${v.slice(0, 9)}\n${v.slice(9)} y`, { ...env, GH_TOKEN: short }), HIDDEN);
-  // Tokens the environment does not hold, known by their shape: scrub() takes out a whole one (20 characters
-  // after a GitHub prefix, any number after the other). Built here, as above.
-  const gh = ['p', 'o', 'u', 's', 'r'].map((c) => [`gh${c}` + '_', 20, 'Ab9dEf3hI_5lMn7pQr1tUv8wXy2z']);
-  for (const [start, whole, rest] of [...gh, ['github' + '_pat_', 20, 'Ab9dEf3hI_5lMn7pQr1tUv8wXy2z'], ['sk-' + 'ant-', 1, 'oat01-Ab_9cD-3fG_7hJ-Kl2mN4']]) {
-    const token = start + rest;
-    for (const mark of ['\n', '\r\n    ', ' \n', '  \r\n  \r\n', '\t', ' \t', String.fromCharCode(0x200b), ` ${String.fromCharCode(0x200b)}`]) {
-      const shown = mark.replaceAll('\r', '');
-      // Broken at every place, its first characters included: hidden, unless what is left after the removed part is short.
-      for (let i = 1; i < token.length; i++) {
-        const left = token.slice(i);
-        const want = i - start.length >= whole && left.length < 12 ? `x ${X}${shown}${left} y` : HIDDEN;
-        assert.equal(stderrTail(`x ${token.slice(0, i)}${mark}${left} y`, {}), want, `${start} ${i} ${JSON.stringify(mark)}`);
-      }
-      for (const n of [2, 8]) assert.equal(stderrTail(`x ${token.match(new RegExp(`.{1,${n}}`, 'g')).join(mark)} y`, {}), HIDDEN, `${start} pieces of ${n}`);
-    }
-    // Its end missing: hidden from 12 characters on, until there are enough to take it out.
-    for (let n = 0; n <= rest.length; n++) {
-      assert.equal(stderrTail(`x ${start}${rest.slice(0, n)}`, {}), n >= whole ? `x ${X}` : n >= 12 ? HIDDEN : `x ${start}${rest.slice(0, n)}`, `${start} ${n}`);
-    }
-    // Above the lines that are shown it hides nothing, and it does when its last piece is in the first of them,
-    // or can be: the start of the line after it counts.
-    const words = Array(TAIL_LINES).fill('a line');
-    assert.equal(stderrTail(`${start}Ab\n${rest}\na line\n${words.join('\n')}`, {}), words.join('\n'));
-    assert.equal(stderrTail(`${start}Ab\n${rest}\n${words.join('\n')}`, {}), HIDDEN);
-    const quote = ['(a line', ...words.slice(1)].join('\n');
-    assert.equal(stderrTail(`${start}Ab\n${rest}\n${quote}`, {}), quote);
-    assert.equal(stderrTail(`${start}Ab\n${rest}\n${words.slice(1).join('\n')}`, {}), HIDDEN);
-    assert.equal(stderrTail(`${start}${rest}\n${rest.slice(0, 13)}\n${rest.slice(13, 16)}\n${words.slice(1).join('\n')}`, {}), HIDDEN);
-    // One far above, and another in the lines shown.
-    assert.equal(stderrTail(`${start}Ab\n${rest}\n${words.join('\n')}\n${words.join('\n')}\n${start}Ab\n${rest}`, {}), HIDDEN);
-  }
-  // A token of parts with dots between them, broken at every place: the second and third part have 12 characters or more.
-  const dotted = 'ghs' + '_Ab9dEf3hIj5lMn7pQr1tUv.8wXy2zAb9dEf3h.Ij5lMn7pQr1t';
-  for (let i = 1; i < dotted.length; i++) {
-    const left = dotted.slice(i);
-    assert.equal(stderrTail(`x ${dotted.slice(0, i)}\n${left} y`, {}), left.length < 12 ? `x ${X}\n${left} y` : HIDDEN, String(i));
-  }
-  // Long runs of blanks or line ends after a start are read in linear time: 1 MiB takes ms, and took 16 s with one more ` *` in the pattern.
-  for (const s of ['sk-' + 'ant-a', 'ghs' + '_', 'ghs' + '_Ab']) {
-    for (const blanks of [' '.repeat(20000), '\n'.repeat(20000)]) {
-      const began = performance.now();
-      stderrTail((s + blanks).repeat(52), {});
-      assert.ok(performance.now() - began < 2000, `${JSON.stringify(s)} took ${performance.now() - began} ms`);
-    }
-  }
-  // Ordinary text after a removed part is shown: after an address and after the whole value of a secret in the
-  // environment always, after another token as long as only blanks or printable ASCII stand between.
-  const dot = String.fromCharCode(0xb7);
-  for (const [text, want] of [
-    [`as jim@example.com ${dot} organization acme`, `as ${X} ${dot} organization acme`],
-    ['to jim@example.com\n2026-12-26T20:11:00Z error: boom\n    at Object.run (x.js)', `to ${X}\n2026-12-26T20:11:00Z error: boom\n    at Object.run (x.js)`],
-    [`by jim@example.com\n${'line\n'.repeat(TAIL_LINES)}`, Array(TAIL_LINES).fill('line').join('\n')],
-    [`Invalid API key ${secret}\nauthentication_error`, `Invalid API key ${X}\nauthentication_error`],
-    ['Invalid API key sk-ant-' + 'oat01-Ab_9 authentication_error', `Invalid API key ${X} authentication_error`],
-    ['Invalid API key sk-ant-' + 'oat01-Ab_9. authentication_error', `Invalid API key ${X}. authentication_error`],
-    ['no ghs' + '_Ab9dEf3hIj5lMn7pQr1tUv. authentication_error', `no ${X}. authentication_error`],
-    ['at sk-ant-' + 'oat01-Ab_9.authentication_error', `at ${X}.authentication_error`],
-    ['not sk-ant-' + 'oat01-Ab_9, not sk-ant-' + 'oat01-Cd_8', `not ${X}, not ${X}`],
-  ]) assert.equal(stderrTail(text, env), want);
-  // A value with a quote, also as it stands inside a JSON text, broken there.
-  const quoted = 'ab"cd"efghijkl"mnop';
-  const inJson = JSON.stringify(quoted).slice(1, -1);
-  assert.equal(stderrTail(`x ${inJson.slice(0, 5)}\n${inJson.slice(5)}`, { A_KEY: quoted }), HIDDEN);
-  // A value with blanks in it, broken at one of them; and one with no character that prints, which hides nothing.
-  assert.equal(stderrTail('x open the\n  door now y', { A_PASSWORD: 'open the door now' }), HIDDEN);
-  assert.equal(stderrTail('x y', { A_PASSWORD: String.fromCharCode(0xe9).repeat(9) }), 'x y');
+  // All of them are said in the order of the list, whatever the order they came in.
+  const all = [...KNOWN].reverse().join('\n');
+  assert.equal(outputOf(all), `stderr ${bytes(all)} bytes (${KNOWN.join(', ')})`);
 });
-test('evals: a stderr tail that can\'t be read or kept changes no result, and an old one is not printed for a new run', async () => {
+test('evals: each output the real CLI gave when it could not answer is named by the known messages in it', async () => {
   const run = require('./review-evals/run.js');
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'jbmem-evaltail-'));
-  const said = [];
-  const { error } = console;
-  console.error = (m) => said.push(String(m));
+  const { outputs } = JSON.parse(fs.readFileSync(path.join(__dirname, 'review-evals', 'cli-outputs.json'), 'utf8'));
+  const status = (n) => `"api_error_status":${n}`;
+  // Written from the outputs, by name: [what stdout holds, what stderr holds].
+  const want = {
+    nologin: [['"api_error":"no_credential"', 'Not logged in'], []],
+    badtoken: [[status(401), 'Not logged in'], []],
+    badkey: [[status(401), 'Invalid API key'], []],
+    badopt: [[], ['error: unknown option']],
+    s400long: [[status(400), 'Prompt is too long'], []],
+    s400credit: [[status(400), 'Credit balance is too low'], []],
+    s401: [[status(401), 'Invalid API key'], []],
+    s403: [[status(403)], []],
+    s404: [[status(404), 'issue with the selected model'], []],
+    s429: [[status(429), 'Request rejected (429)'], []],
+    s500: [[status(500)], []],
+    s529: [[status(529)], []],
+    drop: [['"api_error":"connection_failed"'], []],
+    refused: [['"api_error":"connection_failed"'], []],
+    turns: [['"subtype":"error_max_turns"'], []],
+  };
+  assert.deepEqual(outputs.map((o) => o.name).sort(), Object.keys(want).sort());
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'jbmem-evalreal-'));
   try {
-    const at = path.join(tmp, 'tail-some-case.txt');
-    // The stand-in leaves no err-<id>.txt, so there is nothing to read.
-    const go = (raw) => run.runCase({ id: 'some-case', causePr: 1, causeMerge: 'HEAD', file: 'a.js', lines: [50] }, tmp, {}, { prepare: () => {},
-      runReviewer: async (x, ws, env, out) => { fs.writeFileSync(path.join(out, `raw-${x.id}.json`), raw); return { code: 0 }; } });
-    const none = { id: 'some-case', caught: false, noResult: true, exit: 0, blocking: [] };
-    fs.writeFileSync(at, 'stale');
-    assert.deepEqual(await go(''), none);
-    assert.equal(fs.readFileSync(at, 'utf8'), [1, 2].map((n) => `some-case: the regression reviewer gave no usable output (attempt ${n} of 2, exit 0); stderr tail:\n(could not be read: ENOENT)\n`).join(''));
-    // A usable answer leaves no tail, the old one included.
-    assert.equal((await go(evalAnswer({ findings: [] }))).noResult, false);
-    assert.equal(fs.existsSync(at), false);
-    assert.deepEqual(said, []);
-    // A folder at the tail's name: it is not removed, written or read, and each is said by the case's name.
-    fs.mkdirSync(at);
-    assert.deepEqual(await go(''), none);
-    await run.printTails(tmp, ['no-tail', 'some-case']);
-    assert.deepEqual(said.map((m) => m.replace(/: \w+$/, '')), ['an old stderr tail of some-case was not removed',
-      'the stderr tail of some-case was not kept', 'the stderr tail of some-case was not kept', 'the stderr tail of some-case was not read']);
+    for (const o of outputs) {
+      const said = [];
+      const result = await run.runCase({ id: o.name, causePr: 1, causeMerge: 'HEAD', file: 'a.js', lines: [50] }, tmp, {}, { prepare: () => {}, unusable: (line) => said.push(line),
+        runReviewer: async (c, ws, env, out) => {
+          fs.writeFileSync(path.join(out, `raw-${c.id}.json`), o.stdout);
+          fs.writeFileSync(path.join(out, `err-${c.id}.txt`), o.stderr);
+          return { code: o.exit, signal: null };
+        } });
+      assert.equal(result.noResult, true, o.name);
+      const part = (name, text, known) => `${name} ${Buffer.byteLength(text)} bytes${known.length ? ` (${known.join(', ')})` : ''}`;
+      assert.deepStrictEqual(said, [1, 2].map((n) => `try ${n} of 2 gave no usable answer: exit 1, ${part('stdout', o.stdout, want[o.name][0])}, ${part('stderr', o.stderr, want[o.name][1])}`), o.name);
+    }
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+test('evals: of an output over 2 MiB only the first and last 1 MiB are read, and that is said', async () => {
+  const { END, KNOWN } = require('./review-evals/run.js');
+  const run = require('./review-evals/run.js');
+  assert.equal(END, 1 << 20);
+  const [a, b] = [KNOWN[0], KNOWN[1]];
+  const line = 'a line of text\n';
+  const fill = (n) => line.repeat(Math.ceil(n / line.length)).slice(0, n);
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'jbmem-evalbig-'));
+  try {
+    // Through the file, as a case reads it.
+    const said = async (text) => {
+      const lines = [];
+      await run.runCase({ id: 'big', causePr: 1, causeMerge: 'HEAD', file: 'a.js', lines: [50] }, tmp, {}, { prepare: () => {}, unusable: (l) => lines.push(l), runReviewer: async (c, ws, env, out) => {
+        fs.writeFileSync(path.join(out, 'raw-big.json'), '');
+        fs.writeFileSync(path.join(out, 'err-big.txt'), text);
+        return { code: 1, timedOut: true };
+      } });
+      assert.equal(lines.length, 1);
+      return lines[0].replace('try 1 of 2 gave no usable answer: stopped at the time limit, stdout 0 bytes, ', '');
+    };
+    // At the limit all of it is read, the middle included.
+    const at = (size, place, k) => { const s = fill(size); return s.slice(0, place) + k + s.slice(place + k.length); };
+    assert.equal(await said(at(2 * END, END - 5, a)), `stderr ${2 * END} bytes (${a}, an unknown message)`);
+    // One byte past it only the ends are: a text in the last bytes of the first part and one in the first bytes of
+    // the last part are found, and one that crosses the end of either part is not.
+    const over = (place) => said(at(2 * END + 1, place, a));
+    const first = 'its first and last 1 MiB: ';
+    assert.equal(await over(END - a.length), `stderr ${2 * END + 1} bytes (${first}${a}, an unknown message)`);
+    assert.equal(await over(END + 1), `stderr ${2 * END + 1} bytes (${first}${a}, an unknown message)`);
+    assert.equal(await over(END - a.length + 1), `stderr ${2 * END + 1} bytes (${first}an unknown message)`);
+    assert.equal(await over(END), `stderr ${2 * END + 1} bytes (${first}an unknown message)`);
+    // The two parts are not read as one text: a known message half at the end of the first and half at the start of the last.
+    const apart = fill(2 * END + 1).split('');
+    apart.splice(END - 5, 5, ...a.slice(0, 5));
+    apart.splice(END + 1, a.length - 5, ...a.slice(5));
+    assert.equal(await said(apart.join('')), `stderr ${2 * END + 1} bytes (${first}an unknown message)`);
+    // One at each end of a long text, which does not hold the run up.
+    const long = `${a}\n${fill(64 << 20)}\n${b}`;
+    const began = performance.now();
+    assert.equal(await said(long), `stderr ${long.length} bytes (${first}${a}, ${b}, an unknown message)`);
+    assert.ok(performance.now() - began < 5000, `took ${performance.now() - began} ms`);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+test('evals: why a case stopped is a text of run.js, how a program ended, or the error\'s kind and line, and never the error\'s own message', () => {
+  const run = require('./review-evals/run.js');
+  const { why } = run;
+  const thrown = (f) => { try { f(); } catch (e) { return e; } return assert.fail('nothing was thrown'); };
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'jbmem-evalwhy-'));
+  try {
+    const work = path.join(tmp, 'work');
+    const text = () => ({ title: 't', body: '' });
+    // Each error run.js makes itself, from the step that makes it, with what the message holds beside the fixed text.
+    fs.mkdirSync(path.join(work, 'there'), { recursive: true });
+    const there = thrown(() => run.prepare({ id: 'there', causePr: 1, causeMerge: 'HEAD' }, work, { prText: text }));
+    assert.ok(there.message.endsWith(`: ${path.join(work, 'there')}`));
+    assert.equal(why(there), 'the case\'s folder is already there; if an earlier run left it, remove it with git worktree remove --force (or, when git says it is not a working tree, delete the folder)');
+    assert.equal(why(thrown(() => run.checkId({ id: 'free text' }))), 'bad case id');
+    assert.equal(why(thrown(() => run.writeHead('sha', path.join(tmp, 'head'), { lsTree: () => `100644 blob ${H}\tfree:text\0`, blob: () => Buffer.from('') }))), 'unsafe path');
+    const refused = thrown(() => run.prepare({ id: 'refused', causePr: 1, causeMerge: '0'.repeat(40) }, work, { prText: text }));
+    run.dropWorktree(path.join(work, 'refused'));
+    assert.ok(refused.cause.stderr.length > 0, 'the control: git did print its reason');
+    assert.equal(why(refused), `git worktree failed: exit 128, stderr ${Buffer.byteLength(refused.cause.stderr)} bytes (an unknown message)`);
+    for (const command of ['ls-tree', 'cat-file', 'diff', 'log']) assert.equal(why(new Error(`git ${command} failed`)), `git ${command} failed`);
+    for (const name of ['REVIEW.md', '.review']) {
+      const ws = path.join(tmp, `link-${name}`);
+      fs.mkdirSync(ws);
+      // A junction needs no privilege on Windows; lstat() calls it a link for either name.
+      fs.symlinkSync(work, path.join(ws, name), 'junction');
+      assert.equal(why(thrown(() => run.noLinks(ws))), `${name} is a link`);
+    }
+    const { PATH } = process.env;
+    let noGh;
+    process.env.PATH = '';
+    try { noGh = thrown(() => run.prText({ causePr: 1 })); } finally { process.env.PATH = PATH; }
+    assert.equal(why(noGh), 'no PR text: failed with ENOENT, stderr 0 bytes');
+    // A program that ended in each way, as execFileSync gives it.
+    const failing = (opts, ...a) => thrown(() => require('node:child_process').execFileSync(process.execPath, ['-e', ...a], { stdio: 'pipe', ...opts }));
+    assert.equal(why(failing({}, 'process.stderr.write("free text"); process.exitCode = 4')), 'exit 4, stderr 9 bytes (an unknown message)');
+    assert.equal(why(failing({ encoding: 'utf8' }, 'process.stderr.write("Not logged in"); process.exitCode = 4')), 'exit 4, stderr 13 bytes (Not logged in)');
+    assert.equal(why(failing({ timeout: 300 }, 'setInterval(() => {}, 1000)')), 'stopped at the time limit, stderr 0 bytes');
+    assert.equal(why(failing({ maxBuffer: 10 }, 'process.stdout.write("free text".repeat(100))')), 'failed with ENOBUFS, stderr 0 bytes');
+    if (process.platform !== 'win32') assert.equal(why(failing({}, 'process.kill(process.pid, "SIGKILL")')), 'ended by SIGKILL, stderr 0 bytes');
+    // Any other error: its code when that is one of the system's, else its kind when that is one of JavaScript's.
+    const made = (o, message = 'free text') => { const e = Object.assign(new Error(message), o); e.stack = `${e.name}: ${message}\n    at f (/x/other.js:7:1)\n    at g (/x/run.js:41:9)\n    at h (/x/run.js:52:9)`; return e; };
+    const at = ' at line 41 of run.js';
+    for (const [o, want] of [[{ code: 'ENOENT' }, 'ENOENT'], [{ code: 'EACCES', name: 'TypeError' }, 'EACCES'], [{ code: 'free text' }, 'an unknown error'], [{ code: 'toString' }, 'an unknown error'],
+      [{ code: 5 }, 'an unknown error'], [{ code: 'free text', name: 'SyntaxError' }, 'SyntaxError'], [{ name: 'free text' }, 'an unknown error'], [{}, 'an unknown error'],
+      [{ code: 'ERR_FREE_TEXT' }, 'an unknown error'], ...['ERR_FS_EISDIR', 'ERR_FS_FILE_TOO_LARGE', 'ERR_STRING_TOO_LONG'].map((c) => [{ code: c }, c]),
+      ...['TypeError', 'SyntaxError', 'RangeError', 'ReferenceError'].map((name) => [{ name }, name])]) {
+      assert.equal(why(made(o)), want + at, JSON.stringify(o));
+      // A text of STOPS counts only where run.js puts it, at the start.
+      assert.equal(why(made(o, 'free no PR text')), want + at);
+    }
+    // Digits in the message are not taken for a line, also when it looks like a line of the stack.
+    for (const message of ['at /x/run.js:123456:7', 'free\n    at g (/x/run.js:98765:4)\n', '']) assert.equal(why(made({ code: 'ENOENT' }, message)), `ENOENT${at}`);
+    // With no line of run.js in the stack, or no stack that begins with the message, none is said.
+    assert.equal(why(Object.assign(new Error('free text'), { stack: 'Error: free text\n    at f (/x/other.js:7:1)' })), 'an unknown error');
+    assert.equal(why(Object.assign(new Error('free text'), { stack: 'Error: free\n    at g (/x/run.js:98765:4)' })), 'an unknown error');
+    // A real one from run.js: a finding that is null, as in the saved-answer test above.
+    assert.match(why(thrown(() => run.caught({ lines: [] }, [null]))), /^TypeError at line \d+ of run\.js$/);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+// The secrets a failed step may print, made up and built here, so that no token-shaped text is in this file: one
+// the environment holds, two known by their shape only, and one nothing knows.
+const LEAK_ENV = 'q7' + 'ZxW3vB9kLmN4pRtY'.repeat(3);
+const LEAK_SECRETS = { held: LEAK_ENV, claude: 'sk-' + 'ant-' + 'oat01-Kd8Jf5Hs2Lq9Wm3Xc7Vb1Nz', github: 'gh' + 'p_' + 'Ty6Uj8Ik3Ol5Pz9Aq2Sw4De7Fr1Gt', unknown: 'u9Tz4Pe6Ry1Qx8Gw5Mk2Jh7Bf3Cv' };
+// Each secret in every form named in PR #217, and some of their neighbors. The pieces are of 4 characters.
+const leakForms = () => {
+  const names = Object.keys(LEAK_SECRETS);
+  const out = [];
+  names.forEach((name, i) => {
+    const s = LEAK_SECRETS[name];
+    const next = LEAK_SECRETS[names[(i + 1) % names.length]];
+    const pieces = s.match(/.{1,4}/g);
+    const half = Math.floor(s.length / 2);
+    const percent = [...Buffer.from(s)].map((b) => `%${b.toString(16).toUpperCase().padStart(2, '0')}`).join('');
+    const known = 'Invalid API key';
+    const forms = { whole: s, base64: Buffer.from(s).toString('base64'), base64url: Buffer.from(`?>${s}`).toString('base64url'), hex: Buffer.from(s).toString('hex'),
+      hexupper: Buffer.from(s).toString('hex').toUpperCase(), percent, reversed: [...s].reverse().join(''), dashes: pieces.join('-'), dots: pieces.join('.'), blanks: pieces.join(' '), lines: pieces.join('\n'), crlf: pieces.join('\r\n'),
+      first11: s.slice(0, 11), middle11: s.slice(half - 5, half + 6), last11: s.slice(-11), inside: s.slice(0, half) + next + s.slice(half), row: s + next, twice: s + s,
+      withknown: `${known}${s}` };
+    // `mark` is the part that must not show: a known message in front of a secret is shown, from the list.
+    for (const [form, text] of Object.entries(forms)) out.push({ id: `${name}-${form}`, text, known: form === 'withknown', mark: form === 'withknown' ? s : text });
+  });
+  return out;
+};
+// True when any 4 characters in a row of `form` are in `text`, white space aside.
+const traces = (text, form) => Array.from({ length: form.length - 3 }, (_, i) => form.slice(i, i + 4)).some((p) => !/\s/.test(p) && text.includes(p));
+test('evals: no form of a secret in what the CLI, git, gh or an error said is in a case\'s result, its lines, its saved answer or on stderr', async () => {
+  const run = require('./review-evals/run.js');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'jbmem-evalleak-'));
+  const forms = leakForms();
+  assert.equal(forms.length, 4 * 19);
+  assert.ok(traces('a Zx9k b', 'xZx9k') && !traces('a Zx9 b', 'xZx9k') && !traces('a 9k\nb', '9k\nb'), 'the check itself');
+  const printed = [];
+  const { error } = console;
+  console.error = (m) => printed.push(String(m));
+  try {
+    const raw = (o) => (x, out) => { fs.writeFileSync(path.join(out, `raw-${x.id}.json`), o.stdout || ''); fs.writeFileSync(path.join(out, `err-${x.id}.txt`), o.stderr || ''); return { code: 1, signal: null }; };
+    const said = (name, text, known) => `${name} ${Buffer.byteLength(text)} bytes${text === '' ? '' : ` (${known ? 'Invalid API key' : 'an unknown message'})`}`;
+    const line = (n, o, known) => `try ${n} of 2 gave no usable answer: exit 1, ${said('stdout', o.stdout || '', known)}, ${said('stderr', o.stderr || '', known)}`;
+    let checked = 0;
+    for (const { id, text, known, mark } of forms) {
+      const c = { id, causePr: 1, causeMerge: 'HEAD', file: 'a.js', lines: [50] };
+      const lines = [];
+      const go = async (opts) => {
+        lines.length = 0;
+        printed.length = 0;
+        const result = await run.runCase(c, tmp, { A_TOKEN: LEAK_ENV, ...opts.env }, { prepare: () => {}, unusable: (l) => lines.push(l), ...opts });
+        const saved = path.join(tmp, `answer-${id}.json`);
+        const answer = fs.existsSync(saved) ? fs.readFileSync(saved, 'utf8') : '';
+        assert.ok(!traces([JSON.stringify(result), ...lines, answer, ...printed].join('\n'), mark), `${id}: ${JSON.stringify([result, lines, answer, printed])}`);
+        assert.deepEqual(printed, [], id);
+        checked++;
+        return { result, answer: answer && JSON.parse(answer) };
+      };
+      // What the CLI printed, in each place it can stand, on both tries.
+      for (const o of [{ stderr: text }, { stderr: `error: ${text}\n` }, { stdout: text }, { stdout: JSON.stringify({ is_error: true, result: text }) }, { stdout: evalAnswer(text) },
+        { stdout: evalAnswer({ findings: text, checkedClean: [text], other: text }) }, { stdout: evalAnswer({ findings: { a: text } }) }, { stdout: evalAnswer([text]) }, { stdout: text, stderr: text }]) {
+        const r = await go({ runReviewer: async (x, ws, env, out) => raw(o)(x, out) });
+        assert.deepStrictEqual(lines, [1, 2].map((n) => line(n, o, known)), id);
+        assert.deepStrictEqual(r, { result: { id, caught: false, noResult: true, exit: 1, blocking: [] }, answer: { id, noResult: true } }, id);
+        // The control: the form is there, in the file that stays on the machine.
+        const kept = ['raw', 'err'].map((f) => fs.readFileSync(path.join(tmp, `${f}-${id}.${f === 'raw' ? 'json' : 'txt'}`), 'utf8')).join('\n');
+        assert.ok(traces(kept, mark), id);
+      }
+      // A first answer that held it, and a good second one.
+      const second = await go({ runReviewer: (() => { let n = 0; return async (x, ws, env, out) => { raw(n++ ? { stdout: EVAL_KINDS.hit.raw } : { stdout: evalAnswer({ findings: text }), stderr: text })(x, out); return { code: 0 }; }; })() });
+      assert.equal(second.result.caught, true, id);
+      assert.equal(lines.length, 1, id);
+      // A CLI whose own path holds it: the message of a real start error has that path.
+      await go({ env: { CLAUDE_BIN: path.join(tmp, 'none', text), MODEL_REGRESSION: 'm', TOOLS: 't', READ_TOOLS: 'r', DENY_TOOLS: 'd' }, runReviewer: (x, ws, env, out, limit) => run.runReviewer(x, tmp, env, out, limit) });
+      for (const [i, l] of lines.entries()) assert.match(l, new RegExp(`^try ${i + 1} of 2 gave no usable answer: failed with (E[A-Z]+|an unknown error), stdout 0 bytes, stderr 0 bytes$`));
+      assert.equal(lines.length, 2, id);
+      // An error before the CLI starts: one of a program that printed it, and one that holds it in every field.
+      // Each is made inside the call, so that its stack has a line of run.js.
+      const failed = () => Object.assign(new Error(`Command failed: x\n${text}`), { status: 1, signal: null, stderr: text });
+      for (const [make, want] of [[() => new Error('no PR text for #1', { cause: failed() }), `no PR text: exit 1, ${said('stderr', text, known)}`], [failed, `exit 1, ${said('stderr', text, known)}`],
+        [() => Object.assign(new Error(text), { code: text, name: text, path: text }), 'an unknown error at line N of run.js'], [() => new SyntaxError(`Unexpected token, "${text}" is not valid JSON`), 'SyntaxError at line N of run.js']]) {
+        const r = await go({ prepare: () => { throw make(); } });
+        assert.deepStrictEqual(r, { result: { id, caught: false, noResult: true, error: r.result.error }, answer: '' }, id);
+        assert.equal(r.result.error.replace(/ at line \d+ of/, ' at line N of'), want, id);
+      }
+    }
+    assert.equal(checked, forms.length * 15);
+    await childrenClosed();
   } finally {
     console.error = error;
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
-test('evals: of a stderr file over 1 MiB only the end is read, and nothing of a value the read starts in is shown', async () => {
-  const run = require('./review-evals/run.js');
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'jbmem-evalbig-'));
-  try {
-    const MIB = 1 << 20;
-    const CUT = '(the start was not read) [removed]';
-    const secret = 'z4' + 'Nb8vCx2mKj5hGf9d'.repeat(3);
-    // The tail of a file with `text` in it, after its first line.
-    const tail = async (text) => {
-      await run.runCase({ id: 'big', causePr: 1, causeMerge: 'HEAD', file: 'a.js', lines: [50] }, tmp, { A_TOKEN: secret }, { prepare: () => {}, runReviewer: async (c, ws, env, out) => {
-        fs.writeFileSync(path.join(out, 'raw-big.json'), '');
-        fs.writeFileSync(path.join(out, 'err-big.txt'), text);
-        return { code: 1, timedOut: true };
-      } });
-      return fs.readFileSync(path.join(tmp, 'tail-big.txt'), 'utf8').split('\n').slice(1, -1).join('\n');
-    };
-    // At the limit all of it is read, one byte past it the first line is not shown.
-    assert.equal(await tail('a'.repeat(MIB - 5) + '\nlast'), 'a'.repeat(300) + '\nlast');
-    for (const eol of ['\n', '\r']) assert.equal(await tail('a'.repeat(MIB - 4) + eol + 'last'), `${CUT}\nlast`);
-    assert.equal(await tail(`${'a'.repeat(2 * MIB)}\n${'a line\n'.repeat(30)}`), Array(20).fill('a line').join('\n'));
-    // What follows that line break can be the rest of a token that is broken there: 12 characters of it are too many.
-    assert.equal(await tail(`${'a'.repeat(MIB)}\nAb9dEf3hIj5`), `${CUT}\nAb9dEf3hIj5`);
-    assert.equal(await tail(`${'a'.repeat(MIB)}\nAb9dEf3hIj5l`), '(not shown: it may hold a part of a secret value)');
-    // The read starts at every place of a value, one the runner knows and one it knows by its shape only.
-    const shaped = `sk-ant-${'oat01-Ab_9'.repeat(3)}`;
-    for (const v of [secret, shaped]) {
-      for (let i = 0; i <= v.length; i++) {
-        assert.equal(await tail(v + 'b'.repeat(MIB - (v.length - i) - 5) + '\nlast'), i === 0 ? `[removed]${v === shaped ? '' : 'b'.repeat(291)}\nlast` : `${CUT}\nlast`, `${v.slice(0, 2)} ${i}`);
-      }
-    }
-    // Text that is not ASCII is read as UTF-8, also when the read starts inside a character.
-    const cafe = `caf${String.fromCharCode(0xe9)}`;
-    assert.equal(await tail(`${cafe}\n`), cafe);
-    assert.equal(await tail(`${cafe}${'b'.repeat(MIB - 7)}\n${cafe}`), `${CUT}\n${cafe}`);
-    // With no line break in what was read, there is nothing to show.
-    assert.equal(await tail(secret + 'b'.repeat(MIB - 20)), CUT);
-  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
-});
-test('evals: every tail reaches a log that is read slowly, in the order given, each in its own closed stop block', (t) => {
-  if (process.platform === 'win32') return t.skip('the slow reader is a shell pipe');
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'jbmem-evalpipe-'));
-  try {
-    // 40 texts of 6,000 characters, more than a pipe holds, and an exit right after, as main() ends.
-    const ids = Array.from({ length: 40 }, (_, i) => `case-${i}`);
-    for (const id of ids) fs.writeFileSync(path.join(tmp, `tail-${id}.txt`), `${id} ${'x'.repeat(6000)}\n`);
-    const code = `require(${JSON.stringify(path.join(__dirname, 'review-evals', 'run.js'))}).printTails(${JSON.stringify(tmp)}, ${JSON.stringify(ids)}).then(() => process.exit(0));`;
-    const r = spawnSync('sh', ['-c', '"$0" -e "$1" 2>&1 | (sleep 1; cat)', process.execPath, code], { encoding: 'utf8', timeout: 60000, maxBuffer: 8 << 20 });
-    assert.deepEqual(stopBlocks(r.stdout), ids.map((id) => `${id} ${'x'.repeat(6000)}`));
-    // No two blocks share a token.
-    assert.equal(new Set(r.stdout.match(/^::stop-commands::.*$/gm)).size, ids.length);
-  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
-});
-// Runs dev/review-evals/run.js as the workflow does, in a process of its own, on
-// cases whose cause merge is this checkout's HEAD. `plan` gives each case its
-// tries in order, each a kind above and what the CLI writes to stderr, where
-// %TOKEN% stands for the token the CLI was given. gh and the CLI are stand-ins
-// that check every argument they get.
+// Runs dev/review-evals/run.js as the workflow does, in a process of its own, in
+// a small repo with a copy of it, on cases whose cause merge is that repo's last
+// commit. `plan` gives each case its tries in order: each a kind above or
+// `{ raw, code }`, and what the CLI writes to stderr. `opts.gh` and `opts.git` give
+// a case's id what `gh pr view` or `git worktree add` prints for it before it
+// fails. gh, git and the CLI are stand-ins that check every argument they get
+// (git's only passes the rest on). `opts.setup` gets the work folder before the run.
+// `opts.mode`: with 'lost', stderr goes to a reader that ends after its first line,
+// with 'slow' stdout to one that waits a second first. With 'nosummary' the step
+// summary's file can't be written.
 const EVAL_ENV = { MODEL_REGRESSION: 'the-model', TOOLS: 'Read', READ_TOOLS: 'Read(./**)', DENY_TOOLS: 'Bash,Read(//proc/**)' };
-const evalToken = 'e5' + 'Qw8nJc2xVb6hTg0d'.repeat(5);
-const evalGhToken = 'g1' + 'Lp4sKf7yUa3mRe9z'.repeat(2);
-// With mode 'lost', stderr goes to a reader that ends after its first line. With
-// mode 'joined', `out` holds stdout and stderr in the order they were written, and
-// the step summary's file can't be written; 'blocked' is the same for results.json.
-const evalRun = (plan, jobs = 1, mode = '') => {
+const evalRun = (plan, opts = {}) => {
   const run = require('./review-evals/run.js');
-  const root = path.join(__dirname, '..');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'jbmem-evalrun-'));
-  const work = path.join(tmp, 'work');
-  const ids = Object.keys(plan);
   const at = (name) => path.join(tmp, name);
   const read = (name) => (fs.existsSync(at(name)) ? fs.readFileSync(at(name), 'utf8') : null);
+  const sh = (name, text) => fs.writeFileSync(at(name), `#!/bin/sh\n${text}\n`, { mode: 0o755 });
   try {
-    const head = spawnSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8', timeout: 30000 }).stdout.trim();
-    fs.writeFileSync(at('cases.json'), JSON.stringify({ cases: ids.map((id, i) => ({ id, causePr: i + 1, causeMerge: head, file: 'a.js', lines: [50] })) }));
-    fs.writeFileSync(at('plan.json'), JSON.stringify(Object.fromEntries(ids.map((id, i) => [id, {
-      args: run.reviewerArgs(EVAL_ENV, run.reviewerPrompt('regression', i + 1)),
-      tries: plan[id].map(([kind, err]) => ({ raw: EVAL_KINDS[kind].raw, code: EVAL_KINDS[kind].code, err })) }]))));
-    fs.mkdirSync(at('bin'));
-    fs.writeFileSync(at('bin/gh'), '#!/bin/sh\ncase "$*" in "pr view "[1-9]" --json title,body") echo \'{"title":"t","body":""}\' ;; *) exit 97 ;; esac\n', { mode: 0o755 });
-    fs.writeFileSync(at('cli.cjs'), `const fs = require('fs'); const path = require('path');
-const id = path.basename(process.cwd()); const dir = ${JSON.stringify(tmp)};
-fs.appendFileSync(path.join(dir, 'calls-' + id), 'x');
-const n = fs.readFileSync(path.join(dir, 'calls-' + id), 'utf8').length;
-const p = JSON.parse(fs.readFileSync(path.join(dir, 'plan.json'), 'utf8'))[id];
-const t = p.tries[n - 1];
-if (JSON.stringify(process.argv.slice(2)) !== JSON.stringify(p.args) || !t || process.env.GH_TOKEN || !fs.existsSync('.review/diff.patch')) { fs.writeFileSync(path.join(dir, 'bad-' + id), String(n)); process.exit(97); }
-fs.writeSync(1, t.raw); fs.writeSync(2, t.err.split('%TOKEN%').join(process.env.CLAUDE_CODE_OAUTH_TOKEN));
-process.exitCode = t.code;
-`);
-    fs.writeFileSync(at('cli'), `#!/bin/sh\nexec "${process.execPath}" "${at('cli.cjs')}" "$@"\n`, { mode: 0o755 });
-    const cmd = [process.execPath, path.join(__dirname, 'review-evals', 'run.js'), at('cases.json'), work];
-    const lost = mode === 'lost';
-    if (lost) cmd.unshift('sh', '-c', '{ "$@" 2>&1 >"$0/out.txt"; echo $? >"$0/status.txt"; } | head -n 1', tmp);
-    if (mode === 'joined' || mode === 'blocked') cmd.unshift('sh', '-c', '"$@" 2>&1', tmp);
-    if (mode === 'blocked') fs.mkdirSync(at('work/results.json'), { recursive: true });
-    const r = spawnSync(cmd[0], cmd.slice(1), { encoding: 'utf8', timeout: 120000,
-      env: { ...process.env, ...EVAL_ENV, CLAUDE_BIN: at('cli'), EVAL_JOBS: String(jobs), GITHUB_STEP_SUMMARY: at(mode === 'joined' ? 'none/summary.md' : 'summary.md'), CLAUDE_CODE_OAUTH_TOKEN: evalToken, GH_TOKEN: evalGhToken,
-        PATH: at('bin') + path.delimiter + process.env.PATH } });
+    const root = at('repo');
+    fs.mkdirSync(path.join(root, 'dev', 'review-evals'), { recursive: true });
+    for (const f of ['dev/review-evals/run.js', 'dev/tier.js', 'dev/risk-tiers.json', 'REVIEW.md']) fs.copyFileSync(path.join(__dirname, '..', f), path.join(root, f));
+    const git = (...a) => { const r = spawnSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...a], { encoding: 'utf8', timeout: 30000 }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+    git('init', '-q');
+    // One file in the commits: run.js asks git for each one of a case.
+    for (const text of ['x\n', 'y\n']) {
+      fs.writeFileSync(path.join(root, 'a.js'), text);
+      git('add', 'a.js');
+      git('commit', '-q', '-m', 'a change');
+    }
+    const head = git('rev-parse', 'HEAD');
+    const ids = Object.keys(plan);
+    for (const d of ['bin', 'gh', 'git', 'cli', 'work']) fs.mkdirSync(at(d));
+    fs.writeFileSync(at('cases.json'), opts.cases || JSON.stringify({ cases: ids.map((id, i) => ({ id, causePr: i + 1, causeMerge: head, file: 'a.js', lines: [50] })) }));
+    ids.forEach((id, i) => {
+      fs.writeFileSync(at(`cli/${id}.args`), run.reviewerArgs(EVAL_ENV, run.reviewerPrompt('regression', i + 1)).join('\n') + '\n');
+      plan[id].forEach(([kind, err], n) => {
+        const k = typeof kind === 'string' ? EVAL_KINDS[kind] : kind;
+        for (const [what, text] of Object.entries({ out: k.raw, err, code: String(k.code) })) fs.writeFileSync(at(`cli/${id}.${n + 1}.${what}`), text);
+      });
+    });
+    for (const [id, o] of Object.entries(opts.gh || {})) {
+      const n = ids.indexOf(id) + 1;
+      fs.writeFileSync(at(`gh/${n}.out`), o.out || '');
+      fs.writeFileSync(at(`gh/${n}.err`), o.err || '');
+      fs.writeFileSync(at(`gh/${n}`), String(o.code || 0));
+    }
+    for (const [id, text] of Object.entries(opts.git || {})) fs.writeFileSync(at(`git/${id}`), text);
+    sh('bin/gh', `case "$*" in "pr view "*" --json title,body") ;; *) exit 97 ;; esac
+case "$3" in ''|*[!0-9]*) exit 97 ;; esac
+f="${tmp}/gh/$3"
+if [ -f "$f" ]; then cat "$f.out"; cat "$f.err" >&2; exit "$(cat "$f")"; fi
+echo '{"title":"t","body":""}'`);
+    sh('bin/git', `if [ "$3 $4" = "worktree add" ]; then f="${tmp}/git/\${6##*/}"; if [ -f "$f" ]; then cat "$f" >&2; exit 128; fi; fi
+PATH="$REAL_PATH" exec git "$@"`);
+    sh('claude', `id="\${PWD##*/}"; f="${tmp}/cli/$id"
+printf x >>"${tmp}/calls-$id"; n="$(cat "${tmp}/calls-$id")"; n=\${#n}
+if [ -n "$GH_TOKEN" ] || [ ! -f .review/diff.patch ] || [ ! -f "$f.$n.out" ] || ! printf '%s\\n' "$@" | cmp -s - "$f.args"; then echo "$n" >"${tmp}/bad-$id"; exit 97; fi
+cat "$f.$n.out"; cat "$f.$n.err" >&2; exit "$(cat "$f.$n.code")"`);
+    if (opts.setup) opts.setup(at('work'));
+    const { mode } = opts;
+    const cmd = [process.execPath, path.join(root, 'dev', 'review-evals', 'run.js'), at('cases.json'), at('work')];
+    if (mode === 'lost') cmd.unshift('sh', '-c', '{ "$@" 2>&1 >"$0/out.txt"; echo $? >"$0/status.txt"; } | head -n 1', tmp);
+    if (mode === 'slow') cmd.unshift('sh', '-c', '{ "$@"; echo $? >"$0/status.txt"; } | (sleep 1; cat)', tmp);
+    const r = spawnSync(cmd[0], cmd.slice(1), { encoding: 'utf8', timeout: 120000, maxBuffer: 64 << 20,
+      env: { ...process.env, ...EVAL_ENV, CLAUDE_BIN: at('claude'), EVAL_JOBS: String(opts.jobs || 1), GITHUB_STEP_SUMMARY: at(mode === 'nosummary' ? 'none/summary.md' : 'summary.md'), CLAUDE_CODE_OAUTH_TOKEN: LEAK_ENV, GH_TOKEN: LEAK_SECRETS.github,
+        REAL_PATH: process.env.PATH, PATH: at('bin') + path.delimiter + process.env.PATH } });
     for (const id of ids) assert.equal(read(`bad-${id}`), null, `${id}: the CLI got a question it was not to get`);
-    // git's own line for each worktree goes to the same stderr, before any tail.
-    const err = r.stderr.split('\n').filter((l) => !/^Preparing worktree \(detached HEAD [0-9a-f]+\)$/.test(l)).join('\n');
-    const folders = fs.readdirSync(work, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
-    const texts = Object.fromEntries(fs.readdirSync(work).filter((f) => !folders.includes(f)).map((f) => [f, read(path.join('work', f))]));
-    return { folders, status: lost ? Number(read('status.txt')) : r.status, out: lost ? read('out.txt') : r.stdout, err, stderr: r.stderr, blocks: err === '' ? [] : stopBlocks(err), summary: read('summary.md'), texts,
-      calls: Object.fromEntries(ids.map((id) => [id, (read(`calls-${id}`) || '').length])) };
-  } finally {
-    for (const id of ids) dropOwnWorktree(root, path.join(work, id));
-    fs.rmSync(tmp, { recursive: true, force: true });
-  }
+    const entries = fs.readdirSync(at('work'), { withFileTypes: true });
+    return { folders: entries.filter((e) => e.isDirectory()).map((e) => e.name), texts: Object.fromEntries(entries.filter((e) => e.isFile()).map((e) => [e.name, read(path.join('work', e.name))])),
+      worktrees: git('worktree', 'list').split('\n').length, status: ['lost', 'slow'].includes(mode) ? Number(read('status.txt')) : r.status, out: mode === 'lost' ? read('out.txt') : r.stdout, err: r.stderr, first: mode === 'lost' ? r.stdout : null,
+      summary: read('summary.md'), calls: Object.fromEntries(ids.map((id) => [id, (read(`calls-${id}`) || '').length])) };
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 };
-const evalNo = (id, n, how, err) => `${id}: the regression reviewer gave no usable output (attempt ${n} of 2, ${how}); stderr tail:\n${err}`;
-const NO_SH = process.platform === 'win32' && 'the stand-ins for gh and the CLI are shell scripts';
+const NO_SH = process.platform === 'win32' && 'the stand-ins for gh, git and the CLI are shell scripts';
+// The summary: its first line and, for each case, its line and one for each unusable answer.
+const evalSummary = (hits, cases) => [`review evals: caught ${hits} of ${cases.length} (${(hits / cases.length).toFixed(2)}), floor 0.5`,
+  ...cases.flatMap(([id, what, ...tries]) => [`- ${id}: ${what}`, ...tries.map((l) => `  - ${l}`)]), ''].join('\n');
 test('evals: first answer empty and second good: asked twice, the second answer is scored, and the log says why the first failed', (t) => {
   if (NO_SH) return t.skip(NO_SH);
   const r = evalRun({ one: [['nothing', 'boom: first try\n'], ['hit', 'not for the log\n'], ['nothing', '']] });
-  assert.deepEqual(r.calls, { one: 2 }, r.stderr);
-  assert.equal(r.status, 0);
-  assert.equal(r.out, 'review evals: caught 1 of 1 (1.00), floor 0.5\n- one: caught, 1 blocking\n');
+  assert.deepEqual(r.calls, { one: 2 }, r.err);
+  // Nothing goes to stderr, git's own line for each worktree included.
+  assert.deepEqual([r.status, r.err, r.folders, r.worktrees], [0, '', [], 1]);
+  assert.equal(r.out, evalSummary(1, [['one', 'caught, 1 blocking', evalNo(1, 'exit 0', '', 'boom: first try\n')]]));
   assert.equal(r.summary, r.out);
-  assert.deepEqual(r.blocks, [evalNo('one', 1, 'exit 0', 'boom: first try')]);
   assert.deepEqual(JSON.parse(r.texts['answer-one.json']).findings.map((f) => f.line), [50]);
   // The second answer can be a miss as well: it is scored as one.
   const miss = evalRun({ one: [['prose', ''], ['nofindings', ''], ['hit', '']] });
-  assert.deepEqual([miss.calls.one, miss.status, miss.out], [2, 1, 'review evals: caught 0 of 1 (0.00), floor 0.5\n- one: missed, 0 blocking\n']);
-  assert.deepEqual(miss.blocks, [evalNo('one', 1, 'exit 0', '(empty)')]);
-  // A resume token is 32 hex digits, and two runs don't make the same one: a text can't guess it.
-  const tokens = [r, miss].map((x) => x.err.match(/^::stop-commands::([0-9a-f]{32})$/m)[1]);
-  assert.notEqual(tokens[0], tokens[1]);
+  assert.deepEqual([miss.calls.one, miss.status, miss.out], [2, 1, evalSummary(0, [['one', 'missed, 0 blocking', evalNo(1, 'exit 0', EVAL_KINDS.prose.raw, '')]])]);
 });
 test('evals: both answers empty: no third call, "no result" and exit 2, and both reasons in the log', (t) => {
   if (NO_SH) return t.skip(NO_SH);
-  // One case at a time, `two` first: its tail is still printed after that of `one`, as the summary has them.
-  const plan = { two: [['prose', 'boom 3\n'], ['hit', '']], one: [['nothing', 'boom 1\n'], ['emptyresult', 'boom 2\n'], ['hit', '']] };
+  // One case at a time, `two` first: its lines still come after those of `one`.
+  const plan = { two: [['prose', 'boom 3\n'], ['hit', '']], one: [['nothing', 'boom 1\n'], ['emptyresult', 'Not logged in\n'], ['hit', '']] };
   const r = evalRun(plan);
-  assert.deepEqual(r.calls, { one: 2, two: 2 }, r.stderr);
+  assert.deepEqual(r.calls, { one: 2, two: 2 }, r.err);
   // The other case is caught, 1 of 2 is at the floor, and the run is still no score.
   assert.equal(r.status, 2);
-  assert.equal(r.out, 'review evals: caught 1 of 2 (0.50), floor 0.5\n- one: no result, 0 blocking\n- two: caught, 1 blocking\n');
-  assert.deepEqual(r.blocks, [`${evalNo('one', 1, 'exit 0', 'boom 1')}\n${evalNo('one', 2, 'exit 0', 'boom 2')}`, evalNo('two', 1, 'exit 0', 'boom 3')]);
+  const want = evalSummary(1, [
+    ['one', 'no result, 0 blocking', evalNo(1, 'exit 0', '', 'boom 1\n'), `${evalNo(2, 'exit 0', EVAL_KINDS.emptyresult.raw, '').replace(/stderr .*/, '')}stderr 14 bytes (Not logged in)`],
+    ['two', 'caught, 1 blocking', evalNo(1, 'exit 0', EVAL_KINDS.prose.raw, 'boom 3\n')]]);
+  assert.deepEqual([r.out, r.summary, r.err], [want, want, '']);
   assert.deepEqual(JSON.parse(r.texts['answer-one.json']), { id: 'one', noResult: true });
-  // With a reader of stderr that leaves after one line, the tails are lost and nothing else is.
-  const lost = evalRun(plan, 1, 'lost');
-  assert.deepEqual([lost.folders, lost.calls, lost.status, lost.out, lost.summary, lost.texts['results.json']], [[], r.calls, 2, r.out, r.out, r.texts['results.json']]);
-  // The tails come after the summary, and also when the step summary can't be written.
-  const joined = evalRun(plan, 1, 'joined');
-  assert.deepEqual([joined.folders, joined.status, joined.texts['results.json']], [[], 2, r.texts['results.json']], joined.out);
-  const from = joined.out.indexOf(r.out);
-  const rest = joined.out.slice(from + r.out.length).split('\nError: ENOENT');
-  assert.ok(from >= 0 && rest.length === 2, joined.out);
-  assert.deepEqual(stopBlocks(rest[0]), r.blocks);
-  // With a folder where results.json goes there is no summary, and the tails are still there.
-  const blocked = evalRun(plan, 1, 'blocked');
-  assert.deepEqual([blocked.folders, blocked.status], [['results.json'], 2], blocked.out);
-  const [tails, ...failed] = blocked.out.replace(/^Preparing worktree .*\n/gm, '').split('\nError: EISDIR');
-  assert.equal(failed.length, 1, blocked.out);
-  assert.deepEqual(stopBlocks(tails), r.blocks);
+  // The log has the summary also when the step summary can't be written, and when results.json can't.
+  const nosummary = evalRun(plan, { mode: 'nosummary' });
+  assert.deepEqual([nosummary.folders, nosummary.status, nosummary.out, nosummary.texts['results.json']], [[], 2, want, r.texts['results.json']]);
+  assert.match(nosummary.err, /^the run stopped: ENOENT at line \d+ of run\.js\n$/);
+  const blocked = evalRun(plan, { setup: (work) => fs.mkdirSync(path.join(work, 'results.json')) });
+  assert.deepEqual([blocked.folders, blocked.status, blocked.out, blocked.summary], [['results.json'], 2, want, null]);
+  assert.match(blocked.err, /^the run stopped: EISDIR at line \d+ of run\.js\n$/);
 });
-test('evals: first answer good: no second call, a missed bug included, and nothing on stderr', (t) => {
+test('evals: first answer good: no second call, a missed bug included, and no line about it', (t) => {
   if (NO_SH) return t.skip(NO_SH);
   const r = evalRun({ one: [['hit', 'a warning\n'], ['nothing', '']] });
-  assert.deepEqual([r.calls.one, r.status, r.err], [1, 0, ''], r.stderr);
+  assert.deepEqual([r.calls.one, r.status, r.err, r.out], [1, 0, '', evalSummary(1, [['one', 'caught, 1 blocking']])]);
   // A miss is an answer: asking again until the bug is found would lift the score.
   const miss = evalRun({ one: [['miss', 'a warning\n'], ['hit', '']] });
-  assert.deepEqual([miss.calls.one, miss.status, miss.err], [1, 1, ''], miss.stderr);
-  assert.equal(miss.out, 'review evals: caught 0 of 1 (0.00), floor 0.5\n- one: missed, 1 blocking\n');
+  assert.deepEqual([miss.calls.one, miss.status, miss.err, miss.out], [1, 1, '', evalSummary(0, [['one', 'missed, 1 blocking']])]);
 });
-test('evals: a CLI error is asked once more, a second one is "no result", and no secret reaches the log from cases that fail side by side', (t) => {
+test('evals: a reader of stderr that leaves after one line costs neither the results nor the exit code, and a slow reader of stdout gets all of it', (t) => {
   if (NO_SH) return t.skip(NO_SH);
+  // A folder at the name of each answer: two lines on stderr for each case.
+  const ids = ['one', 'two', 'three'];
+  const plan = Object.fromEntries(ids.map((id) => [id, [['hit', '']]]));
+  const setup = (work) => { for (const id of ids) fs.mkdirSync(path.join(work, `answer-${id}.json`)); };
+  const r = evalRun(plan, { setup });
+  assert.equal(r.err.split('\n').length - 1, 2 * ids.length, r.err);
+  assert.match(r.err, /^an old answer of one was not removed: E[A-Z_]+\nthe answer of one was not saved: E[A-Z]+\n/);
+  const lost = evalRun(plan, { setup, mode: 'lost' });
+  assert.equal(lost.first, `${r.err.split('\n')[0]}\n`);
+  assert.deepEqual([lost.status, lost.out, lost.summary, lost.texts['results.json'], lost.worktrees], [0, r.out, r.summary, r.texts['results.json'], 1]);
+  // More than a pipe holds (64 KiB on Linux), and the exit right after. The folders stop each case at once.
+  const many = Array.from({ length: 600 }, (_, i) => `case-${i}`);
+  const slow = evalRun(Object.fromEntries(many.map((id) => [id, []])), { mode: 'slow', setup: (work) => { for (const id of many) fs.mkdirSync(path.join(work, id)); } });
+  assert.equal(slow.status, 2);
+  assert.ok(slow.out.length > (64 << 10) + 1000, String(slow.out.length));
+  assert.equal(slow.out, slow.summary);
+  assert.equal(slow.out.split('\n').length, many.length + 2);
+});
+test('evals: a run where the CLI, gh and git print each form of a secret shows its size and nothing of it, in the log, the summary, results.json and the saved answers', (t) => {
+  if (NO_SH) return t.skip(NO_SH);
+  // Each case fails in one place: the CLI (stderr on the first try, text and an answer without a list on the
+  // second), gh with a message, gh with text that is not JSON, and git. Runner commands are printed there too.
   const spoof = '::error title=spoof::from stderr\n::add-mask::e\n';
-  const r = evalRun({
-    // The token whole, across the cut at 300, and broken over two lines (that text is not shown).
-    // The GitHub token, which the CLI is not given, is written out here as if it had got it.
-    dies: [['clierror', `${spoof}401 for %TOKEN%\n`], ['clierror', `${'.'.repeat(290)}%TOKEN%\n${evalGhToken}\n`], ['hit', '']],
-    lives: [['apierror', 'x'.repeat(100000) + '\nlast line\n'], ['hit', '%TOKEN%']],
-    fine: [['hit', '%TOKEN%\n']],
-    parts: [['clierror', '%TOKEN%'], ['nothing', `${evalToken.slice(0, 40)}\n${evalToken.slice(40)}\n`]],
-  }, 4);
-  assert.deepEqual(r.calls, { dies: 2, lives: 2, fine: 1, parts: 2 }, r.stderr);
-  assert.equal(r.status, 2);
-  assert.equal(r.out, 'review evals: caught 2 of 4 (0.50), floor 0.5\n- dies: no result, 0 blocking\n- fine: caught, 1 blocking\n- lives: caught, 1 blocking\n- parts: no result, 0 blocking\n');
-  // One closed stop block a case, in the order of the summary, with no line outside one.
-  assert.deepEqual(r.blocks, [
-    `${evalNo('dies', 1, 'exit 1', `${spoof}401 for [removed]`)}\n${evalNo('dies', 2, 'exit 1', `${'.'.repeat(290)}[removed]\n[removed]`)}`,
-    evalNo('lives', 1, 'exit 1', `${'x'.repeat(300)}\nlast line`),
-    `${evalNo('parts', 1, 'exit 1', '[removed]')}\n${evalNo('parts', 2, 'exit 0', '(not shown: it may hold a part of a secret value)')}`,
-  ]);
-  // The control: the CLI did print both tokens, and the file they went to stays on the machine.
-  assert.ok(leaks(r.texts['err-dies.txt'], evalToken) && leaks(r.texts['err-parts.txt'], evalToken) && leaks(r.texts['err-dies.txt'], evalGhToken));
-  const shown = [r.out, r.stderr, r.summary, r.texts['results.json'], ...Object.keys(r.texts).filter((f) => /^(answer|tail)-/.test(f)).map((f) => r.texts[f])];
-  assert.equal(shown.length, 4 + 4 + 3);
-  for (const s of shown) assert.ok(!leaks(s, evalToken) && !leaks(s, evalGhToken));
+  const plan = {};
+  const gh = {};
+  const git = {};
+  const want = [];
+  for (const { id, text, known } of leakForms()) {
+    const said = (s) => `stderr ${Buffer.byteLength(s)} bytes (${known ? 'Invalid API key, ' : ''}an unknown message)`;
+    const err = `${spoof}${text}\n`;
+    const raw = evalAnswer({ findings: text, checkedClean: [text] });
+    plan[`cli-${id}`] = [[{ raw: text, code: 1 }, err], [{ raw, code: 0 }, text]];
+    want.push([`cli-${id}`, 'no result, 0 blocking', `try 1 of 2 gave no usable answer: exit 1, stdout ${Buffer.byteLength(text)} bytes (${known ? 'Invalid API key' : 'an unknown message'}), ${said(err)}`,
+      `try 2 of 2 gave no usable answer: exit 0, stdout ${Buffer.byteLength(raw)} bytes (${known ? 'Invalid API key' : 'an unknown message'}), stderr ${Buffer.byteLength(text)} bytes (${known ? 'Invalid API key' : 'an unknown message'})`]);
+    plan[`gh-${id}`] = [];
+    gh[`gh-${id}`] = { err, code: 1 };
+    want.push([`gh-${id}`, `no result (no PR text: exit 1, ${said(err)}), 0 blocking`]);
+    plan[`ghtext-${id}`] = [];
+    gh[`ghtext-${id}`] = { out: text };
+    want.push([`ghtext-${id}`, 'no result (no PR text: SyntaxError at line N of run.js), 0 blocking']);
+    plan[`git-${id}`] = [];
+    git[`git-${id}`] = err;
+    want.push([`git-${id}`, `no result (git worktree failed: exit 128, ${said(err)}), 0 blocking`]);
+  }
+  want.sort((a, b) => a[0].localeCompare(b[0]));
+  const r = evalRun(plan, { gh, git, jobs: 4 });
+  // No form is in anything that leaves the machine. The control: the files that stay on it hold each one.
+  const answers = Object.keys(r.texts).filter((f) => f.startsWith('answer-'));
+  const shown = [r.out, r.err, r.summary, r.texts['results.json'], ...answers.map((f) => r.texts[f])].join('\n');
+  assert.deepEqual(leakForms().filter(({ mark }) => traces(shown, mark)).map(({ id }) => id), []);
+  for (const { id, mark } of leakForms()) assert.ok(traces(r.texts[`err-cli-${id}.txt`], mark) && traces(r.texts[`raw-cli-${id}.json`], mark), id);
+  // And each text there is one of fixed facts.
+  assert.deepEqual([r.status, r.err, r.folders, r.worktrees], [2, '', [], 1]);
+  const flat = (s) => s.replace(/ at line \d+ of run\.js/g, ' at line N of run.js');
+  assert.equal(flat(r.out), evalSummary(0, want));
+  assert.equal(r.summary, r.out);
+  const { results } = JSON.parse(r.texts['results.json']);
+  assert.deepEqual(results.map((x) => ({ ...x, error: x.error && flat(x.error) })), want.map(([id, what]) => (id.startsWith('cli-') ? { id, caught: false, noResult: true, exit: 0, blocking: [], error: undefined }
+    : { id, caught: false, noResult: true, error: what.slice('no result ('.length, -'), 0 blocking'.length) })));
+  assert.equal(answers.length, leakForms().length);
+  for (const f of answers) assert.deepStrictEqual(JSON.parse(r.texts[f]), { id: f.slice(7, -5), noResult: true });
+  // A cases file that is not JSON: Node's message quotes it.
+  const bad = evalRun({}, { cases: `{"cases": ${LEAK_ENV}` });
+  assert.deepEqual([bad.status, bad.out], [2, '']);
+  assert.match(bad.err, /^the run stopped: SyntaxError at line \d+ of run\.js\n$/);
 });
 const VCANDS = [{ id: 'regression-1', severity: 'blocking' }, { id: 'docs-1', severity: 'note' }, { id: 'security-1', severity: 'blocking' }];
 const vote = (...ids) => ({ votes: ids.map((id) => ({ id, verdict: 'confirmed' })) });
