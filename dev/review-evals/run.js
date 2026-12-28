@@ -13,13 +13,14 @@
 // Writes <work dir>/results.json and a summary (also to GITHUB_STEP_SUMMARY),
 // and for each case that got as far as starting the reviewer, also when the
 // CLI failed to launch, <work dir>/answer-<id>.json: its findings, with known
-// secret values, token shapes and email addresses taken out (also when a finding
-// in the list could not be scored), or only that it has no result. raw-<id>.json and err-<id>.txt there hold what the CLI printed on
-// its last try, as it was: don't share those. An answer with no findings list is
-// asked for once more, as the workflow asks a lens, unless the case's time limit
-// stopped the reviewer. The summary has a line for each such answer that says why
-// in fixed facts (see KNOWN below). A case whose last answer has no findings list
-// is "no result".
+// secret values, token shapes and email addresses taken out, or, for an answer
+// with no findings list, only that it has no result. A list with a finding that
+// can't be scored is saved too, though its case has no result. raw-<id>.json and
+// err-<id>.txt there hold what the CLI printed on its last try, as it was: don't
+// share those. An answer with no findings list is asked for once more, as the
+// workflow asks a lens, unless the case's time limit stopped the reviewer. The
+// summary has a line for each such answer that says why in fixed facts (see KNOWN
+// below). A case whose last answer has no findings list is "no result".
 // Exit 0 at or above "evalFloor" of dev/risk-tiers.json, 1 below it, 2 when
 // any case could not run (no PR text, no usable output): a partial run is no
 // score. It removes each worktree it made, and on Ctrl+C stops the reviewers
@@ -53,7 +54,8 @@ const reviewerArgs = (env, prompt) => ['-p', prompt, '--model', env.MODEL_REGRES
 // facts only: how the program ended (a number, or a name from Node's own lists),
 // how many bytes it printed, and which texts of the lists below it holds. The
 // text shown is always the one written here, never the one that was read. An answer
-// in prose that quotes a text of KNOWN counts as holding it: exit 0 is its sign.
+// in prose that quotes a text of KNOWN counts as holding it. Exit 0 points to that:
+// the CLI's own errors in cli-outputs.json all came with exit 1.
 //
 // The CLI's messages. The first group is what the real CLI printed (2.1.358): the
 // whole outputs are in cli-outputs.json, which says how each was made.
@@ -122,8 +124,9 @@ function why(e) {
     const err = Buffer.from(e.stderr || '');
     return `${ended({ code: e.status, signal: e.signal, error: e.code && !timedOut ? codeOf(e) : '', timedOut })}, ${output('stderr', err.length, (at, length) => err.subarray(at, at + length))}`;
   }
-  const at = String(e.stack).indexOf(e.message);
-  const line = at < 0 ? null : e.stack.slice(at + e.message.length).match(/[\\/]run\.js:(\d+):\d+/);
+  const stack = String(e.stack);
+  const at = stack.indexOf(e.message);
+  const line = at < 0 ? null : stack.slice(at + e.message.length).match(/[\\/]run\.js:(\d+):\d+/);
   return `${codeOf(e)}${line ? ` at line ${line[1]} of run.js` : ''}`;
 }
 

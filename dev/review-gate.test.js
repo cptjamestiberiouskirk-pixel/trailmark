@@ -2406,6 +2406,7 @@ test('evals: why a case stopped is a text of run.js, how a program ended, or the
     assert.equal(why(Object.assign(new Error('free text'), { stack: 'Error: free\n    at g (/x/run.js:98765:4)' })), 'an unknown error');
     // What is thrown and is no Error gives nothing of itself.
     for (const odd of ['free text', undefined, null, 5, { message: 'x', stack: 'x\n    at g (/x/run.js:98765:4)' }, { message: 'no PR text', status: 1, stderr: 'free text' }]) assert.equal(why(odd), 'an unknown error');
+    assert.equal(why(Object.assign(new Error(''), { stack: undefined })), 'an unknown error');
     // A real one from run.js: a finding that is null, as in the saved-answer test above.
     assert.match(why(thrown(() => run.caught({ lines: [] }, [null]))), /^TypeError at line \d+ of run\.js$/);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
@@ -2655,7 +2656,7 @@ test('evals: a reader of the output that leaves costs neither the results nor th
   assert.deepEqual([lost.status, lost.out, lost.summary, lost.texts['results.json'], lost.worktrees], [0, r.out, r.summary, r.texts['results.json'], 1]);
   // A reader of stdout that is gone before the summary: the step summary and the exit code are as without it.
   const gone = evalRun(plan, { setup, mode: 'gone' });
-  assert.deepEqual([gone.status, gone.out, gone.err, gone.summary, gone.worktrees], [0, '', r.err, r.summary, 1]);
+  assert.deepEqual([gone.status, gone.err, gone.summary, gone.texts['results.json'], gone.worktrees], [0, r.err, r.summary, r.texts['results.json'], 1]);
   // More than a pipe holds (64 KiB on Linux), and the exit right after. The folders stop each case at once.
   const many = Array.from({ length: 600 }, (_, i) => `case-${i}`);
   const slow = evalRun(Object.fromEntries(many.map((id) => [id, []])), { mode: 'slow', setup: (work) => { for (const id of many) fs.mkdirSync(path.join(work, id)); } });
