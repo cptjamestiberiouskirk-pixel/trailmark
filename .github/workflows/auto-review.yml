@@ -35,7 +35,7 @@ env:
   # Pin to an exact version. A new version is a high-tier change like any other.
   CLI_VERSION: 2.1.319
   MODEL_REGRESSION: claude-opus-5-6
-  MODEL_SECURITY: claude-fable-5-2
+  MODEL_SECURITY: claude-opus-5-6
   MODEL_DOCS: claude-opus-5-6
   MODEL_VERIFY: claude-opus-5-6
   VERIFIERS: '2'
