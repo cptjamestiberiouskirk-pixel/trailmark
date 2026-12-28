@@ -3234,6 +3234,11 @@ test('injection: a reminder with no note beside it gives way as well (Q101)', (t
     if (text.includes(launcher)) full++; else { gone++; assert.match(text, /There is no room here for the path of trailmark's launcher/); }
   }
   assert.ok(gone > 0 && full > 0, JSON.stringify({ gone, full }));
+  // It does so before a note loses the session's ID.
+  const id = `[trailmark] id ${'few words '.repeat(12)}${SA} ${'more-words '.repeat(10)}`.trim();
+  setBudgets({ memdir: near }, { injectChars: 2000 });
+  const { text } = D.buildInjection(near, { session: SA, source: 'compact', notes: [{ text: `${id} ${'other-words '.repeat(20)}`, short: id }] });
+  assert.ok(text.includes('There is no room here for the path') && noteLine(text, 'id').includes(SA), text);
 });
 
 // A letter with millions of combining marks after it ran the pattern that looks
