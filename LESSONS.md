@@ -14,6 +14,34 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
+## 2026-12-28: A fix that moved a cut back took thousands of characters along
+
+- What went wrong: a cut behind `<user` in the text `<user, ` left an open tag, so the fix moved the cut to before the `<`. With one `<` and 9,000 letters behind it, 6 characters of the handoff were shown where 7,840 fit, after 2.9 seconds of tries. The next reviewer found it.
+- Why: the test repeated short tags, where each step back is a few characters. The step's length depends on the text, and nobody asked for its longest.
+- Rule going forward: a fix that gives something up (a cut that moves, an item that goes) is run with the input that makes it give up the most, and the test checks how much is left and how long it took. Here a backslash after the `<` keeps the text.
+- Status: open
+
+## 2026-12-28: A line said that a path had no room, and the next text named it
+
+- What went wrong: at a small limit the reminder after a compaction said that there was no room for the launcher's path and that it can't be run. In the Antigravity copy the queued reminders behind it in the same output named that path. The form looked for the path in its own part of the output only.
+- Why: `buildInjection` got the length of the caller's other texts and not the texts.
+- Rule going forward: before a text says that something is missing or can't be done, each part of the same output that can hold it is listed, and the test reads the whole output through the real caller.
+- Status: open
+
+## 2026-12-28: A test failed for a reason of its own and so seemed to catch planted faults
+
+- What went wrong: 12 faults were planted, and 11 runs showed a failure. In 8 of them the only failure, or one of two, was a counter in a new test that also failed without a fault, since the clones' longer paths moved its budgets. With the counter fixed, five faults passed.
+- Why: the run without a fault had been made in another folder.
+- Rule going forward: a run with planted faults starts with one without, in a clone made the same way and with a path of the same length, and the failure of each fault is read for its message.
+- Status: open
+
+## 2026-12-28: The limit on the whole was tested only where a handoff is given
+
+- What went wrong: a resumed session, and one with no handoff yet, put the notes behind their line with no look at `injectChars`. The Codex copy printed 3,659 characters at a limit of 2,000. The docs said that the whole stays inside it.
+- Why: those two ways out of `buildInjection` stand before the part that fits. All sweeps gave it a handoff and source startup or compact.
+- Rule going forward: for a promise about a function's result, each `return` in it is listed, and the sweep prints how many cases ended at each.
+- Status: open
+
 ## 2026-12-27: A comparison at round path lengths missed a loss between them
 
 - What went wrong: at `injectChars` near 2,000 the step to 140 took the launcher's path out of a note that main kept at 150 characters, in the Codex copy at launcher paths of 81 to 87 characters. The comparisons with main had run at paths of 80, 120, 170 and 250 characters, and the notes said that no path was lost only here. A reviewer found it on random lengths.
