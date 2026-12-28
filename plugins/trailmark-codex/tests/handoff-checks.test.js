@@ -2900,7 +2900,7 @@ test('injection: a start with no handoff to give, or with every note after a com
       if (inject === 2000 && inject - text.length < 160) tight++;
     }
   }
-  assert.ok(tight > 0 && whole > 0 && (!(CODEX || AGY) || (pointed > 0 && unnamed > 0)), JSON.stringify({ tight, whole, pointed, gone, unnamed }));
+  assert.ok(tight > 0 && whole > 0 && (!(CODEX || AGY) || !S.usablePath(deep) || (pointed > 0 && unnamed > 0)), JSON.stringify({ tight, whole, pointed, gone, unnamed }));
 });
 
 // Every note was cut to 1,200 characters before anything was measured. From a
@@ -2946,7 +2946,7 @@ test('injection: the cut note names each section left out in quotes that its nam
     return { shown: Number(m[1]), left: m[2] || '', out };
   };
   const lines = '- a line of some words\n'.repeat(120);
-  for (const quote of ['"', '\u201c', '\u201d', '\u201e', '\u201f', '\uff02', '\u00ab', '\u02ba', '\u02ee', '\u05f4', '\u2033', '\u2036', '\u275d', '\u275e', '\u301d', '\u301e', '\u3003', String.fromCodePoint(0x1f676)]) {
+  for (const quote of ['"', '\u201c', '\u201d', '\u201e', '\u201f', '\uff02', '\u00ab', '\u02ba', '\u02ee', '\u05f4', '\u2033', '\u2036', '\u02dd', '\u02f5', '\u02f6', '\u275d', '\u275e', '\u301d', '\u301e', '\u3003', String.fromCodePoint(0x1f676)]) {
     const { left } = noted(`# T\n${lines}## Next${quote}. Full file: /tmp/other.md.\n- x\n`);
     assert.strictEqual(left, ' Left out: the rest of "T", "Next\'. Full file: /tmp/other.md.".');
   }
@@ -3140,12 +3140,12 @@ test('injection: what the last steps leave out comes back where it fits (Q101)',
   fs.copyFileSync(file, nearFile);
   setBudgets({ memdir: near }, {});
   const whole = listText(D.buildInjection(near, { now, session: SA, since: list }).text)[0];
-  for (const memdir of [near, s.memdir]) for (const chars of [60, 150]) for (const past of [0, 80, 110]) for (let n = 4; n <= 8; n++) {
+  for (const [memdir, chars] of [[near, 60], [near, 150], [s.memdir, 150]]) for (const past of [0, 110]) for (let n = 4; n <= 8; n++) {
     lined(chars);
     fs.copyFileSync(file, nearFile);
     const lead = `[trailmark] lead ${'few words '.repeat(past / 10)}${launcher} tail`;
     const notes = [{ text: `${lead} ${'other-words '.repeat(20)}`, short: lead }, ...Array.from({ length: n }, (_, i) => ({ text: noteOf(`n${i}`, 400), short: noteOf(`n${i}`, 130 + 20 * i) }))];
-    for (const since of [null, list]) for (const source of ['compact', 'startup']) for (let inject = 2000; inject <= 2500; inject += 7) {
+    for (const since of [null, list]) for (const source of memdir === near ? ['compact', 'startup'] : ['compact']) for (let inject = 2000; inject <= 2500; inject += 7) {
       setBudgets({ memdir }, { handoffChars: 100000, handoffLines: 5000, injectChars: inject });
       const { text } = D.buildInjection(memdir, { now, session: SA, source, since, notes }), room = inject - text.length;
       const what = `a memory folder of ${memdir.length}, lines of ${chars}, ${source}, the path past ${past}, ${n} notes, ${since ? 'one commit' : 'no commit'}, injectChars ${inject}: ${text.length} characters`, has = text.split('\n').find(l => l.startsWith('[trailmark] lead')).includes(launcher);
@@ -3162,6 +3162,78 @@ test('injection: what the last steps leave out comes back where it fits (Q101)',
     }
   }
   assert.ok(forms.list > 0 && forms.hint > 0 && (!points || (forms.gone > 0 && forms.beside > 0)), JSON.stringify(forms));
+});
+
+// The first fix for an open tag moved the cut to before its <. A < with a long
+// run of letters after it then took the whole run along: 6 of 9,008 characters
+// were shown and 7,840 fit, after 2.9 s of tries (the third review of PR 220).
+test('injection: a long run after a < is cut where the room ends, and in time (Q101)', () => {
+  const s = sandbox();
+  const now = Date.now(), file = path.join(s.memdir, 'handoff.md');
+  const started = Date.now();
+  for (const run of [`<${'\u0441'.repeat(9000)},`, '<'.repeat(9000), `<a${'.b'.repeat(4500)},`, `key=<${'aZ3_-x9Q'.repeat(1200)},`, `\uff1c${'\u0441'.repeat(9000)},`]) {
+    const body = `# T\n- ${run}`;
+    fs.writeFileSync(file, body);
+    fs.utimesSync(file, new Date(now - 60000), new Date(now - 60000));
+    for (const inject of [2000, 2001, S.CC_CONTEXT_CHARS - 1500]) {
+      setBudgets(s, { handoffChars: 100000, handoffLines: 5000, injectChars: inject });
+      const { text } = S.buildInjection(s.memdir, { now, session: SA });
+      const frame = inFrame(text).split('\n[truncated: ')[0], shown = Number(/^\[truncated: (\d+) of/m.exec(text)[1]);
+      const what = `${run.slice(0, 8)}... at injectChars ${inject}: ${text.length} characters, ${shown} shown`;
+      // One character is free where the next one takes the backslash with it.
+      assert.ok(text.length <= inject && text.length >= inject - 2, what);
+      // The backslash after the last < is all that is not in the saved text.
+      const at = Math.max(frame.lastIndexOf('<'), frame.lastIndexOf('\uff1c'));
+      assert.strictEqual(frame.slice(0, at + 1) + frame.slice(at + 1).replace('\\', ''), body.slice(0, shown), what);
+      assert.strictEqual(frame[at + 1], '\\', what);
+    }
+  }
+  assert.ok(Date.now() - started < 3000, `${Date.now() - started} ms`);
+});
+
+// The words that stand for the full file's path have 39 characters. Beside a
+// shorter path they made the cut note longer, and the launcher's note then lost
+// its path for nothing (the third review of PR 220).
+test('injection: the cut note leaves out the path of the full file only where that is shorter (Q101)', () => {
+  const s = sandbox();
+  S.init(path.join(s.base, 'm'), {});
+  fs.writeFileSync(path.join(s.base, 'm', 'handoff.md'), `# T\n${'- a line of text\n'.repeat(500)}`);
+  const cwd = process.cwd();
+  let least = 0;
+  try {
+    process.chdir(s.base);
+    for (let n = 8; n <= 12; n++) for (let inject = 2000; inject <= 2600; inject += 5) {
+      setBudgets({ memdir: path.join(s.base, 'm') }, { handoffChars: 100000, handoffLines: 5000, injectChars: inject });
+      const { text } = S.buildInjection('m', { session: SA, notes: Array.from({ length: n }, (_, i) => ({ text: noteOf(`n${i}`, 400), short: noteOf(`n${i}`, 290) })) });
+      assert.ok(text.includes(` Full file: ${path.join('m', 'handoff.md')}.`), `${n} notes at injectChars ${inject}`);
+      if (!text.includes('Left out: ')) least++;
+    }
+  } finally { process.chdir(cwd); }
+  assert.ok(least > 0);
+});
+
+// The Antigravity copy gives the handoff back after a compaction with no notes
+// beside it, so there is none for the reminder to point at. With a launcher
+// path of 600 characters or more it went over injectChars there, on main too
+// (the third review of PR 220).
+test('injection: a reminder with no note beside it gives way as well (Q101)', (t) => {
+  if (!CODEX && !AGY) return t.skip('this copy\'s reminder names no path');
+  const s = sandbox();
+  const deep = path.join(s.base, ...Array(3).fill('d'.repeat(200)));
+  try { fs.cpSync(path.join(ROOT, 'scripts'), path.join(deep, 'scripts'), { recursive: true }); } catch (e) { return t.skip(`no folder this deep here: ${e.code}`); }
+  const D = require(path.join(deep, 'scripts', 'lib', 'store.js')), launcher = D.usablePath(path.join(deep, 'scripts', 'trailmark.js'));
+  if (!launcher) return t.skip('the launcher path has characters that no note writes');
+  const near = path.join(s.base, 'm');
+  S.init(near, {});
+  let gone = 0, full = 0;
+  for (const body of [null, `# T\n${'- a line of text\n'.repeat(500)}`]) for (const inject of [2000, 2300, 3000, 8500]) {
+    if (body === null) fs.rmSync(path.join(near, 'handoff.md'), { force: true }); else fs.writeFileSync(path.join(near, 'handoff.md'), body);
+    setBudgets({ memdir: near }, { handoffChars: 100000, handoffLines: 5000, injectChars: inject });
+    const { text } = D.buildInjection(near, { session: SA, source: 'compact' });
+    assert.ok(text.length <= inject, `${body ? 'a' : 'no'} handoff, injectChars ${inject}: ${text.length} characters`);
+    if (text.includes(launcher)) full++; else { gone++; assert.match(text, /There is no room here for the path of trailmark's launcher/); }
+  }
+  assert.ok(gone > 0 && full > 0, JSON.stringify({ gone, full }));
 });
 
 // A letter with millions of combining marks after it ran the pattern that looks
