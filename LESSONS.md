@@ -173,6 +173,7 @@ Format:
 - What went wrong: the Q101 change to two of the three `store.js`, and later one assertion's bound in a new test, went in through a script of old/new pairs, where `PLAYBOOK.md` "Writing" step 20 wants the Edit or Write tool. One `Lessons checked:` line named rules that don't exist. The diffs were read afterwards and held only the intended lines.
 - Why: the script felt like the wording-pairs script of "Writing" step 4, which is for docs. After a compaction the session went on from its summary without reading the playbook again.
 - Rule going forward: after a compaction, `bash dev/lessons.sh` and the playbook's checklists are read before the next edit or test run, as step 1 of the lessons check says, and a `Lessons checked:` line names only what was read there.
+- A second time (2026-12-28): in the first independent review of PR #220 nearly all code and test edits went in through scripts of old/new pairs, where each old text had to occur once. The final diff was read by five reviewers. The step was read at the start of that session and not again after its compaction.
 - Status: open
 
 ## 2026-12-26: A probe reported texts over the budget from facts that can't occur together
