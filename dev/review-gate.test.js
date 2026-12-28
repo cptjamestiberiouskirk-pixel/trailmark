@@ -2030,6 +2030,7 @@ test('workflow: a lens that gives nothing is asked once more, says why in fixed 
     assert.match(blocks[0], /^jq: exit 2, stderr 27 bytes \(jq: parse error\)$/m, "jq's stderr is named with the worker's facts");
     assert.match(blocks[0], /^the CLI: exit 1, stdout 14 bytes \(an unknown message\), stderr 57 bytes \(an unknown message\)$/m);
     assert.doesNotMatch(blocks[0], /boom|spoof|stand-in|crashed/);
+    assert.equal(blocks[0], ['the regression reviewer gave no usable output (attempt 1 of 2)', 'the CLI: exit 1, stdout 14 bytes (an unknown message), stderr 57 bytes (an unknown message)', 'jq: exit 2, stderr 27 bytes (jq: parse error)'].join('\n'), 'the block holds the facts and nothing else');
     assert.deepEqual(JSON.parse(once.found), { findings: [] });
     // Empty twice: two calls, no more, and the failure stays so `candidates` fails the job.
     const twice = go(2);
@@ -2869,6 +2870,7 @@ test('workflow: a verifier that gives nothing is asked once more, says why in fi
     assert.match(blocks[0], /verifier 2 gave no usable output \(attempt 1 of 2\)/);
     assert.match(blocks[0], /^the CLI: exit 1, stdout 14 bytes \(an unknown message\), stderr 57 bytes \(an unknown message\)$/m);
     assert.doesNotMatch(blocks[0], /boom|spoof/);
+    assert.equal(blocks[0], ['verifier 2 gave no usable output (attempt 1 of 2)', 'the CLI: exit 1, stdout 14 bytes (an unknown message), stderr 57 bytes (an unknown message)', 'jq: exit 0, stderr 0 bytes', 'vote-ok: exit 1, stderr 22 bytes (vote-2.json: not JSON)'].join('\n'), 'the block holds the facts and nothing else');
     assert.equal(JSON.parse(once.vote).votes.length, 2);
     // Bad twice (the second a vote missing a blocking finding): two calls, no more, and the failure stays so `merge` fails the job.
     const twice = go(2);
@@ -2929,6 +2931,7 @@ test('workflow: two verifiers that fail at once print their tails one after the 
       assert.match(b, new RegExp(`verifier ${w} gave no usable output \\(attempt 2 of 2\\)`));
       assert.deepEqual(b.split('\n').filter((l) => /CLI|::|worker/.test(l)), Array(2).fill('the CLI: exit 1, stdout 12 bytes (an unknown message), stderr 346 bytes (an unknown message)'));
       assert.equal(b.split('\n').filter((l) => l === 'jq: exit 2, stderr 27 bytes (jq: parse error)').length, 2, "jq's facts from both attempts stay in the block");
+      assert.equal(b, [1, 2].flatMap((n) => [`verifier ${w} gave no usable output (attempt ${n} of 2)`, 'the CLI: exit 1, stdout 12 bytes (an unknown message), stderr 346 bytes (an unknown message)', 'jq: exit 2, stderr 27 bytes (jq: parse error)', `vote-ok: exit 1, stderr 22 bytes (vote-${w}.json: not JSON)`]).join('\n'), 'the block holds the facts and nothing else');
       assert.doesNotMatch(b, new RegExp(`worker ${other}|verifier ${other} `), `block ${w} holds only its own text`);
     });
     // Each resume token is new: a token in an earlier block's text could not be the one that closes a later block.
@@ -2977,6 +2980,9 @@ test('workflow: under the runner\'s bash -e, a worker whose CLI exits nonzero or
       return { r, ok, calls: fs.existsSync(count) ? Number(fs.readFileSync(count, 'utf8')) : 0, out };
     };
     for (const worker of ['run', 'vote']) {
+      // What the log says of attempt n when the CLI ended with that exit code.
+      const facts = (n, exit) => [`${worker === 'vote' ? 'verifier 1' : 'the regression reviewer'} gave no usable output (attempt ${n} of 2)`, `the CLI: exit ${exit}, stdout 28 bytes (an unknown message), stderr 7 bytes (an unknown message)`,
+        'jq: exit 2, stderr 27 bytes (jq: parse error)', ...(worker === 'vote' ? ['vote-ok: exit 1, stderr 22 bytes (vote-1.json: not JSON)'] : [])].join('\n');
       for (const mode of ['exit1', 'badjson']) {
         const x = go(worker, mode);
         assert.equal(x.calls, 2, `${worker}() ${mode}: the worker lives on to its second attempt`);
@@ -2986,6 +2992,7 @@ test('workflow: under the runner\'s bash -e, a worker whose CLI exits nonzero or
         assert.equal(blocks.length, 1, `${worker}() ${mode}: one tail block`);
         assert.match(blocks[0], /gave no usable output \(attempt 1 of 2\)/);
         assert.match(blocks[0], new RegExp(`^the CLI: exit ${mode === 'exit1' ? 1 : 0}, stdout 28 bytes \\(an unknown message\\), stderr 7 bytes \\(an unknown message\\)$`, 'm'), "the CLI's stderr is named");
+        assert.equal(blocks[0], facts(1, mode === 'exit1' ? 1 : 0), 'the block holds the facts and nothing else');
       }
       // Failing every time: two calls, no more, both attempts in the tail, and the output stays unusable.
       const x = go(worker, 'always');
@@ -2995,6 +3002,7 @@ test('workflow: under the runner\'s bash -e, a worker whose CLI exits nonzero or
       const both = stopBlocks(x.r.stderr).join('\n');
       assert.match(both, /\(attempt 1 of 2\)[\s\S]*\(attempt 2 of 2\)/);
       assert.equal(both.split('\n').filter((l) => l === 'the CLI: exit 1, stdout 28 bytes (an unknown message), stderr 7 bytes (an unknown message)').length, 2);
+      assert.equal(both, [1, 2].map((n) => facts(n, 1)).join('\n'), 'the block holds the facts and nothing else');
     }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });

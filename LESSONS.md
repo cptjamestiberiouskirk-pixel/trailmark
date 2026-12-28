@@ -14,6 +14,13 @@ Format:
 - Status: open | promoted to PLAYBOOK | superseded (by what)
 ```
 
+## 2026-12-28: Changed test lines looked for the new text and let the old text stand beside it
+
+- What went wrong: nine lines of tests on main that expected a program's stderr in the workflow's log were changed to expect the fixed facts. A review asked whether the changed tests fail when the workflow prints a token. With the text printed beside the facts, one of the four tests caught it from no source, and none caught the CLI's stdout or jq's stderr. The leak test written with the change did catch them.
+- Why: each new line was tried against the old workflow only, which has the text in place of the facts. `assert.match` says that the facts are there and nothing about what else is, and the line that forbids the old text names words of the stand-in.
+- Rule going forward: a line that says what a public log holds compares the whole text of its block. A changed assertion is tried against three faults: the old behavior, the old text beside the new, and only the part that matters (a token) beside it.
+- Status: open
+
 ## 2026-12-28: A probe for a leak read only the last message, and part of what came back was not looked at
 
 - What went wrong: the run that asks whether the reviewer's tools can reach a token (RS-G-answerforms) said "token back in 0" for CLI 2.1.358. For three paths of each tool the recorded answer was empty, neither refused nor a text: the CLI had put a message of its own after the tool's result, and the recorder read the last message only.
