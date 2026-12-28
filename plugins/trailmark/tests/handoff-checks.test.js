@@ -3239,6 +3239,35 @@ test('injection: a reminder with no note beside it gives way as well (Q101)', (t
   setBudgets({ memdir: near }, { injectChars: 2000 });
   const { text } = D.buildInjection(near, { session: SA, source: 'compact', notes: [{ text: `${id} ${'other-words '.repeat(20)}`, short: id }] });
   assert.ok(text.includes('There is no room here for the path') && noteLine(text, 'id').includes(SA), text);
+  // A commit subject with the path in it is no note that names the launcher:
+  // it took the reminder away. Only the start of a deep path fits in a subject,
+  // so this runs in this folder, at budgets that a deep one would not need.
+  const here = S.usablePath(path.join(ROOT, 'scripts', 'trailmark.js'));
+  if (here && here.length < 90) for (let inject = 2000; inject <= 2300; inject += 10) for (const subject of [here, `fix ${here}`, 'fix it']) {
+    setBudgets({ memdir: near }, { handoffChars: 100000, handoffLines: 5000, injectChars: inject });
+    const since = { base: 'abc1234', state: 'ok', count: 1, entries: [{ short: 'abc1def', subject, t: Date.now() }] };
+    const notes = Array.from({ length: 8 }, (_, i) => ({ text: noteOf(`n${i}`, 400), short: noteOf(`n${i}`, 290) }));
+    const { text: out } = S.buildInjection(near, { session: SA, source: 'compact', since, notes });
+    assert.match(out, /^A compaction just ran\./m, `${subject} at injectChars ${inject}`);
+  }
+  // The Antigravity copy's caller adds texts of its own after this one, and
+  // most of them name the launcher. The reminder then points at those, and is
+  // not the line that says there is no room for the path (the fourth review).
+  if (AGY) for (const [root, M, l] of [[ROOT, S, here], [deep, D, launcher]]) if (l) {
+    const { contextStep } = require(path.join(root, 'scripts', 'hook-pause-watch.js'));
+    const later = ['hint:commit', 'hint:subagent'].map(M.reminderText), bare = ['[trailmark] a text with no path in it. '.repeat(20)];
+    for (const inject of [2000, 2500, 4000, 8500]) for (const [texts, names] of [[later, true], [bare, false]]) {
+      assert.ok(texts.every(x => x.includes(l) === names));
+      setBudgets({ memdir: near }, { handoffChars: 100000, handoffLines: 5000, injectChars: inject });
+      M.updateState(near, SA, (state, rec) => { delete rec.agyWatch; });
+      const ctx = { tokens: 50000, base: 50000, model: 'gemini-4-carbon-medium', compact: { step: 5, size: 520000, after: 0, model: 'gemini-4-carbon-medium' } };
+      const { inj } = contextStep(near, SA, ctx, M.loadConfig(near).contextWatch, Date.now(), texts, (spare, beside) => M.buildInjection(near, { source: 'compact', session: SA, spare, beside }).text);
+      const what = `a launcher path of ${l.length}, injectChars ${inject}, ${names ? 'texts that name it' : 'a text that does not'}: ${inj.length} characters`;
+      assert.match(inj, /A compaction just ran\./, what);
+      if (names) assert.ok(!inj.includes('There is no room here') && (inj.includes(l) || inj.includes('a note below names the launcher')), what);
+      else assert.ok(!inj.includes('a note below names the launcher'), what);
+    }
+  }
 });
 
 // A letter with millions of combining marks after it ran the pattern that looks
@@ -3248,6 +3277,9 @@ test('injection: a line of millions of combining marks does not stop session sta
   const mark = '\u0301', many = mark.repeat(5000000);
   assert.strictEqual(S.framed(`- x${many}`).length, 3 + many.length);
   assert.ok(S.startsLikeEndMarker(`x${many}JBMEM_EOF`));
+  // So did the pattern for a tag, from about 4,200,000 of the characters that a
+  // tag's name may hold: such a line gets the backslash after every <.
+  for (const name of [`q${many}`, `a${'\u0441'.repeat(5000000)}`]) assert.ok(S.framed(`- <${name},\n- <user, <user>`) === `- <\\${name},\n- <user, <\\user>`);
   // Both readings of a line, each letter of the word with marks or not.
   for (const [line, plain, marked] of [[`J${mark}BMEM_EOF`, 'JBMEM_EOF', 'BMEM_EOF'], [`A${mark}${mark}JBMEM_EOF`, 'AJBMEM_EOF', 'JBMEM_EOF'], [` ${mark}  x`, '   x', '  x'], [`${mark}ab${mark}`, 'ab', 'a'], [`a\u2028${mark}b`, 'ab', 'ab'], [`a${mark}\u2028b${mark}`, 'ab', '']]) {
     assert.deepStrictEqual(S.endMarkerReadings(line), [plain, marked], JSON.stringify(line));

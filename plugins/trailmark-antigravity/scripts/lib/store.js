@@ -4142,6 +4142,17 @@ function listSnapshots(dir) {
   return out.sort((a, b) => b.mtime - a.mtime);
 }
 
+// Over four million characters that a tag's name may hold, after one <, run
+// TAG_LIKE out of stack, and session start then printed nothing (the review of
+// PR 220). Such a line gets a backslash after every <.
+function tagsEscaped(line) {
+  const mark = m => m + '\\';
+  try { return line.replace(TAG_LIKE, mark); } catch (e) {
+    if (!(e instanceof RangeError)) throw e;
+    return line.replace(/[<\uff1c\ufe64]/g, mark);
+  }
+}
+
 // Text placed inside the injection's frames. A line that starts with dashes
 // or a bracket could pass for a frame line or a plugin message, so it is
 // indented. "Starts" is judged after any leading spaces and invisible
@@ -4249,8 +4260,8 @@ function framed(text) {
     // The line is tested before its escape and after it: the escape puts a
     // backslash after a tag's bracket, so either form can be the one that
     // starts like the marker (RS-S-q69shownform).
-    const marked = startsLikeEndMarker(l) || startsLikeEndMarker(l.replace(TAG_LIKE, m => m + '\\'));
-    return (FRAME_LIKE.test(l) || marked ? '  ' + l : l).replace(TAG_LIKE, m => m + '\\');
+    const marked = startsLikeEndMarker(l) || startsLikeEndMarker(tagsEscaped(l));
+    return tagsEscaped(FRAME_LIKE.test(l) || marked ? '  ' + l : l);
   }).join('\n');
 }
 
@@ -4489,9 +4500,10 @@ function checkRepoRoot(dir, root, seen) {
 // is only ever shortened, one marked note is one of trailmark's own notes, and
 // written is the short form where one was written for it (else short is a cut).
 // An item of rank Infinity (the compaction reminder) is only ever put in its
-// short form, where it has one and that is the shorter. That form points at the launcher's path in a
-// note: needs is that path, and gone the form for a start where no note has it (step 8
-// where none was handed in).
+// short form, where it has one and that is the shorter. That form points at the
+// launcher's path in a note: needs is that path, beside says that text the
+// caller adds after all this names it (the Antigravity copy's), and gone is the
+// form for where no note does. With no such note handed in, that is step 8.
 //
 // In this order, each step only where the ones before it weren't enough:
 // 1. The notes go to their short form (Q101), as many as it takes: lowest rank
@@ -4564,7 +4576,7 @@ function fitInjection({ head, handoff = null, rest, limit }) {
   const reminders = rest.filter(r => r.rank === Infinity && !r.keep && r.gone);
   const remind = (last) => {
     for (const r of reminders) {
-      const { full } = forms.get(r), form = !r.short && !last ? full : rest.some(x => x.keep && x.text.includes(r.needs)) ? r.short : r.gone;
+      const { full } = forms.get(r), form = !r.short ? (last ? r.gone : full) : r.beside || rest.some(x => x.note && x.text.includes(r.needs)) ? r.short : r.gone;
       r.text = form.length < full.length ? form : full;
     }
   };
@@ -4596,7 +4608,7 @@ function fitInjection({ head, handoff = null, rest, limit }) {
     remind(true);
     ok = fit(least);
   }
-  if (!ok) { named.forEach((r, i) => { r.text = was[i]; }); remind(true); fit(least); }
+  if (!ok) { named.forEach((r, i) => { r.text = was[i]; }); remind(false); fit(least); }
   for (const more of [1, 2]) if (more === detail + 1) { detail = more; if (size() > limit) detail = more - 1; }
   // r with another text, if the whole then fits. A reminder that says no note
   // has the path changes with the note that gets it back.
@@ -4626,8 +4638,10 @@ function fitInjection({ head, handoff = null, rest, limit }) {
 // the note about a check for copies that stopped early lost what it says never
 // to run, from a launcher path of 612 characters on (Q101-longlauncher).
 // `spare`: characters the caller adds to the same hook output (the context
-// watch's other notes); the whole then stays under the host's cap.
-function buildInjection(dir, { source = 'startup', now = Date.now(), session = '', worktree = '', marker = '', notes = [], since = null, spare = 0 } = {}) {
+// watch's other notes); the whole then stays under the host's cap. `beside` is
+// that text, which comes after this one: the reminder can point at it where it
+// names the launcher.
+function buildInjection(dir, { source = 'startup', now = Date.now(), session = '', worktree = '', marker = '', notes = [], since = null, spare = 0, beside = '' } = {}) {
   const keep = Number.isFinite(spare) && spare > 0 ? Math.min(Math.round(spare), 6000) : 0;
   const extra = (Array.isArray(notes) ? notes : []).map(n => (typeof n === 'string' ? { text: n } : n))
     .filter(n => n && typeof n.text === 'string' && n.text)
@@ -4653,7 +4667,8 @@ function buildInjection(dir, { source = 'startup', now = Date.now(), session = '
   const ruled = (lead, then) => ({
     text: `${lead} ${then} ${SKILL_RULE}`,
     needs: launcher,
-    short: launcher && extra.some(n => n.text.includes(launcher)) ? `${lead} ${then} Its instructions are in skills/${CHECKPOINT_SKILL}/SKILL.md of the folder trailmark is installed in, the one above the launcher's folder and never this repo; a note below names the launcher. Follow them, and run trailmark only through that launcher. If that fails, tell the user; don't look for or run another trailmark.js.` : '',
+    beside: !!launcher && beside.includes(launcher),
+    short: launcher && [beside, ...extra.map(n => n.text)].some(t => t.includes(launcher)) ? `${lead} ${then} Its instructions are in skills/${CHECKPOINT_SKILL}/SKILL.md of the folder trailmark is installed in, the one above the launcher's folder and never this repo; a note below names the launcher. Follow them, and run trailmark only through that launcher. If that fails, tell the user; don't look for or run another trailmark.js.` : '',
     gone: launcher && `${lead} There is no room here for the path of trailmark's launcher, so it can't be run from this session. Tell the user to raise budgets.injectChars in .jbmem.json, and don't look for or run a trailmark.js.`,
   });
   if (raw === null) {
