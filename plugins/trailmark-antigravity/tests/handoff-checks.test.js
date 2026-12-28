@@ -3171,7 +3171,7 @@ test('injection: what the last steps leave out comes back where it fits (Q101)',
 test('injection: a long run after a < is cut where the room ends, and in time (Q101)', () => {
   const s = sandbox();
   const now = Date.now(), file = path.join(s.memdir, 'handoff.md');
-  const started = Date.now();
+  const started = performance.now();
   for (const run of [`<${'\u0441'.repeat(9000)},`, '<'.repeat(9000), `<a${'.b'.repeat(4500)},`, `key=<${'aZ3_-x9Q'.repeat(1200)},`, `\uff1c${'\u0441'.repeat(9000)},`]) {
     const body = `# T\n- ${run}`;
     fs.writeFileSync(file, body);
@@ -3189,7 +3189,7 @@ test('injection: a long run after a < is cut where the room ends, and in time (Q
       assert.strictEqual(frame[at + 1], '\\', what);
     }
   }
-  assert.ok(Date.now() - started < 3000, `${Date.now() - started} ms`);
+  assert.ok(performance.now() - started < 3000, `${Math.round(performance.now() - started)} ms`);
 });
 
 // The words that stand for the full file's path have 39 characters. Beside a
@@ -3322,10 +3322,10 @@ test('injection: a handoff with thousands of blank lines is measured and given i
   const s = sandbox();
   const now = Date.now(), file = path.join(s.memdir, 'handoff.md'), cfg = S.loadConfig(s.memdir);
   const done = (text) => { fs.writeFileSync(file, text); return S.measureHandoff(s.memdir, cfg).doneItems; };
-  const started = Date.now();
+  const started = performance.now();
   assert.strictEqual(done(`# T\n- [done] a${'\n'.repeat(80000)}  2) [DONE] b\n`), 2);
   const { text } = S.buildInjection(s.memdir, { now, session: SA });
-  assert.ok(Date.now() - started < 3000, `${Date.now() - started} ms`);
+  assert.ok(performance.now() - started < 3000, `${Math.round(performance.now() - started)} ms`);
   assert.match(text, /^\[truncated: \d+ of 8\d{4} chars shown/m);
   // Each kind of bullet, indent, space and line end, and what is no item.
   for (const [line, n] of [['- [done] a', 1], ['* [Done] a', 1], ['12. [done] a', 1], ['3)\t[done] a', 1], [' \t - \t [DONE]', 1], ['- a [done]', 0], ['[done] a', 0], ['-[done] a', 0], ['+ [done] a', 0], ['- [ done] a', 0], ['-', 0]]) {
