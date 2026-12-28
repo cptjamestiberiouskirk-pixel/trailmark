@@ -13,8 +13,14 @@
 // Writes <work dir>/results.json and a summary (also to GITHUB_STEP_SUMMARY),
 // and for each case that got as far as starting the reviewer, also when the
 // CLI failed to launch, <work dir>/answer-<id>.json: its findings, with known
-// secret values, token shapes and email addresses taken out. raw-<id>.json and
-// err-<id>.txt there hold what the CLI printed as it was: don't share those.
+// secret values, token shapes and email addresses taken out, or, for an answer
+// with no findings list, only that it has no result. A list with a finding that
+// can't be scored is saved too, though its case has no result. raw-<id>.json and
+// err-<id>.txt there hold what the CLI printed on its last try, as it was: don't
+// share those. An answer with no findings list is asked for once more, as the
+// workflow asks a lens, unless the case's time limit stopped the reviewer. The
+// summary has a line for each such answer that says why in fixed facts.
+// A case whose last answer has no findings list is "no result".
 // Exit 0 at or above "evalFloor" of dev/risk-tiers.json, 1 below it, 2 when
 // any case could not run (no PR text, no usable output): a partial run is no
 // score. It removes each worktree it made, and on Ctrl+C stops the reviewers
@@ -28,17 +34,56 @@ const { execFileSync, spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 
+const { KNOWN, END, output, outputFile, codeOf, ended } = require('../review-gate.js');
+
 const ROOT = path.resolve(__dirname, '..', '..');
 const NEAR = 10;
+// The tries of one case share this, as the workflow's two share the limit of
+// their step, so a second try makes no case longer than one try could be.
 const LIMIT_MS = 25 * 60 * 1000;
+// As run() in the workflow's "Find problems" step has it; a test compares them.
+const TRIES = 2;
 
 // The reviewer's prompt, word for word as the workflow builds it for one lens.
 const reviewerPrompt = (lens, pr) => `You are the ${lens} reviewer for PR ${pr}. Follow REVIEW.md sections "Every reviewer" and "Lens: ${lens}" exactly. Your final message is the JSON object REVIEW.md describes and nothing else.`;
 const reviewerArgs = (env, prompt) => ['-p', prompt, '--model', env.MODEL_REGRESSION, '--tools', env.TOOLS, '--restricted', '--strict-mcp-config',
   '--allowedTools', env.READ_TOOLS, '--disallowedTools', env.DENY_TOOLS, '--max-turns', '80', '--output-format', 'json'];
 
-const git = (...a) => execFileSync('git', ['-C', ROOT, ...a], { encoding: 'utf8', maxBuffer: 256 << 20 });
-const gitBuf = (...a) => execFileSync('git', ['-C', ROOT, ...a], { maxBuffer: 256 << 20 });
+// The job's log, its summary and the uploaded answers are public. What a failed
+// step printed (the CLI, gh, git, or Node's own error message) can hold a secret
+// in any form, so none of it goes there, not even cleaned. Printed are fixed
+// facts only, from the same functions as in the workflow (dev/review-gate.js,
+// "Fixed facts"), and for this file's own errors a text of STOPS.
+// How this file's own errors begin, for the reason a case stopped.
+const LINKS = ['REVIEW.md', '.review'];
+const FOLDER_THERE = 'the case\'s folder is already there; if an earlier run left it, remove it with git worktree remove --force (or, when git says it is not a working tree, delete the folder)';
+const STOPS = ['no PR text', 'no PR title', 'bad case id', 'unsafe path', FOLDER_THERE, ...LINKS.map((name) => `${name} is a link`),
+  ...['worktree', 'ls-tree', 'cat-file', 'diff', 'log'].map((command) => `git ${command} failed`)];
+// Why something failed. An error of this file has a text of STOPS, and as its
+// `cause` the one it stands for. One of execFileSync has the program's end and
+// its stderr. Of any other, the line of this file it came from is given too: the
+// message is cut off the stack first, so that no digits in it pass for a line.
+function why(e) {
+  if (!(e instanceof Error)) return 'an unknown error';
+  const own = STOPS.find((s) => String(e.message).startsWith(s));
+  if (own) return e.cause ? `${own}: ${why(e.cause)}` : own;
+  if ('status' in e && 'stderr' in e) {
+    const timedOut = e.code === 'ETIMEDOUT';
+    const err = Buffer.from(e.stderr || '');
+    return `${ended({ code: e.status, signal: e.signal, error: e.code && !timedOut ? codeOf(e) : '', timedOut })}, ${output('stderr', err.length, (at, length) => err.subarray(at, at + length))}`;
+  }
+  const stack = String(e.stack);
+  const at = stack.indexOf(e.message);
+  const line = at < 0 ? null : stack.slice(at + e.message.length).match(/[\\/]run\.js:(\d+):\d+/);
+  return `${codeOf(e)}${line ? ` at line ${line[1]} of run.js` : ''}`;
+}
+
+// `stdio: 'pipe'` also keeps git's stderr out of the log: with no `stdio` Node passes it on.
+// No `encoding` here or for gh: an error's stderr is then its bytes, which why() counts.
+const gitBuf = (...a) => {
+  try { return execFileSync('git', ['-C', ROOT, ...a], { maxBuffer: 256 << 20, stdio: 'pipe' }); } catch (e) { throw new Error(`git ${a[0]} failed`, { cause: e }); }
+};
+const git = (...a) => gitBuf(...a).toString();
 
 // The PR's files as data, as the workflow's "Write the PR's files as data"
 // step writes them: regular files only, no instruction or server files. One
@@ -94,13 +139,12 @@ function fileList(a, b) {
 // reviewer can read the reasons the PR gave. Without them the case does not
 // run: the case's own title names the bug and would give the answer away.
 function prText(c) {
-  let out;
+  let j;
   try {
-    out = execFileSync('gh', ['pr', 'view', String(c.causePr), '--json', 'title,body'],
-      { cwd: ROOT, encoding: 'utf8', timeout: 60000, stdio: ['ignore', 'pipe', 'pipe'] });
-  } catch (e) { throw new Error(`no PR text for #${c.causePr}: ${String(e.stderr || e.message).trim().slice(0, 200)}`); }
-  const j = JSON.parse(out);
-  if (typeof j.title !== 'string') throw new Error(`no PR title for #${c.causePr}`);
+    j = JSON.parse(execFileSync('gh', ['pr', 'view', String(c.causePr), '--json', 'title,body'],
+      { cwd: ROOT, timeout: 60000, stdio: ['ignore', 'pipe', 'pipe'] }).toString());
+  } catch (e) { throw new Error(`no PR text for #${c.causePr}`, { cause: e }); }
+  if (!j || typeof j.title !== 'string') throw new Error(`no PR title for #${c.causePr}`);
   return { title: j.title, body: String(j.body || '') };
 }
 
@@ -134,7 +178,7 @@ function dropWorktree(ws) {
 // those writes to wherever it points, and the lexical check of `writeHead`
 // does not see links, so the case stops instead.
 function noLinks(ws) {
-  for (const name of ['REVIEW.md', '.review']) {
+  for (const name of LINKS) {
     let st = null;
     try { st = fs.lstatSync(path.join(ws, name)); } catch { /* not there: fine */ }
     if (st && st.isSymbolicLink()) throw new Error(`${name} is a link in the cause merge's parent; the case stops`);
@@ -146,9 +190,7 @@ function prepare(c, work, opts = {}) {
   checkId(c);
   const ws = path.join(work, c.id);
   // A folder that is already there is never this run's, so the case stops.
-  if (fs.existsSync(ws)) {
-    throw new Error(`${ws} is already there; if an earlier run left it, remove it with: git worktree remove --force "${ws}" (or, when git says it is not a working tree, delete the folder)`);
-  }
+  if (fs.existsSync(ws)) throw new Error(`${FOLDER_THERE}: ${ws}`);
   const pr = (opts.prText || prText)(c);
   // git worktree add takes over an empty folder, so a folder made by anything
   // else while gh ran would pass for this run's. The folder is made here
@@ -176,8 +218,9 @@ function prepare(c, work, opts = {}) {
   return ws;
 }
 
-function runReviewer(c, ws, env, out) {
+function runReviewer(c, ws, env, out, limitMs) {
   return new Promise((resolve) => {
+    let timedOut = false;
     const childEnv = { ...process.env };
     delete childEnv.CLAUDECODE;
     // The workflow gives the reviewer no GitHub token; neither does this.
@@ -185,12 +228,26 @@ function runReviewer(c, ws, env, out) {
     delete childEnv.GITHUB_TOKEN;
     const raw = fs.openSync(path.join(out, `raw-${c.id}.json`), 'w');
     const err = fs.openSync(path.join(out, `err-${c.id}.txt`), 'w');
-    const p = spawn(env.CLAUDE_BIN, reviewerArgs(env, reviewerPrompt('regression', c.causePr)),
-      { cwd: ws, env: childEnv, stdio: ['ignore', raw, err] });
+    // What comes first ends the try: a launch error that spawn throws (ENOTDIR) or
+    // sends as `error` (ENOENT), a kill that fails (`error`, `exit` comes later or
+    // never), or `exit`.
+    let open = true;
+    let p;
+    let timer;
+    const end = (run) => {
+      clearTimeout(timer);
+      children.delete(p);
+      if (open) { open = false; fs.closeSync(raw); fs.closeSync(err); }
+      resolve(run);
+    };
+    try {
+      p = spawn(env.CLAUDE_BIN, reviewerArgs(env, reviewerPrompt('regression', c.causePr)),
+        { cwd: ws, env: childEnv, stdio: ['ignore', raw, err] });
+    } catch (e) { end({ code: null, error: codeOf(e) }); return; }
     children.add(p);
-    const timer = setTimeout(() => p.kill('SIGKILL'), LIMIT_MS);
-    p.on('error', (e) => { clearTimeout(timer); children.delete(p); resolve({ code: null, error: e.message }); });
-    p.on('exit', (code, signal) => { clearTimeout(timer); children.delete(p); fs.closeSync(raw); fs.closeSync(err); resolve({ code, signal }); });
+    timer = setTimeout(() => { timedOut = true; p.kill('SIGKILL'); }, limitMs);
+    p.on('error', (e) => end({ code: null, error: codeOf(e), timedOut }));
+    p.on('exit', (code, signal) => end({ code, signal, timedOut }));
   });
 }
 
@@ -253,33 +310,50 @@ function writeAnswer(work, r, out, env) {
     fs.writeFileSync(answerPath(work, r.id), JSON.stringify(answer, null, 2) + '\n', { flag: 'wx' });
     return true;
   } catch (e) {
-    console.error(`the answer of ${r.id} was not saved: ${e.code || e.name}`);
+    console.error(`the answer of ${r.id} was not saved: ${codeOf(e)}`);
     return false;
   }
 }
 
-// One case, from its worktree to its result. `opts.prepare` and
-// `opts.runReviewer` stand in for the two in tests.
+// One case, from its worktree to its result. `opts.unusable` is called with a line
+// of fixed facts for each answer with no findings list. `opts.prepare`,
+// `opts.runReviewer` and `opts.limitMs` stand in for the two and for LIMIT_MS in
+// tests.
 async function runCase(c, work, env, opts = {}) {
   const ws = path.join(work, c.id);
-  try { fs.rmSync(answerPath(work, c.id), { force: true }); } catch (e) { console.error(`an old answer of ${c.id} was not removed: ${e.code || e.name}`); }
+  try { fs.rmSync(answerPath(work, c.id), { force: true }); } catch (e) { console.error(`an old answer of ${c.id} was not removed: ${codeOf(e)}`); }
   let result;
+  // What the last try's answer saves: undefined when there was none to read, null
+  // when it had no findings list. Such an answer is a failed step's text as well,
+  // so nothing of it is saved.
   let out;
   try {
     (opts.prepare || prepare)(c, work);
-    const run = await (opts.runReviewer || runReviewer)(c, ws, env, work);
-    out = parseResult(fs.readFileSync(path.join(work, `raw-${c.id}.json`), 'utf8'));
-    const findings = out && Array.isArray(out.findings) ? out.findings : null;
+    const limitMs = opts.limitMs || LIMIT_MS;
+    const began = performance.now();
+    let run;
+    let findings = null;
+    // An answer with a findings list ends it, the check `lens-ok` makes in the
+    // workflow. A stop at the limit ends it too: no time is left to ask again.
+    for (let attempt = 1; attempt <= TRIES; attempt++) {
+      run = await (opts.runReviewer || runReviewer)(c, ws, env, work, limitMs - (performance.now() - began));
+      const raw = path.join(work, `raw-${c.id}.json`);
+      const answer = parseResult(fs.readFileSync(raw, 'utf8'));
+      findings = answer && Array.isArray(answer.findings) ? answer.findings : null;
+      out = findings && answer;
+      if (findings) break;
+      if (opts.unusable) opts.unusable(`try ${attempt} of ${TRIES} gave no usable answer: ${ended(run)}, ${outputFile('stdout', raw)}, ${outputFile('stderr', path.join(work, `err-${c.id}.txt`))}`);
+      if (run.timedOut) break;
+    }
     result = { id: c.id, caught: findings ? caught(c, findings) : false, noResult: !findings, exit: run.code,
       blocking: (findings || []).filter((f) => f.severity === 'blocking').map((f) => ({ path: normPath(f.path), line: f.line, title: String(f.title || '').slice(0, 200) })) };
   } catch (e) {
-    result = { id: c.id, caught: false, noResult: true, error: e.message };
+    result = { id: c.id, caught: false, noResult: true, error: why(e) };
   } finally {
     if (live.has(ws)) {
-      try { dropWorktree(ws); } catch (e) { console.error(`worktree ${ws} not removed: ${e.message}`); }
+      try { dropWorktree(ws); } catch (e) { console.error(`worktree ${ws} not removed: ${why(e)}`); }
     }
   }
-  // `out` is undefined when the case stopped before there was an answer to read.
   if (out !== undefined) writeAnswer(work, result, out, env);
   return result;
 }
@@ -294,7 +368,7 @@ function exitCode(results, floor) {
 function stop() {
   for (const p of children) { try { p.kill('SIGKILL'); } catch { /* gone */ } }
   for (const ws of [...live]) {
-    try { dropWorktree(ws); } catch (e) { console.error(`worktree ${ws} not removed: ${e.message}`); }
+    try { dropWorktree(ws); } catch (e) { console.error(`worktree ${ws} not removed: ${why(e)}`); }
   }
   process.exit(130);
 }
@@ -317,23 +391,35 @@ async function main() {
   fs.mkdirSync(work, { recursive: true });
   const results = [];
   process.on('SIGINT', stop);
+  // A reader of the output that has gone away (`2>&1 | head`) would otherwise end the
+  // run here, with worktrees left behind and exit 1, which means "below the floor".
+  for (const stream of [process.stdout, process.stderr]) stream.on('error', () => {});
+  const unusable = new Map(cases.map((c) => [c.id, []]));
   let next = 0;
   const one = async () => {
-    while (next < cases.length) results.push(await runCase(cases[next++], work, env));
+    while (next < cases.length) {
+      const c = cases[next++];
+      results.push(await runCase(c, work, env, { unusable: (line) => unusable.get(c.id).push(`  - ${line}`) }));
+    }
   };
   await Promise.all(Array.from({ length: Math.max(1, Number(env.EVAL_JOBS) || 3) }, one));
   results.sort((a, b) => a.id.localeCompare(b.id));
   const hits = results.filter((r) => r.caught).length;
   const rate = hits / results.length;
   const floor = JSON.parse(fs.readFileSync(path.join(ROOT, 'dev', 'risk-tiers.json'), 'utf8')).evalFloor;
-  fs.writeFileSync(path.join(work, 'results.json'), JSON.stringify({ rate, floor, hits, cases: results.length, results }, null, 2));
   const lines = [`review evals: caught ${hits} of ${results.length} (${rate.toFixed(2)}), floor ${floor}`,
-    ...results.map((r) => `- ${r.id}: ${r.caught ? 'caught' : r.noResult ? `no result${r.error ? ` (${r.error})` : ''}` : 'missed'}, ${(r.blocking || []).length} blocking`)];
-  console.log(lines.join('\n'));
+    ...results.flatMap((r) => [`- ${r.id}: ${r.caught ? 'caught' : r.noResult ? `no result${r.error ? ` (${r.error})` : ''}` : 'missed'}, ${(r.blocking || []).length} blocking`, ...unusable.get(r.id)])];
+  try {
+    fs.writeFileSync(path.join(work, 'results.json'), JSON.stringify({ rate, floor, hits, cases: results.length, results }, null, 2));
+  } finally {
+    // Also when results.json can't be written, so that the log says why a case has no
+    // result. It waits for the write: process.exit() drops what a full pipe has not taken.
+    await new Promise((done) => { process.stdout.write(lines.join('\n') + '\n', done); });
+  }
   if (env.GITHUB_STEP_SUMMARY) fs.appendFileSync(env.GITHUB_STEP_SUMMARY, lines.join('\n') + '\n');
   process.exit(exitCode(results, floor));
 }
 
-module.exports = { reviewerPrompt, reviewerArgs, caught, normPath, parseResult, prText, prepare, noLinks, dropWorktree, live, checkId, exitCode, writeHead, stop, scrub, writeAnswer, runCase };
+module.exports = { reviewerPrompt, reviewerArgs, caught, normPath, parseResult, prText, prepare, noLinks, dropWorktree, live, checkId, exitCode, writeHead, stop, scrub, writeAnswer, runCase, runReviewer, output, why, KNOWN, STOPS, END, TRIES };
 
-if (require.main === module) main().catch((e) => { console.error(e.stack || e.message); process.exit(2); });
+if (require.main === module) main().catch((e) => { console.error(`the run stopped: ${why(e)}`); process.exit(2); });

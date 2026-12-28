@@ -190,4 +190,4 @@ jobs:
         env:
           TRAILMARK_TEST_LIMIT_MS: 240000
           TRAILMARK_TEST_LIMITS: enforce
-        run: bash .github/run-tests.sh tap-gate.txt dev/review-gate.test.js
+        run: bash .github/run-tests.sh tap-gate.txt dev/review-gate.test.js dev/review-gate-load.test.js
