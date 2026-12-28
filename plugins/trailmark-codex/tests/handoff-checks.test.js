@@ -2364,14 +2364,16 @@ test('injection: a longer cut that fits is found where the shortest does not fit
 // characters is such a line. Between lines with a blank one, two ends are one
 // character apart. Beside six notes and ten commits, two more rules: a note in
 // its short form has no room for its full text (two of them need 20 and 30
-// characters for it), and where one note goes to 150 characters each kept line
-// does, the line about the commits too.
+// characters for it), and where one note goes to 150 characters each of these
+// does, which come with no short form of their own. The line about the commits
+// has one, and gets it back where it fits.
 test('injection: a cut leaves no room that the next line, or a part of a long one, fits in (Q101)', () => {
   const s = sandbox();
   const now = Date.now(), file = path.join(s.memdir, 'handoff.md');
   const long = `- ${'x'.repeat(3998)}\n`, title = '# Handoff: t';
   const notes = [320, 550, 330, 550, 550, 550].map((length, i) => noteOf(`n${i}`, length));
   const since = { base: 'abc1234', state: 'ok', count: 10, entries: Array.from({ length: 10 }, (_, i) => ({ short: `abc123${i}`, subject: `subject ${i} ${'z'.repeat(60)}`, t: 0 })) };
+  const HINT = "10 commits on HEAD since the handoff's HEAD abc1234, not listed here to fit the budget. Don't run git for this: Trailmark may have kept git out of this folder. Before redoing work, check the next steps against the files or ask the user.";
   const seen = { end: 0, inside: 0, none: 0, last: 0, whole: 0 };
   for (const [what, text] of [['a title and a long line', `${title}\n${long}`], ['a long line', long], ['ten lines and a long one', `${title}\n${`- ${'y'.repeat(30)}\n`.repeat(10)}${long}`], ['blank lines', `${title}\n${`- ${'z'.repeat(58)}\n\n`.repeat(150)}`]]) {
     fs.writeFileSync(file, text);
@@ -2387,8 +2389,10 @@ test('injection: a cut leaves no room that the next line, or a part of a long on
       const lines = (beside.notes || []).map(n => [n, noteLine(out, n.slice(12, 14))]);
       if (lines.some(([, l]) => l.length <= 160)) {
         seen.last++;
-        const kept = [...lines.map(([, l]) => l), ...out.split('\n').filter(l => l.startsWith('10 commits on HEAD since'))];
-        assert.ok(kept.length === 7 && kept.every(l => l.length <= 160), `${at}: kept lines of ${kept.map(l => l.length)}`);
+        const [hint, ...more] = out.split('\n').filter(l => l.startsWith('10 commits on HEAD since'));
+        assert.ok(hint && !more.length && lines.every(([, l]) => l.length <= 160), `${at}: kept lines of ${lines.map(([, l]) => l.length)}`);
+        // The commits' line has its whole hint again where that fits.
+        assert.ok(hint === HINT || out.length - hint.length + HINT.length > inject, `${at}: "${hint}"`);
       } else for (const [n, l] of lines) {
         if (l.length === n.length) seen.whole++;
         else assert.ok(out.length - l.length + n.length > inject, `${at}: a note of ${n.length} has ${l.length}`);
@@ -2508,6 +2512,7 @@ test('injection: a second fit of the handoff never shows less than the first (Q1
   // ends at 299 (Q101-lineat300): with one character more in all, what is left
   // out at a budget is what is left out there at that budget or the one before.
   for (const [inject, got] of Object.entries(kept[300])) {
+    if (Number(inject) === 2000) continue; // the least budget there is: none before it
     const near = [kept[299][inject], kept[299][inject - 5]].filter(Boolean).map(x => JSON.stringify(x));
     assert.ok(near.includes(JSON.stringify(got)), `injectChars ${inject}: ${JSON.stringify(got)} with a line's end at 300, ${near} at 299`);
   }
@@ -2818,7 +2823,7 @@ test('injection: at the smallest budgets a note gives up its path or its session
           assert.ok(!has(lines[0]) && (!launcher || lines[0].includes(launcher) || !short.includes(launcher) || lines[0].endsWith(LEFT)), `${what}: ${lines[0]}`);
           seen['left out']++;
         } else {
-          assert.deepStrictEqual(lines, [short, ...others.map(o => S.shortNote(o.text, 140))], what);
+          assert.deepStrictEqual([inFrame(text), ...lines], [tiny, short, ...others.map(o => S.shortNote(o.text, 140))], what);
           seen['too long either way']++;
           continue;
         }
@@ -2828,6 +2833,17 @@ test('injection: at the smallest budgets a note gives up its path or its session
     }
   }
   for (const [k, n] of Object.entries(seen)) assert.ok(n > 0, `no budget had ${k}: ${JSON.stringify(seen)}`);
+  // Of two such notes the last gives up its ID first.
+  const two = [SA, SB].map((id, i) => tail(`[trailmark] two${i} ${'few words '.repeat(12)}${id}`, 289)).map(short => ({ text: `${short} ${'other-words '.repeat(20)}`, short }));
+  let one = 0;
+  for (let n = 5; n <= 12; n++) for (let inject = 2000; inject <= 2500; inject += 5) {
+    setBudgets(s, { injectChars: inject });
+    const others = Array.from({ length: n }, (_, i) => ({ text: noteOf(`n${i}`, 290), short: noteOf(`n${i}`, 290) }));
+    const { text } = S.buildInjection(s.memdir, { now, session: SA, notes: [...two, ...others] });
+    const has = [noteLine(text, 'two0').includes(SA), noteLine(text, 'two1').includes(SB)];
+    if (has[0] !== has[1]) { one++; assert.ok(has[0], `two notes with an ID and ${n} more at injectChars ${inject}: the first lost its ID`); }
+  }
+  assert.ok(one > 0, 'no budget took the ID of one note alone');
 });
 
 // A start that gives no handoff (a resumed session, or none written yet) put
@@ -2840,24 +2856,28 @@ test('injection: a start with no handoff to give, or with every note after a com
   const s = sandbox();
   const deep = path.join(s.base, 'd'.repeat(Math.max(1, 170 - path.join(s.base, 'x', 'scripts', 'trailmark.js').length + 1)));
   fs.cpSync(ROOT, deep, { recursive: true, filter: (src) => path.basename(src) !== 'tests' });
-  const file = path.join(s.memdir, 'handoff.md');
+  // The cut note names the full path of handoff.md, and gives it up last of
+  // all: with a path of 200 characters more, every start still fits.
+  const near = path.join(s.base, 'm'), far = path.join(s.base, 'm'.repeat(200));
+  for (const memdir of [near, far]) S.init(memdir, {});
   const long = `# Handoff: t\n${'## A section with a name that is cut at sixty characters in the note\n- a line\n'.repeat(60)}`;
-  const facts = { branch: 'main', toplevel: s.repo, rootSeen: { recorded: path.join(s.base, 'other'), exists: true },
+  const facts = { branch: 'main', toplevel: s.repo, rootSeen: { recorded: path.join(s.base, 'other'), exists: true }, since: { base: 'abc1234', state: 'ok', count: 3, entries: [], unlisted: 'late' },
     health: { nodeHere: 'node', copies: [{}, {}], incomplete: 'too many folders', oldCodex: ['plugins/cache/jb-memory-codex'] } };
   const stops = [/Never run the Node that ran this hook|never run it\./, /Never run their trailmark\.js or memory\.js/, /never a trailmark\.js or memory\.js found any other way/,
     /Check (?:it|the handoff) against this repo before relying on it/, ...(CODEX ? [/Never run (?:its jbm\.js|the jbm\.js of jb-memory-codex)/] : [])];
-  let tight = 0, whole = 0;
-  for (const root of [ROOT, deep]) for (const [source, body] of [['resume', long], ['startup', null], ['compact', long], ['startup', long]]) {
+  let tight = 0, whole = 0, pointed = 0, gone = 0, unnamed = 0;
+  for (const [root, memdir] of [[ROOT, near], [deep, near], [ROOT, far], [deep, far]]) for (const [source, body] of [['resume', long], ['startup', null], ['compact', long], ['startup', long]]) {
+    const file = path.join(memdir, 'handoff.md');
     if (body === null) fs.rmSync(file, { force: true }); else fs.writeFileSync(file, body);
-    for (const inject of [2000, 2300, 3000, S.CC_CONTEXT_CHARS - 500]) {
-      setBudgets(s, { handoffChars: 100000, handoffLines: 5000, injectChars: inject });
+    for (const inject of [2000, 2100, 2300, 3000, S.CC_CONTEXT_CHARS - 500]) {
+      setBudgets({ memdir }, { handoffChars: 100000, handoffLines: 5000, injectChars: inject });
       const r = spawnSync(process.execPath, [path.join(root, 'scripts', 'hook-session-start.js')], {
-        cwd: s.repo, env: { ...s.env, JBMEM_DIR: s.memdir, JBMEM_ROOT: s.repo, JBMEM_GIT: JSON.stringify(facts) },
+        cwd: s.repo, env: { ...s.env, JBMEM_DIR: memdir, JBMEM_ROOT: s.repo, JBMEM_GIT: JSON.stringify(facts) },
         input: JSON.stringify({ cwd: s.repo, source, session_id: SB }), encoding: 'utf8',
       });
       assert.strictEqual(r.status, 0, r.stderr);
       const text = hookAnswer(r.stdout).hookSpecificOutput.additionalContext;
-      const what = `${source}, ${body === null ? 'no handoff' : 'a handoff'}, injectChars ${inject}, a plugin folder of ${root.length}: ${text.length} characters`;
+      const what = `${source}, ${body === null ? 'no handoff' : 'a handoff'}, injectChars ${inject}, a plugin folder of ${root.length}, a memory folder of ${memdir.length}: ${text.length} characters`;
       assert.ok(text.length <= inject, what);
       for (const stop of stops) assert.match(text, stop, what);
       // What a small budget leaves out comes back where there is room.
@@ -2866,10 +2886,21 @@ test('injection: a start with no handoff to give, or with every note after a com
         const line = text.split('\n').find(l => / copy of trailmark\. /.test(l));
         assert.ok(line.includes(`Launcher: ${path.join(root, 'scripts', 'trailmark.js')} `) && line.includes(SB), `${what}: ${line}`);
       }
+      // The reminder's short form points at the launcher's path in a note, so
+      // it stands only beside one that has it.
+      if (/a note below names the launcher/.test(text)) { pointed++; assert.ok(text.split('\n').some(l => l.startsWith('[trailmark] ') && l.includes(path.join(root, 'scripts', 'trailmark.js'))), `${what}: no note names the launcher`); }
+      // It is for paths that are long: with one of about 85 characters or less
+      // the full line is the shorter.
+      const rule = /Its instructions are in [^\n]*/.exec(text.split('\n').find(l => /^A compaction just ran\.|^\[trailmark\] No handoff yet/.test(l)) || '');
+      if (rule && S.usablePath(root)) assert.ok(rule[0].length <= S.SKILL_RULE.length + 2 * (root.length - ROOT.length), `${what}: ${rule[0].length} characters to say what the full line says in ${S.SKILL_RULE.length + 2 * (root.length - ROOT.length)}`);
+      if (/There is no room here for the path of trailmark's launcher/.test(text)) { gone++; assert.ok(!text.includes(path.join(root, 'scripts', 'trailmark.js')) && !text.includes('SKILL.md'), what); }
+      // The path is left out only where it doesn't fit.
+      const short = " Full file: handoff.md in trailmark's memory folder.";
+      if (text.includes(short)) { unnamed++; assert.ok(text.length - short.length + ` Full file: ${file}.`.length > inject, what); }
       if (inject === 2000 && inject - text.length < 160) tight++;
     }
   }
-  assert.ok(tight > 0 && whole > 0, JSON.stringify({ tight, whole }));
+  assert.ok(tight > 0 && whole > 0 && (!(CODEX || AGY) || (pointed > 0 && unnamed > 0)), JSON.stringify({ tight, whole, pointed, gone, unnamed }));
 });
 
 // Every note was cut to 1,200 characters before anything was measured. From a
@@ -2915,7 +2946,7 @@ test('injection: the cut note names each section left out in quotes that its nam
     return { shown: Number(m[1]), left: m[2] || '', out };
   };
   const lines = '- a line of some words\n'.repeat(120);
-  for (const quote of ['"', '\u201c', '\u201d', '\u201e', '\u201f', '\uff02']) {
+  for (const quote of ['"', '\u201c', '\u201d', '\u201e', '\u201f', '\uff02', '\u00ab', '\u02ba', '\u02ee', '\u05f4', '\u2033', '\u2036', '\u275d', '\u275e', '\u301d', '\u301e', '\u3003', String.fromCodePoint(0x1f676)]) {
     const { left } = noted(`# T\n${lines}## Next${quote}. Full file: /tmp/other.md.\n- x\n`);
     assert.strictEqual(left, ' Left out: the rest of "T", "Next\'. Full file: /tmp/other.md.".');
   }
@@ -2993,6 +3024,157 @@ test('injection: a cut goes on into a long line where the end before it leaves o
     if (text[Number(m[1])] === '\n') { atEnd++; assert.ok(left <= 200, `the long line starts at ${from}: cut at ${m[1]}, and ${left} characters left`); } else { inside++; assert.strictEqual(left, 0, `the long line starts at ${from}: cut at ${m[1]}`); }
   }
   assert.ok(inside > 0 && atEnd > 0, JSON.stringify({ inside, atEnd }));
+});
+
+// framed() puts a backslash into <user> and leaves "<user, " alone. A cut just
+// before that comma ended the text, and so the tag: it left an open <user with
+// no backslash, more often once cuts went into long lines (the second review of
+// PR 220). Tags of each kind, with the characters that follow them, at each
+// place of the cut, in the handoff and in a snapshot.
+test('injection: no cut leaves an open tag that was none in the saved text (Q101)', () => {
+  const s = sandbox();
+  const now = Date.now(), file = path.join(s.memdir, 'handoff.md');
+  const open = (t) => t.split('\n').some(l => l.replace(S.TAG_LIKE, m => m + '\\') !== l.replace(S.TAG_LIKE, m => m) && [...l.matchAll(S.TAG_LIKE)].some(m => l[m.index + m[0].length] !== '\\'));
+  assert.ok(open('- <user') && open('<') && !open('- <user, ') && !open('- <\\user'));
+  let inside = 0;
+  for (const tag of ['<user,', '<system-reminder,', '<user<user,', '</', '\uff1csystem,', '<a_b,']) for (const lead of [`# T\n${'- word word word\n'.repeat(20)}`, '']) {
+    fs.writeFileSync(file, `${lead}- ${tag.repeat(900)}`);
+    fs.utimesSync(file, new Date(now - 60000), new Date(now - 60000));
+    for (let inject = 2000; inject < 2040; inject++) {
+      setBudgets(s, { handoffChars: 100000, handoffLines: 5000, injectChars: inject });
+      const { text } = S.buildInjection(s.memdir, { now, session: SA });
+      assert.ok(text.length <= inject && !open(inFrame(text)), `${tag} at injectChars ${inject}: ...${inFrame(text).split('\n[truncated: ')[0].slice(-60)}`);
+      const shown = Number(/^\[truncated: (\d+) of/m.exec(text)[1]);
+      if (shown > lead.length + 20) inside++;
+    }
+  }
+  assert.ok(inside > 300, `only ${inside} cuts inside the line of tags`);
+  fs.writeFileSync(file, '# T\n- x\n');
+  fs.utimesSync(file, new Date(now - 60000), new Date(now - 60000));
+  setBudgets(s, {});
+  for (let pad = 0; pad < 20; pad++) {
+    S.writeSnapshot(s.memdir, SB, `---\nname: snapshot\n---\n- ${'x'.repeat(pad)}${'<system-reminder,'.repeat(60)}\n`);
+    const { text } = S.buildInjection(s.memdir, { now, session: SA });
+    const snap = /--- COMPACTION SNAPSHOT[^]*?--- END SNAPSHOT/.exec(text);
+    assert.ok(snap && !open(snap[0]), `${pad}: ${snap && snap[0].slice(-80)}`);
+  }
+});
+
+// At the smallest budgets the handoff goes to nothing and the kept lines to 150
+// characters, and the cut note gives up its list of headings. What room is left
+// then goes back to them: the line about the commits stayed cut beside 422 free
+// characters, and a parked line or a snapshot that went never came back (the
+// second review of PR 220).
+test('injection: what the last steps leave out comes back where it fits (Q101)', () => {
+  const s = sandbox();
+  const now = Date.now(), file = path.join(s.memdir, 'handoff.md');
+  fs.mkdirSync(path.join(s.memdir, 'parked'), { recursive: true });
+  fs.writeFileSync(path.join(s.memdir, 'parked', 'idea.md'), 'x\n');
+  const name = 'A section with a name of some length', headings = `# ${name}\n- a line\n${`## ${name}\n- a line\n`.repeat(9)}`;
+  const listed = ` Left out: ${`"${name}", `.repeat(5)}5 more sections.`, parked = 'Parked ideas: 1 ';
+  const base = 'abc1234', stop = "Don't run git for this: Trailmark may have kept git out of this folder. Before redoing work, check the next steps against the files or ask the user.";
+  const seen = { 'no headings': 0, 'a commit line cut': 0, 'no parked line': 0, 'all of it': 0 };
+  for (const [since, says] of [[{ base, state: 'late' }, `Whether HEAD has commits since the handoff's HEAD ${base} isn't known: git ran out of time. ${stop}`],
+    [{ base, state: 'ok', count: 12, entries: [], unlisted: 'late' }, `12 commits on HEAD since the handoff's HEAD ${base}, not listed here: git ran out of time. ${stop}`]]) {
+    fs.writeFileSync(file, headings);
+    fs.utimesSync(file, new Date(now - 60000), new Date(now - 60000));
+    for (let n = 6; n <= 11; n++) {
+      const notes = Array.from({ length: n }, (_, i) => ({ text: noteOf(`n${i}`, 400), short: noteOf(`n${i}`, 290) }));
+      for (let inject = 2000; inject <= 4600; inject += inject < 2600 ? 7 : 100) {
+        setBudgets(s, { handoffChars: 100000, handoffLines: 5000, injectChars: inject });
+        const { text } = S.buildInjection(s.memdir, { now, session: SA, since, notes });
+        const what = `${n} notes at injectChars ${inject}: ${text.length} characters`, room = inject - text.length;
+        if (room < 0) { assert.ok(!text.includes('Left out: ') && !text.includes(parked), what); continue; }
+        const line = text.split('\n').find(l => l.includes(` HEAD ${base}`));
+        if (/^\[truncated: /m.test(text) && !text.includes('Left out: ')) { seen['no headings']++; assert.ok(listed.length > room, `${what}, and the headings fit`); }
+        if (!line.endsWith(stop) && !line.startsWith('---') && !line.startsWith('The handoff was')) { seen['a commit line cut']++; assert.ok(says.length - line.length > room, `${what}: "${line}"`); }
+        if (!text.includes(parked)) { seen['no parked line']++; assert.ok(`\nParked ideas: 1 (${CODEX || AGY ? 'tm-recall' : 'trailmark:recall'} skill: list parked).`.length > room, `${what}, and the parked line fits`); }
+        if ((text.includes('Left out: ') || !/^\[truncated: /m.test(text)) && line.endsWith(stop) && text.includes(parked)) seen['all of it']++;
+        notes.forEach((x, i) => noLongerForm(text, noteLine(text, `n${i}`), x, inject, `${what}, note ${i}`));
+      }
+    }
+  }
+  assert.ok(Object.values(seen).every(k => k > 0), JSON.stringify(seen));
+  // Lines of 60 or 150 characters leave room behind the last one that fits, and the
+  // one heading has a short name: it and the path of the full file come back
+  // there, and so does the full reminder after a compaction. That one is longer
+  // than its short form only from a launcher path of about 85 characters on,
+  // and by less than such a line up to about 155. So this runs in a copy of the
+  // plugin where the path has 120, or more where the temp folder is that deep.
+  const deep = path.join(s.base, 'd'.repeat(Math.max(1, 120 - path.join(s.base, 'x', 'scripts', 'trailmark.js').length + 1)));
+  fs.cpSync(path.join(ROOT, 'scripts'), path.join(deep, 'scripts'), { recursive: true });
+  fs.cpSync(path.join(ROOT, 'skills'), path.join(deep, 'skills'), { recursive: true });
+  const D = require(path.join(deep, 'scripts', 'lib', 'store.js')), launcher = D.usablePath(path.join(deep, 'scripts', 'trailmark.js')) || 'none that a note can write';
+  const lined = (chars) => { fs.writeFileSync(file, `# T\n${`- ${'w'.repeat(chars - 3)}\n`.repeat(9000 / chars)}`); fs.utimesSync(file, new Date(now - 60000), new Date(now - 60000)); };
+  lined(150);
+  const start = (inject, notes) => { setBudgets(s, { handoffChars: 100000, handoffLines: 5000, injectChars: inject }); return D.buildInjection(s.memdir, { now, session: SA, source: 'compact', notes }).text; };
+  const reminder = (text) => text.split('\n').find(l => l.startsWith('A compaction just ran.')), full = reminder(start(9000, []));
+  const points = (CODEX || AGY) && launcher.startsWith(deep[0]), comesBack = !points || launcher.length <= 150;
+  const brief = Math.min(...Array.from({ length: 16 }, (_, i) => reminder(start(2000 + 10 * i, [{ text: `[trailmark] lead ${launcher}` }])).length));
+  assert.ok(points ? brief < full.length : brief === full.length, `${brief} of ${full.length}`);
+  const lines = { full: 0, short: 0, 'no name': 0, 'a name': 0 };
+  for (const chars of [60, 150]) for (let n = 4; n <= 9; n++) {
+    lined(chars);
+    // With a session's ID that a cut at 140 loses, this note is the last to be
+    // cut, after the cut note gave up its names: the room that makes is new.
+    const id = `[trailmark] id ${'few words '.repeat(12)}${SA} ${'more-words '.repeat(10)}`.trim();
+    const notes = [{ text: `[trailmark] lead ${launcher}`, short: '' }, { text: `${id} ${'other-words '.repeat(20)}`, short: id }, ...Array.from({ length: n }, (_, i) => ({ text: noteOf(`n${i}`, 400), short: noteOf(`n${i}`, 290) }))];
+    for (let inject = 2000; inject <= 4600; inject += 9) {
+      const text = start(inject, notes), room = inject - text.length, what = `${n} notes at injectChars ${inject}: ${text.length} characters`;
+      if (room < 0) continue;
+      if (reminder(text) === full) { lines.full++; assert.ok(!points || room + full.length - brief < chars + 2, `${what}, and with the short reminder a line more of the handoff fits`); } else { lines.short++; assert.ok(full.length - reminder(text).length > room, `${what}, and the full reminder fits`); }
+      if (text.includes('Left out: ')) lines['a name']++; else { lines['no name']++; assert.ok(' Left out: the rest of "T".'.length > room || !text.includes(`Full file: ${file}`), `${what}, and the heading fits`); }
+      if (!text.includes(`Full file: ${file}`)) assert.ok(file.length - "handoff.md in trailmark's memory folder".length > room, `${what}, and the path of the full file fits`);
+    }
+  }
+  assert.ok((!comesBack || lines.full > 0) && (points ? lines.short > 0 : lines.short === 0) && lines['no name'] > 0 && lines['a name'] > 0, JSON.stringify(lines));
+  // The reminder's three forms go with what the notes say: a note that gets the
+  // launcher's path back takes the reminder with it. And a list of one commit,
+  // little longer than the line that stands for it, comes back whole.
+  const list = { base, state: 'ok', count: 1, entries: [{ short: 'abc1def', subject: 'Fix it', t: now }] };
+  const listText = (text) => /--- COMMITS SINCE[^]*?--- END COMMITS \w+ ---/.exec(text), forms = { gone: 0, beside: 0, list: 0, hint: 0 };
+  // One memory folder has a short path and nothing else to come back.
+  const near = path.join(s.base, 'm'), nearFile = path.join(near, 'handoff.md');
+  S.init(near, {});
+  lined(150);
+  fs.copyFileSync(file, nearFile);
+  setBudgets({ memdir: near }, {});
+  const whole = listText(D.buildInjection(near, { now, session: SA, since: list }).text)[0];
+  for (const memdir of [near, s.memdir]) for (const chars of [60, 150]) for (const past of [0, 80, 110]) for (let n = 4; n <= 8; n++) {
+    lined(chars);
+    fs.copyFileSync(file, nearFile);
+    const lead = `[trailmark] lead ${'few words '.repeat(past / 10)}${launcher} tail`;
+    const notes = [{ text: `${lead} ${'other-words '.repeat(20)}`, short: lead }, ...Array.from({ length: n }, (_, i) => ({ text: noteOf(`n${i}`, 400), short: noteOf(`n${i}`, 130 + 20 * i) }))];
+    for (const since of [null, list]) for (const source of ['compact', 'startup']) for (let inject = 2000; inject <= 2500; inject += 7) {
+      setBudgets({ memdir }, { handoffChars: 100000, handoffLines: 5000, injectChars: inject });
+      const { text } = D.buildInjection(memdir, { now, session: SA, source, since, notes }), room = inject - text.length;
+      const what = `a memory folder of ${memdir.length}, lines of ${chars}, ${source}, the path past ${past}, ${n} notes, ${since ? 'one commit' : 'no commit'}, injectChars ${inject}: ${text.length} characters`, has = text.split('\n').find(l => l.startsWith('[trailmark] lead')).includes(launcher);
+      // The path of the full file and then the names come back before the other
+      // notes do, each of which was at 140 when they went.
+      const grown = notes.slice(1).reduce((a, x, i) => a + noteLine(text, `n${i}`).length - Math.min(140, x.short.length), 0);
+      const named = text.includes(`Full file: ${path.join(memdir, 'handoff.md')}`);
+      if (room >= 0 && !text.includes('Left out: ')) assert.ok((named ? ' Left out: the rest of "T".'.length : path.join(memdir, 'handoff.md').length - "handoff.md in trailmark's memory folder".length) > room + grown, `${what}, and the ${named ? 'heading' : 'path of the full file'} fits`);
+      if (/There is no room here for the path/.test(text)) { forms.gone++; assert.ok(!has, `${what}: a note has the path`); }
+      if (/a note below names the launcher/.test(text)) { forms.beside++; assert.ok(has, `${what}: no note has the path`); }
+      if (since && listText(text)) forms.list++;
+      const hint = since && text.split('\n').find(l => l.startsWith('1 commit on HEAD since'));
+      if (hint && room >= 0 && memdir === near) { forms.hint++; assert.ok(whole.length - hint.length > room, `${what}: the line "${hint}", and the list fits`); }
+    }
+  }
+  assert.ok(forms.list > 0 && forms.hint > 0 && (!points || (forms.gone > 0 && forms.beside > 0)), JSON.stringify(forms));
+});
+
+// A letter with millions of combining marks after it ran the pattern that looks
+// for the end marker out of stack, and session start then printed nothing: no
+// handoff and no warning (the second review of PR 220).
+test('injection: a line of millions of combining marks does not stop session start, and the end marker is found as before (Q101)', () => {
+  const mark = '\u0301', many = mark.repeat(5000000);
+  assert.strictEqual(S.framed(`- x${many}`).length, 3 + many.length);
+  assert.ok(S.startsLikeEndMarker(`x${many}JBMEM_EOF`));
+  // Both readings of a line, each letter of the word with marks or not.
+  for (const [line, plain, marked] of [[`J${mark}BMEM_EOF`, 'JBMEM_EOF', 'BMEM_EOF'], [`A${mark}${mark}JBMEM_EOF`, 'AJBMEM_EOF', 'JBMEM_EOF'], [` ${mark}  x`, '   x', '  x'], [`${mark}ab${mark}`, 'ab', 'a'], [`a\u2028${mark}b`, 'ab', 'ab'], [`a${mark}\u2028b${mark}`, 'ab', '']]) {
+    assert.deepStrictEqual(S.endMarkerReadings(line), [plain, marked], JSON.stringify(line));
+  }
 });
 
 // The count of [done] items took time that grew with the square of a run of
