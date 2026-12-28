@@ -4112,13 +4112,20 @@ function listSnapshots(dir) {
 }
 
 // Over four million characters that a tag's name may hold, after one <, run
-// TAG_LIKE out of stack, and session start then printed nothing (the review of
-// PR 220). Such a line gets a backslash after every <.
+// TAG_LIKE out of stack, and as many invisible ones at a line's start do so to
+// FRAME_LIKE. Session start then printed nothing (the review of PR 220). The
+// first line gets a backslash after every <, and the second is indented.
 function tagsEscaped(line) {
   const mark = m => m + '\\';
   try { return line.replace(TAG_LIKE, mark); } catch (e) {
     if (!(e instanceof RangeError)) throw e;
     return line.replace(/[<\uff1c\ufe64]/g, mark);
+  }
+}
+function frameLike(line) {
+  try { return FRAME_LIKE.test(line); } catch (e) {
+    if (!(e instanceof RangeError)) throw e;
+    return true;
   }
 }
 
@@ -4230,7 +4237,7 @@ function framed(text) {
     // backslash after a tag's bracket, so either form can be the one that
     // starts like the marker (RS-S-q69shownform).
     const marked = startsLikeEndMarker(l) || startsLikeEndMarker(tagsEscaped(l));
-    return tagsEscaped(FRAME_LIKE.test(l) || marked ? '  ' + l : l);
+    return tagsEscaped(frameLike(l) || marked ? '  ' + l : l);
   }).join('\n');
 }
 

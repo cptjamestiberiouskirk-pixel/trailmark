@@ -3255,6 +3255,7 @@ test('injection: a reminder with no note beside it gives way as well (Q101)', (t
   // not the line that says there is no room for the path (the fourth review).
   if (AGY) for (const [root, M, l] of [[ROOT, S, here], [deep, D, launcher]]) if (l) {
     const { contextStep } = require(path.join(root, 'scripts', 'hook-pause-watch.js'));
+    let pointed = 0;
     const later = ['hint:commit', 'hint:subagent'].map(M.reminderText), bare = ['[trailmark] a text with no path in it. '.repeat(20)];
     for (const inject of [2000, 2500, 4000, 8500]) for (const [texts, names] of [[later, true], [bare, false]]) {
       assert.ok(texts.every(x => x.includes(l) === names));
@@ -3264,9 +3265,13 @@ test('injection: a reminder with no note beside it gives way as well (Q101)', (t
       const { inj } = contextStep(near, SA, ctx, M.loadConfig(near).contextWatch, Date.now(), texts, (spare, beside) => M.buildInjection(near, { source: 'compact', session: SA, spare, beside }).text);
       const what = `a launcher path of ${l.length}, injectChars ${inject}, ${names ? 'texts that name it' : 'a text that does not'}: ${inj.length} characters`;
       assert.match(inj, /A compaction just ran\./, what);
-      if (names) assert.ok(!inj.includes('There is no room here') && (inj.includes(l) || inj.includes('a note below names the launcher')), what);
-      else assert.ok(!inj.includes('a note below names the launcher'), what);
+      if (names) assert.ok(!inj.includes('There is no room here') && (inj.includes(l) || inj.includes('A note below says where its instructions are')), what);
+      else assert.ok(!/a note below/i.test(inj), what);
+      // That line is no longer than the one that says there is no room.
+      const line = inj.split('\n').find(x => x.startsWith('A compaction just ran.'));
+      if (names && !inj.includes(l)) { pointed++; assert.ok(line.length <= 330, `${what}, the reminder ${line.length}`); }
     }
+    assert.ok(pointed > 0, `no budget made the reminder point at a text beside it, with a launcher path of ${l.length}`);
   }
 });
 
@@ -3278,8 +3283,13 @@ test('injection: a line of millions of combining marks does not stop session sta
   assert.strictEqual(S.framed(`- x${many}`).length, 3 + many.length);
   assert.ok(S.startsLikeEndMarker(`x${many}JBMEM_EOF`));
   // So did the pattern for a tag, from about 4,200,000 of the characters that a
-  // tag's name may hold: such a line gets the backslash after every <.
-  for (const name of [`q${many}`, `a${'\u0441'.repeat(5000000)}`]) assert.ok(S.framed(`- <${name},\n- <user, <user>`) === `- <\\${name},\n- <user, <\\user>`);
+  // tag's name may hold: such a line gets the backslash after every <
+  // (or, where a Node version has the stack for it, none, as it is no tag).
+  for (const name of [`q${many}`, `a${'\u0441'.repeat(5000000)}`]) assert.ok([`- <\\${name}`, `- <${name}`].map(x => `${x},\n- <user, <\\user>`).includes(S.framed(`- <${name},\n- <user, <user>`)));
+  // And the pattern for a line that starts like a frame's, from about 4,300,000
+  // invisible characters at its start: such a line is indented,
+  // or not, in the same way.
+  for (const lead of [many, '\u200b'.repeat(5000000)]) assert.ok(['  ', ''].map(x => `- a\n${x}${lead}x\n- b`).includes(S.framed(`- a\n${lead}x\n- b`)));
   // Both readings of a line, each letter of the word with marks or not.
   for (const [line, plain, marked] of [[`J${mark}BMEM_EOF`, 'JBMEM_EOF', 'BMEM_EOF'], [`A${mark}${mark}JBMEM_EOF`, 'AJBMEM_EOF', 'JBMEM_EOF'], [` ${mark}  x`, '   x', '  x'], [`${mark}ab${mark}`, 'ab', 'a'], [`a\u2028${mark}b`, 'ab', 'ab'], [`a${mark}\u2028b${mark}`, 'ab', '']]) {
     assert.deepStrictEqual(S.endMarkerReadings(line), [plain, marked], JSON.stringify(line));

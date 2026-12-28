@@ -4143,13 +4143,20 @@ function listSnapshots(dir) {
 }
 
 // Over four million characters that a tag's name may hold, after one <, run
-// TAG_LIKE out of stack, and session start then printed nothing (the review of
-// PR 220). Such a line gets a backslash after every <.
+// TAG_LIKE out of stack, and as many invisible ones at a line's start do so to
+// FRAME_LIKE. Session start then printed nothing (the review of PR 220). The
+// first line gets a backslash after every <, and the second is indented.
 function tagsEscaped(line) {
   const mark = m => m + '\\';
   try { return line.replace(TAG_LIKE, mark); } catch (e) {
     if (!(e instanceof RangeError)) throw e;
     return line.replace(/[<\uff1c\ufe64]/g, mark);
+  }
+}
+function frameLike(line) {
+  try { return FRAME_LIKE.test(line); } catch (e) {
+    if (!(e instanceof RangeError)) throw e;
+    return true;
   }
 }
 
@@ -4261,7 +4268,7 @@ function framed(text) {
     // backslash after a tag's bracket, so either form can be the one that
     // starts like the marker (RS-S-q69shownform).
     const marked = startsLikeEndMarker(l) || startsLikeEndMarker(tagsEscaped(l));
-    return tagsEscaped(FRAME_LIKE.test(l) || marked ? '  ' + l : l);
+    return tagsEscaped(frameLike(l) || marked ? '  ' + l : l);
   }).join('\n');
 }
 
@@ -4640,7 +4647,7 @@ function fitInjection({ head, handoff = null, rest, limit }) {
 // `spare`: characters the caller adds to the same hook output (the context
 // watch's other notes); the whole then stays under the host's cap. `beside` is
 // that text, which comes after this one: the reminder can point at it where it
-// names the launcher.
+// holds the rule that names the launcher and the skill's file.
 function buildInjection(dir, { source = 'startup', now = Date.now(), session = '', worktree = '', marker = '', notes = [], since = null, spare = 0, beside = '' } = {}) {
   const keep = Number.isFinite(spare) && spare > 0 ? Math.min(Math.round(spare), 6000) : 0;
   const extra = (Array.isArray(notes) ? notes : []).map(n => (typeof n === 'string' ? { text: n } : n))
@@ -4664,11 +4671,12 @@ function buildInjection(dir, { source = 'startup', now = Date.now(), session = '
   // repo: a SKILL.md there is text of the repo. Where not even the note has
   // room for the path, nothing can be run, and the line says so.
   const launcher = usablePath(H.LAUNCHER);
+  const ruleBeside = !!launcher && beside.includes(SKILL_RULE);
   const ruled = (lead, then) => ({
     text: `${lead} ${then} ${SKILL_RULE}`,
     needs: launcher,
-    beside: !!launcher && beside.includes(launcher),
-    short: launcher && [beside, ...extra.map(n => n.text)].some(t => t.includes(launcher)) ? `${lead} ${then} Its instructions are in skills/${CHECKPOINT_SKILL}/SKILL.md of the folder trailmark is installed in, the one above the launcher's folder and never this repo; a note below names the launcher. Follow them, and run trailmark only through that launcher. If that fails, tell the user; don't look for or run another trailmark.js.` : '',
+    beside: ruleBeside,
+    short: ruleBeside ? `${lead} ${then} A note below says where its instructions are and names the launcher: run trailmark only through that one.` : launcher && extra.some(n => n.text.includes(launcher)) ? `${lead} ${then} Its instructions are in skills/${CHECKPOINT_SKILL}/SKILL.md of the folder trailmark is installed in, the one above the launcher's folder and never this repo; a note below names the launcher. Follow them, and run trailmark only through that launcher. If that fails, tell the user; don't look for or run another trailmark.js.` : '',
     gone: launcher && `${lead} There is no room here for the path of trailmark's launcher, so it can't be run from this session. Tell the user to raise budgets.injectChars in .jbmem.json, and don't look for or run a trailmark.js.`,
   });
   if (raw === null) {
