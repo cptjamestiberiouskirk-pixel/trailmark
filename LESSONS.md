@@ -38,7 +38,7 @@ Format:
 ## 2026-12-28: The limit on the whole was tested only where a handoff is given
 
 - What went wrong: a resumed session, and one with no handoff yet, put the notes behind their line with no look at `injectChars`. The Codex copy printed 3,659 characters at a limit of 2,000. The docs said that the whole stays inside it.
-- Why: those two ways out of `buildInjection` stand before the part that fits. All sweeps gave it a handoff and source startup or compact.
+- Why: those ways out of `buildInjection` (one with no handoff, two for a resumed session) stand before the part that fits. All sweeps gave it a handoff and source startup or compact.
 - Rule going forward: for a promise about a function's result, each `return` in it is listed, and the sweep prints how many cases ended at each.
 - Status: open
 

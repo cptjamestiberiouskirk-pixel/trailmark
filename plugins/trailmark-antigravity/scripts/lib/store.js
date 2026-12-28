@@ -4671,7 +4671,7 @@ function buildInjection(dir, { source = 'startup', now = Date.now(), session = '
   // repo: a SKILL.md there is text of the repo. Where not even the note has
   // room for the path, nothing can be run, and the line says so.
   const launcher = usablePath(H.LAUNCHER);
-  const ruleBeside = !!launcher && beside.includes(SKILL_RULE);
+  const ruleBeside = !!launcher && SKILL_RULE.includes(launcher) && beside.includes(SKILL_RULE);
   const ruled = (lead, then) => ({
     text: `${lead} ${then} ${SKILL_RULE}`,
     needs: launcher,

@@ -3273,6 +3273,24 @@ test('injection: a reminder with no note beside it gives way as well (Q101)', (t
     }
     assert.ok(pointed > 0, `no budget made the reminder point at a text beside it, with a launcher path of ${l.length}`);
   }
+  // In a folder of about 1,000 characters the skill's file has a path too long
+  // to write and the launcher has not. The rule then names neither, and a text
+  // with it is none to point at (the docs review of PR 220). macOS has no such
+  // path, since a file of the copy would be over its limit of 1,024.
+  if (AGY) {
+    let edge = path.join(s.base, 'e');
+    for (let need = 1000 - edge.length; need > 1;) { const k = need - 1 > 200 ? Math.min(200, need - 3) : need - 1; edge = path.join(edge, 'e'.repeat(k)); need -= k + 1; }
+    assert.strictEqual(edge.length, 1000);
+    try { fs.cpSync(path.join(ROOT, 'scripts'), path.join(edge, 'scripts'), { recursive: true }); } catch (e) { t.diagnostic(`no folder of 1,000 characters here: ${e.code}`); return; }
+    const E = require(path.join(edge, 'scripts', 'lib', 'store.js')), later = ['hint:commit', 'hint:subagent'].map(E.reminderText).join('\n\n');
+    if (!E.usablePath(path.join(edge, 'scripts', 'trailmark.js'))) return;
+    assert.ok(!later.includes(edge) && later.includes(E.SKILL_RULE));
+    for (const inject of [2000, 2600, 8500]) {
+      setBudgets({ memdir: near }, { handoffChars: 100000, handoffLines: 5000, injectChars: inject });
+      const { text: out } = E.buildInjection(near, { session: SA, source: 'compact', spare: later.length + 4, beside: later });
+      assert.ok(/^A compaction just ran\./m.test(out) && !/a note below/i.test(out), `injectChars ${inject}: ${out}`);
+    }
+  }
 });
 
 // A letter with millions of combining marks after it ran the pattern that looks
