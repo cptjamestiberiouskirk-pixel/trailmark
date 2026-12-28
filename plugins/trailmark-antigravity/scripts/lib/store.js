@@ -528,11 +528,18 @@ function splitFrontmatter(text) {
   return { data, body: text.slice(m[0].length), raw: m[0] };
 }
 
+// A cut at n characters that would take one half of a character outside the
+// 16-bit range (an emoji) goes before it: half of one is not text, and a
+// program that reads the output may refuse all of it.
+function wholeTo(t, n) {
+  return n > 0 && n < t.length && /[\ud800-\udbff]/.test(t[n - 1]) && /[\udc00-\udfff]/.test(t[n]) ? n - 1 : n;
+}
+
 function oneLine(text, max) {
   // Strip control characters so a note can never span lines or carry escapes.
   // C1 controls too: NEL (U+0085) is a line break to some readers but not to \s.
   const clean = String(text).replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').replace(/\s+/g, ' ').trim();
-  return clean.length > max ? clean.slice(0, max - 3) + '...' : clean;
+  return clean.length > max ? clean.slice(0, wholeTo(clean, max - 3)) + '...' : clean;
 }
 
 function inside(dir, target) {
@@ -2750,7 +2757,10 @@ function measureHandoff(dir, cfg) {
   const text = readText(path.join(dir, HANDOFF)) || '';
   const chars = text.length;
   const lines = countLines(text);
-  const done = (text.match(/^\s*(?:[-*]|\d+[.)])\s+\[done\]/gim) || []).length;
+  // The spaces are those of one line: a \s here also takes line breaks, so
+  // from each blank line it read on over all the ones after it, and a handoff
+  // of 80,000 blank lines took 7 s of the hook's 9 (Q101-bighandoff).
+  const done = (text.match(/^[^\S\r\n\u2028\u2029]*(?:[-*]|\d+[.)])[^\S\r\n\u2028\u2029]+\[done\]/gim) || []).length;
   return {
     chars, lines, tokens: estTokens(chars), doneItems: done,
     overChars: chars > cfg.budgets.handoffChars,
@@ -4049,9 +4059,9 @@ function ageText(ms) {
 
 function truncateAt(text, max) {
   if (text.length <= max) return { text, cut: false };
-  const slice = text.slice(0, max);
-  const nl = slice.lastIndexOf('\n');
-  return { text: nl > max * 0.6 ? slice.slice(0, nl) : slice, cut: true };
+  // A line that ends right at max is whole.
+  const nl = text.lastIndexOf('\n', max);
+  return { text: text.slice(0, nl > max * 0.6 ? nl : wholeTo(text, max)), cut: true };
 }
 
 // ---------- per-session bookkeeping ----------
@@ -4367,9 +4377,8 @@ function sinceSection(since, body, m, now) {
 // quote or bracket, so a file in the skills folder counts too.
 const NOTE_PATHS = [path.join(__dirname, '..', 'trailmark.js'), path.join(__dirname, '..', '..', 'skills')];
 const PATH_LEFT_OUT = '... (a path is left out here)';
-function shortNote(text, max) {
-  const t = oneLine(text, Infinity);
-  if (t.length <= max) return t;
+// Where each of those paths and each session's ID stands in a note's text.
+function noteSpans(t) {
   const spans = [];
   for (const p of NOTE_PATHS.map(x => usablePath(x)).filter(Boolean)) {
     for (let i = t.indexOf(p); i >= 0; i = t.indexOf(p, i + 1)) {
@@ -4380,6 +4389,12 @@ function shortNote(text, max) {
   }
   // Nor inside a session's ID: a part of one names no session.
   for (const m of t.matchAll(/\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/gi)) spans.push([m.index, m.index + m[0].length, false]);
+  return spans;
+}
+function shortNote(text, max) {
+  const t = oneLine(text, Infinity);
+  if (t.length <= max) return t;
+  const spans = noteSpans(t);
   // A path is kept only with the character after it: one that ends at the
   // cut, or with only white space between it and the cut (which trimEnd
   // takes off), would run straight into the "..." (RS-F-fusedtail).
@@ -4390,20 +4405,37 @@ function shortNote(text, max) {
     if (s[2]) tail = PATH_LEFT_OUT;
     end = Math.max(0, Math.min(s[0], max - tail.length));
   }
-  return t.slice(0, end).trimEnd() + tail;
+  return t.slice(0, wholeTo(t, end)).trimEnd() + tail;
+}
+
+// Whether a note cut to max characters leaves out a path or an ID it has.
+function losesName(text, max) {
+  const t = oneLine(text, Infinity), left = shortNote(t, max);
+  return noteSpans(t).some(([i, j]) => !left.includes(t.slice(i, j)));
 }
 
 // The section headings a cut left out, for the truncation note. body is
-// already framed, so the headings are escaped.
-function omittedNote(body, shownLen) {
-  const before = body.slice(0, shownLen).match(/^#{1,6}\s+.+$/gm) || [];
-  const after = body.slice(shownLen).match(/^#{1,6}\s+.+$/gm) || [];
-  const name = h => `"${oneLine(h.replace(/^#+\s+/, ''), 60)}"`;
-  const parts = [];
-  if (before.length) parts.push(`the rest of ${name(before[before.length - 1])}`);
-  for (const h of after.slice(0, 5)) parts.push(name(h));
-  if (after.length > 5) parts.push(`${after.length - 5} more section${after.length - 5 === 1 ? '' : 's'}`);
-  return parts.length ? ` Left out: ${parts.join(', ')}.` : '';
+// already framed, so the headings are escaped and each line ends in "\n". It is
+// read once, here: at is where a heading's name starts. The function returned
+// takes the length of a cut. A heading counts as shown once a part of its name
+// is, and a cut never makes one out of the middle of a line.
+function omittedNotes(body) {
+  const heads = Array.from(body.matchAll(/^#{1,6}[^\S\n]+(?=\S)/gm), m => ({ at: m.index + m[0].length, name: '' }));
+  // A quote in a name would end the quotes around it here, and what comes
+  // after it would read as the note's own words.
+  const name = (h) => {
+    if (!h.name) { const end = body.indexOf('\n', h.at); h.name = `"${oneLine(body.slice(h.at, end < 0 ? body.length : end), 60).replace(/["\u201c-\u201f\uff02]/g, "'")}"`; }
+    return h.name;
+  };
+  return (shownLen) => {
+    let lo = 0, hi = heads.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (heads[mid].at < shownLen) lo = mid + 1; else hi = mid; }
+    const left = heads.length - lo, parts = [];
+    if (lo > 0) parts.push(`the rest of ${name(heads[lo - 1])}`);
+    for (const h of heads.slice(lo, lo + 5)) parts.push(name(h));
+    if (left > 5) parts.push(`${left - 5} more section${left - 5 === 1 ? '' : 's'}`);
+    return parts.length ? ` Left out: ${parts.join(', ')}.` : '';
+  };
 }
 
 // Which repo this memory folder serves. The first session start (or init)
@@ -4427,26 +4459,163 @@ function checkRepoRoot(dir, root, seen) {
   return '';
 }
 
+// Fits what session start gives into `limit` characters: { text, cut }.
+// head: the lines before the handoff. handoff: { body, end, cutNote } or null
+// where none is given; end is the line after it, and cutNote(n, names) the note
+// on a cut at n characters, with the headings left out or without them. rest:
+// the items after it, each { text, rank, short, keep, note, written }. An item
+// with a short form is shortened before it goes, one marked keep is only ever
+// shortened, one marked note is one of trailmark's own notes, written is the
+// short form where one was written for it (else short is a cut), and an item of
+// rank Infinity (the compaction reminder) is only ever put in its short form,
+// where it has one.
+//
+// In this order, each step only where the ones before it weren't enough:
+// 1. The notes go to their short form (Q101), as many as it takes: lowest rank
+//    first, and of one rank the last first, since in the Codex and Antigravity
+//    copies the first note names the launcher. The commit list isn't marked
+//    note: its short form lists no commit, so the handoff gives way before it.
+// 2. The handoff is cut, down to 300 characters.
+// 3. The other items go, lowest rank first.
+// 4. A kept line over 300 characters is cut to 300.
+// 5. The handoff goes on down to nothing: the cut note names the full file.
+// 6. Kept lines are cut to 150 characters, then to 140. The hooks' notes say
+//    what not to run within their first 140.
+// 7. The cut note leaves out the headings, and the reminder goes short.
+// 8. A note whose written short form would lose the launcher's path or a
+//    session's ID in step 4 or 6 is passed over there: the Codex and
+//    Antigravity skills stop without that path. It is cut only here, and only
+//    if the whole then fits.
+// The room a step makes is the handoff's first. What that leaves goes to what
+// step 7 took, then to the notes, the first one first: each its short form where
+// it lost that, then full texts, then as long a cut as fits.
+const NOTE_CUTS = [300, 150, 140];
+// A cut falls at a line's end unless that leaves out more than this many
+// characters that fit, or more than 40% of them.
+const LINE_ROOM = 200;
+function fitInjection({ head, handoff = null, rest, limit }) {
+  const body = handoff ? handoff.body : '';
+  let shown = body, cut = false, names = true;
+  const lines = () => [...head, ...(handoff ? [shown, ...(cut ? [handoff.cutNote(shown.length, names)] : []), handoff.end] : []), ...rest.map(r => r.text)];
+  const size = () => lines().reduce((n, l) => n + l.length + 1, -1);
+  // The longest cut that fits beside the rest as it stands, or the whole; false
+  // where that is shorter than `least`, which is then what is shown. The cut
+  // note's length changes with the place (it names headings), so each place is
+  // asked, from the last one that could fit on: first the ends of the lines (n),
+  // then each character (k). That is at most two for each character of the
+  // limit, however long the handoff is.
+  const fit = (least) => {
+    if (!handoff) return size() <= limit;
+    shown = ''; cut = false;
+    const room = limit - size();
+    if (body.length <= room) { shown = body; return true; }
+    cut = true;
+    const over = (n) => n + 1 + handoff.cutNote(n, names).length - room;
+    const lineEnd = (n) => (n > 0 ? Math.max(0, body.lastIndexOf('\n', n)) : 0);
+    let n = lineEnd(Math.min(room, body.length - 1));
+    while (n > 0 && over(n) > 0) n = lineEnd(n - 1);
+    let k = Math.max(n, room);
+    while (k > n && over(k) > 0) k--;
+    k = wholeTo(body, k);
+    if (k - n > LINE_ROOM || n <= k * 0.6) n = Math.max(n, k);
+    const ok = n >= least && over(n) <= 0;
+    shown = body.slice(0, ok ? n : least);
+    // Too long either way: a handoff shorter than the note on its cut is whole.
+    if (!ok && body.length <= least + 1 + handoff.cutNote(least, names).length) { shown = body; cut = false; }
+    return ok;
+  };
+  const shorten = (r) => { r.text = r.short; r.short = ''; if (r.keep) r.rank = Infinity; };
+  // What each kept item can have again: its text, unless it is the commit list
+  // (what it left was the handoff's), and its short form.
+  const forms = new Map(rest.filter(r => r.keep).map(r => [r, { full: r.note || !r.short ? r.text : '', short: r.short || r.text, own: r.written || r.short || r.text, rank: r.rank }]));
+
+  while (size() > limit) {
+    const long = rest.filter(r => r.note && r.short);
+    if (!long.length) break;
+    shorten(long.reduce((a, b) => (b.rank <= a.rank ? b : a)));
+  }
+  let least = truncateAt(body, 300).text.length;
+  let ok = fit(least);
+  while (!ok) {
+    const can = rest.filter(r => r.rank !== Infinity && (!r.keep || r.short));
+    if (!can.length) break;
+    const r = can.reduce((a, b) => (b.rank < a.rank ? b : a));
+    if (r.short) shorten(r); else rest.splice(rest.indexOf(r), 1);
+    ok = fit(least);
+  }
+  const kept = rest.filter(r => r.keep), named = kept.filter(r => r.written && losesName(r.written, 140)), others = kept.filter(r => !named.includes(r));
+  // Each is cut from its own short form, since that says first what not to run.
+  // A line of up to 160 characters stays whole at the cut to 150.
+  const cutTo = (r, max) => { if (r.text.length > (max === 150 ? 160 : max)) r.text = shortNote(forms.get(r).own, max); };
+  const cutOthers = (max) => () => { for (const r of others) cutTo(r, max); };
+  const reminders = rest.filter(r => !r.keep && r.rank === Infinity && r.short).map(r => ({ r, full: r.text, short: r.short }));
+  const step7 = () => { names = false; for (const x of reminders) x.r.text = x.short; };
+  for (const step of [cutOthers(300), () => { least = 0; }, cutOthers(150), cutOthers(140), step7]) {
+    if (ok) break;
+    step();
+    ok = fit(least);
+  }
+  // The last of them first, and no more of it than it takes.
+  const was = named.map(r => r.text);
+  for (let i = named.length - 1; i >= 0 && !ok; i--) for (const max of NOTE_CUTS) {
+    if (ok) break;
+    cutTo(named[i], max);
+    ok = fit(least);
+  }
+  if (!ok) { named.forEach((r, i) => { r.text = was[i]; }); fit(least); }
+  if (!names) {
+    names = true;
+    if (size() > limit) names = false;
+    for (const x of reminders) { x.r.text = x.full; if (size() > limit) x.r.text = x.short; }
+  }
+  // A text that came with no short form of its own is not worked on again once
+  // it is at 150: no hook hands one in.
+  const again = kept.filter(r => r.written || r.text.length > 160).sort((a, b) => forms.get(b).rank - forms.get(a).rank);
+  for (const form of [f => f.short, f => f.full, ...NOTE_CUTS.map(max => f => shortNote(f.own, max))]) for (const r of again) {
+    const now = r.text, back = form(forms.get(r));
+    if (back.length <= now.length) continue;
+    r.text = back;
+    if (size() > limit) r.text = now;
+  }
+  return { text: lines().join('\n'), cut };
+}
+
 // Returns { text, summary } for the SessionStart hook.
 // notes: extra lines for Claude (warnings from the launcher's checks), kept
 // inside the size cap like the rest. A note is a text, or { text, short }
 // when its first 300 characters, or the first 140 that a very small budget
-// keeps, would leave out what it must say.
+// keeps, would leave out what it must say. A text with no short form is cut to
+// 1,200 characters. One with a short form is given whole or short: cut there,
+// the note about a check for copies that stopped early lost what it says never
+// to run, from a launcher path of 612 characters on (Q101-longlauncher).
 // `spare`: characters the caller adds to the same hook output (the context
 // watch's other notes); the whole then stays under the host's cap.
 function buildInjection(dir, { source = 'startup', now = Date.now(), session = '', worktree = '', marker = '', notes = [], since = null, spare = 0 } = {}) {
   const keep = Number.isFinite(spare) && spare > 0 ? Math.min(Math.round(spare), 6000) : 0;
   const extra = (Array.isArray(notes) ? notes : []).map(n => (typeof n === 'string' ? { text: n } : n))
     .filter(n => n && typeof n.text === 'string' && n.text)
-    .map(n => { const text = shortNote(n.text, 1200); return { text, short: n.short ? shortNote(n.short, 1200) : shortNote(text, 300) }; });
-  const withNotes = (r) => (extra.length ? { ...r, text: [r.text, ...extra.map(n => n.text)].join('\n') } : r);
+    .map(n => (n.short ? { text: oneLine(n.text, Infinity), short: oneLine(n.short, Infinity), written: oneLine(n.short, Infinity) } : { text: shortNote(n.text, 1200), short: shortNote(n.text, 300), written: '' }))
+    .map(n => ({ ...n, rank: 100, keep: true, note: true, short: n.short.length < n.text.length ? n.short : '' }));
   const cfg = loadConfig(dir);
+  // Claude Code replaces hook context over its cap with a short preview, so
+  // whatever the budgets say, the whole stays inside injectChars (8,500 by
+  // default) and under the cap.
+  const limit = Math.min(cfg.budgets.injectChars, CC_CONTEXT_CHARS - 100) - keep;
+  // With no handoff to give, the notes are all that can give way.
+  const withNotes = (r) => ({ summary: r.summary, text: fitInjection({ head: [], rest: [{ text: r.text, rank: Infinity, short: r.short || '' }, ...extra], limit }).text });
   const handoffFile = path.join(dir, HANDOFF);
   const raw = readText(handoffFile);
   const parked = listDir(dir, 'parked').length;
 
+  // SKILL_RULE names two paths of the install folder, the launcher's among them.
+  // Beside a note that names the launcher the rule can do without, where a small
+  // budget has no room for them twice.
+  const launcher = usablePath(H.LAUNCHER);
+  const shortRule = launcher && extra.some(n => n.text.includes(launcher))
+    ? `Its instructions are in skills/${CHECKPOINT_SKILL}/SKILL.md, beside the scripts folder of the launcher that a note below names; follow them, and run trailmark only through that launcher. If that fails, tell the user; don't look for or run another trailmark.js.` : '';
   if (raw === null) {
-    return withNotes({ text: `[trailmark] No handoff yet for this repo. Run the ${CHECKPOINT_SKILL} skill at the first milestone. ${SKILL_RULE}`, summary: 'no handoff yet' });
+    const lead = `[trailmark] No handoff yet for this repo. Run the ${CHECKPOINT_SKILL} skill at the first milestone.`;
+    return withNotes({ text: `${lead} ${SKILL_RULE}`, short: shortRule && `${lead} ${shortRule}`, summary: 'no handoff yet' });
   }
   const age = ageText(now - plainStat(handoffFile).mtimeMs);
 
@@ -4475,9 +4644,9 @@ function buildInjection(dir, { source = 'startup', now = Date.now(), session = '
   const plainBody = splitFrontmatter(raw).body.trim();
   const body = framed(plainBody);
   const stamp = handoffStamp(raw);
-  let shown = body, cut = false;
   const m = /^[0-9a-f]{8}$/.test(marker) ? marker : frameMarker();
-  const cutNote = (n) => `[truncated: ${n} of ${body.length} chars shown, over budget.${omittedNote(body, n)} Full file: ${handoffFile}. Run the ${H.skill('memory-prune')} skill.]`;
+  const leftOut = omittedNotes(body);
+  const cutNote = (n, names) => `[truncated: ${n} of ${body.length} chars shown, over budget.${names ? leftOut(n) : ''} Full file: ${handoffFile}. Run the ${H.skill('memory-prune')} skill.]`;
 
   const head = [
     `[trailmark] Saved state for this repo, written by earlier sessions (handoff.md, updated ${age} ago${stamp.agent ? ` by ${stamp.agent}` : ''}).`,
@@ -4486,13 +4655,10 @@ function buildInjection(dir, { source = 'startup', now = Date.now(), session = '
   ];
   const endLine = `--- END HANDOFF ${m} ---`;
 
-  // What follows the handoff. Each item has a rank: when the whole doesn't
-  // fit, those marked note go to their short form first, then the handoff
-  // gives way, then items go lowest rank first. An item with a short form is
-  // shortened before it goes; one marked keep is only ever shortened. The
-  // compaction reminder is never cut.
+  // What follows the handoff, with what may give way when the whole doesn't
+  // fit (fitInjection). The compaction reminder is never cut.
   const rest = [];
-  const add = (text, rank, { short = '', own = '', keep = false, note = false } = {}) => rest.push({ text, rank, short, own, keep, note });
+  const add = (text, rank, { short = '', keep = false, note = false, written = '' } = {}) => rest.push({ text, rank, short, keep, note, written });
   const sinceFacts = checkSinceFacts(since);
   const sinceLines = sinceSection(sinceFacts, plainBody, m, now);
   // Written with no facts from git and no HEAD: no commits since it can
@@ -4507,7 +4673,7 @@ function buildInjection(dir, { source = 'startup', now = Date.now(), session = '
   // first, so the line does not push other kept notes into that cut
   // (auto-review round 3 on PR 128: a note lost its "never run it").
   const NO_HEAD_SHORT = 'The handoff has no HEAD, so the commits since it are not listed. Don\'t run git for this: Trailmark may have kept git out of this folder.';
-  if (stamp.git === 'no facts' && !stamp.head) add('The handoff has no HEAD, so the commits since it are not listed. Don\'t run git for this: Trailmark may have kept git out of this folder. Git gave no facts when the handoff was written (it ran out of time, was not found or was kept out of this folder, or this is not a git repo). Before redoing work, check the next steps against the files or ask the user.', 5, { short: NO_HEAD_SHORT, keep: true, note: true });
+  if (stamp.git === 'no facts' && !stamp.head) add('The handoff has no HEAD, so the commits since it are not listed. Don\'t run git for this: Trailmark may have kept git out of this folder. Git gave no facts when the handoff was written (it ran out of time, was not found or was kept out of this folder, or this is not a git repo). Before redoing work, check the next steps against the files or ask the user.', 5, { short: NO_HEAD_SHORT, keep: true, note: true, written: NO_HEAD_SHORT });
   if (sinceLines.length) {
     // Kept when there are commits, or when git ran out of time before it
     // could say (one line, cut to 150 characters last, the sign first).
@@ -4545,137 +4711,17 @@ function buildInjection(dir, { source = 'startup', now = Date.now(), session = '
     add(`Other sessions active in this repo in the last 3 h: ${list}. They share this handoff: checkpoints are version-checked, so a write that would undo another session's is refused and has to be merged.`, 1);
   }
   if (source === 'compact') {
-    add(`A compaction just ran. If decisions or corrections since the last checkpoint matter, run the ${CHECKPOINT_SKILL} skill now; it can recover them from the transcript. ${SKILL_RULE}`, Infinity);
+    const lead = `A compaction just ran. If decisions or corrections since the last checkpoint matter, run the ${CHECKPOINT_SKILL} skill now; it can recover them from the transcript.`;
+    add(`${lead} ${SKILL_RULE}`, Infinity, { short: shortRule && `${lead} ${shortRule}` });
   }
   if (parked) add(`Parked ideas: ${parked} (${H.skill('recall')} skill: list parked).`, 2);
   const ho = measureHandoff(dir, cfg);
   if (ho.overChars || ho.overLines) {
     add(`Budget: handoff is ${ho.chars} chars / ${ho.lines} lines, over its budget (${cfg.budgets.handoffChars} chars / ${cfg.budgets.handoffLines} lines). Archive completed items before adding more.`, 3);
   }
-  for (const n of extra) add(n.text, 100, { short: n.short.length < n.text.length ? n.short : '', own: n.short, keep: true, note: true });
+  rest.push(...extra);
 
-  // Claude Code replaces hook context over its cap with a short preview, so
-  // whatever the budgets say, the whole stays inside injectChars (8,500 by
-  // default) and under the cap.
-  const limit = Math.min(cfg.budgets.injectChars, CC_CONTEXT_CHARS - 100) - keep;
-  const assemble = () => [...head, shown, ...(cut ? [cutNote(shown.length)] : []), endLine, ...rest.map(r => r.text)].join('\n');
-  const shorten = (r) => { r.long = r.text; r.text = r.short; r.short = ''; if (r.keep) r.rank = Infinity; };
-  const shortened = []; // the notes, the last one shortened first
-  let text = assemble();
-  // Notes go to their short form before any of the handoff is cut (Q101), and
-  // only as many as it takes: lowest rank first, and of one rank the last
-  // first, since in the Codex and Antigravity copies the first note names the
-  // launcher. The commit list isn't marked note: its short form lists no
-  // commit, so the handoff gives way before it does.
-  while (text.length > limit) {
-    const long = rest.filter(r => r.note && r.short);
-    if (!long.length) break;
-    const r = long.reduce((a, b) => (b.rank <= a.rank ? b : a));
-    shorten(r);
-    shortened.unshift(r);
-    text = assemble();
-  }
-  // Then the handoff gives way, down to 300 characters. Its room is measured:
-  // the limit less all the text around it, then less the cut note, once that
-  // is there to measure. A shorter handoff can make the cut note longer (it
-  // names the headings left out), so this goes on until the whole fits or the
-  // cut is the shortest one, the line's end before 300. A turn before that one
-  // takes 21 characters or more, and the cut note names six headings at most.
-  // The place it ends at can be short of what fits: the cut note may be shorter
-  // there, and a turn takes 20 characters more than it has to. So the cut goes
-  // on to the last line's end that still fits, and from there into the next line
-  // where that end is not past 60% of what fits (truncateAt). The shortest cut
-  // does that even where it is too long itself: a longer cut can have a shorter
-  // note, and a small handoff can fit whole where the note does not. Each try
-  // reads the body again for its headings, so its size limits the tries of all
-  // calls together, and over a million characters it gets none.
-  let tries = body.length > 1e6 ? 0 : Math.floor(5e6 / body.length);
-  const growHandoff = () => {
-    let from = shown.length, was = text;
-    const fits = (n) => { shown = body.slice(0, n); cut = n < body.length; text = assemble(); return text.length <= limit; };
-    if (fits(body.length)) return;
-    const end = tries > 0 ? from + limit - was.length + omittedNote(body, from).length : 0;
-    for (let nl = body.lastIndexOf('\n', end); nl > from && tries > 0; nl = body.lastIndexOf('\n', nl - 1), tries--) {
-      if (fits(nl)) { from = nl; was = text; } // the last turn: the line's end before this one is not past `from`
-    }
-    for (let n = from + limit - was.length; n > from && tries > 0; n -= text.length - limit, tries--) {
-      if (fits(truncateAt(body, n).text.length)) return;
-    }
-    shown = body.slice(0, from); cut = true; text = was;
-  };
-  const fitHandoff = () => {
-    shown = body;
-    cut = false;
-    text = assemble();
-    if (text.length > limit) {
-      ({ text: shown, cut } = truncateAt(body, Math.max(limit - (text.length - shown.length), 300)));
-      text = assemble();
-    }
-    while (text.length > limit && shown.length >= 300) {
-      const t2 = truncateAt(body, Math.max(shown.length - (text.length - limit) - 20, 300));
-      if (t2.text.length >= shown.length) break;
-      shown = t2.text;
-      text = assemble();
-    }
-    if (cut) growHandoff();
-  };
-  fitHandoff();
-  // Then what follows it, lowest rank first. The room that leaves is the
-  // handoff's first: it is at its shortest cut here, so a second fit shows as
-  // much or more.
-  if (text.length > limit) {
-    while (text.length > limit) {
-      const can = rest.filter(r => r.rank !== Infinity && (!r.keep || r.short));
-      if (!can.length) break;
-      const r = can.reduce((a, b) => (b.rank < a.rank ? b : a));
-      if (r.short) shorten(r); else rest.splice(rest.indexOf(r), 1);
-      text = assemble();
-    }
-    fitHandoff();
-  }
-  // Kept lines are cut from their own short form, since that says first what
-  // not to run. The room that makes is the handoff's too.
-  const keepTo = (max, spared = []) => {
-    if (text.length <= limit) return;
-    for (const r of rest) if (r.keep && !spared.includes(r) && r.text.length > (max === 150 ? 160 : max)) r.text = shortNote(r.own || r.text, max);
-    text = assemble();
-    if (cut) growHandoff();
-  };
-  // Only a launcher with a long path is over 300 characters here.
-  keepTo(300);
-  // Last, at a budget too small for the rest: less of the handoff, down to
-  // none. The cut note still names the full file.
-  if (text.length > limit) {
-    for (let i = 0; i < 3 && text.length > limit && shown.length > 0; i++) {
-      shown = truncateAt(body, Math.max(shown.length - (text.length - limit) - 20, 0)).text;
-      cut = true;
-      text = assemble();
-    }
-    if (text.length <= limit) growHandoff();
-  }
-  // A cut at a line's end, or an item that went whole, can leave room: a
-  // shortened note that fits there gets its full text back, or its short form
-  // where it was cut to 300.
-  for (const r of shortened) {
-    const back = [r.long, r.own].find(t => t.length > r.text.length && text.length - r.text.length + t.length <= limit);
-    if (!back) continue;
-    r.text = back;
-    text = assemble();
-  }
-  keepTo(150);
-  // The hooks' notes say what not to run within their first 140. A note that
-  // would lose its path there (the launcher's) goes last, and keeps it where
-  // the whole is too long even so.
-  const paths = rest.filter(r => r.keep && !r.text.includes(PATH_LEFT_OUT) && shortNote(r.own || r.text, 140).includes(PATH_LEFT_OUT));
-  keepTo(140, paths);
-  if (text.length > limit && paths.length) {
-    const was = paths.map(r => r.text);
-    keepTo(140);
-    if (text.length > limit) {
-      paths.forEach((r, i) => { r.text = was[i]; });
-      text = assemble();
-    }
-  }
+  const { text, cut } = fitInjection({ head, handoff: { body, end: endLine, cutNote }, rest, limit });
   return { text, summary: `handoff ${age} old, ~${estTokens(text.length)} tokens injected${cut ? ', TRUNCATED' : ''}${ho.overChars || ho.overLines ? ', over budget' : ''}` };
 }
 

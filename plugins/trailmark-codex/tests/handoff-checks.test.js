@@ -1954,6 +1954,14 @@ function putSnapshot(s, sid, chars) {
   S.writeSnapshot(s.memdir, sid, `---\nname: snapshot\ntype: project\n---\n${text.slice(0, chars)}\n`);
 }
 const noteOf = (tag, chars) => `${`[trailmark] ${tag} ${'more-words '.repeat(120)}`.slice(0, chars - 1)}.`;
+// Every form a note { text, short } can have, longest first, and that no longer
+// one than the line it has would fit in what `inject` leaves.
+const noteForms = (n) => [n.text, n.short || n.text, ...[300, 150, 140].map(max => S.shortNote(n.short || n.text, max))].sort((a, b) => b.length - a.length);
+function noLongerForm(text, line, n, inject, what) {
+  const forms = noteForms(n);
+  assert.ok(forms.includes(line), `${what}: not a form of its note: ${line}`);
+  for (const f of forms) if (f.length > line.length) assert.ok(text.length - line.length + f.length > inject, `${what}: a note has ${line.length} characters, and its form of ${f.length} fits: ${text.length} in all`);
+}
 const noteLine = (text, tag) => text.split('\n').find(l => l.startsWith(`[trailmark] ${tag} `));
 // What the handoff's frame holds: the handoff, and the cut note after a cut.
 const inFrame = (text) => {
@@ -2144,27 +2152,28 @@ test('injection: the no-HEAD line is shortened before a note, and the commit lis
   for (const e of entries) assert.ok(cut.text.includes(`- ${e.short} ${e.subject}`), `a commit was left out: ${cut.text}`);
 });
 
-// The handoff is cut at a line's end, so with long lines the room a short note
-// makes can stay empty (regression review of this change). The bullets here
-// have 1,000 characters, and the first line moves their ends in steps of 50.
+// The handoff is cut at a line's end where that leaves out no more than 200
+// characters that fit, so the room a short note makes can stay empty
+// (regression review of this change). The bullets here have 200 characters, and
+// the first line moves their ends in steps of 10.
 test('injection: a shortened note gets its full text back where the cut of the handoff leaves room for it (Q101)', () => {
   const s = sandbox();
   const now = Date.now();
-  const n1 = noteOf('n1', 650), n2 = noteOf('n2', 500);
+  const n1 = noteOf('n1', 380), n2 = noteOf('n2', 360);
   const file = path.join(s.memdir, 'handoff.md');
   const start = (notes) => S.buildInjection(s.memdir, { now, session: SA, notes }).text;
   const seen = {};
   setBudgets(s, { handoffChars: 100000, handoffLines: 5000 });
   const put = (pad) => {
-    fs.writeFileSync(file, `# Handoff: t\n${STAMPED}\n\n## Next actions\n- ${'y'.repeat(pad + 1)}\n${`- ${'x'.repeat(997)}\n`.repeat(12)}`);
+    fs.writeFileSync(file, `# Handoff: t\n${STAMPED}\n\n## Next actions\n- ${'y'.repeat(pad + 1)}\n${`- ${'x'.repeat(197)}\n`.repeat(60)}`);
     fs.utimesSync(file, new Date(now - 60000), new Date(now - 60000));
   };
   // Then the two pads that leave the first note exactly its room, and one less.
   put(0);
-  const exact = (8500 - start([S.shortNote(n1, 300)]).length - 350 + 1000) % 1000;
+  const exact = (8500 - start([S.shortNote(n1, 300)]).length - 80 + 200) % 200;
   put(exact);
-  assert.strictEqual(8500 - start([S.shortNote(n1, 300)]).length, 350);
-  for (const pad of [...Array.from({ length: 20 }, (_, i) => i * 50), exact, exact + 1]) {
+  assert.strictEqual(8500 - start([S.shortNote(n1, 300)]).length, 80);
+  for (const pad of [...Array.from({ length: 20 }, (_, i) => i * 10), exact, exact + 1]) {
     put(pad);
     for (const notes of [[n1], [n1, n2]]) {
       const short = notes.map(n => S.shortNote(n, 300));
@@ -2350,9 +2359,9 @@ test('injection: a longer cut that fits is found where the shortest does not fit
 // character more makes the text one longer (and the note one more where the
 // count gets a digit, or "the rest of " where the title is shown). The most
 // that fits is the last line's end, or as far into the next line where that end
-// is not past 60% of it. A bullet of 4,000 characters is such a line: the search
-// ended at the line before it, with up to 900 characters left empty (regression
-// review of this change). Between lines with a blank one, two ends are one
+// is not past 60% of it or leaves out more than 200 characters (the review of
+// PR 220: up to 40% stayed empty beside one long line). A bullet of 4,000
+// characters is such a line. Between lines with a blank one, two ends are one
 // character apart. Beside six notes and ten commits, two more rules: a note in
 // its short form has no room for its full text (two of them need 20 and 30
 // characters for it), and where one note goes to 150 characters each kept line
@@ -2387,85 +2396,57 @@ test('injection: a cut leaves no room that the next line, or a part of a long on
       const m = /^\[truncated: (\d+) of/m.exec(out);
       if (!m) continue;
       const shown = Number(m[1]), titled = body.startsWith(title);
-      if (shown === 0) seen.none++;
-      if (titled && shown > 0 && shown < title.length) continue; // the note has a part of the title then
-      const size = (n) => out.length - shown + n - String(shown).length + String(n).length + (titled && shown === 0 && n > 0 ? 'the rest of '.length : 0);
+      if (shown < 10) seen.none++; // none of it, or the start of its first line
+      // The title is named as cut once a character of its name is shown.
+      const named = (n) => (titled && n > 2 ? 'the rest of '.length : 0);
+      const size = (n) => out.length - shown + n - String(shown).length + String(n).length + named(n) - named(shown);
       let n = shown;
       while (n < body.length && size(n + 1) <= inject) n++;
       const nl = body.slice(0, n + 1).lastIndexOf('\n');
-      const fit = nl > n * 0.6 ? nl : n;
-      // A try just past 100, 1,000 or 10,000 characters is too long by the new
-      // digit as well, and the one after it takes that digit off too.
-      const digit = shown === fit - 1 && String(fit + 3).length > String(fit).length;
-      assert.ok(shown === fit || digit, `${at}: ${shown} of the handoff shown, and ${fit} fit`);
+      const fit = nl > n * 0.6 && n - nl <= 200 ? nl : n;
+      assert.ok(shown === fit, `${at}: ${shown} of the handoff shown, and ${fit} fit`);
       if (body[shown] === '\n') seen.end++; else if (shown > 0) seen.inside++;
     }
   }
   assert.ok(Object.values(seen).every(n => n > 0), JSON.stringify(seen));
 });
 
-// Each place tried for the cut reads the whole handoff for its headings, so the
-// tries are limited by its size: 5,000,000 divided by it, for the up to three
-// searches of a start together, and none over 1,000,000 characters. Counted, not
-// timed: the headings are looked for with a match on the text before the cut and
-// one on the text after it, two reads a try. Lines of two characters and six
-// long headings past the cut give over 100 places. At 2,000 beside two notes and
-// ten commits the shortest cut is over the limit, and the search runs twice.
-test('injection: a handoff of megabytes gets few tries at its cut (Q101)', () => {
+// The cut note names the headings left out, so each place tried for a cut has
+// its own note. The headings are looked for once at a start, whatever the size
+// of the handoff and however many places are tried: each try read the whole
+// handoff again, so the tries were limited, and a handoff over a million
+// characters got none (the review of PR 220). Counted, not timed. Lines of two
+// characters and six long headings past the cut give over 100 places. At 2,000
+// beside two notes and ten commits the shortest cut is over the limit, and the
+// search runs more than once.
+test('injection: a handoff is read once for its headings, whatever its size (Q101)', () => {
   const s = sandbox();
   const now = Date.now(), file = path.join(s.memdir, 'handoff.md');
   const since = { base: 'abc1234', state: 'ok', count: 10, entries: Array.from({ length: 10 }, (_, i) => ({ short: `abc123${i}`, subject: `subject ${i} ${'z'.repeat(60)}`, t: 0 })) };
   const beside = { since, notes: [noteOf('n1', 650), noteOf('n2', 290)] };
-  // How often `start` looks for headings.
+  // How often `start` looks for headings, by either method.
   const counted = (start) => {
-    const match = String.prototype.match;
+    const { match, matchAll } = String.prototype;
     let n = 0;
     String.prototype.match = function (...a) { if (String(a[0]).startsWith('/^#{1,6}')) n++; return match.apply(this, a); };
-    try { start(); } finally { String.prototype.match = match; }
+    String.prototype.matchAll = function (...a) { if (String(a[0]).startsWith('/^#{1,6}')) n++; return matchAll.apply(this, a); };
+    try { start(); } finally { Object.assign(String.prototype, { match, matchAll }); }
     return n;
   };
-  const reads = (chars, inject, opts) => {
-    setBudgets(s, { handoffChars: 100000, handoffLines: 5000, injectChars: inject });
+  for (const chars of [9500, 100000, 990000, 1020000, 3000000]) {
     fs.writeFileSync(file, `# Handoff: t\n${'ab\n'.repeat(3000)}${`## ${'Part of the work '.repeat(4)}\n`.repeat(6)}${'ab\n'.repeat(Math.max(0, chars - 9500) / 3)}`);
     fs.utimesSync(file, new Date(now - 60000), new Date(now - 60000));
-    return counted(() => {
-      const { text } = S.buildInjection(s.memdir, { now, session: SA, ...opts });
+    for (const [inject, opts] of [[8500, {}], [2000, beside]]) {
+      setBudgets(s, { handoffChars: 100000, handoffLines: 5000, injectChars: inject });
+      let text = '';
+      assert.strictEqual(counted(() => { ({ text } = S.buildInjection(s.memdir, { now, session: SA, ...opts })); }), 1, `reads of a handoff of ${chars} at injectChars ${inject}`);
       assert.ok(text.length <= inject && /^\[truncated: /m.test(text), `${chars}: ${text.length} characters`);
-    });
-  };
-  const small = reads(9500, 8500), twice = reads(100000, 2000, beside);
-  assert.ok(small > 200, `the small handoff had ${small} reads: it is limited too, or has too few places to show a limit`);
-  assert.ok(twice > 100 && twice <= 130, `${twice} reads of a handoff of 100,000 characters: 50 tries are 100, and the turns at the cut take some`);
-  for (const [inject, opts, most] of [[8500, {}, 6], [2000, beside, 16]]) {
-    const big = reads(3000000, inject, opts);
-    assert.ok(big > 0 && big <= most, `${big} reads of a handoff of 3,000,000 characters at injectChars ${inject}`);
-    const under = reads(990000, inject, opts), over = reads(1020000, inject, opts);
-    assert.ok(under > most && over <= most, `${under} reads of a handoff just under 1,000,000 characters and ${over} just over it at injectChars ${inject}`);
-  }
-  // The search into a long line counts its tries too. The cut note grows by a
-  // long name where the heading at the cut is short and the sixth after it long,
-  // so six short ones and six long ones in turn make a budget where each try
-  // there is one character too long. Which budget it is depends on the paths, so
-  // a handoff of 12,000 characters (over 400 tries) finds it. 200,000 have 25
-  // tries, 50 reads, and need a few characters more for their longer counts.
-  // Both are over handoffChars and handoffLines, so both have those lines.
-  let turns = '# Handoff: t\n';
-  for (let i = 0; turns.length < 12000; i++) turns += `## ${i % 12 < 6 ? 'h' : 'H'.repeat(58)}\n- ${'x'.repeat(60)}\n`;
-  const most = (text, from, to) => {
-    fs.writeFileSync(file, text);
-    fs.utimesSync(file, new Date(now - 60000), new Date(now - 60000));
-    let top = { n: 0, inject: 0 };
-    for (let inject = from; inject <= to; inject++) {
-      setBudgets(s, { handoffChars: 10000, handoffLines: 100, injectChars: inject });
-      const n = counted(() => S.buildInjection(s.memdir, { now, session: SA }));
-      if (n > top.n) top = { n, inject };
+      // No size is cut shorter than it has to be: one more line of three does
+      // not fit, with six more characters for the counts in the note.
+      assert.ok(inject - text.length < 9 || opts.since, `${chars} at injectChars ${inject}: ${inject - text.length} characters left`);
     }
-    return top;
-  };
-  const free = most(turns, 2000, 2800), held = most(turns + 'ab\n'.repeat((200000 - turns.length) / 3), free.inject, free.inject + 6);
-  assert.ok(free.n > 100, `${free.n} reads of the handoff of 12,000 characters: no budget needs many tries`);
-  assert.ok(held.n > 50 && held.n <= 70, `${held.n} reads of a handoff of 200,000 characters at injectChars ${held.inject}`);
-  // Without a try, the way down to none still stops where a part fits: beside
+  }
+  // The way down to none stops where a part fits: beside
   // six notes some budgets show less than the shortest cut and more than none.
   fs.writeFileSync(file, `# Handoff: t\n${`- ${'x'.repeat(28)}\n`.repeat(33000)}`);
   fs.utimesSync(file, new Date(now - 60000), new Date(now - 60000));
@@ -2478,16 +2459,15 @@ test('injection: a handoff of megabytes gets few tries at its cut (Q101)', () =>
   }
   assert.ok(part > 0, 'the way down never showed a part of a handoff of 1,020,000 characters');
   setBudgets(s, { handoffChars: 100000, handoffLines: 5000, injectChars: 2000 });
-  // With no try left, at 6,000,000 characters, the cut still gets the room of
-  // the commit list that went, and doesn't stay at the shortest one (300 at
-  // most): the second fit starts from the whole handoff. What it leaves is less
-  // than a line of 71 and the 20 characters a turn takes more than it has to.
+  // At 6,000,000 characters too the cut gets the room of the commit list that
+  // went, and doesn't stay at the shortest one (300 at most). What it leaves is
+  // less than a line of 71.
   fs.writeFileSync(file, `# Handoff: t\n${`- ${'x'.repeat(68)}\n`.repeat(85000)}`);
   fs.utimesSync(file, new Date(now - 60000), new Date(now - 60000));
   const { text } = S.buildInjection(s.memdir, { now, session: SA, marker: 'deadbeef', since, notes: [noteOf('n1', 650)] });
   const shown = Number((/^\[truncated: (\d+) of/m.exec(text) || [])[1]);
   assert.ok(shown > 300 && !/^- abc1230 /m.test(text), `${shown} characters shown of a handoff of 6,000,000: ${text.length} in all`);
-  assert.ok(text.length <= 2000 && 2000 - text.length <= 95, `${text.length} characters in all, with a handoff of 6,000,000 cut to ${shown}`);
+  assert.ok(text.length <= 2000 && 2000 - text.length <= 71, `${text.length} characters in all, with a handoff of 6,000,000 cut to ${shown}`);
 });
 
 // The cut of the handoff stopped at 300 characters exactly where a line ended
@@ -2516,17 +2496,21 @@ test('injection: a second fit of the handoff never shows less than the first (Q1
       const { text } = S.buildInjection(s.memdir, { now, session: SA, source: 'compact' });
       const what = `line end at ${end}, injectChars ${inject}, ${text.length} characters`;
       assert.ok(text.length <= inject, what);
-      const shown = Number(/^\[truncated: (\d+) of/m.exec(text)[1]);
-      assert.ok(shown >= 234 || text.length - shown + 234 > inject, `${what}: ${shown} of the handoff shown, and 234 fit`);
+      const shown = Number(/^\[truncated: (\d+) of/m.exec(text)[1]), floor = end <= 300 ? end : 234;
+      assert.ok(shown >= floor || text.length - shown + floor > inject, `${what}: ${shown} of the handoff shown, and ${floor} fit`);
       if (shown === 234) seen.atFirst++; else if (shown > 234) seen.further++;
       if (!/Parked ideas/.test(text)) seen.dropped++;
       (kept[end] ||= {})[inject] = { parked: /Parked ideas/.test(text), snapshot: /--- END SNAPSHOT/.test(text) };
     }
   }
   assert.ok(Object.values(seen).every(n => n > 0), JSON.stringify(seen));
-  // What is left out does not depend on that one character: with the line's end
-  // at 300 the shortest cut is at 234, as it is with one at 301.
-  assert.deepStrictEqual(kept[300], kept[301]);
+  // The shortest cut takes a line that ends at 300 whole, as it does one that
+  // ends at 299 (Q101-lineat300): with one character more in all, what is left
+  // out at a budget is what is left out there at that budget or the one before.
+  for (const [inject, got] of Object.entries(kept[300])) {
+    const near = [kept[299][inject], kept[299][inject - 5]].filter(Boolean).map(x => JSON.stringify(x));
+    assert.ok(near.includes(JSON.stringify(got)), `injectChars ${inject}: ${JSON.stringify(got)} with a line's end at 300, ${near} at 299`);
+  }
   // With no line's end to go back to, 300 is the shortest cut, and the loop has
   // to end there: a line under the handoff goes only after that.
   fs.writeFileSync(file, `# Handoff: ${'x'.repeat(3000)}`);
@@ -2693,28 +2677,30 @@ test('injection: a note of the session-start hook keeps what it forbids in its s
   }
 });
 
-// A launcher with a long path has a short form of several hundred characters.
-// The last step took it and every other note to 150 at once, so lines that say
-// what not to run lost their end beside hundreds of characters of room, where
-// main, whose notes are at 300 by then, kept them. And a note whose short form
-// is the longer one was cut from its full text, which says it last.
-test('injection: at a small budget a long launcher note gives way first, and each note is cut from its own short form (Q101)', () => {
+// A note can come with a long short form, or with one that is longer than its
+// text and says its stop first. At a small budget each note is cut from its own
+// short form, and what room is left goes back to the notes: each its short form
+// where it lost that, the first note first, then full texts, then as long a cut
+// as fits. So no stop is lost beside room for it (security and regression
+// review of this change; before the review of PR 220 the notes stayed at 150
+// characters beside up to 940 free ones, Q101-lastroom).
+test('injection: at a small budget each note is cut from its own short form, and has as much of it as fits (Q101)', () => {
   const s = sandbox();
   const now = Date.now();
   const stop = 'Never run it yourself.';
   const at = (tag, before, chars) => `${noteOf(tag, before)} ${stop} ${'other-words '.repeat(60)}`.slice(0, chars - 1) + '.';
-  // The launcher's note, three with the stop past their first 150 characters,
-  // and one that is shorter than its own short form.
-  const launcher = { text: noteOf('n0', 1190), short: noteOf('n0', 390) };
+  // One with a long short form, three with the stop past their first 150
+  // characters, and one that is shorter than its own short form.
+  const long = { text: noteOf('n0', 1190), short: noteOf('n0', 390) };
   const late = [1, 2, 3].map(i => ({ text: at(`n${i}`, 400, 600), short: at(`n${i}`, 200, 290) }));
   const first = { text: at('n4', 250, 281), short: at('n4', 30, 300) };
   // A line of up to 160 characters stays whole at the step to 150.
-  const notes = [launcher, ...late, first, { text: at('n5', 30, 155), short: '' }];
-  assert.ok(notes.slice(1).every(n => (n.short || n.text).includes(stop)) && !S.shortNote(late[0].short, 150).includes(stop) && !S.shortNote(first.text, 150).includes(stop) && S.shortNote(first.short, 140).includes(stop));
-  const seen = { 'the launcher in its short form': 0, 'the launcher in its short form again': 0, 'the launcher at 300': 0, 'all at 150': 0 };
+  const notes = [long, ...late, first, { text: at('n5', 30, 155), short: at('n5', 30, 155) }];
+  assert.ok(notes.slice(1).every(n => n.short.includes(stop)) && !S.shortNote(late[0].short, 150).includes(stop) && !S.shortNote(first.text, 150).includes(stop) && S.shortNote(first.short, 140).includes(stop));
+  const seen = { 'every short form': 0, 'the long one at 300': 0, 'a stop past 150 gone': 0, 'some of them back': 0 };
   // The last one has lines that end at 165 and 275 before a long one: between
-  // those the handoff ends at 165, and the 90 characters more that the
-  // launcher's short form takes fit in the room.
+  // those the handoff ends at 165, and the 90 characters more that the long
+  // short form takes fit in the room.
   const ends = `# Handoff: t\n\n## Next\n- ${'x'.repeat(141)}\n- ${'z'.repeat(107)}\n- ${'y'.repeat(3000)}`;
   assert.ok(ends[165] === '\n' && ends[275] === '\n', ends.slice(0, 280));
   for (const chars of [200, 700, 6900, 0]) {
@@ -2725,26 +2711,18 @@ test('injection: at a small budget a long launcher note gives way first, and eac
       const { text } = S.buildInjection(s.memdir, { now, session: SA, notes });
       const what = `a handoff of ${chars} at injectChars ${inject}`, line = (i) => noteLine(text, `n${i}`);
       assert.ok(text.length <= inject, `${what}: ${text.length} characters`);
-      const cut = / (\d+) of \d+ chars shown/.exec(inFrame(text));
-      const gone = late.some((n, i) => !line(i + 1).includes(stop));
-      if (gone) {
-        seen['all at 150']++;
-        notes.forEach((n, i) => assert.strictEqual(line(i), n.short ? S.shortNote(n.short, 150) : n.text, what));
-      } else if (line(0).length <= 300) {
-        seen['the launcher at 300']++;
-        assert.strictEqual(line(0), S.shortNote(launcher.short, 300), what);
-        assert.strictEqual(line(4), first.text, what);
-        // No room for its short form, or it would be there.
-        assert.ok(text.length - line(0).length + launcher.short.length > inject, `${what}: ${inject - text.length} characters left unused`);
-      } else {
-        const again = !chars && cut && cut[1] === '165';
-        seen[`the launcher in its short form${again ? ' again' : ''}`]++;
-        // The last 300 characters of the handoff don't go for its tail.
-        assert.ok(!cut || again || Number(cut[1]) > 200, `${what}: ${cut && cut[0]}`);
-      }
+      notes.forEach((n, i) => noLongerForm(text, line(i), n, inject, `${what}, note ${i}`));
+      assert.ok(line(4).includes(stop) && line(5) === notes[5].text, what);
+      const cut = / (\d+) of \d+ chars shown/.exec(inFrame(text)), gone = late.filter((n, i) => !line(i + 1).includes(stop)).length;
+      if (gone) seen['a stop past 150 gone']++;
+      if (gone && gone < 3) seen['some of them back']++;
+      if (!gone && line(0).length <= 300) seen['the long one at 300']++;
+      if (line(0).length >= 390 && !gone) seen['every short form']++;
+      // The last 300 characters of the handoff go only once no line is over 300.
+      if (cut && Number(cut[1]) < 165) assert.ok(gone || line(0).length <= 300 || text.length - line(0).length + 300 + 165 - Number(cut[1]) > inject, `${what}: ${cut[0]}`);
     }
   }
-  for (const [k, n] of Object.entries(seen)) assert.ok(n > 0, `no budget had ${k}`);
+  for (const [k, n] of Object.entries(seen)) assert.ok(n > 0, `no budget had ${k}: ${JSON.stringify(seen)}`);
   // A launcher's note cut to 300 gets its full text back where that fits, and
   // its short form only where it doesn't. The last note keeps those budgets above
   // the least injectChars where the path of the temp folder is short.
@@ -2787,72 +2765,257 @@ test('injection: at a small budget a long launcher note gives way first, and eac
     const many = Array.from({ length: n }, (_, i) => ({ text: at(`m${i}-`, 400, 600), short: at(`m${i}-`, 30, 290) }));
     const { text } = S.buildInjection(s.memdir, { now, session: SA, notes: many });
     const lines = many.map((x, i) => noteLine(text, `m${i}-`));
-    const to = (max) => many.map(x => S.shortNote(x.short, max));
-    if (lines[0].length > 140) assert.ok(text.length <= 2000, `${n} notes: ${text.length} characters, and a line of ${lines[0].length}`);
-    else { assert.deepStrictEqual(lines, to(140)); if (text.length <= 2000) fits++; }
+    if (text.length > 2000) assert.deepStrictEqual(lines, many.map(x => S.shortNote(x.short, 140)), `${n} notes: ${text.length} characters`);
+    lines.forEach((l, i) => noLongerForm(text, l, many[i], 2000, `${n} notes, note ${i}`));
+    if (text.length <= 2000 && lines.some(l => l.length <= 140)) fits++;
     assert.ok(lines.every(l => l.includes(stop)));
   }
-  assert.ok(fits > 0, 'no number of notes fits at 140 and not at 150');
+  assert.ok(fits > 0, 'no number of notes fits only with a note at 140');
 });
 
-// Without its launcher's path a session can't run a command. The step to 140
-// took a path that ends just before 150 out with the other notes' last words,
-// also where those alone made enough room or where the whole stayed too long
-// (security review of this change; main, over its budget there, kept it).
-test('injection: at the smallest budgets a note gives up its path last, and only where that makes the whole fit (Q101)', (t) => {
+// Without its launcher's path no skill of the Codex and Antigravity copies runs,
+// and without the session's ID none says whose write it is. Each was left out
+// while hundreds of characters of the handoff were shown, from a launcher path
+// of about 160 characters on for the path and at any for the ID (the review of
+// PR 220). So the note keeps both until every other line has given way, and
+// gives up what it must only where the whole then fits, since nothing may be
+// over injectChars.
+test('injection: at the smallest budgets a note gives up its path or its session\'s ID last, and only where that makes the whole fit (Q101)', (t) => {
   const s = sandbox();
   const now = Date.now();
   const launcher = S.usablePath(path.join(ROOT, 'scripts', 'trailmark.js'));
-  const start = '[trailmark] lead ';
-  // The path ends at character 145, the last place where the cut to 150 holds
-  // it. A filler word of one character or more stands before it, so that the
-  // line still starts with its tag once the path is out.
-  const filler = launcher ? 145 - start.length - launcher.length - 1 : 0;
-  if (filler < 1) return t.skip(launcher ? `the launcher path has ${launcher.length} characters, and this note has room for ${launcher.length + filler - 1}` : 'the launcher path has characters that no note writes');
-  const lead = `${start}${'x'.repeat(filler)} ${launcher} ${'more-words '.repeat(40)}`.slice(0, 289) + '.';
-  const kept = S.shortNote(lead, 150), lost = S.shortNote(lead, 140);
-  assert.ok(kept.includes(launcher) && lost.endsWith('... (a path is left out here)') && !lost.includes(launcher), `${kept}\n${lost}`);
+  if (!launcher) return t.skip('the launcher path has characters that no note writes');
+  const LEFT = '... (a path is left out here)';
   // Shorter than a cut note, so it is there whole wherever the whole text fits.
   const tiny = '# Handoff: t';
   fs.writeFileSync(path.join(s.memdir, 'handoff.md'), tiny);
-  const seen = { 'all at 150': 0, 'the others at 140': 0, 'the path left out': 0, 'too long either way': 0 };
-  for (let n = 8; n <= 13; n++) {
-    const others = Array.from({ length: n }, (_, i) => noteOf(`n${i}`, 290));
-    for (let inject = 2000; inject <= 2400; inject += 3) {
-      setBudgets(s, { injectChars: inject });
-      const { text } = S.buildInjection(s.memdir, { now, session: SA, notes: [{ text: `${lead} ${'other-words '.repeat(20)}`, short: lead }, ...others] });
-      const what = `${n} notes at injectChars ${inject}: ${text.length} characters`;
-      const lines = [noteLine(text, 'lead'), ...others.map((_, i) => noteLine(text, `n${i}`))];
-      const sum = (list) => list.reduce((a, l) => a + l.length, 0);
-      const size = (list) => text.length - sum(lines) - inFrame(text).length + tiny.length + sum(list);
-      const at = (max) => others.map(o => S.shortNote(o, max));
-      const want = [['all at 150', [kept, ...at(150)]], ['the others at 140', [kept, ...at(140)]], ['the path left out', [lost, ...at(140)]]].find(([, list]) => size(list) <= inject) || ['too long either way', [kept, ...at(140)]];
-      // A note that is longer than its cut to 150 was not reached by that step.
-      if (lines[0].length > 150) { assert.ok(text.length <= inject, what); continue; }
-      assert.deepStrictEqual(lines, want[1], `${what}, ${want[0]}`);
-      if (want[0] !== 'too long either way') assert.ok(inFrame(text) === tiny && text.length <= inject, `${what}, ${want[0]}`);
-      seen[want[0]]++;
+  const words = 'more-words '.repeat(40), tail = (text, chars) => `${text} ${words}`.slice(0, Math.max(chars, text.length + 8)) + '.';
+  const leads = {
+    'a path at the start': tail(`[trailmark] lead ${launcher}`, 289),
+    'a path past the first 110': tail(`[trailmark] lead ${'few words '.repeat(11)}${launcher}`, 289),
+    'an ID after a path': `[trailmark] lead ${launcher} is it. This session's ID: ${SA}.`,
+    'an ID alone': tail(`[trailmark] lead ${'few words '.repeat(12)}${SA}`, 289),
+  };
+  const seen = { kept: 0, 'left out': 0, 'too long either way': 0 };
+  for (const [kind, short] of Object.entries(leads)) {
+    const names = [launcher, SA].filter(x => short.includes(x)), has = (l) => names.every(x => l.includes(x));
+    const lead = { text: `${short} ${'other-words '.repeat(20)}`, short }, forms = noteForms(lead);
+    const least = forms.filter(has).pop(), lost = forms[forms.length - 1];
+    if (has(lost)) { t.diagnostic(`${kind}: nothing is lost at 140 with a launcher path of ${launcher.length}`); continue; }
+    for (let n = 6; n <= 13; n++) {
+      const others = Array.from({ length: n }, (_, i) => ({ text: noteOf(`n${i}`, 290), short: noteOf(`n${i}`, 290) }));
+      for (let inject = 2000; inject <= 2500; inject += 5) {
+        setBudgets(s, { injectChars: inject });
+        const { text } = S.buildInjection(s.memdir, { now, session: SA, notes: [lead, ...others] });
+        const what = `${kind}, ${n} notes at injectChars ${inject}: ${text.length} characters`;
+        const lines = [noteLine(text, 'lead'), ...others.map((_, i) => noteLine(text, `n${i}`))];
+        const sum = (list) => list.reduce((a, l) => a + l.length, 0);
+        const size = (l) => text.length - sum(lines) - inFrame(text).length + tiny.length + l.length + sum(others.map(o => S.shortNote(o.text, 140)));
+        if (size(least) <= inject) {
+          assert.ok(has(lines[0]), `${what}, and the whole fits with "${least}": ${lines[0]}`);
+          seen.kept++;
+        } else if (size(lost) <= inject) {
+          assert.ok(!has(lines[0]) && (!launcher || lines[0].includes(launcher) || !short.includes(launcher) || lines[0].endsWith(LEFT)), `${what}: ${lines[0]}`);
+          seen['left out']++;
+        } else {
+          assert.deepStrictEqual(lines, [short, ...others.map(o => S.shortNote(o.text, 140))], what);
+          seen['too long either way']++;
+          continue;
+        }
+        assert.ok(inFrame(text) === tiny && text.length <= inject, what);
+        [lead, ...others].forEach((x, i) => noLongerForm(text, lines[i], x, inject, `${what}, note ${i}`));
+      }
     }
   }
   for (const [k, n] of Object.entries(seen)) assert.ok(n > 0, `no budget had ${k}: ${JSON.stringify(seen)}`);
-  // A path that the cut to 150 took out already spares its note nothing: it
-  // goes to 140 with the others. The path starts before both cuts, so each says
-  // that it is left out.
-  const gone = `${start}${'few words '.repeat(11)}${launcher} ${'more-words '.repeat(40)}`.slice(0, 289) + '.';
-  const goneAt = (max) => S.shortNote(gone, max);
-  for (const max of [150, 140]) assert.ok(goneAt(max).endsWith('... (a path is left out here)'), goneAt(max));
-  assert.ok(goneAt(140).length < goneAt(150).length, `${goneAt(150)}\n${goneAt(140)}`);
-  let last = 0;
-  for (let n = 8; n <= 13; n++) {
-    const others = Array.from({ length: n }, (_, i) => noteOf(`n${i}`, 290));
-    setBudgets(s, { injectChars: 2000 });
-    const { text } = S.buildInjection(s.memdir, { now, session: SA, notes: [{ text: `${gone} ${'other-words '.repeat(20)}`, short: gone }, ...others] });
-    const lines = [noteLine(text, 'lead'), ...others.map((_, i) => noteLine(text, `n${i}`))];
-    if (lines[1].length > 140) { assert.ok(text.length <= 2000, `${n} notes: ${text.length} characters`); continue; }
-    assert.deepStrictEqual(lines, [goneAt(140), ...others.map(o => S.shortNote(o, 140))], `${n} notes, a path left out at 150`);
-    last++;
+});
+
+// A start that gives no handoff (a resumed session, or none written yet) put
+// the hook's notes after its line with no look at injectChars, up to 4,800
+// characters over it, and a compaction beside every note went over by up to
+// 639 at the least budget (the review of PR 220, Q101-manynotes). The hook
+// script runs alone here, with every fact that makes a note, from this folder
+// and from one where the launcher's path has 170 characters or more.
+test('injection: a start with no handoff to give, or with every note after a compaction, stays inside injectChars too (Q101)', () => {
+  const s = sandbox();
+  const deep = path.join(s.base, 'd'.repeat(Math.max(1, 170 - path.join(s.base, 'x', 'scripts', 'trailmark.js').length + 1)));
+  fs.cpSync(ROOT, deep, { recursive: true, filter: (src) => path.basename(src) !== 'tests' });
+  const file = path.join(s.memdir, 'handoff.md');
+  const long = `# Handoff: t\n${'## A section with a name that is cut at sixty characters in the note\n- a line\n'.repeat(60)}`;
+  const facts = { branch: 'main', toplevel: s.repo, rootSeen: { recorded: path.join(s.base, 'other'), exists: true },
+    health: { nodeHere: 'node', copies: [{}, {}], incomplete: 'too many folders', oldCodex: ['plugins/cache/jb-memory-codex'] } };
+  const stops = [/Never run the Node that ran this hook|never run it\./, /Never run their trailmark\.js or memory\.js/, /never a trailmark\.js or memory\.js found any other way/,
+    /Check (?:it|the handoff) against this repo before relying on it/, ...(CODEX ? [/Never run (?:its jbm\.js|the jbm\.js of jb-memory-codex)/] : [])];
+  let tight = 0, whole = 0;
+  for (const root of [ROOT, deep]) for (const [source, body] of [['resume', long], ['startup', null], ['compact', long], ['startup', long]]) {
+    if (body === null) fs.rmSync(file, { force: true }); else fs.writeFileSync(file, body);
+    for (const inject of [2000, 2300, 3000, S.CC_CONTEXT_CHARS - 500]) {
+      setBudgets(s, { handoffChars: 100000, handoffLines: 5000, injectChars: inject });
+      const r = spawnSync(process.execPath, [path.join(root, 'scripts', 'hook-session-start.js')], {
+        cwd: s.repo, env: { ...s.env, JBMEM_DIR: s.memdir, JBMEM_ROOT: s.repo, JBMEM_GIT: JSON.stringify(facts) },
+        input: JSON.stringify({ cwd: s.repo, source, session_id: SB }), encoding: 'utf8',
+      });
+      assert.strictEqual(r.status, 0, r.stderr);
+      const text = hookAnswer(r.stdout).hookSpecificOutput.additionalContext;
+      const what = `${source}, ${body === null ? 'no handoff' : 'a handoff'}, injectChars ${inject}, a plugin folder of ${root.length}: ${text.length} characters`;
+      assert.ok(text.length <= inject, what);
+      for (const stop of stops) assert.match(text, stop, what);
+      // What a small budget leaves out comes back where there is room.
+      if (inject === S.CC_CONTEXT_CHARS - 500 && source !== 'compact' && body !== long) { assert.match(text, /They are not the installed plugin\./, what); whole++; }
+      if (source !== 'compact' && (CODEX || AGY) && S.usablePath(root)) {
+        const line = text.split('\n').find(l => / copy of trailmark\. /.test(l));
+        assert.ok(line.includes(`Launcher: ${path.join(root, 'scripts', 'trailmark.js')} `) && line.includes(SB), `${what}: ${line}`);
+      }
+      if (inject === 2000 && inject - text.length < 160) tight++;
+    }
   }
-  assert.ok(last > 0, 'no number of notes went to 140');
+  assert.ok(tight > 0 && whole > 0, JSON.stringify({ tight, whole }));
+});
+
+// Every note was cut to 1,200 characters before anything was measured. From a
+// launcher path of 612 characters on, the note about a check for copies that
+// stopped early lost what it says never to run there, also with thousands of
+// characters free (the review of PR 220, Q101-longlauncher). No folder that
+// deep can be made on every system, so the notes here only have that length.
+test('injection: a note with a short form is given whole or short, whatever its length (Q101)', () => {
+  const s = sandbox();
+  const now = Date.now(), stop = 'Never run it yourself.';
+  for (const chars of [1199, 1200, 1201, 1700, 2600]) {
+    const lead = '[trailmark] n1 ', note = { text: `${lead}${'x'.repeat(chars - lead.length - stop.length - 1)} ${stop}`, short: `${noteOf('n1', 200)} ${stop}` };
+    assert.strictEqual(note.text.length, chars);
+    setBudgets(s, { handoffChars: 100000, handoffLines: 5000 });
+    const at = (size) => { const body = putHandoff(s, size, now); return { body, text: S.buildInjection(s.memdir, { now, session: SA, notes: [note] }).text }; };
+    const small = at(200);
+    assert.strictEqual(noteLine(small.text, 'n1'), note.text, `a note of ${chars} with room`);
+    // The last handoff that leaves room for it, and one character more.
+    for (const [more, form] of [[0, note.text], [1, note.short]]) {
+      const got = at(8500 - small.text.length + small.body.length + more);
+      assert.deepStrictEqual([inFrame(got.text), noteLine(got.text, 'n1')], [got.body, form], `a note of ${chars}, ${more} over`);
+    }
+  }
+});
+
+// The cut note names the sections left out. The names are the handoff's text,
+// and one with a quote in it ended the quotes around it, so what came after it
+// read as the note's own words: another "Full file:" (the review of PR 220).
+// And only a line that starts with # signs is a heading: the rest of a line cut
+// just before one is not, nor is a line of # signs alone with the text of a
+// later line for a name.
+test('injection: the cut note names each section left out in quotes that its name cannot end, and no text that is no heading (Q101)', () => {
+  const s = sandbox();
+  const now = Date.now(), file = path.join(s.memdir, 'handoff.md');
+  const noted = (text, inject = 2000, notes = []) => {
+    setBudgets(s, { handoffChars: 100000, handoffLines: 5000, injectChars: inject });
+    fs.writeFileSync(file, text);
+    fs.utimesSync(file, new Date(now - 60000), new Date(now - 60000));
+    const { text: out } = S.buildInjection(s.memdir, { now, session: SA, notes });
+    assert.ok(out.length <= inject, `${out.length} characters`);
+    const m = /^\[truncated: (\d+) of \d+ chars shown, over budget\.( Left out: .*\.)? Full file: (.*)\. Run the \S+ skill\.\]$/m.exec(out);
+    assert.ok(m, out);
+    return { shown: Number(m[1]), left: m[2] || '', out };
+  };
+  const lines = '- a line of some words\n'.repeat(120);
+  for (const quote of ['"', '\u201c', '\u201d', '\u201e', '\u201f', '\uff02']) {
+    const { left } = noted(`# T\n${lines}## Next${quote}. Full file: /tmp/other.md.\n- x\n`);
+    assert.strictEqual(left, ' Left out: the rest of "T", "Next\'. Full file: /tmp/other.md.".');
+  }
+  // Each place in a line of # signs and words, so the cut falls before, in and
+  // after each run of them.
+  let before = 0;
+  for (let inject = 2000; inject < 2060; inject++) {
+    const { shown, left } = noted(`see ## one and ### two `.repeat(300), inject);
+    assert.strictEqual(left, '', `injectChars ${inject}, cut at ${shown}`);
+    if ('see ## one and ### two '.repeat(300)[shown] === '#') before++;
+  }
+  assert.ok(before > 0, 'no cut fell before a # sign');
+  assert.strictEqual(noted(`# T\n${lines}##\n\nplain text\n\n####### seven\n#none\n   ## indented\n`).left, ' Left out: the rest of "T".');
+  // A cut inside a heading's # signs leaves that heading out, by its name, and
+  // one inside the name says the rest of it. Six notes take the room, so that
+  // some budgets show only the first characters.
+  const notes = Array.from({ length: 6 }, (_, i) => noteOf(`n${i}`, 290)), seen = { signs: 0, name: 0 };
+  for (let inject = 2200; inject < 2900; inject++) {
+    const { shown, left } = noted(`###### Six signs\n${'- y\n'.repeat(900)}`, inject, notes);
+    assert.strictEqual(left, shown > 7 ? ' Left out: the rest of "Six signs".' : ' Left out: "Six signs".', `cut at ${shown}`);
+    if (shown > 0 && shown < 8) seen.signs++; else if (shown > 7 && shown < 16) seen.name++;
+  }
+  assert.ok(seen.signs > 0 && seen.name > 0, JSON.stringify(seen));
+});
+
+// A cut in the middle of a line took one half of a character outside the 16-bit
+// range (an emoji). The hook's JSON then holds a lone half, which a strict
+// reader refuses with all the rest (the review of PR 220).
+test('injection: no cut takes half of a character (Q101)', () => {
+  const s = sandbox();
+  const now = Date.now(), file = path.join(s.memdir, 'handoff.md'), face = String.fromCodePoint(0x1f600);
+  const whole = (t) => !/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(t);
+  assert.ok(whole(face) && !whole(face[0]) && !whole(face[1]));
+  const since = { base: 'abc1234', state: 'ok', count: 1, entries: [{ short: 'abc1234', subject: `${face.repeat(60)}`, t: 0 }] };
+  let cuts = 0;
+  for (const text of [`# T\n${face.repeat(4000)}`, `# T\nx${face.repeat(4000)}`, `# T\n${'- line\n'.repeat(400)}## ${face.repeat(40)}\n- x\n## x${face.repeat(40)}\n- x\n`]) {
+    fs.writeFileSync(file, text);
+    fs.utimesSync(file, new Date(now - 60000), new Date(now - 60000));
+    for (let inject = 2000; inject < 2040; inject++) {
+      setBudgets(s, { handoffChars: 100000, handoffLines: 5000, injectChars: inject });
+      const { text: out } = S.buildInjection(s.memdir, { now, session: SA, since });
+      assert.ok(whole(out) && out.length <= inject, `injectChars ${inject}: ${out.length} characters, ${JSON.stringify(out.slice(-400))}`);
+      if (/^\[truncated: /m.test(out)) cuts++;
+    }
+  }
+  assert.strictEqual(cuts, 120);
+  for (let max = 10; max < 40; max++) for (const lead of ['', 'x']) {
+    assert.ok(whole(S.oneLine(lead + face.repeat(40), max)) && whole(S.shortNote(lead + face.repeat(40), max)), `cut at ${max}`);
+  }
+});
+
+// A cut stopped at a line's end wherever that was past 60% of what fits, so a
+// handoff inside its own 7,000 characters whose last line is long lost that
+// whole line beside room for a third of it (the review of PR 220,
+// Q101-longline).
+test('injection: a cut goes on into a long line where the end before it leaves out over 200 characters that fit (Q101)', () => {
+  const s = sandbox();
+  const now = Date.now(), file = path.join(s.memdir, 'handoff.md');
+  setBudgets(s, { handoffChars: 100000, handoffLines: 5000 });
+  const since = { base: 'abc1234', state: 'ok', count: 10, entries: Array.from({ length: 10 }, (_, i) => ({ short: `abc123${i}`, subject: `subject ${i} ${'z'.repeat(60)}`, t: 0 })) };
+  const notes = [noteOf('n1', 650), noteOf('n2', 650)];
+  let inside = 0, atEnd = 0;
+  // The long line starts at each place from 5,000 to 6,600, in steps of 40.
+  for (let from = 5000; from <= 6600; from += 40) {
+    let text = '# Handoff: t\n';
+    while (text.length < from - 100) text += `- ${'x'.repeat(47)}\n`;
+    text += `- ${'w'.repeat(from - text.length - 3)}\n`;
+    text += `- ${'y'.repeat(6990 - text.length - 2)}`;
+    assert.ok(text.length === 6990 && text[from - 1] === '\n', `${text.length}`);
+    fs.writeFileSync(file, text);
+    fs.utimesSync(file, new Date(now - 60000), new Date(now - 60000));
+    const { text: out } = S.buildInjection(s.memdir, { now, session: SA, since, notes });
+    const m = /^\[truncated: (\d+) of 6990 /m.exec(out), left = 8500 - out.length;
+    assert.ok(m && left >= 0, `${out.length} characters`);
+    if (text[Number(m[1])] === '\n') { atEnd++; assert.ok(left <= 200, `the long line starts at ${from}: cut at ${m[1]}, and ${left} characters left`); } else { inside++; assert.strictEqual(left, 0, `the long line starts at ${from}: cut at ${m[1]}`); }
+  }
+  assert.ok(inside > 0 && atEnd > 0, JSON.stringify({ inside, atEnd }));
+});
+
+// The count of [done] items took time that grew with the square of a run of
+// blank lines: 80,000 of them, a file of 80 KB, took 7 s where the hook has 9
+// (the review of PR 220, Q101-bighandoff). It takes about 50 ms now.
+test('injection: a handoff with thousands of blank lines is measured and given in time, and its [done] items counted as before (Q101)', () => {
+  const s = sandbox();
+  const now = Date.now(), file = path.join(s.memdir, 'handoff.md'), cfg = S.loadConfig(s.memdir);
+  const done = (text) => { fs.writeFileSync(file, text); return S.measureHandoff(s.memdir, cfg).doneItems; };
+  const started = Date.now();
+  assert.strictEqual(done(`# T\n- [done] a${'\n'.repeat(80000)}  2) [DONE] b\n`), 2);
+  const { text } = S.buildInjection(s.memdir, { now, session: SA });
+  assert.ok(Date.now() - started < 3000, `${Date.now() - started} ms`);
+  assert.match(text, /^\[truncated: \d+ of 8\d{4} chars shown/m);
+  // Each kind of bullet, indent, space and line end, and what is no item.
+  for (const [line, n] of [['- [done] a', 1], ['* [Done] a', 1], ['12. [done] a', 1], ['3)\t[done] a', 1], [' \t - \t [DONE]', 1], ['- a [done]', 0], ['[done] a', 0], ['-[done] a', 0], ['+ [done] a', 0], ['- [ done] a', 0], ['-', 0]]) {
+    for (const eol of ['\n', '\r\n', '\r', '\u2028', '\u2029']) {
+      assert.strictEqual(done(['# T', '', line, '', '', line, 'x'].join(eol)), 2 * n, JSON.stringify([line, eol]));
+    }
+  }
+  // A bullet alone on its line is no item, whatever the next line says: the
+  // archive, which reads line by line, never took it for one.
+  assert.strictEqual(done('# T\n-\n[done] a\n'), 0);
 });
 
 // With a very short install path the cut at 150 characters fell inside the
