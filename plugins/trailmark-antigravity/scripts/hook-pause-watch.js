@@ -50,9 +50,9 @@ function decide(rec, cfg, now) {
 }
 
 // The context watch's text for this call, decided under the state lock.
-// `later` is the text that follows it in the output; `build(spare)` makes the
-// handoff handed back after a compaction, leaving `spare` characters for the
-// rest. It is built before the state is saved: a build that throws leaves
+// `later` is the text that follows it in the output; `build(spare, beside)`
+// makes the handoff handed back after a compaction, leaving `spare` characters
+// for the rest, which is `beside`. It is built before the state is saved: a build that throws leaves
 // the compaction unrecorded, so the next model call hands the handoff back.
 function contextStep(dir, session, ctx, cfg, now, later, build) {
   return S.updateState(dir, session, (state, rec) => {
@@ -64,8 +64,8 @@ function contextStep(dir, session, ctx, cfg, now, later, build) {
     }
     let inj = '';
     if (d.reinject) {
-      const spare = [askText, ...later].reduce((n, s) => n + (s ? s.length + 2 : 0), 0);
-      inj = build(spare);
+      const after = [askText, ...later].filter(Boolean);
+      inj = build(after.reduce((n, s) => n + s.length + 2, 0), after.join('\n'));
     }
     rec.agyWatch = d.w;
     if (d.ask) rec.lastHintAt = now;
@@ -123,7 +123,7 @@ function main() {
       const cfg = S.loadConfig(dir).contextWatch;
       const worktree = typeof payload.cwd === 'string' ? payload.cwd : '';
       out = contextStep(dir, session, ctx, cfg, now, later,
-        spare => S.buildInjection(dir, { source: 'compact', session, worktree, since: envFacts.since, spare }).text);
+        (spare, beside) => S.buildInjection(dir, { source: 'compact', session, worktree, since: envFacts.since, spare, beside }).text);
     } catch (e) {
       if (e && e.code === 'ERR_ACCESS_DENIED') throw e;
       out = null; // busy or unreadable state: nothing asked, nothing counted

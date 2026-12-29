@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- A handoff inside its own 7,000-character budget could lose its end when a session started, while one of Trailmark's own notes stayed whole beside it. In one run, after a compaction in Claude Code, 664 of the handoff's 6,892 characters were left out beside a 668-character note that stayed whole. Trailmark now shortens its notes first, to about 300 characters or fewer each (more in the Codex and Antigravity copies where Trailmark is installed at a very long path) and only as many as it takes, and cuts the handoff only when that isn't enough. A shortened note keeps what it says not to run, and gets its full text back if it still fits once the handoff is in place. How much of the handoff fits is measured from the text around it, where a fixed 1,100 characters used to be set aside. The limit on the whole (`budgets.injectChars`, 8,500 by default) is unchanged, and a handoff near 7,000 characters can still be cut, for example beside a long note and ten new commits. All three copies.
+- What a session start prints now stays inside `budgets.injectChars` also when it gives no handoff (a resumed session, or none written yet) and when every note is there after a compaction. With small limits it went over before, by up to a few thousand characters in the Codex and Antigravity copies where Trailmark is installed at a long path. At such a limit the launcher's path and the session's ID are now the last things a note gives up. One case is left in the Antigravity copy: the reminders queued before a compaction are printed whole after it, and at a small limit or with a very long install path they can still take the output over the limit.
+- A handoff file with tens of thousands of blank lines in a row no longer takes seconds to read at session start, and a line with millions of combining or invisible characters no longer makes session start print nothing.
+- A cut in the handoff no longer leaves half of an emoji or an open tag at its end, and a section's name in the note about the cut can no longer end the quotes it stands in.
+
 ## 0.6.3 (Trailmark and trailmark-codex): 2026-11-13
 
 Fixes. Nothing new to set up, and no setting changed. Most are in the checks trailmark makes before it lets git run in a folder, which may be a repo you don't trust. Both copies unless a line says otherwise.
